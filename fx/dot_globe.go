@@ -4,17 +4,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // DotGlobe turns a sphere of dots behind content.
-func DotGlobe(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	turn := 2 * math.Pi * float64(phase(c, root, 20*time.Second))
+func DotGlobe(content func()) ui.Element {
 	const n = 160
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+	return backdrop(content, 20*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t, turn := p.Theme(), 2*math.Pi*float64(k)
 		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, min(r.W, r.H)*0.4
 		for i := range n {
 			// A Fibonacci lattice spreads points evenly.
@@ -26,5 +23,5 @@ func DotGlobe(c *ui.Context, content func()) ui.Element {
 			p.FillPath(dot.Circle(cx+rad*float32(x), cy+rad*float32(y), t.Space(0.25)+t.Space(0.25)*near),
 				t.Accent.Alpha(0.15+0.6*near))
 		}
-	})).Children(content)
+	})
 }

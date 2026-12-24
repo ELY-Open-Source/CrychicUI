@@ -1,21 +1,19 @@
 package feedback
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Hint is muted help text with an info icon.
-func Hint(c *ui.Context, text string) ui.Element {
+func Hint(text string) ui.Element {
 	if text == "" {
 		panic("feedback: Hint needs text")
 	}
-	t := c.Theme()
-	root := ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Start).TextColor(t.TextMuted)
-	kit.Arrive(root, ui.Pose{Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Icon(c, icon.Must("info")).Size(16, 16).Margin(t.Space(0.25), 0, 0, 0)
-		ui.Text(c, text).FontSize(t.Rem(0.85))
+	root := ui.Box().BaseStyle(atTop, s.Gap(6)).Style(s.TextColor(s.Palette.TextMuted))
+	return kit.Arrive(root, kit.From{Fade: 1}, 0).Children(func() {
+		glyph("info").Style(atStart, s.MarginTop(kit.Space(0.25)))
+		ui.Text(text).Style(s.FontSize(kit.Rem(0.85)))
 	})
 }

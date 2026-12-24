@@ -1,5 +1,3 @@
-//go:build demos_typography
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,138 +34,137 @@ var typographyEntries = []Entry{
 
 func init() { register(typographyEntries...) }
 
-func demoDisplay(c *ui.Context, log func(string)) {
-	typography.Display(c, "Build native interfaces")
+func demoDisplay(log func(string)) {
+	typography.Display("Build native interfaces")
 }
 
-func demoHeading(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(12).Children(func() {
-		typography.Heading(c, "Second-level heading", 2)
-		typography.Heading(c, "Fourth-level heading", 4)
+func demoHeading(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		typography.Heading("Second-level heading", 2)
+		typography.Heading("Fourth-level heading", 4)
 	})
 }
 
-func demoTitle(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "revisions", 1, log)
-		typography.Title(c, fmt.Sprintf("Release %d", *n))
+func demoTitle(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("revisions", 1, log)
+		typography.Title(func() string { return fmt.Sprintf("Release %d", n.Get()) })
 	})
 }
 
-func demoSubtitle(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "subtitles", 1, log)
-		typography.Subtitle(c, fmt.Sprintf("Subtitle revision %d", *n))
+func demoSubtitle(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("subtitles", 1, log)
+		typography.Subtitle(func() string { return fmt.Sprintf("Subtitle revision %d", n.Get()) })
 	})
 }
 
-func demoLead(c *ui.Context, log func(string)) {
-	typography.Lead(c, "A clear introduction to the component library.")
+func demoLead(log func(string)) {
+	typography.Lead("A clear introduction to the component library.")
 }
 
-func demoParagraph(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "paragraphs", 1, log)
-		typography.Paragraph(c, fmt.Sprintf("Paragraph revision %d wraps when its room runs out.", *n))
+func demoParagraph(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("paragraphs", 1, log)
+		typography.Paragraph(func() string {
+			return fmt.Sprintf("Paragraph revision %d wraps when its room runs out.", n.Get())
+		})
 	})
 }
 
-func demoCaption(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "captions", 1, log)
-		typography.Caption(c, fmt.Sprintf("Caption revision %d", *n))
+func demoCaption(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("captions", 1, log)
+		typography.Caption(func() string { return fmt.Sprintf("Caption revision %d", n.Get()) })
 	})
 }
 
-func demoOverline(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "overlines", 1, log)
-		typography.Overline(c, fmt.Sprintf("Collection %d", *n))
+func demoOverline(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("overlines", 1, log)
+		typography.Overline(func() string { return fmt.Sprintf("Collection %d", n.Get()) })
 	})
 }
 
-func demoEyebrow(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(8).Children(func() {
-		typography.Eyebrow(c, "COMPONENTS")
-		typography.Heading(c, "Typography", 2)
+func demoEyebrow(log func(string)) {
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		typography.Eyebrow("COMPONENTS")
+		typography.Heading("Typography", 2)
 	})
 }
 
-func demoLabel(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(12).Children(func() {
-		typography.Label(c, "Display name", typography.LabelOptions{})
-		typography.Label(c, "Email address", typography.LabelOptions{Required: true})
+func demoLabel(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		typography.Label("Display name", typography.LabelOptions{})
+		typography.Label("Email address", typography.LabelOptions{Required: true})
 	})
 }
 
-func demoInlineCode(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "commands", 1, log)
-		typography.InlineCode(c, fmt.Sprintf("go test ./... # %d", *n))
+func demoInlineCode(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("commands", 1, log)
+		typography.InlineCode(func() string { return fmt.Sprintf("go test ./... # %d", n.Get()) })
 	})
 }
 
-func demoKbd(c *ui.Context, log func(string)) {
-	matched := c.Shortcut(0, ui.KeyS)
-	if matched {
+func demoKbd(log func(string)) {
+	matched := ui.NewSignal(false)
+	ui.Shortcut(0, ui.KeyS, func() {
 		log("S pressed")
-	}
-	ui.Row(c).Gap(12).Children(func() {
-		ui.Text(c, "Press S")
-		typography.Kbd(c, "S", matched)
+		matched.Set(true)
+		ui.Flush() // the cap sees the match before it ends
+		matched.Set(false)
+	})
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Text("Press S")
+		typography.Kbd("S", matched)
 	})
 }
 
-func demoKeyCombo(c *ui.Context, log func(string)) {
-	matched := c.Shortcut(ui.Cmd, ui.KeyK)
-	if matched {
+func demoKeyCombo(log func(string)) {
+	matched := ui.NewSignal(false)
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
 		log("combo matched")
-	}
-	ui.Row(c).Gap(12).Children(func() {
-		ui.Text(c, "Press the modifier and K")
-		typography.KeyCombo(c, []string{"Ctrl / ⌘", "K"}, matched)
+		matched.Set(true)
+		ui.Flush() // the caps see the match before it ends
+		matched.Set(false)
+	})
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Text("Press the modifier and K")
+		typography.KeyCombo([]string{"Ctrl / ⌘", "K"}, matched)
 	})
 }
 
-func demoBlockquote(c *ui.Context, log func(string)) {
-	typography.Blockquote(c, "The best interface is the one that stays out of the way.")
+func demoBlockquote(log func(string)) {
+	typography.Blockquote("The best interface is the one that stays out of the way.")
 }
 
-func demoPullQuote(c *ui.Context, log func(string)) {
-	typography.PullQuote(c, "Make it simple. Make it work.", "The Crychic team")
+func demoPullQuote(log func(string)) {
+	typography.PullQuote("Make it simple. Make it work.", "The Crychic team")
 }
 
-func demoHighlight(c *ui.Context, log func(string)) {
-	typography.Highlight(c, "Remember this sentence")
+func demoHighlight(log func(string)) {
+	typography.Highlight("Remember this sentence")
 }
 
-func demoMark(c *ui.Context, log func(string)) {
-	typography.Mark(c, "search match")
+func demoMark(log func(string)) {
+	typography.Mark("search match")
 }
 
-func demoAbbr(c *ui.Context, log func(string)) {
-	typography.Abbr(c, "API", "Application Programming Interface")
+func demoAbbr(log func(string)) {
+	typography.Abbr("API", "Application Programming Interface")
 }
 
-func demoTruncate(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(220).Children(func() {
-		typography.Truncate(c, "A very long component title that cannot fit on one line")
+func demoTruncate(log func(string)) {
+	ui.Column().Style(s.Width(220)).Children(func() {
+		typography.Truncate("A very long component title that cannot fit on one line")
 	})
 }
 
-func demoClamp(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	open := ui.Local(root, "open", func() bool { return false })
+func demoClamp(log func(string)) {
+	open := ui.NewSignal(false)
 	text := strings.Repeat("Long-form details wrap across lines and stay readable. ", 12)
-	root.Children(func() {
-		if typography.Clamp(c, text, 3, open, typography.ClampOptions{}).Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
+	typography.Clamp(text, 3, open, typography.ClampOptions{}).OnChange(func() {
+		log(fmt.Sprintf("open: %v", open.Peek()))
 	})
 }

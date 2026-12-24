@@ -4,48 +4,41 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
 // RichEditor is a rich text editor with a styled toolbar.
-func RichEditor(c *ui.Context, doc *richtext.Document) ui.Element {
+func RichEditor(doc *richtext.Document) ui.Element {
 	if doc == nil {
 		panic("input: RichEditor needs a document")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	root := stack(8)
 	return root.Children(func() {
-		format := doc.Formatting()
-		ui.Row(c).Gap(t.Space(1)).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(4)).Children(func() {
 			for _, action := range []struct {
 				label, icon string
-				on          bool
+				state       func(f richtext.Formatting) richtext.FormatState
 				run         func()
 			}{
-				{"Bold", "bold", format.Bold == richtext.FormatOn, doc.ToggleBold},
-				{"Italic", "italic", format.Italic == richtext.FormatOn, doc.ToggleItalic},
-				{"Underline", "underline", format.Underline == richtext.FormatOn, doc.ToggleUnderline},
+				{"Bold", "bold", func(f richtext.Formatting) richtext.FormatState { return f.Bold }, doc.ToggleBold},
+				{"Italic", "italic", func(f richtext.Formatting) richtext.FormatState { return f.Italic }, doc.ToggleItalic},
+				{"Underline", "underline", func(f richtext.Formatting) richtext.FormatState { return f.Underline }, doc.ToggleUnderline},
 			} {
-				button := ui.ButtonBase(c).Label(action.label).Padding(t.Space(1)).Radius(t.Radius).Checked(action.on)
-				bg := t.Background.Alpha(0)
-				if action.on {
-					bg = t.Accent.Alpha(0.14)
-				}
-				kit.Press(button).Background(button.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-					ui.Icon(c, icon.Must(action.icon)).Size(16, 16)
-				})
-				if kit.Clicked(button, sound.Toggle) {
+				b := ui.ButtonBase().Label(action.label).BaseStyle(buttonBase, s.Padding(4)).
+					Checked(func() bool { return action.state(doc.Formatting()) == richtext.FormatOn }).
+					Style(s.Radius(kit.Radius(1)), s.Checked(s.Background(s.Palette.Accent.Alpha(0.14))))
+				kit.OnClick(kit.Press(b), sound.Toggle, func() {
 					action.run()
 					root.SetChanged()
 					kit.Log("RichEditor", "toggled", "action", action.label)
-				}
+				}).Children(func() { glyph(icon.Must(action.icon)) })
 			}
 		})
-		editor := richtext.Editor(c, doc).Fill().MinHeight(t.Rem(12))
-		if editor.Changed() {
-			root.SetChanged()
+		richtext.Editor(doc, richtext.EditorOptions{OnChange: func() {
 			sound.Play(sound.Tick)
-		}
+			root.SetChanged()
+		}}).Label("Rich text editor").Style(filled, s.Grow(1), s.MinHeight(kit.Rem(12)))
 	})
 }

@@ -9,9 +9,7 @@ type PinInputOptions struct {
 }
 
 // PinInput is masked digit boxes with popping dots.
-func PinInput(c *ui.Context, value *string, length int, o PinInputOptions) ui.Element {
-	if o.Label == "" {
-		o.Label = "PIN"
-	}
-	return codeInput(c, o.Label, value, length, true, false)
+func PinInput(value *ui.Signal[string], length int, o PinInputOptions) ui.Element {
+	def(&o.Label, "PIN")
+	return codeInput(o.Label, value, length, true, false)
 }

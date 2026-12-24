@@ -7,7 +7,14 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	transferHead = s.Of(across, s.Gap(8), s.Padding(6, 10))
+	transferLook = s.Of(s.Background(s.Palette.Background), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	transferHint = s.Of(small, quickly, s.TextColor(s.Palette.TextMuted), s.Opacity(0), s.GroupHover(s.Opacity(1)))
 )
 
 // TransferOptions tune a Transfer; empty titles read Available, Chosen.
@@ -17,54 +24,45 @@ type TransferOptions struct {
 }
 
 type transferMatch struct {
-	id   uint64
+	of   *int
 	item string
 }
 
 // Transfer is two lists whose items fly across when clicked.
-func Transfer(c *ui.Context, left, right *[]string, o TransferOptions) ui.Element {
+func Transfer(left, right *ui.Signal[[]string], o TransferOptions) ui.Element {
 	if left == nil || right == nil {
 		panic("choice: Transfer needs both lists")
 	}
-	distinct("Transfer", append(slices.Clone(*left), *right...))
+	all := func() []string { return append(slices.Clone(left.Get()), right.Get()...) }
+	distinct("Transfer", ui.Untrack(all))
+	ui.Effect(func() { distinct("Transfer", all()) })
 	if o.LeftTitle == "" {
 		o.LeftTitle = "Available"
 	}
 	if o.RightTitle == "" {
 		o.RightTitle = "Chosen"
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch)
-	id := root.ID()
-	list := func(title string, from, to *[]string, arrow string) {
-		kit.Card(c).Grow(1).Basis(0).Padding(t.Space(1)).Gap(t.Space(0.5)).Children(func() {
-			ui.Row(c).Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2.5)).Children(func() {
-				ui.Text(c, title).Bold().Grow(1)
-				kit.Numeric(c, strconv.Itoa(len(*from))).TextColor(t.TextMuted)
+	of := new(int)
+	root := ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(12)).Style(s.Width(s.Fill))
+	list := func(title string, from, to *ui.Signal[[]string], arrow string) {
+		kit.Card().BaseStyle(s.Padding(4), s.Gap(2)).Style(s.Grow(1), s.Basis(0)).Children(func() {
+			ui.Row().BaseStyle(transferHead).Children(func() {
+				ui.Text(title).Style(bold, s.Grow(1))
+				kit.Numeric(func() string { return strconv.Itoa(len(from.Get())) }).Style(s.TextColor(s.Palette.TextMuted))
 			})
-			moved := ""
-			for _, item := range *from {
-				c.Key(item)
-				row := ui.ButtonBase(c).Label(item).Justify(ui.Start).Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2.5)).
-					Radius(t.Radius).Transition(ui.ElementTransition{Animation: &ui.Snappy, Match: transferMatch{id, item}})
-				bg := t.Background
-				if row.Hovered() {
-					bg = t.SurfaceHover
-				}
-				row.Background(row.AnimateColor("bg", bg, quick)).Children(func() {
-					ui.Text(c, item).SingleLine().Grow(1)
-					ui.Icon(c, icon.Must(arrow)).Size(16, 16).TextColor(t.TextMuted).Opacity(row.AnimateTo("hint", unit(row.Hovered()), quick))
+			ui.For(from, same, func(item string) {
+				row := ui.ButtonBase().Label(item).Group().BaseStyle(entryBase).Style(transferLook, s.Radius(kit.Radius(1)),
+					ui.Animate(&ui.Transition{Animation: ui.Snappy, Match: transferMatch{of, item}}))
+				kit.OnClick(row, sound.Drop, func() {
+					from.Set(slices.DeleteFunc(slices.Clone(from.Peek()), func(it string) bool { return it == item }))
+					to.Set(append(slices.Clone(to.Peek()), item))
+					root.SetChanged()
+					kit.Log("Transfer", "moved", "left", len(left.Peek()), "right", len(right.Peek()))
+				}).Children(func() {
+					ui.Text(item).Style(single, s.Grow(1))
+					ui.Icon(icon.Must(arrow)).Style(transferHint)
 				})
-				if kit.Clicked(row, sound.Drop) {
-					moved = item
-				}
-			}
-			if moved != "" {
-				*from = slices.DeleteFunc(slices.Clone(*from), func(s string) bool { return s == moved })
-				*to = append(slices.Clone(*to), moved)
-				root.SetChanged()
-				kit.Log("Transfer", "moved", "left", len(*left), "right", len(*right))
-			}
+			})
 		})
 	}
 	return root.Children(func() {

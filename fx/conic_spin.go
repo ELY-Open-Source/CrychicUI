@@ -7,14 +7,13 @@ import (
 )
 
 // ConicSpin turns a soft conic gradient behind content.
-func ConicSpin(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	cols := palette(t)
-	stops := make([]ui.GradientStop, 0, len(cols)+1)
-	for i, col := range append(cols, cols[0]) {
-		stops = append(stops, at(col.Mix(t.Surface, 0.6), float32(i)/float32(len(cols))))
-	}
-	turn := 360 * phase(c, root, 10*time.Second)
-	return root.ConicGradient(ui.ConicGradient{Angle: turn, Stops: stops, Oklab: true}).Children(content)
+func ConicSpin(content func()) ui.Element {
+	return scene(content).Draw(loops(10*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
+		cols := palette(t)
+		for i, col := range cols {
+			cols[i] = mix(t, col, t.Surface, 0.6)
+		}
+		p.FillConicGradient(r, ui.ConicGradient{Angle: 360 * k, Stops: wheel(cols), Oklab: true}, t.Radius)
+	})).Children(content)
 }

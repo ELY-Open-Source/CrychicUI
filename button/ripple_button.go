@@ -5,63 +5,45 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var spread = []ui.Keyframe{{}, {At: 400 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}
+
 // RippleButton grows a ripple from the press point.
-func RippleButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	root := textBase(c, label).Border(1, t.Border).Background(t.Surface).Clip()
-	x := ui.Local(root, "x", func() float32 { return 0 })
-	y := ui.Local(root, "y", func() float32 { return 0 })
-	armed := ui.Local(root, "armed", func() bool { return false })
-	activated := ui.Local(root, "activated", func() bool { return false })
-	run := ui.Local(root, "run", func() uint64 { return 0 })
-	bounds := root.LayoutBounds()
-	kit.Settle(c, root, []float32{bounds.W, bounds.H}, func() []float32 {
-		b := root.LayoutBounds()
-		return []float32{b.W, b.H}
-	})
-	root.HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			if ev.Button == 0 && !*armed {
-				*armed = true
-				*x, *y = ev.X, ev.Y
-				return true
-			}
-		case ui.InputPointerMove:
-			return *armed
-		case ui.InputPointerUp:
-			if *armed {
-				*armed = false
-				if ev.X >= 0 && ev.Y >= 0 && ev.X <= bounds.W && ev.Y <= bounds.H {
-					*activated = true
-				}
-				return true
-			}
+func RippleButton[L ui.StringValue](label L, onClick func()) ui.Element {
+	b := textBase("RippleButton", label).Style(surface, s.Overflow(s.Clip))
+	needs("RippleButton", label, "onClick", onClick)
+	var from ui.Point
+	pressed := false
+	grown := ui.NewAnimated(1, ui.Animation{})
+	b.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Button != 0:
+		case ev.Kind == ui.PointerPress:
+			from, pressed = ui.Point{X: ev.X, Y: ev.Y}, true
+		case ev.Kind != ui.PointerMove:
+			pressed = ev.Kind == ui.PointerRelease && over(b, ev.X, ev.Y)
 		}
-		return false
 	})
-	if root.Clicked() || *activated {
-		if !*activated {
-			*x, *y = bounds.W/2, bounds.H/2
-		}
-		*activated = false
-		*armed = false
-		(*run)++
-		sound.Play(sound.Tap)
-	}
-	if *run > 0 {
-		p := root.Keyframes("ripple", []ui.Keyframe{{Value: 0}, {At: 400 * time.Millisecond, Value: 1, Ease: ui.EaseOut}},
-			ui.KeyframeOptions{Run: *run})
-		root.Draw(kit.Inside(t.Radius, func(painter *ui.Painter, r ui.Rect) {
-			if p < 1 {
-				radius := max(r.W, r.H) * p
-				circle := (&ui.Path{}).Circle(r.X+*x, r.Y+*y, radius)
-				painter.FillPath(circle, t.Accent.Alpha(0.25*(1-p)))
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		kit.Inside(p.Theme().Radius, func(p *ui.Painter, r ui.Rect) {
+			if k := grown.Peek(); k < 1 {
+				circle := (&ui.Path{}).Circle(r.X+from.X, r.Y+from.Y, max(r.W, r.H)*k)
+				p.FillPath(circle, s.Palette.Accent.Alpha(0.25*(1-k)))
 			}
-		}))
-	}
-	return root.Children(func() { ui.Text(c, label).SingleLine() })
+		})(p, r)
+	})
+	repaints(b, grown)
+	return kit.OnClick(b, sound.Tap, func() {
+		if !pressed {
+			r := b.LayoutBounds()
+			from = ui.Point{X: r.W / 2, Y: r.H / 2}
+		}
+		pressed = false
+		grown.Jump(0)
+		grown.Play(spread)
+		onClick()
+	}).Children(func() { words(label) })
 }

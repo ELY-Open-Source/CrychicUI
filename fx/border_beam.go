@@ -3,22 +3,25 @@ package fx
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// rimmed is the hairline card the moving borders run on.
+var rimmed = s.Of(s.AlignSelf(s.Start), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+
 // BorderBeam runs a light segment around content's border.
-func BorderBeam(c *ui.Context, content func()) ui.Element {
+func BorderBeam(content func()) ui.Element {
 	if content == nil {
 		panic("fx: BorderBeam needs content")
 	}
-	t := c.Theme()
-	root := ui.Grid(c).Columns(1).AlignSelf(ui.Start).Radius(t.Radius).Border(1, t.Border)
-	turn := 360 * phase(c, root, 4*time.Second)
-	none := t.Accent.Alpha(0)
-	return root.Children(func() {
-		ui.Box(c).ColumnStart(1).RowStart(1).Padding(t.Space(4)).Children(content)
-		ui.Box(c).ColumnStart(1).RowStart(1).Radius(t.Radius).Border(t.Space(0.5), ui.Color{}).PassThrough().
-			BorderConicGradient(ui.ConicGradient{Angle: turn, Stops: []ui.GradientStop{at(none, 0), at(none, 0.8),
-				at(t.Accent, 0.95), at(none, 1)}})
-	})
+	root := ui.Box().BaseStyle(s.Padding(16)).Style(rimmed, s.Radius(kit.Radius(1)))
+	return root.Children(content).DrawOver(loops(4*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
+		none := t.Accent.Alpha(0)
+		line, width := rim(p, r, 1)
+		p.StrokePathConicGradient(line, width, ui.ConicGradient{Angle: 360 * k,
+			Stops: []ui.GradientStop{at(none, 0), at(none, 0.8), at(t.Accent, 0.95), at(none, 1)}})
+	}))
 }

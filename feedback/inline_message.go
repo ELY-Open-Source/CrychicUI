@@ -1,22 +1,20 @@
 package feedback
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // InlineMessage is tone icon and text fading in.
-func InlineMessage(c *ui.Context, tone Tone, text string) ui.Element {
+func InlineMessage(tone Tone, text string) ui.Element {
 	if text == "" {
 		panic("feedback: InlineMessage needs text")
 	}
-	t := c.Theme()
-	col, glyph := look(t, tone)
-	root := ui.Row(c).Gap(t.Space(1.5)).AlignSelf(ui.Start).Role(ui.RoleStatus).Label(text)
-	kit.Arrive(root, ui.Pose{Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(col)
-		ui.Text(c, text).TextColor(t.Text.Mix(col, 0.35))
+	col, mark := look(tone)
+	root := ui.Box().BaseStyle(across, s.Gap(6)).Style(atStart).Role(ui.RoleStatus).Label(text)
+	return kit.Arrive(root, kit.From{Fade: 1}, 0).Children(func() {
+		glyph(mark).Style(s.TextColor(col))
+		ui.Text(text).Style(s.TextColor(mix(s.Palette.Text, col, 0.35)))
 	})
 }

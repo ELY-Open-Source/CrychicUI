@@ -3,17 +3,24 @@ package typography
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ClampOptions tune a Clamp.
 type ClampOptions struct {
-	// More and Less label the toggle.
+	// More and Less label the toggle, read once.
 	More, Less string
 }
 
+var (
+	springy    = s.Of(filled, ui.Animate(&ui.Transition{Animation: ui.Snappy, Size: true}))
+	toggleBase = s.Of(button, s.Padding(4, 0))
+)
+
 // Clamp limits text lines and springs when toggled.
-func Clamp(c *ui.Context, text string, lines int, open *bool, o ClampOptions) ui.Element {
+func Clamp[V ui.StringValue](text V, lines int, open *ui.Signal[bool], o ClampOptions) ui.Element {
+	need("Clamp", "", "text", text)
 	if lines <= 0 || open == nil {
 		panic("typography: Clamp needs lines and open")
 	}
@@ -23,24 +30,31 @@ func Clamp(c *ui.Context, text string, lines int, open *bool, o ClampOptions) ui
 	if o.Less == "" {
 		o.Less = "Less"
 	}
-	t := c.Theme()
-	spring := ui.Snappy
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Transition(ui.ElementTransition{Size: true, Animation: &spring})
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(springy)
 	return root.Children(func() {
-		body := ui.Text(c, text).FillWidth()
-		if !*open {
-			body.MaxLines(lines)
-		}
-		label := o.More
-		if *open {
-			label = o.Less
-		}
-		button := ui.ButtonBase(c).AlignSelf(ui.Start).Padding(t.Space(1), 0).TextColor(t.Accent)
-		kit.Press(button).Children(func() { ui.Text(c, label).ContentTransition(ui.ContentTransition{}) })
-		if kit.Clicked(button, sound.Toggle) {
-			*open = !*open
+		clamped(text, lines, open)
+		toggle := kit.Press(ui.ButtonBase().BaseStyle(toggleBase).Style(hugged, accent))
+		kit.OnClick(toggle, sound.Toggle, func() {
+			open.Set(!open.Peek())
 			root.SetChanged()
-			kit.Log("Clamp", "toggled", "open", *open)
-		}
+			kit.Log("Clamp", "toggled", "open", open.Peek())
+		}).Children(func() {
+			crossFade(ui.Text(func() string {
+				if open.Get() {
+					return o.Less
+				}
+				return o.More
+			}))
+		})
 	})
+}
+
+// clamped is text cut to lines until open.
+func clamped[V ui.StringValue](text V, lines int, open *ui.Signal[bool]) {
+	ui.Text(text).Style(filled, s.MaxLines(func() int {
+		if open.Get() {
+			return 0
+		}
+		return lines
+	}))
 }

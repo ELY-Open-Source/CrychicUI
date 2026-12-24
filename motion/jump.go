@@ -3,19 +3,21 @@ package motion
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// jump holds heights in spaces.
+var jump = []ui.Keyframe{{Value: 0}, {At: 160 * time.Millisecond, Value: -3, Ease: ui.EaseOut},
+	{At: 320 * time.Millisecond, Value: 0, Ease: ui.EaseIn}, {At: 400 * time.Millisecond, Value: -1, Ease: ui.EaseOut},
+	{At: 480 * time.Millisecond, Value: 0, Ease: ui.EaseIn}}
+
 // Jump bounces content once each time run changes.
-func Jump(c *ui.Context, run uint64, content func()) ui.Element {
+func Jump(run func() uint64, content func()) ui.Element {
 	if content == nil {
 		panic("motion: Jump needs content")
 	}
-	t := c.Theme()
-	ms := time.Millisecond
-	root := ui.Box(c)
-	y := onChange(root, run, []ui.Keyframe{{Value: 0}, {At: 160 * ms, Value: -t.Space(3), Ease: ui.EaseOut},
-		{At: 320 * ms, Value: 0, Ease: ui.EaseIn}, {At: 400 * ms, Value: -t.Space(1), Ease: ui.EaseOut},
-		{At: 480 * ms, Value: 0, Ease: ui.EaseIn}})
-	return root.Translate(0, y).Children(content)
+	y, unit := changing("Jump", run, jump), kit.Space(1)
+	return ui.Box().Style(ui.LivePose(func() s.Transform { return s.Transform{Y: y.Get() * unit()} })).Children(content)
 }

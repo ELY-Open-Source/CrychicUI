@@ -1,22 +1,17 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var slid = s.Of(snappy, s.GroupHover(s.X(4)))
+
 // ArrowButton slides its arrow right on hover.
-func ArrowButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	root := textBase(c, label).Border(1, t.Border).Background(t.Surface)
-	root.Children(func() {
-		ui.Text(c, label).SingleLine()
-		arrow := ui.Icon(c, icon.Must("arrow-right")).Size(16, 16)
-		arrow.Translate(arrow.AnimateTo("slide", 4*unit(root.Hovered()), ui.Snappy), 0)
+func ArrowButton[L ui.StringValue](label L, onClick func()) ui.Element {
+	return textButton("ArrowButton", label, sound.Tap, onClick).Style(surface).Group().Children(func() {
+		words(label)
+		glyph("arrow-right").Style(slid)
 	})
-	if root.Clicked() {
-		sound.Play(sound.Tap)
-	}
-	return root
 }

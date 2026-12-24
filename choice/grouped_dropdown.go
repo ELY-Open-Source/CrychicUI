@@ -1,58 +1,50 @@
 package choice
 
 import (
-	"slices"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var groupHead = s.Padding(6, 10, 4, 10)
+
 // DropdownGroup is a titled section of options.
 type DropdownGroup struct {
-	Title   string
-	Options []string
+	ID, Title string
+	Options   []string
 }
 
+func groupID(g DropdownGroup) string { return g.ID }
+
 // GroupedDropdown is a select whose options sit under section titles.
-func GroupedDropdown(c *ui.Context, label string, groups []DropdownGroup, selected *string) ui.Element {
-	var all, titles []string
-	for _, g := range groups {
+func GroupedDropdown[V ui.ListValue[DropdownGroup]](label string, groups V, selected *ui.Signal[string]) ui.Element {
+	name := who("GroupedDropdown", label)
+	items := entries(name, kit.List[DropdownGroup](groups), groupID, func(g DropdownGroup) string { return g.Title }, func(g DropdownGroup) {
 		if len(g.Options) == 0 {
-			panic("choice: " + who("GroupedDropdown", label) + " groups need options")
+			panic("choice: " + name + " groups need options")
 		}
-		titles, all = append(titles, g.Title), append(all, g.Options...)
-	}
-	distinct(who("GroupedDropdown", label), titles)
-	distinct(who("GroupedDropdown", label), all)
-	if label == "" || selected == nil || !slices.Contains(all, *selected) {
-		panic("choice: " + who("GroupedDropdown", label) + " needs a label and a valid selection")
-	}
-	t := c.Theme()
-	sel := ui.SelectBase(c, selected)
-	shown := *selected
-	root := trigger(c, sel.Trigger.Label(label), sel.Open(), func() { ui.Text(c, shown).SingleLine() })
-	sel.Popup(func(p ui.Element) {
-		panel(c, p)
-		optionList(c, func() {
-			for i, g := range groups {
-				c.Key(g.Title)
-				ui.Column(c).FillWidth().Children(func() {
-					head := kit.Muted(c, g.Title).FontSize(t.Rem(0.8)).Bold().Padding(t.Space(1.5), t.Space(2.5), t.Space(1), t.Space(2.5))
-					if i > 0 {
-						head.BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Margin(t.Space(1), 0, 0, 0)
-					}
-					for _, option := range g.Options {
-						c.Key(option)
-						item := sel.Item(option)
-						entry(c, item, option, option == *selected, item.Highlighted())
-					}
-				})
-			}
+	})
+	all := listed(name, func() []string {
+		var all []string
+		for _, g := range items() {
+			all = append(all, g.Options...)
+		}
+		return all
+	}, func(now []string) { distinct(name, now) })
+	oneOf(name+" needs a label and a valid selection", label, all, same, selected)
+	return selectOne(label, selected, selected.Get, func() { items() }, func() {
+		kit.Log("GroupedDropdown", "selected")
+	}, func(p picks) {
+		ui.For(items, groupID, func(g DropdownGroup) {
+			later := func() bool { return items()[0].ID != g.ID }
+			gap := kit.Space(1)
+			ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+				kit.Muted(g.Title).BaseStyle(groupHead).Style(s.FontSize(kit.Rem(0.8)), bold, s.BorderColor(s.Palette.Border),
+					s.When(later, s.BorderWidth(1, 0, 0, 0)), s.MarginTop(func() float32 { return gap() * unit(later()) }))
+				for _, option := range g.Options {
+					p.option(option, option)
+				}
+			})
 		})
 	})
-	if kit.Changed(root, sound.Select) {
-		kit.Log("GroupedDropdown", "selected")
-	}
-	return root
 }

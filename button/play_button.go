@@ -1,9 +1,7 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,28 +12,13 @@ type PlayButtonOptions struct {
 }
 
 // PlayButton crosses play and pause icons when toggled.
-func PlayButton(c *ui.Context, playing *bool, o PlayButtonOptions) ui.Element {
+func PlayButton(playing *ui.Signal[bool], o PlayButtonOptions) ui.Element {
 	if playing == nil {
 		panic("button: PlayButton needs state")
 	}
 	if o.Label == "" {
 		o.Label = "Play"
 	}
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(o.Label).Tooltip(o.Label).AlignSelf(ui.Start).Size(t.Space(10), t.Space(10)).Center().
-		Radius(999).Background(t.Surface).Border(1, t.Border).Checked(*playing))
-	root.Children(func() {
-		name := "play"
-		if *playing {
-			name = "pause"
-		}
-		ui.Icon(c, icon.Must(name)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-	})
-	if root.Clicked() {
-		*playing = !*playing
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("PlayButton", "toggled", "playing", *playing)
-	}
-	return root
+	b := square(o.Label).Checked(playing).Style(start, surface, s.Radius(999))
+	return toggles(b, playing, "PlayButton", "playing").Children(func() { swapping(pick(playing, "pause", "play")) })
 }

@@ -3,7 +3,6 @@ package chart
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -12,36 +11,28 @@ import (
 type LollipopOptions = LineOptions
 
 // Lollipop draws a stem up to a dot per label.
-func Lollipop(c *ui.Context, label string, labels []string, vs []float64, at *int, o LollipopOptions) ui.Element {
-	values("Lollipop", label, labels, vs)
-	chosen("Lollipop", label, at, len(labels))
+func Lollipop[L ui.ListValue[string], V ui.ListValue[float64]](label string, labels L, vs V, at *ui.Signal[int], o LollipopOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	x := mc.NewBand(labels...)
-	y := mc.NewLinear(extent(vs...)).Nice(4)
-	ticks := y.Ticks(4)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: ticks, Bottom: x.Ticks()}, o.Height, func(area ui.Element) {
-			g := float64(grow(area))
-			base := y.At(0)
-			aims := make([]float32, len(vs))
-			for i, v := range vs {
-				aims[i] = y.At(v)
+	names, nums := list[string](labels), list[float64](vs)
+	// A row is x, value, size and base.
+	tip := func(v []float64, g float32) (x, y float32) { return float32(v[0]), lerp(v[3], v[1], g) }
+	return marked{comp: "Lollipop", h: o.Height, dim: 0.35, still: true, place: tip,
+		under: func(p *ui.Painter, r ui.Rect, b board, now scene) {
+			grid(p, r, b.axes)
+			for _, v := range now.rows {
+				x, y := tip(v, now.g)
+				p.Line(mc.X(r, x), mc.Y(r, float32(v[3])), mc.X(r, x), mc.Y(r, y), 2, tone(now.t, 0).Alpha(0.5))
 			}
-			shown := eased(area, "v", aims)
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				grid(t, ticks)(p, r)
-				for i, f := range shown {
-					mid := mc.X(r, x.At(i))
-					p.Line(mid, mc.Y(r, base), mid, mc.Y(r, base+(f-base)*float32(g)), 2, tone(t, 0).Alpha(0.5))
-				}
-			}))
-			for i, v := range vs {
-				c.Key(i)
-				tip := labels[i] + ": " + fmt.Sprintf(o.Format, v)
-				dot(c, root, at, i, x.At(i), y.At(v*g), t.Space(3.5), tone(t, 0), tip, "Lollipop")
-			}
-		})
+		},
+	}.show(label, at, func() board {
+		labels, vs := names(), nums()
+		values("Lollipop", label, labels, vs)
+		b := board{n: len(labels)}
+		x, y := mc.NewBand(labels...), mc.NewLinear(extent(vs...)).Nice(4)
+		b.left, b.bottom = y.Ticks(4), x.Ticks()
+		for i, v := range vs {
+			b.dot(fmt.Sprint(i), labels[i]+": "+fmt.Sprintf(o.Format, v), i, 0, x.At(i), y.At(v), 3.5, float64(y.At(0)))
+		}
+		return b
 	})
 }

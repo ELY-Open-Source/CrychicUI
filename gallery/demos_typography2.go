@@ -1,5 +1,3 @@
-//go:build demos_typography
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,135 +35,129 @@ var typographyEntries2 = []Entry{
 
 func init() { register(typographyEntries2...) }
 
-func demoReadMore(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	open := ui.Local(root, "open", func() bool { return false })
+func demoReadMore(log func(string)) {
+	open := ui.NewSignal(false)
 	text := strings.Repeat("Long-form details wrap across lines and stay readable. ", 12)
-	root.Children(func() {
-		if typography.ReadMore(c, text, 3, open, typography.ReadMoreOptions{}).Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
+	typography.ReadMore(text, 3, open, typography.ReadMoreOptions{}).OnChange(func() {
+		log(fmt.Sprintf("open: %v", open.Peek()))
 	})
 }
 
-func demoNumber(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "number", 1234, log)
-		typography.Number(c, float64(*n)+0.5)
+func demoNumber(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("number", 1234, log)
+		typography.Number(func() float64 { return float64(n.Get()) + 0.5 })
 	})
 }
 
-func demoMoney(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "amount", 1234, log)
-		typography.Money(c, float64(*n)+0.5, "USD")
+func demoMoney(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("amount", 1234, log)
+		typography.Money(func() float64 { return float64(n.Get()) + 0.5 }, "USD")
 	})
 }
 
-func demoPercent(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "percent", 25, log)
-		typography.Percent(c, float64(*n-50)/100)
+func demoPercent(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("percent", 25, log)
+		typography.Percent(func() float64 { return float64(n.Get()-50) / 100 })
 	})
 }
 
-func demoRelativeTime(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	when := ui.Local(root, "when", func() time.Time { return c.Now().Add(-3 * time.Minute) })
-	root.Children(func() { typography.RelativeTime(c, *when, typography.RelativeTimeOptions{}) })
+func demoRelativeTime(log func(string)) {
+	when := ui.Current().Now().Add(-3 * time.Minute)
+	typography.RelativeTime(func() time.Time { return when }, typography.RelativeTimeOptions{})
 }
 
-func demoTimestamp(c *ui.Context, log func(string)) {
+func demoTimestamp(log func(string)) {
 	when := time.Date(2026, time.January, 5, 13, 7, 0, 0, time.UTC)
-	typography.Timestamp(c, when)
+	typography.Timestamp(func() time.Time { return when })
 }
 
-func demoBytes(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "bytes", 1500, log)
-		typography.Bytes(c, int64(*n))
+func demoBytes(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("bytes", 1500, log)
+		typography.Bytes(func() int64 { return int64(n.Get()) })
 	})
 }
 
-func demoDuration(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "seconds", 64, log)
-		typography.Duration(c, time.Duration(*n)*time.Second)
+func demoDuration(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("seconds", 64, log)
+		typography.Duration(func() time.Duration { return time.Duration(n.Get()) * time.Second })
 	})
 }
 
-func demoBulletList(c *ui.Context, log func(string)) {
-	typography.BulletList(c, []string{"Read the requirement", "Build the component", "Run the tests"})
-}
-
-func demoNumberedList(c *ui.Context, log func(string)) {
-	typography.NumberedList(c, []string{"Read the requirement", "Build the component", "Run the tests"})
-}
-
-func demoDefinitionList(c *ui.Context, log func(string)) {
-	typography.DefinitionList(c, []typography.Definition{
-		{Term: "Native", Description: "Drawn with the platform's own text and input."},
-		{Term: "Motion", Description: "Short movement with a clear state change."},
+func demoBulletList(log func(string)) {
+	typography.BulletList([]typography.Item{
+		{ID: "read", Text: "Read the requirement"},
+		{ID: "build", Text: "Build the component"},
+		{ID: "test", Text: "Run the tests"},
 	})
 }
 
-func demoProse(c *ui.Context, log func(string)) {
-	typography.Prose(c, []string{
-		"Components use the theme for color, spacing and type.",
-		"Motion explains a change without getting in the way.",
+func demoNumberedList(log func(string)) {
+	typography.NumberedList([]typography.Item{
+		{ID: "read", Text: "Read the requirement"},
+		{ID: "build", Text: "Build the component"},
+		{ID: "test", Text: "Run the tests"},
 	})
 }
 
-func demoTextLink(c *ui.Context, log func(string)) {
-	if typography.TextLink(c, "MyGo documentation", "https://mygo.egoist.dev/docs/ui").Clicked() {
-		log("open documentation")
-	}
-}
-
-func demoExternalLink(c *ui.Context, log func(string)) {
-	if typography.ExternalLink(c, "CrychicUI repository", "https://github.com/ELY-Open-Source/CrychicUI").Clicked() {
-		log("open repository")
-	}
-}
-
-func demoAnchorHeading(c *ui.Context, log func(string)) {
-	_, copyAnchor := typography.AnchorHeading(c, "Getting started", "getting-started")
-	if copyAnchor.Clicked() {
-		log("anchor copied")
-	}
-}
-
-func demoFootnote(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if typography.Footnote(c, 1, "This note adds the supporting detail.", open).Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
+func demoDefinitionList(log func(string)) {
+	typography.DefinitionList([]typography.Definition{
+		{ID: "native", Term: "Native", Description: "Drawn with the platform's own text and input."},
+		{ID: "motion", Term: "Motion", Description: "Short movement with a clear state change."},
 	})
 }
 
-func demoLoadingDots(c *ui.Context, log func(string)) {
-	typography.LoadingDots(c, "Loading")
-}
-
-func demoDiffText(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "revision", 1, log)
-		typography.DiffText(c, "old text", fmt.Sprintf("new text %d", *n))
+func demoProse(log func(string)) {
+	typography.Prose([]typography.Item{
+		{ID: "theme", Text: "Components use the theme for color, spacing and type."},
+		{ID: "motion", Text: "Motion explains a change without getting in the way."},
 	})
 }
 
-func demoMonogram(c *ui.Context, log func(string)) {
-	typography.Monogram(c, "Crychic UI")
+func demoTextLink(log func(string)) {
+	typography.TextLink("MyGo documentation", "https://mygo.egoist.dev/docs/ui", typography.TextLinkOptions{
+		OnOpen: func() { log("open documentation") },
+	})
 }
 
-func demoRuby(c *ui.Context, log func(string)) {
-	typography.Ruby(c, "東京", "とうきょう")
+func demoExternalLink(log func(string)) {
+	typography.ExternalLink("CrychicUI repository", "https://github.com/ELY-Open-Source/CrychicUI", typography.ExternalLinkOptions{
+		OnOpen: func() { log("open repository") },
+	})
+}
+
+func demoAnchorHeading(log func(string)) {
+	typography.AnchorHeading("Getting started", "getting-started", typography.AnchorHeadingOptions{
+		OnCopy: func() { log("anchor copied") },
+	})
+}
+
+func demoFootnote(log func(string)) {
+	open := ui.NewSignal(false)
+	typography.Footnote(1, "This note adds the supporting detail.", open).OnChange(func() {
+		log(fmt.Sprintf("open: %v", open.Peek()))
+	})
+}
+
+func demoLoadingDots(log func(string)) {
+	typography.LoadingDots("Loading")
+}
+
+func demoDiffText(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("revision", 1, log)
+		typography.DiffText("old text", func() string { return fmt.Sprintf("new text %d", n.Get()) })
+	})
+}
+
+func demoMonogram(log func(string)) {
+	typography.Monogram("Crychic UI")
+}
+
+func demoRuby(log func(string)) {
+	typography.Ruby("東京", "とうきょう")
 }

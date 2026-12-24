@@ -1,16 +1,18 @@
 package button
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// SpeedDialAction names one fanned-out action.
-type SpeedDialAction struct{ Label, Icon string }
+// SpeedDialAction names one fanned-out action; ID is its key.
+type SpeedDialAction struct{ ID, Label, Icon string }
 
 // SpeedDialOptions tune a SpeedDial.
 type SpeedDialOptions struct {
@@ -18,50 +20,49 @@ type SpeedDialOptions struct {
 	Label string
 }
 
+var (
+	dialBase = s.Of(s.Align(s.End), s.Gap(8))
+	dropped  = s.Exit(s.Y(8), s.Opacity(0))
+)
+
 // SpeedDial fans actions out with a stagger.
-func SpeedDial(c *ui.Context, open *bool, actions []SpeedDialAction, selected *int, o SpeedDialOptions) ui.Element {
-	if open == nil || selected == nil || len(actions) == 0 || *selected < -1 || *selected >= len(actions) {
-		panic("button: SpeedDial needs state and actions")
+func SpeedDial(open *ui.Signal[bool], actions []SpeedDialAction, selected *ui.Signal[string], o SpeedDialOptions) ui.Element {
+	const bad = "button: SpeedDial needs state and actions"
+	if open == nil {
+		panic(bad)
 	}
 	if o.Label == "" {
 		o.Label = "Actions"
 	}
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).AlignItems(ui.End).Gap(t.Space(2))
+	items := make([]Item, len(actions))
+	for i, a := range actions {
+		items[i] = Item{a.ID, a.Label}
+	}
+	choices(fmt.Sprintf("button: SpeedDial %q", o.Label), bad, items, selected)
+	root := ui.Column().BaseStyle(dialBase).Style(start)
 	return root.Children(func() {
-		if *open {
+		ui.Show(open, func() {
 			for i, action := range actions {
-				c.Key(i)
-				b := textBase(c, action.Label).Border(1, t.Border).Background(t.Surface)
-				a := ui.Snappy
-				a.Delay = time.Duration(i) * 30 * time.Millisecond
-				b.Transition(ui.ElementTransition{Animation: &a, Enter: &ui.Motion{Y: 8}, Exit: &ui.Motion{Y: 8}}).
-					Children(func() {
-						ui.Icon(c, icon.Must(action.Icon)).Size(16, 16)
-						ui.Text(c, action.Label).SingleLine()
-					})
-				if kit.Clicked(b, sound.Tap) {
-					*selected = i
-					*open = false
-					root.SetChanged()
+				delay := time.Duration(i) * 30 * time.Millisecond
+				b := textBase("SpeedDial", action.Label).
+					Style(surface, dropped, ui.Animate(&ui.Transition{Animation: ui.Snappy, ExitDelay: delay}))
+				kit.OnClick(kit.Arrive(b, kit.From{Y: 8, Fade: 1}, delay), sound.Tap, func() {
+					selected.Set(action.ID)
+					open.Set(false)
 					kit.Log("SpeedDial", "selected", "index", i)
-				}
+					root.SetChanged()
+				}).Children(func() {
+					glyph(action.Icon)
+					words(action.Label)
+				})
 			}
-		}
-		name := "plus"
-		if *open {
-			name = "x"
-		}
-		main := fabBase(c.Key("main"), o.Label, name)
-		if main.Clicked() {
-			*open = !*open
+		})
+		name := pick(open, "x", "plus")
+		floating(o.Label).OnClick(func() {
+			open.Set(!open.Peek())
+			sound.Play(openCue(open.Peek()))
+			kit.Log("SpeedDial", "toggled", "open", open.Peek())
 			root.SetChanged()
-			if *open {
-				sound.Play(sound.Open)
-			} else {
-				sound.Play(sound.Close)
-			}
-			kit.Log("SpeedDial", "toggled", "open", *open)
-		}
+		}).Children(func() { ui.Icon(func() *ui.SVG { return icon.Must(name()) }).Style(small) })
 	})
 }

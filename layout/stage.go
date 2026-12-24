@@ -2,25 +2,36 @@ package layout
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Stage scales fixed-size content to fit, letterboxed; scale springs.
-func Stage(c *ui.Context, w, h float32, content func()) ui.Element {
-	if !finite(w) || !finite(h) || w <= 0 || h <= 0 {
-		panic("layout: Stage size must be finite and positive")
+func Stage[W, H ui.FloatValue](w W, h H, content func()) ui.Element {
+	need("Stage", "w", w)
+	need("Stage", "h", h)
+	need("Stage", "content", content)
+	side := func(read func() float32) func() float32 {
+		return func() float32 {
+			v := read()
+			if !finite(v) || v <= 0 {
+				panic("layout: Stage size must be finite and positive")
+			}
+			return v
+		}
 	}
-	t := c.Theme()
-	root := ui.Box(c).Fill().Center().Clip().Radius(t.Radius).Background(t.Surface)
-	r := root.LayoutBounds()
-	kit.Settle(c, root, []float32{r.W, r.H}, func() []float32 { b := root.LayoutBounds(); return []float32{b.W, b.H} })
-	k := float32(1)
-	if r.W > 0 && r.H > 0 {
-		k = min(r.W/w, r.H/h)
-	}
-	return root.Children(func() {
-		b := ui.Box(c).Size(w, h).Shrink(0)
-		s := b.AnimateTo("k", k, ui.Snappy)
-		b.Scale(s, s).Children(content)
-	})
+	wide, high := side(number(w)), side(number(h))
+	root := ui.Box()
+	size := root.Size()
+	fit := ui.AnimateTo(func() float32 {
+		room := size.Get()
+		if room.Width <= 0 || room.Height <= 0 {
+			return 1
+		}
+		return min(room.Width/wide(), room.Height/high())
+	}, ui.Snappy)
+	return root.Style(filled, s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip), s.Radius(kit.Radius(1)), s.Background(s.Palette.Surface)).
+		Children(func() {
+			ui.Box().Style(s.Width(wide), s.Height(high), s.NoShrink(true), ui.LivePose(ui.AnimatedPose{Scale: fit})).Children(content)
+		})
 }

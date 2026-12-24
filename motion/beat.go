@@ -11,11 +11,9 @@ var beat = []ui.Keyframe{{Value: 1}, {At: 140 * time.Millisecond, Value: 1.15, E
 	{At: 560 * time.Millisecond, Value: 1, Ease: ui.EaseIn}, {At: 1200 * time.Millisecond, Value: 1}}
 
 // Beat scales content like a heartbeat in a loop.
-func Beat(c *ui.Context, content func()) ui.Element {
+func Beat(content func()) ui.Element {
 	if content == nil {
 		panic("motion: Beat needs content")
 	}
-	root := ui.Box(c)
-	s := root.Keyframes("crychic.beat", beat, forever)
-	return root.Scale(s, s).Children(content)
+	return ui.Box().Style(ui.LivePose(ui.AnimatedPose{Scale: ui.Keyframes(beat, forever)})).Children(content)
 }

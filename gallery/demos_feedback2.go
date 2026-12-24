@@ -1,12 +1,12 @@
-//go:build demos_feedback
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -42,360 +42,308 @@ var feedbackEntries2 = []Entry{
 
 func init() { register(feedbackEntries2...) }
 
-func demoOfflineState(c *ui.Context, log func(string)) {
-	if _, retry := feedback.OfflineState(c, feedback.OfflineStateOptions{}); retry.Clicked() {
-		log("retry")
+// busyFor is true for d after each start.
+func busyFor(d time.Duration) (busy *ui.Signal[bool], start func()) {
+	c, stop := ui.Current(), func() {}
+	busy = ui.NewSignal(false)
+	ui.OnCleanup(func() { stop() })
+	return busy, func() {
+		busy.Set(true)
+		stop()
+		stop = c.After(d, func() { busy.Set(false) })
 	}
 }
 
-func demoMaintenance(c *ui.Context, log func(string)) {
-	feedback.Maintenance(c, feedback.MaintenanceOptions{})
+func demoOfflineState(log func(string)) {
+	feedback.OfflineState(func() { log("retry") }, feedback.OfflineStateOptions{})
 }
 
-func demoLoadingVeil(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	loading := c.Now().Before(*until)
-	if loading {
-		c.After(until.Sub(c.Now()))
-	}
-	root.Children(func() {
-		if ui.Button(c, "Reload").Disabled(loading).Clicked() {
-			*until = c.Now().Add(2 * time.Second)
+func demoMaintenance(log func(string)) { feedback.Maintenance(feedback.MaintenanceOptions{}) }
+
+func demoLoadingVeil(log func(string)) {
+	loading, load := busyFor(2 * time.Second)
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		ui.Button("Reload").Disabled(loading).OnClick(func() {
+			load()
 			log("reloading")
-		}
-		feedback.LoadingVeil(c, loading, feedback.LoadingVeilOptions{}, func() {
-			ui.Column(c).Gap(6).Padding(16).Background(c.Theme().Surface).Children(func() {
-				ui.Text(c, "Quarterly report").Bold()
-				ui.Text(c, "Revenue rose eight percent.")
+		})
+		feedback.LoadingVeil(loading, feedback.LoadingVeilOptions{}, func() {
+			ui.Column().Style(s.Gap(6), s.Padding(16), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Text("Quarterly report").Style(s.FontWeight(s.Bold))
+				ui.Text("Revenue rose eight percent.")
 			})
 		})
 	})
 }
 
-func demoBusy(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	busy := boolState(root, "busy", false)
-	root.Children(func() {
-		if ui.Button(c, "Toggle").Clicked() {
-			*busy = !*busy
-			log(fmt.Sprintf("busy: %v", *busy))
-		}
-		feedback.Busy(c, *busy, "Saving draft", "Draft saved")
+func demoBusy(log func(string)) {
+	busy := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Toggle").OnClick(func() {
+			busy.Set(!busy.Peek())
+			log(fmt.Sprintf("busy: %v", busy.Peek()))
+		})
+		feedback.Busy(busy, "Saving draft", "Draft saved")
 	})
 }
 
-func demoUploadProgress(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(360)
-	ups := ui.Local(root, "ups", func() []feedback.Upload {
-		return []feedback.Upload{{Name: "cover.png", Progress: 0.4}, {Name: "notes.pdf", Progress: 1}}
-	})
-	next := intState(root, "next", 3)
-	root.Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "Advance").Clicked() {
-				for i := range *ups {
-					(*ups)[i].Progress = min(1, (*ups)[i].Progress+0.2)
+func demoUploadProgress(log func(string)) {
+	ups, next := ui.NewSignalFunc([]feedback.Upload{{ID: "1", Name: "cover.png", Progress: 0.4}, {ID: "2", Name: "notes.pdf", Progress: 1}}, slices.Equal), 3
+	ui.Column().Style(s.Gap(12), s.Width(360)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button("Advance").OnClick(func() {
+				list := slices.Clone(ups.Peek())
+				for i := range list {
+					list[i].Progress = min(1, list[i].Progress+0.2)
 				}
+				ups.Set(list)
 				log("advanced")
-			}
-			if ui.Button(c, "Add").Clicked() {
-				*ups = append(*ups, feedback.Upload{Name: fmt.Sprintf("file-%d.txt", *next)})
-				*next++
+			})
+			ui.Button("Add").OnClick(func() {
+				ups.Set(append(slices.Clone(ups.Peek()), feedback.Upload{ID: fmt.Sprint(next), Name: fmt.Sprintf("file-%d.txt", next)}))
+				next++
 				log("added")
-			}
-			if ui.Button(c, "Clear done").Clicked() {
-				var kept []feedback.Upload
-				for _, u := range *ups {
-					if u.Progress < 1 {
-						kept = append(kept, u)
-					}
-				}
-				*ups = kept
+			})
+			ui.Button("Clear done").OnClick(func() {
+				ups.Set(slices.DeleteFunc(slices.Clone(ups.Peek()), func(u feedback.Upload) bool { return u.Progress >= 1 }))
 				log("cleared")
-			}
+			})
 		})
-		feedback.UploadProgress(c, *ups)
+		feedback.UploadProgress(ups)
 	})
 }
 
-func demoStepCount(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	step := intState(root, "step", 2)
-	root.Children(func() {
-		feedback.StepCount(c, *step, 5, feedback.StepCountOptions{})
-		if ui.Button(c, "Next").Disabled(*step >= 5).Clicked() {
-			*step++
-			log(fmt.Sprintf("step: %d", *step))
-		}
+func demoStepCount(log func(string)) {
+	step := ui.NewSignal(2)
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		feedback.StepCount(step.Get, 5, feedback.StepCountOptions{})
+		ui.Button("Next").Disabled(func() bool { return step.Get() >= 5 }).OnClick(func() {
+			step.Set(step.Peek() + 1)
+			log(fmt.Sprintf("step: %d", step.Peek()))
+		})
 	})
 }
 
-func demoTimeLeftBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	ends := ui.Local(root, "ends", func() time.Time { return time.Time{} })
-	root.Children(func() {
-		if ui.Button(c, "Start 5 s").Clicked() {
-			*ends = c.Now().Add(5 * time.Second)
+func demoTimeLeftBar(log func(string)) {
+	c, ends := ui.Current(), ui.NewSignal(time.Time{})
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		ui.Button("Start 5 s").OnClick(func() {
+			ends.Set(c.Now().Add(5 * time.Second))
 			log("started")
-		}
-		feedback.TimeLeftBar(c, "Offer", *ends, 5*time.Second)
+		})
+		feedback.TimeLeftBar("Offer", ends.Get, 5*time.Second)
 	})
 }
 
-func demoRetryIn(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(8)
-	at := ui.Local(root, "at", func() time.Time { return time.Time{} })
-	root.Children(func() {
-		if ui.Button(c, "Fail").Clicked() {
-			*at = c.Now().Add(5 * time.Second)
+func demoRetryIn(log func(string)) {
+	c, at := ui.Current(), ui.NewSignal(time.Time{})
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Button("Fail").OnClick(func() {
+			at.Set(c.Now().Add(5 * time.Second))
 			log("failed")
-		}
-		if feedback.RetryIn(c, *at, feedback.RetryInOptions{}).Clicked() {
-			log("retry")
-		}
-	})
-}
-
-func demoErrorList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8).Width(320)
-	name, email := ui.Local(root, "name", func() *ui.Handle { return &ui.Handle{} }), ui.Local(root, "email", func() *ui.Handle { return &ui.Handle{} })
-	a, b := textState(root, "a", ""), textState(root, "b", "ada@")
-	root.Children(func() {
-		na := ui.TextInput(c.Key("name"), a).Placeholder("Name").Bind(*name)
-		if na.Changed() {
-			log(fmt.Sprintf("name length: %d", len(*a)))
-		}
-		em := ui.TextInput(c.Key("email"), b).Placeholder("Email").Bind(*email)
-		if em.Changed() {
-			log(fmt.Sprintf("email length: %d", len(*b)))
-		}
-		errs := []feedback.FormError{{Message: "Name is required", Field: *name}, {Message: "Email is invalid", Field: *email}}
-		feedback.ErrorList(c, errs, feedback.ErrorListOptions{})
-		focus := ui.Local(root, "focus", func() string { return "" })
-		now := ""
-		if na.Focused() {
-			now = "name"
-		} else if em.Focused() {
-			now = "email"
-		}
-		if now != *focus {
-			*focus = now
-			if now != "" {
-				log("focused: " + now)
-			}
-		}
-	})
-}
-
-func demoFieldError(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(6).Width(320)
-	v := textState(root, "v", "ab")
-	root.Children(func() {
-		if ui.TextInput(c, v).Placeholder("Username").Changed() {
-			log(fmt.Sprintf("length: %d", len(*v)))
-		}
-		msg := ""
-		if len(*v) < 3 {
-			msg = "Use three characters or more."
-		}
-		feedback.FieldError(c, msg)
-	})
-}
-
-func demoHint(c *ui.Context, log func(string)) {
-	feedback.Hint(c, "Passwords need eight characters or more.")
-}
-
-func demoAttention(c *ui.Context, log func(string)) {
-	root := ui.Box(c).Padding(12)
-	on := boolState(root, "on", true)
-	root.Children(func() {
-		feedback.Attention(c, *on, func() {
-			if ui.Button(c, "Try the new editor").Clicked() {
-				*on = false
-				log("clicked")
-			}
 		})
+		feedback.RetryIn(at.Get, func() { log("retry") }, feedback.RetryInOptions{})
 	})
 }
 
-func demoBeacon(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(12).Padding(12).Children(func() {
-		ui.Text(c, "Export")
-		if feedback.Beacon(c, "What is new", "Charts now export to PNG and SVG.").Clicked() {
-			log("tip toggled")
-		}
-	})
-}
-
-func demoSaveStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	saving := c.Now().Before(*until)
-	if saving {
-		c.After(until.Sub(c.Now()))
+func demoErrorList(log func(string)) {
+	name, email := ui.NewSignal(""), ui.NewSignal("ada@")
+	field := func(v *ui.Signal[string], label, key string) ui.Element {
+		return ui.TextInput(v).Placeholder(label).
+			OnChange(func() { log(fmt.Sprintf("%s length: %d", key, len(v.Peek()))) }).
+			OnFocus(func(on bool) {
+				if on {
+					log("focused: " + key)
+				}
+			})
 	}
-	root.Children(func() {
-		if ui.Button(c, "Edit").Clicked() {
-			*until = c.Now().Add(1500 * time.Millisecond)
+	ui.Column().Style(s.Gap(8), s.Width(320)).Children(func() {
+		na, em := field(name, "Name", "name"), field(email, "Email", "email")
+		feedback.ErrorList([]feedback.FormError{{ID: "name", Message: "Name is required", Field: na}, {ID: "email", Message: "Email is invalid", Field: em}},
+			feedback.ErrorListOptions{})
+	})
+}
+
+func demoFieldError(log func(string)) {
+	v := ui.NewSignal("ab")
+	ui.Column().Style(s.Gap(6), s.Width(320)).Children(func() {
+		ui.TextInput(v).Placeholder("Username").OnChange(func() { log(fmt.Sprintf("length: %d", len(v.Peek()))) })
+		feedback.FieldError(func() string {
+			if len(v.Get()) < 3 {
+				return "Use three characters or more."
+			}
+			return ""
+		})
+	})
+}
+
+func demoHint(log func(string)) { feedback.Hint("Passwords need eight characters or more.") }
+
+func demoAttention(log func(string)) {
+	on := ui.NewSignal(true)
+	ui.Box().Style(s.Padding(12)).Children(func() {
+		feedback.Attention(on, func() {
+			ui.Button("Try the new editor").OnClick(func() {
+				on.Set(false)
+				log("clicked")
+			})
+		})
+	})
+}
+
+func demoBeacon(log func(string)) {
+	ui.Row().Style(s.Gap(12), s.Padding(12)).Children(func() {
+		ui.Text("Export")
+		feedback.Beacon("What is new", "Charts now export to PNG and SVG.").OnChange(func() { log("tip toggled") })
+	})
+}
+
+func demoSaveStatus(log func(string)) {
+	saving, save := busyFor(1500 * time.Millisecond)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Edit").OnClick(func() {
+			save()
 			log("saving")
-		}
-		feedback.SaveStatus(c, saving, feedback.SaveStatusOptions{})
+		})
+		feedback.SaveStatus(saving, feedback.SaveStatusOptions{})
 	})
 }
 
-func demoSyncStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	s := ui.Local(root, "s", func() feedback.SyncState { return feedback.Synced })
-	root.Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
+func demoSyncStatus(log func(string)) {
+	state := ui.NewSignal(feedback.Synced)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
 			for i, name := range []string{"Synced", "Syncing", "Failed"} {
-				if ui.Button(c, name).Clicked() {
-					*s = feedback.SyncState(i)
+				ui.Button(name).OnClick(func() {
+					state.Set(feedback.SyncState(i))
 					log("state: " + name)
-				}
+				})
 			}
 		})
-		feedback.SyncStatus(c, *s, feedback.SyncStatusOptions{})
+		feedback.SyncStatus(state.Get, feedback.SyncStatusOptions{})
 	})
 }
 
-func demoConnectionStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	s := ui.Local(root, "s", func() feedback.Connection { return feedback.Online })
-	root.Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
+func demoConnectionStatus(log func(string)) {
+	state := ui.NewSignal(feedback.Online)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
 			for i, name := range []string{"Online", "Reconnecting", "Offline"} {
-				c.Key(name)
-				if ui.Button(c, "Set "+name).Clicked() {
-					*s = feedback.Connection(i)
+				ui.Button("Set " + name).OnClick(func() {
+					state.Set(feedback.Connection(i))
 					log("state: " + name)
-				}
+				})
 			}
 		})
-		feedback.ConnectionStatus(c, *s, feedback.ConnectionStatusOptions{})
+		feedback.ConnectionStatus(state.Get, feedback.ConnectionStatusOptions{})
 	})
 }
 
-func demoLiveDot(c *ui.Context, log func(string)) { feedback.LiveDot(c, feedback.LiveDotOptions{}) }
+func demoLiveDot(log func(string)) { feedback.LiveDot(feedback.LiveDotOptions{}) }
 
-func demoQuotaBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	used := numberState(root, "used", 6)
-	root.Children(func() {
-		feedback.QuotaBar(c, "Seats", *used, 10, feedback.QuotaBarOptions{})
-		if ui.Button(c, "Add seat").Disabled(*used >= 10).Clicked() {
-			*used++
-			log(fmt.Sprintf("seats: %.0f", *used))
-		}
+func demoQuotaBar(log func(string)) {
+	used := ui.NewSignal(6.0)
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		feedback.QuotaBar("Seats", used, 10, feedback.QuotaBarOptions{})
+		ui.Button("Add seat").Disabled(func() bool { return used.Get() >= 10 }).OnClick(func() {
+			used.Set(used.Peek() + 1)
+			log(fmt.Sprintf("seats: %.0f", used.Peek()))
+		})
 	})
 }
 
-func demoStorageBar(c *ui.Context, log func(string)) {
-	t := c.Theme()
-	parts := []feedback.StoragePart{{Name: "Photos", Size: 48, Color: t.Accent}, {Name: "Apps", Size: 22, Color: t.Success}, {Name: "Mail", Size: 9, Color: t.Warning}}
-	ui.Column(c).Width(360).Children(func() {
-		feedback.StorageBar(c, "Disk", parts, 128, feedback.StorageBarOptions{})
+func demoStorageBar(log func(string)) {
+	parts := []feedback.StoragePart{{ID: "photos", Name: "Photos", Size: 48, Color: s.Palette.Accent},
+		{ID: "apps", Name: "Apps", Size: 22, Color: s.Palette.Success}, {ID: "mail", Name: "Mail", Size: 9, Color: s.Palette.Warning}}
+	ui.Column().Style(s.Width(360)).Children(func() {
+		feedback.StorageBar("Disk", parts, 128, feedback.StorageBarOptions{})
 	})
 }
 
-func demoStrength(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8).Width(320)
-	pw := textState(root, "pw", "hunter")
-	root.Children(func() {
-		if ui.TextInput(c, pw).Password().Placeholder("Password").Changed() {
-			log(fmt.Sprintf("length: %d", len(*pw)))
-		}
-		feedback.Strength(c, "Password strength", min(4, len(*pw)/3), feedback.StrengthOptions{})
+func demoStrength(log func(string)) {
+	pw := ui.NewSignal("hunter")
+	ui.Column().Style(s.Gap(8), s.Width(320)).Children(func() {
+		ui.TextInput(pw).Password(true).Placeholder("Password").OnChange(func() { log(fmt.Sprintf("length: %d", len(pw.Peek()))) })
+		feedback.Strength("Password strength", func() int { return min(4, len(pw.Get())/3) }, feedback.StrengthOptions{})
 	})
 }
 
-func demoLevelMeter(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(16)
-	v := numberState(root, "v", 0.6)
-	root.Children(func() {
-		feedback.LevelMeter(c, "Input", *v)
-		if ui.Slider(c, v, 0, 1).Label("Level").Width(200).Changed() {
-			log(fmt.Sprintf("level: %.2f", *v))
-		}
+func demoLevelMeter(log func(string)) {
+	v := ui.NewSignal(0.6)
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		feedback.LevelMeter("Input", v)
+		ui.Slider(v, 0, 1).Label("Level").Style(s.Width(200)).OnChange(func() { log(fmt.Sprintf("level: %.2f", v.Peek())) })
 	})
 }
 
-func demoBattery(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(16)
-	v, charging := numberState(root, "v", 0.15), boolState(root, "charging", false)
-	root.Children(func() {
-		feedback.Battery(c, "Battery", *v, *charging)
-		if ui.Checkbox(c, charging, "Charging").Changed() {
-			log(fmt.Sprintf("charging: %v", *charging))
-		}
-		if ui.Slider(c, v, 0, 1).Label("Level").Width(160).Changed() {
-			log(fmt.Sprintf("level: %.2f", *v))
-		}
+func demoBattery(log func(string)) {
+	v, charging := ui.NewSignal(0.15), ui.NewSignal(false)
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		feedback.Battery("Battery", v, charging)
+		ui.Checkbox(charging, "Charging").OnChange(func() { log(fmt.Sprintf("charging: %v", charging.Peek())) })
+		ui.Slider(v, 0, 1).Label("Level").Style(s.Width(160)).OnChange(func() { log(fmt.Sprintf("level: %.2f", v.Peek())) })
 	})
 }
 
-func demoSignal(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(16)
-	v := intState(root, "v", 3)
-	root.Children(func() {
-		feedback.Signal(c, "Wi-Fi", *v)
-		if ui.Button(c, "Weaker").Disabled(*v == 0).Clicked() {
-			*v--
-			log(fmt.Sprintf("bars: %d", *v))
+func demoSignal(log func(string)) {
+	v := ui.NewSignal(3)
+	step := func(by int) func() {
+		return func() {
+			v.Set(v.Peek() + by)
+			log(fmt.Sprintf("bars: %d", v.Peek()))
 		}
-		if ui.Button(c, "Stronger").Disabled(*v == 4).Clicked() {
-			*v++
-			log(fmt.Sprintf("bars: %d", *v))
-		}
+	}
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		feedback.Signal("Wi-Fi", v.Get)
+		ui.Button("Weaker").Disabled(func() bool { return v.Get() == 0 }).OnClick(step(-1))
+		ui.Button("Stronger").Disabled(func() bool { return v.Get() == 4 }).OnClick(step(1))
 	})
 }
 
-func demoServiceStatus(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Children(func() {
-		feedback.ServiceStatus(c, []feedback.Service{
-			{Name: "API", State: feedback.Operational, Uptime: 0.9998},
-			{Name: "Dashboard", State: feedback.Operational, Uptime: 0.9991},
-			{Name: "Search", State: feedback.Degraded, Uptime: 0.973},
-			{Name: "Webhooks", State: feedback.Down, Uptime: 0.912},
+func demoServiceStatus(log func(string)) {
+	ui.Column().Style(s.Width(420)).Children(func() {
+		feedback.ServiceStatus([]feedback.Service{
+			{ID: "api", Name: "API", State: feedback.Operational, Uptime: 0.9998},
+			{ID: "dashboard", Name: "Dashboard", State: feedback.Operational, Uptime: 0.9991},
+			{ID: "search", Name: "Search", State: feedback.Degraded, Uptime: 0.973},
+			{ID: "webhooks", Name: "Webhooks", State: feedback.Down, Uptime: 0.912},
 		}, feedback.ServiceStatusOptions{})
 	})
 }
 
-func demoAnnouncementBar(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Children(func() {
-		if feedback.AnnouncementBar(c, []string{"Free shipping over $50", "New colors just landed", "Members save ten percent"}, feedback.AnnouncementBarOptions{Every: 3 * time.Second}).Changed() {
-			log("rotated")
-		}
+func demoAnnouncementBar(log func(string)) {
+	ui.Column().Style(s.Width(420)).Children(func() {
+		feedback.AnnouncementBar([]string{"Free shipping over $50", "New colors just landed", "Members save ten percent"},
+			feedback.AnnouncementBarOptions{Every: 3 * time.Second}).OnChange(func() { log("rotated") })
 	})
 }
 
-func demoUndoToast(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	open := boolState(root, "open", false)
-	root.Children(func() {
-		if ui.Button(c, "Delete message").Clicked() {
-			*open = true
+func demoUndoToast(log func(string)) {
+	open, undone := ui.NewSignal(false), false
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Delete message").OnClick(func() {
+			open.Set(true)
 			log("deleted")
-		}
-		toast, undo := feedback.UndoToast(c, "Message deleted", open, feedback.UndoToastOptions{})
-		if undo.Clicked() {
+		})
+		feedback.UndoToast("Message deleted", open, func() {
+			undone = true
 			log("undo")
-		} else if toast.Changed() {
-			log("closed")
-		}
+		}, feedback.UndoToastOptions{}).OnChange(func() {
+			if !undone {
+				log("closed")
+			}
+			undone = false
+		})
 	})
 }
 
-func demoUnlockToast(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	open := boolState(root, "open", false)
-	root.Children(func() {
-		if ui.Button(c, "Finish lesson").Clicked() {
-			*open = true
+func demoUnlockToast(log func(string)) {
+	open := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Finish lesson").OnClick(func() {
+			open.Set(true)
 			log("unlocked")
-		}
-		feedback.UnlockToast(c, "Seven-day streak", "You studied every day this week.", open)
+		})
+		feedback.UnlockToast("Seven-day streak", "You studied every day this week.", open)
 	})
 }

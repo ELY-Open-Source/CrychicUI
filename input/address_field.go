@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,36 +18,41 @@ type AddressFieldOptions struct {
 }
 
 // AddressField edits street, city, region and postal code.
-func AddressField(c *ui.Context, value *Address, o AddressFieldOptions) ui.Element {
+func AddressField(value *ui.Signal[Address], o AddressFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: AddressField needs a value")
 	}
-	if o.Street == "" {
-		o.Street = "Street"
-	}
-	if o.City == "" {
-		o.City = "City"
-	}
-	if o.Region == "" {
-		o.Region = "Region"
-	}
-	if o.Postal == "" {
-		o.Postal = "Postal code"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	def(&o.Street, "Street")
+	def(&o.City, "City")
+	def(&o.Region, "Region")
+	def(&o.Postal, "Postal code")
 	rows := []struct {
 		label string
-		value *string
-	}{{o.Street, &value.Street}, {o.City, &value.City}, {o.Region, &value.Region}, {o.Postal, &value.Postal}}
+		of    func(a *Address) *string
+	}{
+		{o.Street, func(a *Address) *string { return &a.Street }},
+		{o.City, func(a *Address) *string { return &a.City }},
+		{o.Region, func(a *Address) *string { return &a.Region }},
+		{o.Postal, func(a *Address) *string { return &a.Postal }},
+	}
+	root := stack(8)
 	return root.Children(func() {
 		for i, row := range rows {
-			line := ui.Row(c).Key(i).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-			kit.Arrive(line, ui.Pose{Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				kit.Muted(c, row.label).Width(t.Rem(6))
-				in := ui.TextInput(c, row.value).Grow(1).Placeholder(row.label).Padding(t.Space(2), t.Space(3)).
-					Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-				changed(root, in)
+			line := ui.Box().BaseStyle(across, s.Gap(8)).Style(filled)
+			kit.Arrive(line, kit.From{Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
+				name := kit.Muted(row.label).Style(s.Width(kit.Rem(6)), s.NoShrink(true))
+				whole := func() string {
+					a := value.Get()
+					return *row.of(&a)
+				}
+				text := part(whole)
+				in := themed(text, row.label)
+				in.LabelledBy(name).Style(s.Grow(1))
+				forwardPart(root, in.Element, text, whole, func() {
+					a := value.Peek()
+					*row.of(&a) = text.Peek()
+					value.Set(a)
+				})
 			})
 		}
 	})

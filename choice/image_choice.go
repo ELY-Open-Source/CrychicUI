@@ -2,56 +2,46 @@ package choice
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	imageBase  = s.Of(stacked, s.Align(s.Center), s.Gap(6))
+	imageFrame = s.Of(quickly, s.BorderWidth(2), s.BorderColor(s.Transparent), s.GroupHover(s.BorderColor(s.Palette.Border)))
+	imageOn    = s.Of(s.BorderColor(s.Palette.Accent), s.GroupHover(s.BorderColor(s.Palette.Accent)))
 )
 
 // ImageItem is a labeled picture tile.
 type ImageItem struct {
-	Label string
-	Image ui.ImageSource
+	ID, Label string
+	Image     ui.ImageSource
 }
 
+func imageID(it ImageItem) string { return it.ID }
+
 // ImageChoice is picture tiles; the chosen one rings.
-func ImageChoice(c *ui.Context, label string, items []ImageItem, selected *int) ui.Element {
-	labels := make([]string, len(items))
-	for i, it := range items {
+func ImageChoice[V ui.ListValue[ImageItem]](label string, list V, selected *ui.Signal[string]) ui.Element {
+	items := entries("ImageChoice", kit.List[ImageItem](list), imageID, func(it ImageItem) string { return it.Label }, func(it ImageItem) {
 		if it.Image == nil {
 			panic("choice: ImageChoice items need images")
 		}
-		labels[i] = it.Label
-	}
-	distinct("ImageChoice", labels)
-	if label == "" || selected == nil || *selected < 0 || *selected >= len(items) {
-		panic("choice: ImageChoice needs a label and a valid selection")
-	}
-	t := c.Theme()
-	changed := false
-	root := ui.RadioGroup(c, func() {
-		for i, it := range items {
-			c.Key(it.Label)
-			b := ui.RadioBase(c, selected, i).Label(it.Label).Column().Gap(t.Space(1.5)).AlignItems(ui.Center)
-			ring := t.Accent.Alpha(0)
-			if *selected == i {
-				ring = t.Accent
-			} else if b.Hovered() {
-				ring = t.Border
-			}
+	})
+	oneOf("ImageChoice needs a label and a valid selection", label, items, imageID, selected)
+	return picker(func() {
+		kit.Log("ImageChoice", "selected", "index", place(items(), imageID, selected.Peek()))
+	}, func(heard func(ui.Element) ui.Element) {
+		ui.For(items, imageID, func(it ImageItem) {
+			b := heard(ui.RadioBase(selected, it.ID)).Label(it.Label).Group().BaseStyle(imageBase)
 			kit.Press(b).Children(func() {
-				frame := ui.Box(c).Padding(t.Space(0.5)).Radius(t.Radius + t.Space(1))
-				frame.Border(2, frame.AnimateColor("ring", ring, quick)).Children(func() {
-					ui.Box(c).Size(t.Space(24), t.Space(16)).Radius(t.Radius).Clip().Background(t.Surface).Children(func() {
-						ui.Image(c, it.Image).Fill().Fit(ui.Cover)
+				ui.Box().BaseStyle(s.Padding(2)).Style(imageFrame, s.Radius(corner(1, 0)),
+					s.When(func() bool { return selected.Get() == it.ID }, imageOn)).Children(func() {
+					ui.Box().BaseStyle(s.Size(96, 64)).Style(s.Radius(kit.Radius(1)), s.Overflow(s.Clip), s.Background(s.Palette.Surface)).Children(func() {
+						ui.Image(func() ui.ImageSource { return it.Image }).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 					})
 				})
-				ui.Text(c, it.Label).FontSize(t.Rem(0.85))
+				ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.85)))
 			})
-			changed = kit.Changed(b, sound.Select) || changed
-		}
-	}).Label(label).Row().Wrap().Gap(t.Space(3))
-	if changed {
-		root.SetChanged()
-		kit.Log("ImageChoice", "selected", "index", *selected)
-	}
-	return root
+		})
+	}).Label(label).BaseStyle(wrapped, s.Gap(12))
 }

@@ -1,47 +1,54 @@
 package input
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // MultiCombo adds chosen items as removable chips.
-func MultiCombo(c *ui.Context, label string, chosen *[]string, options []string) ui.Element {
+func MultiCombo(label string, chosen *ui.Signal[[]string], options []string) ui.Element {
 	if chosen == nil || len(options) == 0 {
 		panic("input: MultiCombo needs chosen items and options")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
-	draft := ui.Local(root, "draft", func() string { return "" })
+	kit.Unique(options, func(option string) string { return option }, fmt.Sprintf("input: MultiCombo %q", label))
+	c := ui.Current()
+	draft := ui.NewSignal("")
+	root := stack(8)
 	return root.Children(func() {
-		if len(*chosen) > 0 {
-			ui.Row(c).Wrap().Gap(t.Space(2)).Children(func() {
-				for i, item := range *chosen {
-					chip := ui.Row(c).Key(i).Gap(t.Space(1)).Padding(t.Space(1), t.Space(2)).Radius(999).
-						Background(t.Accent.Alpha(0.12)).TextColor(t.Accent)
-					chip.Children(func() {
-						ui.Text(c, item)
-						remove := ui.ButtonBase(c).Label("Remove " + item).TextColor(t.Accent)
-						kit.Press(remove).Children(func() { ui.Text(c, "×") })
-						if kit.Clicked(remove, sound.Delete) {
-							*chosen = slices.Delete(*chosen, i, i+1)
+		ui.Show(has(chosen), func() {
+			wrapped().Children(func() {
+				each(chosen, func(i int) {
+					text := func() string { return item(chosen, i) }
+					ui.Box().BaseStyle(chipBase).Style(chipLook).Children(func() {
+						ui.Text(text)
+						remove := ui.ButtonBase().Label(func() string { return "Remove " + text() }).
+							BaseStyle(buttonBase).Style(s.TextColor(s.Palette.Accent))
+						kit.OnClick(kit.Press(remove), sound.Delete, func() {
+							drop(chosen, i)
 							root.SetChanged()
-							kit.Log("MultiCombo", "removed", "count", len(*chosen))
-						}
+							kit.Log("MultiCombo", "removed", "count", len(chosen.Peek()))
+						}).Children(func() { ui.Text("×") })
 					})
-				}
+				})
 			})
-		}
-		combo := ui.Combobox(c, draft, options).Label(label).FillWidth()
-		if combo.Changed() && slices.Contains(options, *draft) {
-			*chosen = append(*chosen, *draft)
-			*draft = ""
+		})
+		combo := ui.Combobox(draft, options)
+		combo.Label(label).Style(filled)
+		combo.OnChange(func() {
+			if !slices.Contains(options, draft.Peek()) {
+				return
+			}
+			push(chosen, draft.Peek())
+			// The field sees the choice first, then empties.
+			c.Post(func() { draft.Set("") })
 			root.SetChanged()
 			sound.Play(sound.Pop)
-			kit.Log("MultiCombo", "added", "count", len(*chosen))
-		}
+			kit.Log("MultiCombo", "added", "count", len(chosen.Peek()))
+		})
 	})
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,34 +18,31 @@ type RetryInOptions struct {
 	Retry string
 }
 
+// waitLook is a disabled look: dim, still under the pointer.
+var waitLook = s.Of(s.Opacity(0.5), s.Hover(s.Background(s.Palette.Surface)), s.Pressed(s.Scale(1)))
+
 // RetryIn counts down whole seconds, then enables Retry.
-func RetryIn(c *ui.Context, at time.Time, o RetryInOptions) ui.Element {
-	if o.Wait == "" {
-		o.Wait = "Retry in %d s"
-	}
-	if o.Retry == "" {
-		o.Retry = "Retry"
-	}
-	left := at.Sub(c.Now())
-	text, waiting := o.Retry, left > 0
-	if waiting {
-		secs := left / time.Second
-		if left%time.Second != 0 {
-			secs++
+func RetryIn(at func() time.Time, onRetry func(), o RetryInOptions) ui.Element {
+	def(&o.Wait, "Retry in %d s")
+	def(&o.Retry, "Retry")
+	needed("RetryIn", o.Retry, "at", at)
+	needed("RetryIn", o.Retry, "onRetry", onRetry)
+	left := countdown(ui.NewMemo(at))
+	text := func() string {
+		if n := left.Get(); n > 0 {
+			return fmt.Sprintf(o.Wait, n)
 		}
-		text = fmt.Sprintf(o.Wait, secs)
-		c.After(left - (secs-1)*time.Second)
+		return o.Retry
 	}
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(text).Disabled(waiting).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius).Border(1, t.Border)
-	bg := t.Surface
-	if b.Hovered() {
-		bg = t.SurfaceHover
-	}
-	b.Background(b.AnimateColor("bg", bg, quick))
-	kit.Press(b).Children(func() { kit.Numeric(c, text).ContentTransition(ui.ContentTransition{Numeric: true, Down: true}) })
-	if kit.Clicked(b, sound.Tap) {
+	waiting := func() bool { return left.Get() > 0 }
+	b := ui.ButtonBase().BaseStyle(buttonBase).Style(plainLook, s.Radius(kit.Radius(1))).Label(text)
+	// Disabled would drop the focus for good.
+	return kit.Press(b).Style(s.When(waiting, waitLook)).AccessDisabled(waiting).OnClick(func() {
+		if left.Peek() > 0 {
+			return
+		}
+		sound.Play(sound.Tap)
 		kit.Log("RetryIn", "retry")
-	}
-	return b
+		onRetry()
+	}).Children(func() { kit.Numeric(text) })
 }

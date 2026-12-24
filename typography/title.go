@@ -1,8 +1,13 @@
 package typography
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Title is bold text whose changes cross-fade.
-func Title(c *ui.Context, text string) ui.Element {
-	return ui.Text(c, text).Bold().FontSize(c.Theme().Rem(1.25)).ContentTransition(ui.ContentTransition{})
+func Title[V ui.StringValue](text V) ui.Element {
+	need("Title", "", "text", text)
+	return crossFade(ui.Text(text)).Style(bold, s.FontSize(kit.Rem(1.25)))
 }

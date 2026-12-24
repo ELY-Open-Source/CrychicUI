@@ -1,6 +1,10 @@
 package input
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // FloatingLabelOptions tune a FloatingLabel.
 type FloatingLabelOptions struct {
@@ -9,25 +13,26 @@ type FloatingLabelOptions struct {
 }
 
 // FloatingLabel floats its label on focus or value.
-func FloatingLabel(c *ui.Context, label string, value *string, o FloatingLabelOptions) ui.Element {
+func FloatingLabel(label string, value *ui.Signal[string], o FloatingLabelOptions) ui.Element {
 	if value == nil {
 		panic("input: FloatingLabel needs a value")
 	}
-	t := c.Theme()
-	root := ui.Box(c).FillWidth().Height(t.Space(14)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
+	root := ui.Box().BaseStyle(s.Height(56)).Style(filled, frameLook, s.Radius(kit.Radius(1)))
 	return root.Children(func() {
-		active := root.FocusWithin() || *value != ""
-		y := t.Space(4)
-		if active {
-			y = t.Space(2)
+		in := ui.TextInputBase(value).Placeholder(o.Placeholder)
+		in.Label(label).BaseStyle(s.Cursor(s.CursorText), s.Padding(20, 12, 8, 12)).
+			Style(filled, s.Height(s.Fill), frameLook, edges, s.Background(s.Palette.Surface), s.Radius(kit.Radius(1)))
+		forward(root, in.Element)
+		ease := func(rest, up func() float32) *ui.Animated {
+			return ui.AnimateTo(func() float32 {
+				if root.FocusWithin() || value.Get() != "" {
+					return up()
+				}
+				return rest()
+			}, ui.Snappy)
 		}
-		size := t.Rem(1)
-		if active {
-			size = t.Rem(0.85)
-		}
-		floating := ui.Text(c, label).Absolute().Left(t.Space(3)).Top(0).TextColor(t.TextMuted).PassThrough()
-		floating.Translate(0, floating.AnimateTo("y", y, ui.Snappy)).FontSize(floating.AnimateTo("size", size, ui.Snappy))
-		in := ui.TextInput(c, value).Fill().Label(label).Placeholder(o.Placeholder).Padding(t.Space(5), t.Space(3), t.Space(2), t.Space(3))
-		changed(root, in)
+		size := ease(kit.Rem(1), kit.Rem(0.85))
+		kit.Muted(label).PassThrough(true).Style(s.Position(s.Absolute), s.Left(kit.Space(3)), s.Top(0), s.FontSize(size.Get),
+			ui.LivePose(ui.AnimatedPose{Y: ease(kit.Space(4), kit.Space(2))}))
 	})
 }

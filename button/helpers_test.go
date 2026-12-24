@@ -6,110 +6,87 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
+func show(t *testing.T, view func()) *ui.Tester {
 	t.Helper()
-	r, ok := tt.Find(s)
+	return uitest.Open(t, view, 300, 200)
+}
+
+// heard counts the edits el reports into n.
+func heard(n *int, el ui.Element) { el.OnChange(func() { *n++ }) }
+
+func counts(n *int) func() { return func() { *n++ } }
+
+func nothing() {}
+
+func middle(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
+
+func at(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
+
+// box returns where the element named name lies.
+func box(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+	t.Helper()
+	a, ok := tt.AccessNamed(name)
 	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
+		t.Fatalf("%q is no name in %q", name, tt.Texts())
 	}
-	return r
+	return a.UnclippedBounds
 }
 
-func settles(t *testing.T, tt *ui.Tester, what string) {
+func access(t *testing.T, tt *ui.Tester, name string) ui.AccessInfo {
 	t.Helper()
-	if !tt.FramePending() {
-		t.Errorf("%s: no animation", what)
+	a, ok := tt.AccessNamed(name)
+	if !ok {
+		t.Fatalf("%q is no name in %q", name, tt.Texts())
 	}
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s: animation never settled", what)
-	}
+	return a
 }
 
-func near(img *image.RGBA, x, y int, want ui.Color) bool {
+func has(tt *ui.Tester, name string) bool {
+	_, ok := tt.AccessNamed(name)
+	return ok
+}
+
+func near(img *image.RGBA, x, y int, want s.Color) bool {
 	p := img.RGBAAt(x, y)
 	d := func(a, b uint8) bool { return a-b < 4 || b-a < 4 }
 	return d(p.R, want.R) && d(p.G, want.G) && d(p.B, want.B)
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Swipe)
-	}
-	return sound.Recent()
+func rest(tt *ui.Tester) *image.RGBA {
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	return tt.Image()
 }
 
-func appended(before []sound.Cue, want ...sound.Cue) bool {
-	if len(before) != 32 {
-		return false
-	}
-	filler := before[0]
-	for _, cue := range before {
-		if cue != filler {
-			return false
+// moves counts the steps, of ten, that change the picture.
+func moves(tt *ui.Tester) int {
+	n, last := 0, tt.Image()
+	for range 10 {
+		tt.Advance(100 * time.Millisecond)
+		img := tt.Image()
+		if !same(img, last) {
+			n++
 		}
+		last = img
 	}
-	for _, cue := range want {
-		if cue == filler {
-			return false
-		}
-	}
-	after := sound.Recent()
-	if slices.Equal(before, after) {
-		return len(want) == 0
-	}
-	start := 0
-	for start < len(after) && after[start] == filler {
-		start++
-	}
-	added := after[start:]
-	if len(want) == 0 {
-		return len(added) == 0
-	}
-	matched := 0
-	for _, cue := range added {
-		if matched < len(want) && cue == want[matched] {
-			matched++
-		}
-	}
-	return matched == len(want)
+	return n
 }
 
-func TestAppendedRequiresNewCue(t *testing.T) {
-	before := baseline()
-	if appended(before, sound.Tap) {
-		t.Error("unchanged history passed")
+func same(a, b *image.RGBA) bool { return a.Rect == b.Rect && slices.Equal(a.Pix, b.Pix) }
+
+// items are choices with IDs unlike their labels.
+func items(labels ...string) []Item {
+	var out []Item
+	for _, l := range labels {
+		out = append(out, Item{ID: "id-" + l, Label: l})
 	}
-	sound.Play(sound.Tap)
-	if !appended(before, sound.Tap) {
-		t.Error("new cue was not found")
-	}
+	return out
 }
 
-func TestAppendedRejectsHistoricalCue(t *testing.T) {
-	before := baseline()
-	sound.Play(sound.Open)
-	if appended(before, sound.Tap) {
-		t.Error("old Tap counted as new")
-	}
-	if appended(before) {
-		t.Error("unexpected Open was accepted")
-	}
-	if !appended(before, sound.Open) {
-		t.Error("new Open was not found")
-	}
-}
-
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
-}
+// open builds view alone, for its panic.
+func open(view func()) func() { return func() { ui.NewTester(view, 300, 200).Close() } }

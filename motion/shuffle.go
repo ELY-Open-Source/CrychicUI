@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,35 +16,57 @@ type ShuffleOptions struct {
 	Label string
 }
 
+var sliding = moving(ui.Snappy, nil)
+
 // Shuffle slides items to a new order on its button.
-func Shuffle(c *ui.Context, items []string, o ShuffleOptions) ui.Element {
-	unique("Shuffle", items)
+func Shuffle[V ui.ListValue[Item]](items V, o ShuffleOptions) ui.Element {
+	if empty[Item](items) {
+		panic("motion: Shuffle needs items")
+	}
 	if o.Label == "" {
 		o.Label = "Shuffle"
 	}
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(3)).AlignItems(ui.Start)
-	order := ui.Local(root, "order", func() []int { return identity(len(items)) })
-	if len(*order) != len(items) {
-		*order = identity(len(items))
-	}
-	slide := ui.ElementTransition{Animation: &ui.Snappy}
+	read, order := list[Item]("Shuffle", items), ui.NewSignalFunc[[]int](nil, nil)
+	all := follow("Shuffle", func() []Item {
+		rows := read()
+		distinct("Shuffle", rows)
+		return rows
+	}, itemID)
+	ui.Watch(func() int { return len(all.Get().keys) }, func(n, _ int) { order.Set(identity(n)) })
+	// A fixed seed: captures of a window must repeat.
+	chance := rand.New(rand.NewPCG(1, 2))
+	root := ui.Column().BaseStyle(s.Gap(12), s.Align(s.Start))
 	return root.Children(func() {
-		if kit.Clicked(ui.Button(c, o.Label), sound.Swipe) {
-			next := rand.Perm(len(items))
-			if slices.Equal(next, *order) {
+		kit.OnClick(ui.Button(o.Label), sound.Swipe, func() {
+			n := len(order.Peek())
+			if n < 2 {
+				return
+			}
+			next := chance.Perm(n)
+			if slices.Equal(next, order.Peek()) {
 				next = append(next[1:], next[0])
 			}
-			*order = next
+			order.Set(next)
 			root.SetChanged()
-			kit.Log("Shuffle", "shuffled", "count", len(items))
-		}
-		ui.Column(c).Gap(t.Space(1.5)).Children(func() {
-			for _, i := range *order {
-				c.Key(items[i])
-				ui.Box(c).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
-					Transition(slide).Children(func() { ui.Text(c, items[i]) })
-			}
+			kit.Log("Shuffle", "shuffled", "count", n)
+		})
+		ui.Column().BaseStyle(s.Gap(6)).Children(func() {
+			ui.For(func() []string {
+				ids, at := all.Get().keys, order.Get()
+				if len(at) != len(ids) {
+					return ids
+				}
+				rows := make([]string, len(ids))
+				for i, from := range at {
+					rows[i] = ids[from]
+				}
+				return rows
+			}, same[string], func(id string) {
+				at := find(all, id)
+				ui.Box().BaseStyle(chipBase).Style(chipLook, sliding, s.Radius(kit.Radius(1))).Children(func() {
+					ui.Text(func() string { return at().item.Text })
+				})
+			})
 		})
 	})
 }

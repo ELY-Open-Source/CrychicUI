@@ -4,6 +4,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,35 +12,39 @@ import (
 type ShelfOptions struct {
 	// Action labels the link; "See all" when empty.
 	Action string
+	// OnAction runs as the link is clicked.
+	OnAction func()
 }
 
+var (
+	shelfLink  = s.Of(s.TextColor(s.Palette.Accent), s.Hover(s.TextColor(s.Palette.AccentHover)))
+	shelfNudge = s.Of(iconSize, ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true}), s.GroupHover(s.X(2)))
+)
+
 // Shelf is a titled sideways row with a see-all link.
-func Shelf(c *ui.Context, title string, o ShelfOptions, content func()) (root, seeAll ui.Element) {
+func Shelf[V ui.StringValue](title V, o ShelfOptions, content func()) ui.Element {
+	need("Shelf", "title", title)
+	need(titled("Shelf", title), "content", content)
 	if o.Action == "" {
 		o.Action = "See all"
 	}
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(2))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			ui.Text(c, title).Bold().Grow(1)
-			seeAll = ui.ButtonBase(c).Gap(t.Space(1)).Radius(t.Radius).Padding(t.Space(1))
-			fg := t.Accent
-			if seeAll.Hovered() {
-				fg = t.AccentHover
-			}
-			kit.Press(seeAll).TextColor(seeAll.AnimateColor("fg", fg, ui.Snappy)).Children(func() {
-				ui.Text(c, o.Action)
-				arrow := ui.Icon(c, icon.Must("chevron-right")).Size(16, 16)
-				arrow.Translate(arrow.AnimateTo("nudge", 2*unit(seeAll.Hovered()), ui.Snappy), 0)
-			})
-			if kit.Clicked(seeAll, sound.Tap) {
+	return ui.Column().BaseStyle(s.Gap(8)).Style(s.Width(s.Fill)).Children(func() {
+		ui.Box().BaseStyle(rowed, s.Gap(8)).Style(s.Width(s.Fill)).Children(func() {
+			ui.Text(title).Style(s.FontWeight(s.Bold), s.Grow(1))
+			link := ui.ButtonBase().BaseStyle(rowed, s.Justify(s.Center), s.NoShrink(true), s.Gap(4), s.Padding(4)).
+				Style(shelfLink, s.Radius(kit.Radius(1))).Group()
+			kit.OnClick(kit.Press(link), sound.Tap, func() {
 				kit.Log("Shelf", "see all")
-			}
+				if o.OnAction != nil {
+					o.OnAction()
+				}
+			}).Children(func() {
+				ui.Text(o.Action)
+				ui.Icon(icon.Must("chevron-right")).Style(shelfNudge)
+			})
 		})
-		ui.ScrollHorizontal(c).FillWidth().Children(func() {
-			ui.Row(c).Gap(t.Space(3)).Padding(t.Space(1), 0).Children(content)
+		ui.ScrollView().Style(sideways, s.Width(s.Fill)).Focusable().Label(title).Children(func() {
+			ui.Box().BaseStyle(rowed, s.Gap(12), s.Padding(4, 0)).Children(content)
 		})
 	})
-	return root, seeAll
 }

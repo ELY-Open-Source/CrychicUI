@@ -1,5 +1,3 @@
-//go:build demos_chart
-
 package gallery
 
 import (
@@ -7,156 +5,173 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/chart"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func demoTreeDiagram(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		team := []chart.Node{{Name: "Design"}, {Name: "Research"}}
-		if s%2 == 1 {
-			team = append(team, chart.Node{Name: "Brand"})
+func demoTreeDiagram(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.TreeDiagram("Org", func() []chart.Node {
+			team := []chart.Node{{Name: "Design"}, {Name: "Research"}}
+			if shift()%2 == 1 {
+				team = append(team, chart.Node{Name: "Brand"})
+			}
+			return []chart.Node{{Name: "CEO", Children: []chart.Node{
+				{Name: "Product", Children: team},
+				{Name: "Eng", Children: []chart.Node{{Name: "Web"}, {Name: "App"}}},
+			}}}
+		}, at, chart.TreeDiagramOptions{})
+	})
+}
+
+func demoDendrogram(log func(string)) {
+	chartBox(log, 520, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		joins := func() []chart.Join {
+			lift := float64(shift() % 3)
+			return []chart.Join{{A: 0, B: 1, Height: 2 + lift}, {A: 2, B: 3, Height: 1.5}, {A: 6, B: 4, Height: 3}, {A: 5, B: 7, Height: 6}}
 		}
-		return chart.TreeDiagram(c, "Org", []chart.Node{{Name: "CEO", Children: []chart.Node{
-			{Name: "Product", Children: team},
-			{Name: "Eng", Children: []chart.Node{{Name: "Web"}, {Name: "App"}}},
-		}}}, at, chart.TreeDiagramOptions{})
+		return chart.Dendrogram("Species", []string{"Cat", "Lion", "Wolf", "Dog", "Fox"}, joins, at, chart.DendrogramOptions{})
 	})
 }
 
-func demoDendrogram(c *ui.Context, log func(string)) {
-	chartBox(c, log, 520, func(s int, at *int) ui.Element {
-		lift := float64(s % 3)
-		return chart.Dendrogram(c, "Species", []string{"Cat", "Lion", "Wolf", "Dog", "Fox"},
-			[]chart.Join{{A: 0, B: 1, Height: 2 + lift}, {A: 2, B: 3, Height: 1.5}, {A: 6, B: 4, Height: 3}, {A: 5, B: 7, Height: 6}},
-			at, chart.DendrogramOptions{})
-	})
-}
-
-func demoParallel(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
+func demoParallel(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
 		axes := []string{"Price", "Speed", "Range", "Seats"}
-		return chart.Parallel(c, "Cars", axes, []chart.Series{
-			{Name: "Swift", Values: rotated([]float64{20, 210, 300, 4}, s)},
-			{Name: "Atlas", Values: rotated([]float64{45, 150, 520, 2}, s)},
-			{Name: "Pico", Values: rotated([]float64{14, 180, 400, 5}, s)},
+		return chart.Parallel("Cars", axes, func() []chart.Series {
+			return []chart.Series{
+				{Name: "Swift", Values: rotated([]float64{20, 210, 300, 4}, shift())},
+				{Name: "Atlas", Values: rotated([]float64{45, 150, 520, 2}, shift())},
+				{Name: "Pico", Values: rotated([]float64{14, 180, 400, 5}, shift())},
+			}
 		}, at, chart.ParallelOptions{})
 	})
 }
 
-func demoVenn(c *ui.Context, log func(string)) {
-	chartBox(c, log, 320, func(s int, at *int) ui.Element {
-		counts := []float64{40, 32, 25, 12, 9, 7, float64(3 + s%4)}
-		return chart.Venn(c, "Readers", []string{"News", "Sport", "Tech"}, counts, at, chart.VennOptions{Size: 260})
+func demoVenn(log func(string)) {
+	chartBox(log, 320, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		counts := func() []float64 { return []float64{40, 32, 25, 12, 9, 7, float64(3 + shift()%4)} }
+		return chart.Venn("Readers", []string{"News", "Sport", "Tech"}, counts, at, chart.VennOptions{Size: 260})
 	})
 }
 
-func demoChartRings(c *ui.Context, log func(string)) {
-	chartBox(c, log, 320, func(s int, at *int) ui.Element {
-		return chart.Rings(c, "Goals", []string{"Move", "Exercise", "Stand"}, rotated([]float64{0.82, 0.55, 0.9}, s), at, chart.RingsOptions{Size: 220})
+func demoChartRings(log func(string)) {
+	chartBox(log, 320, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Rings("Goals", []string{"Move", "Exercise", "Stand"}, turned([]float64{0.82, 0.55, 0.9}, shift), at, chart.RingsOptions{Size: 220})
 	})
 }
 
-func demoStreaming(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520).Gap(12)
-	n := intState(root, "n", 12)
-	root.Children(func() {
-		vs := make([]float64, *n)
+func demoStreaming(log func(string)) {
+	n := ui.NewSignal(12)
+	readings := func() []float64 {
+		vs := make([]float64, n.Get())
 		for i := range vs {
 			vs[i] = float64(40 + (i*37)%25)
 		}
-		chart.Streaming(c, "CPU %", vs, chart.StreamingOptions{Window: 12})
-		if button.Outline(c, "Add a reading").Clicked() {
-			*n++
-			log(fmt.Sprintf("readings %d", *n))
-		}
+		return vs
+	}
+	ui.Column().Style(s.Width(520), s.Gap(12)).Children(func() {
+		chart.Streaming("CPU %", readings, chart.StreamingOptions{Window: 12})
+		button.Outline("Add a reading", func() {
+			n.Set(n.Peek() + 1)
+			log(fmt.Sprintf("readings %d", n.Peek()))
+		})
 	})
 }
 
-func demoZoomChart(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(560)
-	from, to := intState(root, "from", 1), intState(root, "to", 4)
-	root.Children(func() {
-		if chart.ZoomChart(c, "Visits", chartMonths, chartTwo(0), from, to, chart.ZoomChartOptions{}).Changed() {
-			log(fmt.Sprintf("zoomed %s–%s", chartMonths[*from], chartMonths[*to]))
-		}
+func demoZoomChart(log func(string)) {
+	from, to := ui.NewSignal(1), ui.NewSignal(4)
+	series := chartTwo(func() int { return 0 })
+	ui.Column().Style(s.Width(560)).Children(func() {
+		chart.ZoomChart("Visits", chartMonths, series, from, to, chart.ZoomChartOptions{}).OnChange(func() {
+			log(fmt.Sprintf("zoomed %s–%s", chartMonths[from.Peek()], chartMonths[to.Peek()]))
+		})
 	})
 }
 
-func demoCrosshair(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Crosshair(c, "Visits", chartMonths, chartTwo(s), at, chart.CrosshairOptions{})
+func demoCrosshair(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Crosshair("Visits", chartMonths, chartTwo(shift), at, chart.CrosshairOptions{})
 	})
 }
 
-func demoToggleLegend(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(560)
-	at := intState(root, "at", -1)
-	hidden := ui.Local(root, "hidden", func() []bool { return []bool{false, false} })
-	root.Children(func() {
-		was := *at
-		if chart.ToggleLegend(c, "Visits", chartMonths, chartTwo(0), hidden, at, chart.ToggleLegendOptions{}).Changed() {
-			if *at != was {
-				log(fmt.Sprintf("chose %d", *at))
+func demoToggleLegend(log func(string)) {
+	at, was := ui.NewSignal(-1), -1
+	hidden := ui.NewSignalFunc([]bool{false, false}, nil)
+	series := chartTwo(func() int { return 0 })
+	ui.Column().Style(s.Width(560)).Children(func() {
+		chart.ToggleLegend("Visits", chartMonths, series, hidden, at, chart.ToggleLegendOptions{}).OnChange(func() {
+			if at.Peek() != was {
+				was = at.Peek()
+				log(fmt.Sprintf("chose %d", was))
 			} else {
-				log(fmt.Sprintf("hidden %v", *hidden))
+				log(fmt.Sprintf("hidden %v", hidden.Peek()))
 			}
-		}
+		})
 	})
 }
 
-func demoAnnotated(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
+func demoAnnotated(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
 		notes := []chart.Note{{At: 2, Text: "Launch"}, {At: 4, Series: 1, Text: "Promo"}}
-		return chart.Annotated(c, "Visits", chartMonths, chartTwo(s), notes, at, chart.AnnotatedOptions{})
+		return chart.Annotated("Visits", chartMonths, chartTwo(shift), notes, at, chart.AnnotatedOptions{})
 	})
 }
 
-func demoThreshold(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Threshold(c, "Latency ms", chartMonths, rotated(chartWeb, s), 25, at, chart.ThresholdOptions{})
+func demoThreshold(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Threshold("Latency ms", chartMonths, turned(chartWeb, shift), 25, at, chart.ThresholdOptions{})
 	})
 }
 
-func demoPopulation(c *ui.Context, log func(string)) {
-	chartBox(c, log, 520, func(s int, at *int) ui.Element {
+func demoPopulation(log func(string)) {
+	chartBox(log, 520, func(shift func() int, at *ui.Signal[int]) ui.Element {
 		ages := []string{"0–19", "20–39", "40–59", "60+"}
-		men := chart.Series{Name: "Men", Values: rotated([]float64{21, 28, 26, 18}, s)}
-		women := chart.Series{Name: "Women", Values: rotated([]float64{20, 27, 27, 22}, s)}
-		return chart.Population(c, "Age", ages, men, women, at, chart.PopulationOptions{})
+		men, women := chartRow("Men", []float64{21, 28, 26, 18}, shift), chartRow("Women", []float64{20, 27, 27, 22}, shift)
+		return chart.Population("Age", ages, men, women, at, chart.PopulationOptions{})
 	})
 }
 
-func demoMarimekko(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
+func demoMarimekko(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
 		regions := []string{"North", "South", "East"}
-		return chart.Marimekko(c, "Market", regions, []chart.Series{
-			{Name: "Ours", Values: rotated([]float64{30, 12, 20}, s)},
-			{Name: "Theirs", Values: rotated([]float64{50, 18, 15}, s)},
+		return chart.Marimekko("Market", regions, func() []chart.Series {
+			return []chart.Series{
+				{Name: "Ours", Values: rotated([]float64{30, 12, 20}, shift())},
+				{Name: "Theirs", Values: rotated([]float64{50, 18, 15}, shift())},
+			}
 		}, at, chart.MarimekkoOptions{})
 	})
 }
 
-func demoWeekdayBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.WeekdayBars(c, "Orders", []chart.Series{
-			{Name: "Last week", Values: rotated([]float64{12, 15, 14, 18, 22, 9, 7}, s)},
-			{Name: "This week", Values: rotated([]float64{14, 17, 13, 21, 25, 11, 8}, s)},
+func demoWeekdayBars(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.WeekdayBars("Orders", func() []chart.Series {
+			return []chart.Series{
+				{Name: "Last week", Values: rotated([]float64{12, 15, 14, 18, 22, 9, 7}, shift())},
+				{Name: "This week", Values: rotated([]float64{14, 17, 13, 21, 25, 11, 8}, shift())},
+			}
 		}, at, chart.WeekdayBarsOptions{})
 	})
 }
 
-func demoChartCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(12)
-	s := intState(root, "s", 0)
-	root.Children(func() {
-		vs := rotated(chartWeb, *s)
-		delta := 100 * (vs[len(vs)-1] - vs[len(vs)-2]) / vs[len(vs)-2]
-		chart.ChartCard(c, "Visits", fmt.Sprintf("%.0fk", vs[len(vs)-1]), delta, chart.ChartCardOptions{}, func() {
-			chart.Sparkline(c, "Visits trend", vs, chart.SparklineOptions{Width: 300})
+func demoChartCard(log func(string)) {
+	day := ui.NewSignal(0)
+	visits := turned(chartWeb, day.Get)
+	value := func() string {
+		vs := visits()
+		return fmt.Sprintf("%.0fk", vs[len(vs)-1])
+	}
+	delta := func() float64 {
+		vs := visits()
+		return 100 * (vs[len(vs)-1] - vs[len(vs)-2]) / vs[len(vs)-2]
+	}
+	ui.Column().Style(s.Width(360), s.Gap(12)).Children(func() {
+		chart.ChartCard("Visits", value, delta, chart.ChartCardOptions{}, func() {
+			chart.Sparkline("Visits trend", visits, chart.SparklineOptions{Width: 300})
 		})
-		if button.Outline(c, "Next day").Clicked() {
-			*s++
-			log(fmt.Sprintf("day %d", *s))
-		}
+		button.Outline("Next day", func() {
+			day.Set(day.Peek() + 1)
+			log(fmt.Sprintf("day %d", day.Peek()))
+		})
 	})
 }

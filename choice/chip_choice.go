@@ -1,39 +1,25 @@
 package choice
 
 import (
-	"slices"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var chipLook = s.Of(round, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover)),
+	s.Checked(s.Background(s.Palette.Accent.Alpha(0.14)), s.TextColor(s.Palette.Accent)))
+
 // ChipChoice is one choice among pill chips.
-func ChipChoice(c *ui.Context, label string, options []string, selected *string) ui.Element {
-	distinct(who("ChipChoice", label), options)
-	if label == "" || selected == nil || !slices.Contains(options, *selected) {
-		panic("choice: " + who("ChipChoice", label) + " needs a label and a valid selection")
-	}
-	t := c.Theme()
-	changed := false
-	root := ui.RadioGroup(c, func() {
-		for _, option := range options {
-			c.Key(option)
-			chip := ui.RadioBase(c, selected, option).Label(option).Padding(t.Space(1), t.Space(3)).Radius(999)
-			bg, fg := t.Surface, t.Text
-			if option == *selected {
-				bg, fg = t.Accent.Alpha(0.14), t.Accent
-			} else if chip.Hovered() {
-				bg = t.SurfaceHover
-			}
-			chip.Background(chip.AnimateColor("bg", bg, quick)).TextColor(chip.AnimateColor("fg", fg, quick))
-			kit.Press(chip).Children(func() { ui.Text(c, option).SingleLine() })
-			changed = kit.Changed(chip, sound.Select) || changed
-		}
-	}).Label(label).Row().Wrap().Gap(t.Space(2))
-	if changed {
-		root.SetChanged()
-		kit.Log("ChipChoice", "selected", "index", slices.Index(options, *selected))
-	}
-	return root
+func ChipChoice[V ui.ListValue[string]](label string, list V, selected *ui.Signal[string]) ui.Element {
+	name := who("ChipChoice", label)
+	items := options(name, list)
+	oneOf(name+" needs a label and a valid selection", label, items, same, selected)
+	return picker(func() {
+		kit.Log("ChipChoice", "selected", "index", place(items(), same, selected.Peek()))
+	}, func(heard func(ui.Element) ui.Element) {
+		ui.For(items, same, func(option string) {
+			chip := heard(ui.RadioBase(selected, option)).Label(option).BaseStyle(pill).Style(chipLook)
+			kit.Press(chip).Children(func() { ui.Text(option).Style(single) })
+		})
+	}).Label(label).BaseStyle(wrapped)
 }

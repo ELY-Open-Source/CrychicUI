@@ -5,29 +5,24 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CountdownTo is days, hours, minutes and seconds to a time.
-func CountdownTo(c *ui.Context, target time.Time) ui.Element {
-	d := target.Sub(c.Now())
-	if d < 0 {
-		d = 0
-	}
-	days := d / (24 * time.Hour)
-	d -= days * 24 * time.Hour
-	hours := d / time.Hour
-	d -= hours * time.Hour
-	minutes := d / time.Minute
-	d -= minutes * time.Minute
-	seconds := d / time.Second
-	text := fmt.Sprintf("%dd %02dh %02dm %02ds", days, hours, minutes, seconds)
-	next := d % time.Second
-	if next == 0 {
-		next = time.Second
-	} else {
-		next += time.Millisecond
-	}
-	c.After(next)
-	return kit.Numeric(c, text).FontFeatures("tnum")
+func CountdownTo(target time.Time) ui.Element {
+	now := ticking(func(now time.Time) time.Duration {
+		left := target.Sub(now)
+		if left <= 0 {
+			return 0
+		}
+		if part := left % time.Second; part > 0 {
+			return part + time.Millisecond
+		}
+		return time.Second
+	})
+	return kit.Numeric(func() string {
+		d := max(0, target.Sub(now.Get()))
+		return fmt.Sprintf("%dd %02dh %02dm %02ds", d/(24*time.Hour), d/time.Hour%24, d/time.Minute%60, d/time.Second%60)
+	}).Style(s.FontFeatures("tnum"))
 }

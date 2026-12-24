@@ -5,23 +5,18 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Option is a radio whose dot scales in.
-func Option(c *ui.Context, label, value string, selected *string) ui.Element {
+func Option(label, value string, selected *ui.Signal[string]) ui.Element {
 	if selected == nil || label == "" {
 		panic(fmt.Sprintf("choice: Option %q needs a label and selection", label))
 	}
-	t := c.Theme()
-	root := ui.RadioBase(c, selected, value).Label(label).Gap(t.Space(2))
-	on := *selected == value
-	root.Children(func() {
-		dot(c, root, on)
-		ui.Text(c, label)
+	root := ui.RadioBase(selected, value).Label(label).Group().BaseStyle(line, s.Gap(8)).Children(func() {
+		dot(func() bool { return selected.Get() == value })
+		ui.Text(label)
 	})
-	if kit.Changed(root, sound.Select) {
-		kit.Log("Option", "selected")
-	}
-	return root
+	return edited(root, sound.Select, func() { kit.Log("Option", "selected") })
 }

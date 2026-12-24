@@ -2,9 +2,11 @@ package chart
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -12,37 +14,48 @@ import (
 // ToggleLegendOptions tune a ToggleLegend.
 type ToggleLegendOptions = LineOptions
 
+var (
+	toggles    = s.Of(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(8))
+	toggleBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.Padding(4, 10))
+)
+
 // ToggleLegend draws lines whose legend hides series by hidden.
-func ToggleLegend(c *ui.Context, label string, labels []string, series []Series, hidden *[]bool, at *int, o ToggleLegendOptions) ui.Element {
-	if hidden == nil || len(*hidden) != len(series) {
-		panic(fmt.Sprintf("chart: ToggleLegend %q needs a hidden flag per series", label))
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
-	return root.Children(func() {
-		off := *hidden
-		chart := lines(c, label, labels, series, at, look{curve: mc.CurveMonotone, h: o.Height, format: o.Format,
-			comp: "ToggleLegend", off: off})
-		if chart.Changed() {
-			root.SetChanged()
+func ToggleLegend[L ui.ListValue[string], S ui.ListValue[Series]](label string, labels L, series S, hidden *ui.Signal[[]bool], at *ui.Signal[int], o ToggleLegendOptions) ui.Element {
+	rows := list[Series](series)
+	flags := func() []bool {
+		if hidden == nil || len(hidden.Get()) != len(rows()) {
+			panic(fmt.Sprintf("chart: ToggleLegend %q needs a hidden flag per series", label))
 		}
-		ui.Row(c).Wrap().Gap(t.Space(2)).Children(func() {
-			for s, sr := range series {
-				c.Key(s)
-				b := kit.Press(ui.ButtonBase(c).Label(sr.Name).Checked(!off[s]).Gap(t.Space(1.5)).AlignItems(ui.Center).
-					Padding(t.Space(1), t.Space(2.5)).Radius(999).Border(1, t.Border))
-				dim := 1 - 0.55*b.AnimateTo("off", unit(off[s]), ui.Snappy)
-				b.Opacity(dim).Children(func() {
-					ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Radius(999).Border(2, tone(t, s)).
-						Background(tone(t, s).Alpha(1 - unit(off[s])))
-					ui.Text(c, sr.Name).FontSize(t.Rem(0.8))
-				})
-				if kit.Clicked(b, sound.Toggle) {
-					(*hidden)[s] = !off[s]
-					root.SetChanged()
-					kit.Log("ToggleLegend", "toggled", "series", s, "hidden", (*hidden)[s])
-				}
-			}
+		return hidden.Get()
+	}
+	ui.Untrack(flags)
+	root := column()
+	return root.Children(func() {
+		lines(label, list[string](labels), rows, at, look{curve: mc.CurveMonotone, h: o.Height, format: o.Format,
+			comp: "ToggleLegend", off: flags}).OnChange(func() { root.SetChanged() })
+		ui.Box().BaseStyle(toggles).Children(func() {
+			each(func() int { return len(rows()) }, func(k int) { toggle(root, rows, hidden, k) })
 		})
+	})
+}
+
+// toggle is series k's switch in the legend.
+func toggle(root ui.Element, rows func() []Series, hidden *ui.Signal[[]bool], k int) {
+	c, small := ui.Current(), kit.Rem(0.8)
+	off := func() bool { return nth(hidden.Get(), k) }
+	name := func() string { return nth(rows(), k).Name }
+	dim := ui.AnimateTo(func() float32 { return 1 - 0.55*unit(off()) }, ui.Snappy)
+	b := kit.Press(ui.ButtonBase().BaseStyle(toggleBase).Label(name).Checked(func() bool { return !off() })).
+		Style(s.Radius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Border), ui.LiveOpacity(dim)).Children(func() {
+		ui.Box().BaseStyle(swatchBase).Style(s.Radius(999), s.BorderWidth(2), s.BorderColor(toned(k)),
+			s.Background(func() s.Color { return tone(c.Theme(), k).Alpha(1 - unit(off())) }))
+		ui.Text(name).Style(s.FontSize(small))
+	})
+	kit.OnClick(b, sound.Toggle, func() {
+		next := slices.Clone(hidden.Peek())
+		next[k] = !next[k]
+		hidden.Set(next)
+		root.SetChanged()
+		kit.Log("ToggleLegend", "toggled", "series", k, "hidden", next[k])
 	})
 }

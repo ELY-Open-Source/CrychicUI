@@ -4,16 +4,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// ring counts pixels just outside r unlike bg.
-func ring(tt *ui.Tester, r ui.Rect, bg ui.Color) int {
+// outside counts pixels just outside r unlike back.
+func outside(tt *ui.Tester, r ui.Rect, back s.Color) int {
 	img, n := tt.Image(), 0
 	for y := int(r.Y) - 5; y < int(r.Y+r.H)+5; y++ {
 		for x := int(r.X) - 5; x < int(r.X+r.W)+5; x++ {
 			in := x >= int(r.X)-1 && x <= int(r.X+r.W)+1 && y >= int(r.Y)-1 && y <= int(r.Y+r.H)+1
-			if p := img.RGBAAt(x, y); !in && (p.R != bg.R || p.G != bg.G || p.B != bg.B) {
+			if p := img.RGBAAt(x, y); !in && (p.R != back.R || p.G != back.G || p.B != back.B) {
 				n++
 			}
 		}
@@ -21,48 +23,55 @@ func ring(tt *ui.Tester, r ui.Rect, bg ui.Color) int {
 	return n
 }
 
-// framed builds v in a labeled box that hugs it.
-func framed(v func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		ui.Column(c).Padding(40).AlignItems(ui.Start).Children(func() { ui.Box(c).Label("frame").Children(func() { v(c) }) })
-	}
+func framed(t *testing.T, view func()) *ui.Tester {
+	t.Helper()
+	return uitest.Open(t, func() { ui.Column().Style(s.Padding(40)).Children(view) }, 300, 160)
 }
 
 func TestRippleStaysInside(t *testing.T) {
-	ripple := ui.NewTester(framed(func(c *ui.Context) { RippleButton(c, "Ripple") }), 300, 160)
-	r := find(t, ripple, "frame")
-	ripple.Press(r.X+4, r.Y+r.H/2)
-	ripple.Release(r.X+4, r.Y+r.H/2)
+	tt := framed(t, func() { RippleButton("Ripple", nothing) })
+	r := box(t, tt, "Ripple")
+	tt.ClickAt(at(r.X+4, r.Y+r.H/2))
 	for range 4 {
-		ripple.Advance(60 * time.Millisecond)
-		if n := ring(ripple, r, ui.LightTheme().Background); n != 0 {
+		tt.Advance(60 * time.Millisecond)
+		if n := outside(tt, r, ui.LightTheme().Background); n != 0 {
 			t.Fatalf("ripple paints %d pixels outside the button", n)
 		}
 	}
 }
 
 func TestShimmerStaysInside(t *testing.T) {
-	shimmer := ui.NewTester(framed(func(c *ui.Context) { ShimmerButton(c, "Shimmer") }), 300, 160)
-	shimmer.SetDark(true)
-	shimmer.Frame()
-	r := find(t, shimmer, "frame")
+	tt := framed(t, func() { ShimmerButton("Shimmer", nothing) })
+	tt.SetDark(true)
+	tt.Frame()
+	r, moved := box(t, tt, "Shimmer"), false
+	last := tt.Image()
 	for range 30 {
-		shimmer.Advance(100 * time.Millisecond)
-		if n := ring(shimmer, r, ui.DarkTheme().Background); n != 0 {
+		tt.Advance(100 * time.Millisecond)
+		if n := outside(tt, r, ui.DarkTheme().Background); n != 0 {
 			t.Fatalf("shimmer paints %d pixels outside the button", n)
 		}
+		img := tt.Image()
+		moved, last = moved || !same(img, last), img
+	}
+	if !moved {
+		t.Error("no sheen is painted")
 	}
 }
 
 func TestDownloadFillKeepsCorners(t *testing.T) {
-	progress := 0.0
-	dl := ui.NewTester(framed(func(c *ui.Context) { DownloadButton(c, "Download", progress) }), 300, 160)
-	r := find(t, dl, "frame")
-	corner := dl.Image().RGBAAt(int(r.X), int(r.Y))
-	progress = 1
-	dl.Frame()
-	dl.Advance(time.Second)
-	if p := dl.Image().RGBAAt(int(r.X), int(r.Y)); p != corner {
+	progress := ui.NewSignal(0.0)
+	tt := framed(t, func() { DownloadButton("Download", progress, nothing) })
+	r := box(t, tt, "Download")
+	corner := tt.Image().RGBAAt(int(r.X), int(r.Y))
+	progress.Set(0.999)
+	if p := rest(tt).RGBAAt(int(r.X), int(r.Y)); p != corner {
+		t.Errorf("a fill paints the rounded corner: %v, was %v", p, corner)
+	}
+	progress.Set(1)
+	img := rest(tt)
+	r = box(t, tt, "Download")
+	if p := img.RGBAAt(int(r.X), int(r.Y)); p != corner {
 		t.Errorf("full fill paints the rounded corner: %v, was %v", p, corner)
 	}
 }

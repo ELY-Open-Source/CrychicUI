@@ -4,29 +4,19 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 // Fireworks rises shells that open into sparks when run changes.
-func Fireworks(c *ui.Context, run uint64, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	played := ui.Local(root, "played", func() uint64 { return run })
-	if run != *played {
-		*played = run
-		sound.Play(sound.Pop)
-		kit.Log("Fireworks", "launched", "run", run)
+func Fireworks(run func() uint64, content func()) ui.Element {
+	if run == nil {
+		panic("fx: Fireworks requires non-nil run")
 	}
-	k := burst(root, run, 1800*time.Millisecond)
-	cols := palette(t)
-	dot, reach := t.Space(0.75), t.Space(14)
 	const shells, sparks, climb = 3, 16, 0.35
-	return root.Children(content).DrawOver(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-		if k <= 0 || k >= 1 {
-			return
-		}
+	o := show{name: "Fireworks", event: "launched", life: 1800 * time.Millisecond}
+	return burst(run, content, o, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
+		cols, dot, reach := palette(t), t.Space(0.75), t.Space(14)
 		for i := range shells {
 			u := min(max((k-float32(i)*0.15)/0.7, 0), 1)
 			if u == 0 || u == 1 {
@@ -49,5 +39,5 @@ func Fireworks(c *ui.Context, run uint64, content func()) ui.Element {
 				p.FillPath(spark.Circle(sx, sy, dot*(1-e*0.5)), col.Alpha(1-e))
 			}
 		}
-	}))
+	})
 }

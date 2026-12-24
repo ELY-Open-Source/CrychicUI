@@ -4,9 +4,24 @@ import (
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+var (
+	npsRow  = s.Of(s.Direction(s.Horizontal), s.NoShrink(true), s.Gap(4))
+	npsBase = s.Of(center, s.Size(32, 32))
+	npsLow  = npsLook(s.Palette.Danger)
+	npsMid  = npsLook(s.Palette.Warning)
+	npsHigh = npsLook(s.Palette.Success)
+)
+
+// npsLook is a score cell in its band's color.
+func npsLook(band s.Color) s.Attr {
+	return s.Of(s.BorderWidth(1), s.Background(band.Alpha(0.08)), s.BorderColor(band.Alpha(0.35)), s.TextColor(s.Palette.Text),
+		s.Hover(s.Background(band.Alpha(0.18))),
+		s.Checked(s.Background(band), s.BorderColor(band), s.TextColor(s.Palette.AccentText)))
+}
 
 // NPSOptions tune an NPS.
 type NPSOptions struct {
@@ -15,52 +30,37 @@ type NPSOptions struct {
 }
 
 // NPS is a 0 to 10 scale; -1 is unanswered.
-func NPS(c *ui.Context, label string, score *int, o NPSOptions) ui.Element {
-	if label == "" || score == nil || *score < -1 || *score > 10 {
-		panic("choice: NPS needs a label and a score from -1 to 10")
-	}
+func NPS(label string, score *ui.Signal[int], o NPSOptions) ui.Element {
+	within("NPS needs a label and a score from -1 to 10", label, score, -1, 10)
 	if o.Low == "" {
 		o.Low = "Not likely"
 	}
 	if o.High == "" {
 		o.High = "Very likely"
 	}
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(1.5)).AlignSelf(ui.Start)
+	root := ui.Column().BaseStyle(s.Gap(6), s.AlignSelf(s.Start))
 	return root.Children(func() {
-		changed := false
-		ui.RadioGroup(c, func() {
+		picker(func() {
+			root.SetChanged()
+			kit.Log("NPS", "scored", "score", score.Peek())
+		}, func(heard func(ui.Element) ui.Element) {
 			for i := range 11 {
-				band := t.Success
+				look := npsHigh
 				switch {
 				case i <= 6:
-					band = t.Danger
+					look = npsLow
 				case i <= 8:
-					band = t.Warning
+					look = npsMid
 				}
-				c.Key(i)
 				n := strconv.Itoa(i)
-				cell := ui.RadioBase(c, score, i).Label(n).Size(t.Space(8), t.Space(8)).Center().Radius(t.Radius)
-				bg, edge, fg := band.Alpha(0.08), band.Alpha(0.35), t.Text
-				if *score == i {
-					bg, edge, fg = band, band, t.AccentText
-				} else if cell.Hovered() {
-					bg = band.Alpha(0.18)
-				}
-				cell.Background(cell.AnimateColor("bg", bg, quick)).Border(1, cell.AnimateColor("edge", edge, quick)).
-					TextColor(cell.AnimateColor("fg", fg, quick))
-				kit.Press(cell).Children(func() { ui.Text(c, n) })
-				changed = kit.Changed(cell, sound.Select) || changed
+				cell := heard(ui.RadioBase(score, i)).Label(n).BaseStyle(npsBase).Style(look, s.Radius(kit.Radius(1)))
+				kit.Press(cell).Children(func() { ui.Text(n) })
 			}
-		}).Label(label).Row().Gap(t.Space(1))
-		if changed {
-			root.SetChanged()
-			kit.Log("NPS", "scored", "score", *score)
-		}
-		ui.Row(c).Children(func() {
-			kit.Muted(c, o.Low).FontSize(t.Rem(0.8))
-			ui.Spacer(c)
-			kit.Muted(c, o.High).FontSize(t.Rem(0.8))
+		}).Label(label).BaseStyle(npsRow)
+		ui.Row().Children(func() {
+			kit.Muted(o.Low).Style(s.FontSize(kit.Rem(0.8)))
+			ui.Spacer()
+			kit.Muted(o.High).Style(s.FontSize(kit.Rem(0.8)))
 		})
 	})
 }

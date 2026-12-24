@@ -3,7 +3,7 @@ package chart
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -25,54 +25,59 @@ type BoxPlotOptions struct {
 }
 
 // BoxPlot draws quartile boxes and whiskers per group.
-func BoxPlot(c *ui.Context, label string, groups []Group, at *int, o BoxPlotOptions) ui.Element {
-	names, all := sample("BoxPlot", label, groups)
-	chosen("BoxPlot", label, at, len(groups))
+func BoxPlot[G ui.ListValue[Group]](label string, groups G, at *ui.Signal[int], o BoxPlotOptions) ui.Element {
 	def(&o.Format, "%g")
 	def(&o.Tip, "%s: median %s, %s–%s")
 	f := func(v float64) string { return fmt.Sprintf(o.Format, v) }
-	t := c.Theme()
-	qs := make([][5]float64, len(groups))
-	for i, g := range groups {
-		qs[i] = quartiles(g.Values)
-	}
-	x := mc.NewBand(names...).Padding(0.45, 0.2)
-	y := mc.NewLinear(mc.Extent(all...)).Nice(4)
-	ticks := y.Ticks(4)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: ticks, Bottom: x.Ticks()}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			shown := make([][]float32, len(qs))
-			for i, q := range qs {
-				aim := make([]float32, len(q))
-				for k, v := range q {
-					aim[k] = y.At(v)
+	read := list[Group](groups)
+	return marked{comp: "BoxPlot", h: o.Height,
+		// A row is x, the inner quartiles, median and ends.
+		under: func(p *ui.Painter, r ui.Rect, b board, now scene) {
+			grid(p, r, b.axes)
+			for _, v := range now.rows {
+				mid, w := mc.X(r, float32(v[0]+v[1])/2), float32(v[1]-v[0])*r.W/4
+				for _, end := range v[5:] {
+					y := mc.Y(r, lerp(v[4], end, now.g))
+					p.Line(mid, mc.Y(r, float32(v[4])), mid, y, 1, s.Palette.TextMuted)
+					p.Line(mid-w, y, mid+w, y, 1, s.Palette.TextMuted)
 				}
-				shown[i] = eased(area, fmt.Sprint("q", i), aim)
 			}
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				grid(t, ticks)(p, r)
-				for i, q := range shown {
-					mid, b := mc.X(r, x.At(i)), x.Band(i)
-					w := (mc.X(r, b.Hi) - mc.X(r, b.Lo)) / 4
-					for _, end := range []float32{q[0], q[4]} {
-						yv := mc.Y(r, q[2]+(end-q[2])*g)
-						p.Line(mid, mc.Y(r, q[2]), mid, yv, 1, t.TextMuted)
-						p.Line(mid-w, yv, mid+w, yv, 1, t.TextMuted)
-					}
-				}
-			}))
-			for i, q := range qs {
-				c.Key(i)
-				span := y.Span(q[2]-(q[2]-q[1])*float64(g), q[2]+(q[3]-q[2])*float64(g))
-				tip := fmt.Sprintf(o.Tip, names[i], f(q[2]), f(q[1]), f(q[3]))
-				mark(c, root, at, i, x.Band(i), span, tone(t, i), tip, "BoxPlot").
-					DrawOver(func(p *ui.Painter, r ui.Rect) {
-						m := r.Y + r.H*float32((q[3]-q[2])/max(q[3]-q[1], 1e-9))
-						p.Line(r.X, m, r.X+r.W, m, 2, t.Background)
-					})
-			}
-		})
+		},
+		dress: func(b ui.Element, row func() []float64) {
+			b.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				v := ui.Untrack(row)
+				m := r.Y + r.H*float32((v[3]-v[4])/max(v[3]-v[2], 1e-9))
+				p.Line(r.X, m, r.X+r.W, m, 2, s.Palette.Background)
+			})
+			ui.Effect(func() {
+				row()
+				b.Repaint()
+			})
+		},
+	}.show(label, at, func() board {
+		groups := read()
+		names, all := sample("BoxPlot", label, groups)
+		b := board{n: len(groups)}
+		x, y := mc.NewBand(names...).Padding(0.45, 0.2), mc.NewLinear(mc.Extent(all...)).Nice(4)
+		b.left, b.bottom = y.Ticks(4), x.Ticks()
+		for i, g := range groups {
+			q := quartiles(g.Values)
+			b.bar(fmt.Sprint(i), fmt.Sprintf(o.Tip, names[i], f(q[2]), f(q[1]), f(q[3])), i, i, x.Band(i),
+				y.Span(q[1], q[3]), y.At(q[2]), float64(y.At(q[0])), float64(y.At(q[4])))
+		}
+		return b
 	})
+}
+
+// sample checks groups and returns names and every value.
+func sample(comp, label string, groups []Group) (names []string, all []float64) {
+	for _, g := range groups {
+		if len(g.Values) == 0 {
+			panic(fmt.Sprintf("chart: %s %q groups need values", comp, label))
+		}
+		finite(comp, label, g.Values...)
+		names, all = append(names, g.Name), append(all, g.Values...)
+	}
+	named(comp, label, names)
+	return names, all
 }

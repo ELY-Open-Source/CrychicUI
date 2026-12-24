@@ -7,64 +7,61 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type rankDrag struct {
-	id   uint64
+	of   *int
 	item string
 }
 
-var rankSlide = ui.ElementTransition{Animation: &ui.Snappy, Position: true}
+var (
+	rankBase = s.Of(line, s.Gap(8), s.Padding(8, 12))
+	rankLook = s.Of(ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Position: true}), s.Cursor(s.CursorGrab),
+		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)}))
+)
 
 // Ranking is rows dragged or Alt-arrowed into order.
-func Ranking(c *ui.Context, label string, items *[]string) ui.Element {
+func Ranking(label string, items *ui.Signal[[]string]) ui.Element {
 	if label == "" || items == nil {
 		panic("choice: Ranking needs a label and items")
 	}
-	distinct("Ranking", *items)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Label(label)
-	id := root.ID()
+	read, of := options("Ranking", items), new(int)
+	root := ui.Column().Label(label).BaseStyle(s.Gap(6)).Style(s.Width(s.Fill))
 	move := func(item string, to int) {
-		from := slices.Index(*items, item)
-		to = min(len(*items)-1, max(0, to))
+		now := items.Peek()
+		from := slices.Index(now, item)
+		to = min(len(now)-1, max(0, to))
 		if from == to {
 			return
 		}
-		next := slices.Delete(slices.Clone(*items), from, from+1)
-		*items = slices.Insert(next, to, item)
+		items.Set(slices.Insert(slices.Delete(slices.Clone(now), from, from+1), to, item))
 		root.SetChanged()
 		sound.Play(sound.Drop)
 		kit.Log("Ranking", "moved", "from", from, "to", to)
 	}
 	return root.Children(func() {
-		for i, item := range *items {
-			c.Key(item)
-			row := ui.Row(c).Gap(t.Space(2)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Focusable().Label(item).
-				Cursor(ui.CursorGrab).Drag(rankDrag{id, item}).Transition(rankSlide)
-			edge := t.Border
-			if d, over := ui.DragOver[rankDrag](row); over && d.id == id && d.item != item {
-				edge = t.Accent
-			}
-			row.Background(t.Background).Border(1, row.AnimateColor("edge", edge, quick)).Shadow(0, 1, 3, 0, kit.Shade(0.06))
-			if row.Dragging() {
-				row.Opacity(0.4)
-			}
-			row.Children(func() {
-				ui.Icon(c, icon.Must("grip-vertical")).Size(16, 16).TextColor(t.TextMuted)
-				kit.Numeric(c, strconv.Itoa(i+1)).TextColor(t.TextMuted).MinWidth(t.Space(4))
-				ui.Text(c, item).Grow(1)
+		ui.For(read, same, func(item string) {
+			over, lifted := ui.NewSignal(false), ui.NewSignal(false)
+			at := func() int { return slices.Index(items.Peek(), item) }
+			row := ui.Row().Focusable().Label(item).BaseStyle(rankBase).Style(rankLook, s.Radius(kit.Radius(1)),
+				s.When(over, s.BorderColor(s.Palette.Accent)), s.When(lifted, s.Opacity(0.4)))
+			row.Drag(rankDrag{of, item}).OnDragging(lifted.Set)
+			row.OnDragOver(func(d rankDrag, in bool) { over.Set(in && d.of == of && d.item != item) })
+			row.OnDrop(func(d rankDrag, _ ui.Point) {
+				if d.of == of {
+					move(d.item, at())
+				}
 			})
-			if d, ok := ui.Drop[rankDrag](row); ok && d.id == id {
-				move(d.item, i)
-			}
-			switch {
-			case row.Shortcut(ui.Alt, ui.KeyUp):
-				move(item, i-1)
-			case row.Shortcut(ui.Alt, ui.KeyDown):
-				move(item, i+1)
-			}
-		}
+			row.OnShortcut(ui.Alt, ui.KeyUp, func() { move(item, at()-1) }).OnShortcut(ui.Alt, ui.KeyDown, func() { move(item, at()+1) })
+			row.Children(func() {
+				ui.Icon(icon.Must("grip-vertical")).Style(small, s.TextColor(s.Palette.TextMuted))
+				kit.Numeric(func() string { return strconv.Itoa(slices.Index(read(), item) + 1) }).
+					BaseStyle(s.MinWidth(16)).Style(s.TextColor(s.Palette.TextMuted))
+				ui.Text(item).Style(s.Grow(1))
+			})
+		})
 	})
 }

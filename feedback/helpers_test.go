@@ -1,92 +1,78 @@
 package feedback
 
 import (
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
-	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
-}
-
-func click(t *testing.T, tt *ui.Tester, s string) {
-	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// settles checks that something moves, then rests.
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	if !tt.FramePending() {
-		t.Errorf("%s: no animation", what)
-	}
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s: animation never settled", what)
-	}
+// change sets a value from outside and shows a frame.
+func change[T any](tt *ui.Tester, sig *ui.Signal[T], v T) {
+	sig.Set(v)
+	tt.Frame()
 }
 
 // loops checks that frames keep coming.
 func loops(t *testing.T, tt *ui.Tester, what string) {
 	t.Helper()
 	tt.Advance(3 * time.Second)
-	if !tt.FramePending() {
+	if !tt.Animating() && !tt.FrameRequested() {
 		t.Errorf("%s: loop stopped", what)
 	}
 }
 
-func panics(t *testing.T, what string, fn func()) {
+// panics checks that view panics with the whole message.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
+	uitest.Panics(t, want, func() { ui.Render(view, 200, 200, 1) })
 }
 
-func render(view func(c *ui.Context)) { ui.Render(view, 200, 200, 1) }
+// panicsLater checks that a later value panics with the message.
+func panicsLater[T any](t *testing.T, want string, good, bad T, view func(v *ui.Signal[T])) {
+	t.Helper()
+	sig := ui.NewSignalFunc(good, nil)
+	tt := ui.NewTester(func() { view(sig) }, 300, 200)
+	defer func() {
+		// The Tester may be broken by the panic it had.
+		defer func() { _ = recover() }()
+		tt.Close()
+	}()
+	uitest.Panics(t, want, func() { change(tt, sig, bad) })
+}
 
 // tinted reports whether the frame pixel is exactly k.
-func tinted(tt *ui.Tester, x, y int, k ui.Color) bool {
+func tinted(tt *ui.Tester, x, y int, k s.Color) bool {
 	p := tt.Image().RGBAAt(x, y)
 	return p.R == k.R && p.G == k.G && p.B == k.B
 }
 
-// baseline fills Recent with Swipe so later cues show.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Swipe)
+// count is how many pixels of r are exactly k.
+func count(tt *ui.Tester, r ui.Rect, k s.Color) int {
+	img, n := tt.Image(), 0
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if p := img.RGBAAt(x, y); p.R == k.R && p.G == k.G && p.B == k.B {
+				n++
+			}
+		}
 	}
-	return sound.Recent()
+	return n
 }
 
-func played(before []sound.Cue) []sound.Cue {
-	after := sound.Recent()
-	if len(before) != 32 || slices.Equal(before, after) {
-		return nil
-	}
-	i := 0
-	for i < len(after) && after[i] == sound.Swipe {
-		i++
-	}
-	return after[i:]
+// wide lays view out in a column width wide.
+func wide(width float32, view func()) func() {
+	return func() { ui.Column().Style(s.Width(width), s.Gap(8)).Children(view) }
 }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	if got := played(before); !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+// missing is the panic text of a nil parameter.
+func missing(component, label, what string) string {
+	var text string
+	func() {
+		defer func() { text = recover().(string) }()
+		needed(component, label, what, (func())(nil))
+	}()
+	return text
 }

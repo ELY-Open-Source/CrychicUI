@@ -4,73 +4,82 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SceneItem is one scene button.
-type SceneItem struct{ Name, Icon string }
+type SceneItem struct{ ID, Name, Icon string }
 
 // SceneOptions word the grid; Runs counts every press.
 type SceneOptions struct {
 	Title string
-	Runs  *int
+	Runs  *ui.Signal[int]
 }
 
+var sceneBase = s.Of(row, s.Justify(s.Center), s.Align(s.Stretch), s.Padding(10))
+
 // Scene runs one of the home's scenes; cue Tap.
-func Scene(c *ui.Context, scenes []SceneItem, active *string, o SceneOptions) ui.Element {
+func Scene[V ui.ListValue[SceneItem]](scenes V, active *ui.Signal[string], o SceneOptions) ui.Element {
 	def(&o.Title, "Scenes")
-	names := make([]string, len(scenes))
-	for i, s := range scenes {
-		if s.Icon == "" {
-			panic(fmt.Sprintf("home: Scene %q needs an icon", s.Name))
+	text := fmt.Sprintf("home: Scene %q needs scenes and an active name among them", o.Title)
+	read := kit.List[SceneItem](scenes)
+	if read == nil || active == nil {
+		panic(text)
+	}
+	id := func(it SceneItem) string { return it.ID }
+	list := listed(read, id, fmt.Sprintf("home: Scene %q", o.Title), func(all []SceneItem) {
+		for _, it := range all {
+			if it.Icon == "" {
+				panic(fmt.Sprintf("home: Scene %q needs an icon", it.Name))
+			}
 		}
-		names[i] = s.Name
-	}
-	if len(scenes) == 0 || active == nil || *active != "" && !slices.Contains(names, *active) {
-		panic(fmt.Sprintf("home: Scene %q needs scenes and an active name among them", o.Title))
-	}
-	unique("Scene", names)
-	if o.Runs != nil && *o.Runs < 0 {
-		panic(fmt.Sprintf("home: Scene %q needs a run count of 0 or more", o.Title))
+		ids, now := column(all, id), active.Get()
+		if len(all) == 0 || now != "" && !slices.Contains(ids, now) {
+			panic(text)
+		}
+		unique("Scene", column(all, func(it SceneItem) string { return it.Name }))
+		if slices.Contains(ids, "") {
+			unique("Scene", ids) // blank stands for no scene
+		}
+	})
+	runs := func() int { return 0 }
+	if o.Runs != nil {
+		runs = o.Runs.Get
 	}
 	// A full run count shuts the buttons; it never wraps.
-	full := o.Runs != nil && *o.Runs == math.MaxInt
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.CardHead(c, "sparkles", o.Title, nil)
-		grid := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2)).Padding(t.Space(3))
-		grid.Children(func() {
-			for i, s := range scenes {
-				on := s.Name == *active
-				c.Key(strconv.Quote(s.Name))
-				b := kit.Press(ui.ButtonBase(c).Label(s.Name).Checked(on).MinWidth(0).Padding(t.Space(2.5)).Radius(t.Radius).
-					AlignItems(ui.Stretch).Disabled(full))
-				b.Border(1, b.AnimateColor("edge", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent, 0.1*unit(on)), ui.Snappy))
-				kit.Stagger(c, grid, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						tile(c, s.Icon, t.Accent, t.Space(8), on)
-						ui.Text(c, s.Name).FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
-					})
-				})
-				if b.Clicked() && !full {
+	count := valid(runs, func(n int) bool { return n >= 0 }, fmt.Sprintf("home: Scene %q needs a run count of 0 or more", o.Title))
+	full := func() bool { return count.Get() == math.MaxInt }
+	root := card().Role(ui.RoleGroup)
+	return root.Children(func() {
+		kit.CardHead("sparkles", o.Title, nil)
+		ui.Box().BaseStyle(pairBase, s.Padding(12)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(id string, item func() SceneItem) {
+				on := func() bool { return active.Get() == id }
+				b := kit.Press(ui.ButtonBase().BaseStyle(sceneBase).Label(func() string { return item().Name }).Checked(on).Disabled(full).
+					Style(s.MinWidth(0), s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border), picked,
+						fill(s.Palette.Background, s.Palette.SurfaceHover, 1, on, 0.1)))
+				kit.OnClick(b, sound.Tap, func() {
 					if o.Runs != nil {
-						*o.Runs++
+						o.Runs.Set(o.Runs.Peek() + 1)
 					}
-					sound.Play(sound.Tap)
-					kit.Log("Scene", "ran", "index", i)
-					if !on {
-						*active = s.Name
+					kit.Log("Scene", "ran", "index", slices.IndexFunc(list.all.Peek(), func(it SceneItem) bool { return it.ID == id }))
+					if active.Peek() != id {
+						active.Set(id)
 						root.SetChanged()
 					}
-				}
-			}
+				})
+				stagger(b).Children(func() {
+					ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+						tile(func() string { return item().Icon }, always(s.Palette.Accent), 8, on)
+						line(func() string { return item().Name }, 0.8).Style(bold, s.Grow(1))
+					})
+				})
+			})
 		})
 	})
-	return root
 }

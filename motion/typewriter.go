@@ -5,7 +5,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,33 +21,39 @@ var blink = []ui.Keyframe{{Value: 1}, {At: 500 * time.Millisecond, Value: 1}, {A
 	{At: 1000 * time.Millisecond, Value: 0}, {At: 1020 * time.Millisecond, Value: 1}}
 
 // Typewriter types text letter by letter, ticking per word.
-func Typewriter(c *ui.Context, text string, o TypewriterOptions) ui.Element {
-	if text == "" || o.Every < 0 {
-		panic("motion: Typewriter needs text and a positive Every")
+func Typewriter[V ui.StringValue](text V, o TypewriterOptions) ui.Element {
+	const want = "motion: Typewriter needs text and a positive Every"
+	read := words(text, want)
+	if o.Every < 0 {
+		panic(want)
 	}
 	if o.Every == 0 {
 		o.Every = 50 * time.Millisecond
 	}
-	t := c.Theme()
+	return ui.Box().Children(func() {
+		ui.DynamicOn(read, func(text string) { typed(text, o.Every) })
+	})
+}
+
+// typed is one text typing itself before a caret.
+func typed(text string, every time.Duration) {
 	runes := []rune(text)
-	root := ui.Box(c)
-	return root.Children(func() {
-		line := ui.Row(c.Key(text)).AlignItems(ui.Center)
-		n := int(line.Keyframes("crychic.type", []ui.Keyframe{{Value: 0},
-			{At: time.Duration(len(runes)) * o.Every, Value: float32(len(runes)), Ease: ui.Linear}}))
-		shown := string(runes[:n])
-		done := len(strings.Fields(shown))
+	at := ui.Keyframes([]ui.Keyframe{{Value: 0},
+		{At: time.Duration(max(len(runes), 1)) * every, Value: float32(len(runes)), Ease: ui.Linear}})
+	count := func() int { return int(at.Get()) }
+	ticked := 0
+	ui.Watch(count, func(n, _ int) {
+		done := len(strings.Fields(string(runes[:n])))
 		if n < len(runes) && n > 0 && !unicode.IsSpace(runes[n-1]) && !unicode.IsSpace(runes[n]) {
 			done--
 		}
-		typed := ui.Local(line, "words", func() int { return 0 })
-		for ; *typed < done; *typed++ {
+		for ; ticked < done; ticked++ {
 			sound.Play(sound.Tick)
 		}
-		line.Children(func() {
-			ui.Text(c, shown).Label(text)
-			caret := ui.Box(c).Width(t.Space(0.5)).Height(t.Rem(1.2)).Radius(t.Space(0.25)).Background(t.Accent)
-			caret.Opacity(caret.Keyframes("blink", blink, forever))
-		})
+	})
+	ui.Row().Children(func() {
+		ui.Text(func() string { return string(runes[:count()]) }).Label(text)
+		ui.Box().BaseStyle(s.Width(2)).Style(s.Height(kit.Rem(1.2)), s.Radius(kit.Space(0.25)), s.Background(s.Palette.Accent),
+			ui.LiveOpacity(ui.Keyframes(blink, forever)))
 	})
 }

@@ -2,6 +2,7 @@ package display
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,28 +20,34 @@ const (
 
 // BadgeOptions tune a Badge.
 type BadgeOptions struct {
-	// Variant chooses the badge color.
+	// Variant chooses the badge color, read once.
 	Variant BadgeVariant
 }
 
+var (
+	badgeBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.AlignSelf(s.Start), s.Padding(2, 8), s.Radius(999),
+		s.BorderWidth(1))
+	badgeLooks = [...]s.Attr{
+		BadgeNeutral: s.Of(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.BorderColor(s.Palette.Border)),
+		BadgeAccent:  filled(s.Palette.Accent),
+		BadgeSuccess: filled(s.Palette.Success),
+		BadgeWarning: filled(s.Palette.Warning),
+		BadgeDanger:  filled(s.Palette.Danger),
+	}
+)
+
+func filled(c s.Color) s.Attr {
+	return s.Of(s.Background(c), s.TextColor(s.Palette.AccentText), s.BorderColor(c))
+}
+
 // Badge is a small semantic pill popping in.
-func Badge(c *ui.Context, text string, o BadgeOptions) ui.Element {
+func Badge[V ui.StringValue](text V, o BadgeOptions) ui.Element {
 	if o.Variant < BadgeNeutral || o.Variant > BadgeDanger {
 		panic("display: Badge variant out of range")
 	}
-	t := c.Theme()
-	bg, fg, border := t.Surface, t.Text, t.Border
-	switch o.Variant {
-	case BadgeAccent:
-		bg, fg, border = t.Accent, t.AccentText, t.Accent
-	case BadgeSuccess:
-		bg, fg, border = t.Success, t.AccentText, t.Success
-	case BadgeWarning:
-		bg, fg, border = t.Warning, t.AccentText, t.Warning
-	case BadgeDanger:
-		bg, fg, border = t.Danger, t.AccentText, t.Danger
-	}
-	root := ui.Row(c).AlignSelf(ui.Start).Padding(t.Space(0.5), t.Space(2)).Radius(999).
-		Background(bg).TextColor(fg).Border(1, border).Children(func() { ui.Text(c, text).FontSize(t.Rem(0.85)) })
-	return kit.Arrive(root, ui.Pose{Scale: 0.8, Fade: 1}, 0)
+	need(text, "Badge", "text")
+	root := ui.Box().BaseStyle(badgeBase, badgeLooks[o.Variant]).Children(func() {
+		ui.Text(text).Style(s.FontSize(kit.Rem(0.85)))
+	})
+	return kit.Arrive(root, kit.From{Scale: 0.8, Fade: 1}, 0)
 }

@@ -3,7 +3,7 @@ package button
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,33 +13,28 @@ type StarButtonOptions struct {
 	Label string
 }
 
+var starred = s.Of(s.TextColor(s.Palette.Warning), s.Rotate(180))
+
 // StarButton fills and spins a star when toggled.
-func StarButton(c *ui.Context, on *bool, o StarButtonOptions) ui.Element {
+func StarButton(on *ui.Signal[bool], o StarButtonOptions) ui.Element {
 	if on == nil {
 		panic("button: StarButton needs state")
 	}
 	if o.Label == "" {
 		o.Label = "Star"
 	}
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(o.Label).Tooltip(o.Label).Size(t.Space(10), t.Space(10)).Center().
-		Radius(t.Radius).Border(1, t.Border).Background(t.Surface).Checked(*on))
-	root.Children(func() {
-		glyph := icon.Must("star")
-		if *on {
-			glyph = icon.Filled("star")
-		}
-		star := ui.Icon(c, glyph).Size(16, 16)
-		if *on {
-			star.TextColor(t.Warning)
-		}
-		star.Rotate(star.AnimateTo("turn", 180*unit(*on), ui.Snappy)).ContentTransition(ui.ContentTransition{})
+	b := square(o.Label).Checked(on).Style(surface, s.Radius(kit.Radius(1)))
+	return toggles(b, on, "StarButton", "on").Children(func() {
+		fillable("star", on).Style(snappy, s.When(on, starred))
 	})
-	if root.Clicked() {
-		*on = !*on
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("StarButton", "toggled", "on", *on)
-	}
-	return root
+}
+
+// fillable is a glyph that fills while on.
+func fillable(name string, on *ui.Signal[bool]) ui.Element {
+	return ui.Icon(func() *ui.SVG {
+		if on.Get() {
+			return icon.Filled(name)
+		}
+		return icon.Must(name)
+	}).ContentTransition(ui.ContentTransition{}).Style(small)
 }

@@ -4,40 +4,62 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestKbd(t *testing.T) {
-	pressed := false
-	tt := ui.NewTester(func(c *ui.Context) { Kbd(c, "S", pressed) }, 300, 200)
-	before := find(t, tt, "S").Y
-	pressed = true
+	pressed := ui.NewSignal(false)
+	tt := uitest.Open(t, func() { Kbd("S", pressed) }, 300, 200)
+	before := uitest.Find(t, tt, "S").Y
+	if tt.Animating() || tt.FrameRequested() {
+		t.Error("the cap moves before a match")
+	}
+	for range 2 {
+		pressed.Set(true)
+		tt.Frame()
+		if !tt.Animating() && !tt.FrameRequested() {
+			t.Fatal("match did not start the press")
+		}
+		tt.Advance(44 * time.Millisecond)
+		if got := uitest.Find(t, tt, "S").Y - before; got <= 1 || got > 2 {
+			t.Errorf("cap went down %v, want about 2", got)
+		}
+		uitest.Settles(t, tt, "Kbd release")
+		if got := uitest.Find(t, tt, "S").Y; got != before {
+			t.Errorf("cap rests at %v, want %v", got, before)
+		}
+		pressed.Set(false)
+		tt.Frame()
+		if tt.Animating() || tt.FrameRequested() {
+			t.Error("the end of a match moved the cap")
+		}
+	}
+}
+
+func TestKbdFollowsItsLabel(t *testing.T) {
+	label := ui.NewSignal("S")
+	tt := uitest.Open(t, func() { Kbd(label, false) }, 300, 200)
+	label.Set("D")
 	tt.Frame()
-	pressed = false
-	if !tt.FramePending() {
-		t.Fatal("match did not start the press")
+	if !tt.HasExactText("D") || tt.HasExactText("S") {
+		t.Errorf("texts %q", tt.Texts())
 	}
-	tt.Advance(60 * time.Millisecond)
-	if got := find(t, tt, "S").Y; got <= before {
-		t.Errorf("cap moved from %v to %v", before, got)
-	}
-	settles(t, tt, "Kbd release")
-	if got := find(t, tt, "S").Y; got != before {
-		t.Errorf("cap rests at %v, want %v", got, before)
-	}
+}
+
+// A plain true presses once, as the cap is built.
+func TestKbdBuiltPressed(t *testing.T) {
+	tt := uitest.Open(t, func() { Kbd("S", true) }, 300, 200)
+	uitest.Settles(t, tt, "Kbd built pressed")
 }
 
 func TestKeyboardHintsAllowShortcuts(t *testing.T) {
 	s, combo := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		Kbd(c, "S", false)
-		KeyCombo(c, []string{"Ctrl", "K"}, false)
-		if c.Shortcut(0, ui.KeyS) {
-			s++
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyK) {
-			combo++
-		}
+	tt := uitest.Open(t, func() {
+		Kbd("S", false)
+		KeyCombo([]string{"Ctrl", "K"}, false)
+		ui.Shortcut(0, ui.KeyS, func() { s++ })
+		ui.Shortcut(ui.Cmd, ui.KeyK, func() { combo++ })
 	}, 300, 200)
 	tt.Key(0, ui.KeyS)
 	tt.Key(ui.Cmd, ui.KeyK)
@@ -47,30 +69,30 @@ func TestKeyboardHintsAllowShortcuts(t *testing.T) {
 }
 
 func TestKeyCombo(t *testing.T) {
-	matched := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		KeyCombo(c, []string{"Ctrl", "K"}, matched)
-	}, 300, 200)
-	ctrl, k := find(t, tt, "Ctrl").Y, find(t, tt, "K").Y
-	matched = true
+	matched := ui.NewSignal(false)
+	tt := uitest.Open(t, func() { KeyCombo([]string{"Ctrl", "K"}, matched) }, 300, 200)
+	y := func(label string) float32 { return uitest.Find(t, tt, label).Y }
+	ctrl, k := y("Ctrl"), y("K")
+	if textCount(tt, "+") != 1 {
+		t.Errorf("texts %q, want one +", tt.Texts())
+	}
+	matched.Set(true)
 	tt.Frame()
-	matched = false
-	tt.Advance(60 * time.Millisecond)
-	if find(t, tt, "Ctrl").Y <= ctrl {
+	matched.Set(false)
+	tt.Advance(20 * time.Millisecond)
+	if y("Ctrl") <= ctrl {
 		t.Error("first cap did not press")
 	}
-	if find(t, tt, "K").Y != k {
+	if y("K") != k {
 		t.Error("second cap pressed before its turn")
 	}
 	tt.Advance(60 * time.Millisecond)
-	if find(t, tt, "K").Y <= k {
+	if y("K") <= k {
 		t.Error("second cap did not press")
 	}
-	settles(t, tt, "KeyCombo")
-	if find(t, tt, "Ctrl").Y != ctrl || find(t, tt, "K").Y != k {
+	uitest.Settles(t, tt, "KeyCombo")
+	if y("Ctrl") != ctrl || y("K") != k {
 		t.Error("caps did not return to rest")
 	}
-	panics(t, "KeyCombo labels", func() {
-		ui.Render(func(c *ui.Context) { KeyCombo(c, nil, false) }, 10, 10, 1)
-	})
+	refuses(t, "typography: KeyCombo needs labels", func() { KeyCombo(nil, false) })
 }

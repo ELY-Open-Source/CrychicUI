@@ -9,6 +9,6 @@ import (
 type AreaOptions = LineOptions
 
 // Area fills under each line series.
-func Area(c *ui.Context, label string, labels []string, series []Series, at *int, o AreaOptions) ui.Element {
-	return lines(c, label, labels, series, at, look{curve: mc.CurveMonotone, fill: true, h: o.Height, format: o.Format, comp: "Area"})
+func Area[L ui.ListValue[string], S ui.ListValue[Series]](label string, labels L, series S, at *ui.Signal[int], o AreaOptions) ui.Element {
+	return lines(label, list[string](labels), list[Series](series), at, look{curve: mc.CurveMonotone, fill: true, h: o.Height, format: o.Format, comp: "Area"})
 }

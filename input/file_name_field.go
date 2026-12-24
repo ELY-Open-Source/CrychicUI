@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,20 +15,18 @@ type FileNameFieldOptions struct {
 }
 
 // FileNameField edits a name while its extension stays fixed.
-func FileNameField(c *ui.Context, label string, name *string, extension string, o FileNameFieldOptions) ui.Element {
+func FileNameField(label string, name *ui.Signal[string], extension string, o FileNameFieldOptions) ui.Element {
 	if name == nil || strings.TrimSpace(extension) == "" {
 		panic("input: FileNameField needs a name and extension")
 	}
-	extension = strings.TrimPrefix(extension, ".")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		row.Children(func() {
-			in := ui.TextInputBase(c, name).Grow(1).Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3))
-			changed(root, in)
-			kit.Muted(c, "."+extension).Padding(t.Space(2), t.Space(3), t.Space(2), 0)
+		title := caption(label)
+		frame().Children(func() {
+			in := bare(name, o.Placeholder, fieldPad)
+			in.LabelledBy(title)
+			forward(root, in.Element)
+			kit.Muted("." + strings.TrimPrefix(extension, ".")).BaseStyle(s.Padding(8, 12, 8, 0))
 		})
 	})
 }

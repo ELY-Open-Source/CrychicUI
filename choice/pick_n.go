@@ -6,13 +6,18 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var shake = []ui.Keyframe{
-	{Value: 0}, {At: 60 * time.Millisecond, Value: -6}, {At: 120 * time.Millisecond, Value: 6},
-	{At: 180 * time.Millisecond, Value: -4}, {At: 240 * time.Millisecond, Value: 4}, {At: 300 * time.Millisecond, Value: 0},
-}
+var (
+	shake = []ui.Keyframe{
+		{Value: 0}, {At: 60 * time.Millisecond, Value: -6}, {At: 120 * time.Millisecond, Value: 6},
+		{At: 180 * time.Millisecond, Value: -4}, {At: 240 * time.Millisecond, Value: 4}, {At: 300 * time.Millisecond, Value: 0},
+	}
+	pickLook = s.Of(round, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+)
 
 // PickNOptions tune a PickN.
 type PickNOptions struct {
@@ -21,48 +26,35 @@ type PickNOptions struct {
 }
 
 // PickN is chips limited to n; extra choices shake.
-func PickN(c *ui.Context, label string, options []string, n int, selected *[]string, o PickNOptions) ui.Element {
-	distinct("PickN", options)
-	subset("PickN", options, selected)
-	if label == "" || n < 1 || n > len(options) || len(*selected) > n {
-		panic("choice: PickN needs a label and 1 <= n <= options, selection within n")
+func PickN[V ui.ListValue[string]](label string, list V, n int, selected *ui.Signal[[]string], o PickNOptions) ui.Element {
+	const bad = "PickN needs a label and 1 <= n <= options, selection within n"
+	items := options("PickN", list)
+	subset("PickN", items, selected)
+	if label == "" || n < 1 {
+		panic("choice: " + bad)
 	}
-	t := c.Theme()
-	root := ui.Row(c).Wrap().Gap(t.Space(2)).Label(label).FocusGroup(ui.Horizontal)
-	runs := ui.Local(root, "runs", func() map[string]uint64 { return map[string]uint64{} })
+	needs(func() bool { return n <= len(items()) && len(selected.Get()) <= n }, bad)
+	root := ui.Row().Label(label).FocusGroup(ui.Horizontal).BaseStyle(across, s.Wrap(true), s.Gap(8))
 	return root.Children(func() {
-		for _, option := range options {
-			on := slices.Contains(*selected, option)
-			shown := on
-			c.Key(option)
-			chip := ui.ToggleBase(c, &on).Label(option).Padding(t.Space(1), t.Space(3)).Radius(999)
-			bg, fg := t.Surface, t.Text
-			if shown {
-				bg, fg = t.Accent, t.AccentText
-			} else if chip.Hovered() {
-				bg = t.SurfaceHover
-			}
-			chip.Background(chip.AnimateColor("bg", bg, quick)).TextColor(chip.AnimateColor("fg", fg, quick))
-			if r := (*runs)[option]; r > 0 {
-				chip.Translate(chip.Keyframes("shake", shake, ui.KeyframeOptions{Run: r}), 0)
-			}
-			kit.Press(chip).Children(func() { ui.Text(c, option).SingleLine() })
-			if !chip.Changed() {
-				continue
-			}
-			if !shown && len(*selected) >= n {
-				(*runs)[option]++
-				sound.Play(sound.Error)
-				kit.Log("PickN", "refused", "limit", n)
-				if o.Refused != nil {
-					o.Refused()
+		ui.For(items, same, func(option string) {
+			x := ui.NewAnimated(0, ui.Animation{})
+			chip := ui.ButtonBase().Role(ui.RoleToggleButton).Checked(holds(selected, option)).Label(option).OnClick(func() {
+				now := selected.Peek()
+				if len(now) >= n && !slices.Contains(now, option) {
+					x.Play(shake)
+					sound.Play(sound.Error)
+					kit.Log("PickN", "refused", "limit", n)
+					if o.Refused != nil {
+						o.Refused()
+					}
+					return
 				}
-				continue
-			}
-			*selected = flip(*selected, option)
-			root.SetChanged()
-			sound.Play(sound.Toggle)
-			kit.Log("PickN", "toggled", "count", len(*selected))
-		}
+				selected.Set(flip(now, option))
+				root.SetChanged()
+				sound.Play(sound.Toggle)
+				kit.Log("PickN", "toggled", "count", len(selected.Peek()))
+			}).BaseStyle(pill).Style(pickLook, ui.LivePose(ui.AnimatedPose{X: x}))
+			kit.Press(chip).Children(func() { ui.Text(option).Style(single) })
+		})
 	})
 }

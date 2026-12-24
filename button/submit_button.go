@@ -1,10 +1,8 @@
 package button
 
 import (
-	"time"
-
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,36 +18,37 @@ const (
 )
 
 // SubmitButton morphs through idle, loading, success and error.
-func SubmitButton(c *ui.Context, label string, state SubmitState) ui.Element {
-	if state < SubmitIdle || state > SubmitError {
-		panic("button: SubmitButton state out of range")
-	}
-	t := c.Theme()
-	root := textBase(c, label).Disabled(state == SubmitLoading).Border(1, t.Border).Background(t.Surface)
-	previous := ui.Local(root, "previous", func() SubmitState { return state })
-	if state != *previous {
-		if state == SubmitSuccess {
+func SubmitButton[L ui.StringValue](label L, state func() SubmitState, onClick func()) ui.Element {
+	b := textBase("SubmitButton", label).Style(surface)
+	needs("SubmitButton", label, "state", state)
+	needs("SubmitButton", label, "onClick", onClick)
+	now := ui.NewMemo(func() SubmitState {
+		v := state()
+		if v < SubmitIdle || v > SubmitError {
+			panic("button: SubmitButton state out of range")
+		}
+		return v
+	})
+	loading := func() bool { return now.Get() == SubmitLoading }
+	last := now.Peek()
+	ui.Watch(now.Get, func(v, _ SubmitState) {
+		switch {
+		case v == last:
+		case v == SubmitSuccess:
 			sound.Play(sound.Success)
-		} else if state == SubmitError {
+		case v == SubmitError:
 			sound.Play(sound.Error)
 		}
-		*previous = state
-	}
-	root.Children(func() {
-		name := "arrow-up"
-		switch state {
-		case SubmitLoading:
-			name = "loader-circle"
-		case SubmitSuccess:
-			name = "check"
-		case SubmitError:
-			name = "x"
-		}
-		glyph := ui.Icon(c, icon.Must(name)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-		if state == SubmitLoading {
-			glyph.Rotate(glyph.Loop("spin", time.Second, ui.Linear) * 360)
-		}
-		ui.Text(c, label).SingleLine()
+		last = v
 	})
-	return root
+	return b.Style(s.When(loading, faded)).Busy(loading).OnClick(func() {
+		if now.Peek() != SubmitLoading {
+			onClick()
+		}
+	}).Children(func() {
+		swapping(func() string {
+			return [...]string{"arrow-up", "loader-circle", "check", "x"}[now.Get()]
+		}).Style(spinning(loading))
+		words(label)
+	})
 }

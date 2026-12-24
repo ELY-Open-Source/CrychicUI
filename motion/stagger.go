@@ -3,6 +3,8 @@ package motion
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,24 +14,22 @@ type StaggerOptions struct {
 	Step time.Duration
 }
 
-// Stagger builds n items, each arriving a step later.
-func Stagger(c *ui.Context, n int, item func(i int), o StaggerOptions) ui.Element {
-	if n < 0 || item == nil || o.Step < 0 {
+// Stagger lists items, each arriving a step later.
+func Stagger[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, item func(T), o StaggerOptions) ui.Element {
+	if item == nil || o.Step < 0 {
 		panic("motion: Stagger needs n ≥ 0, an item and a positive Step")
 	}
 	if o.Step == 0 {
 		o.Step = 40 * time.Millisecond
 	}
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2))
-	start := ui.Local(root, "start", func() time.Time { return c.Now() })
-	return root.Children(func() {
-		for i := range n {
-			c.Key(i)
-			w := ui.Box(c)
-			delay := ui.Local(w, "delay", func() time.Duration { return max(start.Add(time.Duration(i)*o.Step).Sub(c.Now()), 0) })
-			k := w.Keyframes("crychic.in", arrive, ui.KeyframeOptions{Delay: *delay})
-			w.Opacity(k).Translate(0, (1-k)*t.Space(2)).Children(func() { item(i) })
-		}
+	all := follow("Stagger", list[T]("Stagger", items), key)
+	c, rise := ui.Current(), kit.Space(2)
+	start := c.Now()
+	return ui.Column().BaseStyle(s.Gap(8)).Children(func() {
+		each(all, func(_ K, at func() spot[T]) {
+			turn := start.Add(time.Duration(ui.Untrack(at).index) * o.Step)
+			k := ui.Keyframes(arrive, ui.KeyframeOptions{Delay: max(turn.Sub(c.Now()), 0)})
+			ui.Box().Style(rising(k.Get, rise)).Children(inner(at, key, item))
+		})
 	})
 }

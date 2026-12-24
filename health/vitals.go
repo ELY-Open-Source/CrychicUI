@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,8 +20,8 @@ const (
 
 // Vital is one reading; Value is shown as given.
 type Vital struct {
-	Name, Value, Unit, Icon string
-	Range                   Range
+	ID, Name, Value, Unit, Icon string
+	Range                       Range
 }
 
 // VitalsOptions word the grid; Ranges are normal, high and low.
@@ -30,46 +31,54 @@ type VitalsOptions struct {
 }
 
 // Vitals lays readings out as tiles marked by range.
-func Vitals(c *ui.Context, vitals []Vital, o VitalsOptions) ui.Element {
+func Vitals[V ui.ListValue[Vital]](vitals V, o VitalsOptions) ui.Element {
 	def(&o.Title, "Vitals")
-	if len(vitals) == 0 {
-		panic(fmt.Sprintf("health: Vitals %q needs readings", o.Title))
-	}
-	names := make([]string, len(vitals))
-	for i, v := range vitals {
-		if strings.TrimSpace(v.Value) == "" || v.Icon == "" || v.Range < InRange || v.Range > Low {
-			panic(fmt.Sprintf("health: Vitals reading %q needs a value, an icon and a range", v.Name))
+	read, id := kit.List[Vital](vitals), func(v Vital) string { return v.ID }
+	now := ui.NewMemoFunc(func() (all []Vital) {
+		if read != nil {
+			all = read()
 		}
-		names[i] = v.Name
-	}
-	unique("Vitals", names)
+		if len(all) == 0 {
+			panic(fmt.Sprintf("health: Vitals %q needs readings", o.Title))
+		}
+		names := make([]string, len(all))
+		for i, v := range all {
+			if strings.TrimSpace(v.Value) == "" || v.Icon == "" || v.Range < InRange || v.Range > Low {
+				panic(fmt.Sprintf("health: Vitals reading %q needs a value, an icon and a range", v.Name))
+			}
+			names[i] = v.Name
+		}
+		unique("Vitals", names)
+		kit.Unique(all, id, fmt.Sprintf("health: Vitals %q", o.Title))
+		return all
+	}, nil)
 	for i, r := range [...]string{"Normal", "High", "Low"} {
 		def(&o.Ranges[i], r)
 	}
-	t := c.Theme()
-	inks := [3]ui.Color{t.Success, t.Danger, t.Warning}
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "activity", o.Title, nil)
-		grid := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2)).Padding(t.Space(3))
-		grid.Children(func() {
-			for i, v := range vitals {
-				ink := inks[v.Range]
-				cell := ui.Column(c).MinWidth(0).Gap(t.Space(1.5)).Padding(t.Space(3)).Radius(t.Radius).Border(1, t.Border).
-					Background(ink.Alpha(0.04))
-				kit.Stagger(c, grid, cell, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						glyph(c, v.Icon, 16).TextColor(ink)
-						kit.Muted(c, v.Name).FontSize(t.Rem(0.7)).Grow(1).MinWidth(0).SingleLine()
-					})
-					ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-						kit.Numeric(c, v.Value).FontSize(t.Rem(1.2)).Bold().MinWidth(0).SingleLine()
-						kit.Muted(c, v.Unit).FontSize(t.Rem(0.66)).Shrink(0).MaxWidth(t.Space(14)).SingleLine()
-					})
-					ui.Row(c).Children(func() { kit.Chip(c, o.Ranges[v.Range], ink) })
-				})
-			}
+	return card().Role(ui.RoleList).Label(o.Title).Children(func() {
+		kit.CardHead("activity", o.Title, nil)
+		ui.Box().BaseStyle(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(_ string, vital func() Vital) { arrive(vitalCell(vital, o.Ranges)) })
 		})
 	})
-	return root
+}
+
+// vitalCell is one reading, tinted by its range.
+func vitalCell(vital func() Vital, ranges [3]string) ui.Element {
+	inks := [3]s.Color{s.Palette.Success, s.Palette.Danger, s.Palette.Warning}
+	ink := func() s.Color { return inks[vital().Range] }
+	cell := ui.Column().BaseStyle(s.Gap(6), s.Padding(12)).Style(s.MinWidth(0), s.Radius(kit.Radius(1)), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border), s.Background(func() s.Color { return ink().Alpha(0.04) }))
+	return cell.Children(func() {
+		ui.Box().BaseStyle(pillBase).Style(filled).Children(func() {
+			glyph(func() string { return vital().Icon }, 16).Style(s.TextColor(ink))
+			kit.Muted(func() string { return vital().Name }).Style(rem(0.7), restLine)
+		})
+		ui.Box().BaseStyle(across, s.Align(s.End), s.Gap(4)).Style(filled).Children(func() {
+			kit.Numeric(func() string { return vital().Value }).Style(rem(1.2), bold, s.MinWidth(0), s.SingleLine(true))
+			kit.Muted(func() string { return vital().Unit }).BaseStyle(s.MaxWidth(56)).Style(rem(0.66), kept, s.SingleLine(true))
+		})
+		ui.Row().Children(func() { kit.Chip(func() string { return ranges[vital().Range] }, ink) })
+	})
 }

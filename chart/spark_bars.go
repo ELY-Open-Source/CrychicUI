@@ -1,6 +1,7 @@
 package chart
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -9,16 +10,16 @@ import (
 type SparkBarsOptions = SparklineOptions
 
 // SparkBars are tiny bars without axes.
-func SparkBars(c *ui.Context, label string, vs []float64, o SparkBarsOptions) ui.Element {
-	return spark(c, label, vs, o, "SparkBars", func(p *ui.Painter, r ui.Rect, ys []float32, g float32, hot int, ink ui.Color) {
+func SparkBars[V ui.ListValue[float64]](label string, vs V, o SparkBarsOptions) ui.Element {
+	return spark(label, list[float64](vs), o, "SparkBars", func(p *ui.Painter, r ui.Rect, ys []float32, now scene) {
 		w := r.W / float32(len(ys))
 		for i, y := range ys {
-			k := ink.Alpha(0.6)
-			if i == hot {
-				k = ink
+			ink := s.Palette.Accent
+			if i != now.hot {
+				ink = ink.Alpha(0.6)
 			}
-			top := mc.Y(r, y*g)
-			p.Fill(ui.Rect{X: r.X + w*float32(i) + 1, Y: top, W: w - 2, H: r.Y + r.H - top}, k, 1)
+			top := mc.Y(r, y*now.g)
+			p.Fill(ui.Rect{X: r.X + w*float32(i) + 1, Y: top, W: w - 2, H: r.Y + r.H - top}, ink, 1)
 		}
 	})
 }

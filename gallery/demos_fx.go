@@ -1,9 +1,8 @@
-//go:build demos_fx
-
 package gallery
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/fx"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,79 +35,74 @@ var fxEntries = []Entry{
 func init() { register(fxEntries...) }
 
 // stage is the sample content the backdrops sit behind.
-func stage(c *ui.Context) func() {
-	return func() {
-		ui.Column(c).Fill().Center().Padding(24).Children(func() { ui.Text(c, "Every part moves").Bold().FontSize(20) })
-	}
+func stage() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).
+		Children(func() { ui.Text("Every part moves").Style(bold, s.FontSize(20)) })
 }
 
-func demoGridBackdrop(c *ui.Context, log func(string)) { fx.GridBackdrop(c, stage(c)).Width(360) }
+func demoGridBackdrop(log func(string)) { fx.GridBackdrop(stage).Style(s.Width(360)) }
 
-func demoDotBackdrop(c *ui.Context, log func(string)) { fx.DotBackdrop(c, stage(c)).Width(360) }
+func demoDotBackdrop(log func(string)) { fx.DotBackdrop(stage).Style(s.Width(360)) }
 
-func demoGradientBackdrop(c *ui.Context, log func(string)) {
-	fx.GradientBackdrop(c, stage(c)).Width(360)
+func demoGradientBackdrop(log func(string)) { fx.GradientBackdrop(stage).Style(s.Width(360)) }
+
+func demoAurora(log func(string)) { fx.Aurora(stage).Style(s.Width(360)) }
+
+func demoSpotlight(log func(string)) {
+	hover(log, "light on", "light off", func() { fx.Spotlight(stage) }).Style(s.Width(360))
 }
 
-func demoAurora(c *ui.Context, log func(string)) { fx.Aurora(c, stage(c)).Width(360) }
+func demoStarfield(log func(string)) { fx.Starfield(stage).Style(s.Width(360)) }
 
-func demoSpotlight(c *ui.Context, log func(string)) {
-	s := fx.Spotlight(c, stage(c)).Width(360)
-	hover(s, log, "light on", "light off")
+func demoParticles(log func(string)) { fx.Particles(stage).Style(s.Width(360)) }
+
+func demoConfetti(log func(string)) {
+	trigger(log, "Celebrate", func(run *ui.Signal[uint64]) { fx.Confetti(run.Get, stage).Style(s.Width(360)) })
 }
 
-func demoStarfield(c *ui.Context, log func(string)) { fx.Starfield(c, stage(c)).Width(360) }
-
-func demoParticles(c *ui.Context, log func(string)) { fx.Particles(c, stage(c)).Width(360) }
-
-func demoConfetti(c *ui.Context, log func(string)) {
-	trigger(c, log, "Celebrate", func(run uint64) { fx.Confetti(c, run, stage(c)).Width(360) })
+func demoFireworks(log func(string)) {
+	trigger(log, "Launch", func(run *ui.Signal[uint64]) { fx.Fireworks(run.Get, stage).Style(s.Width(360)) })
 }
 
-func demoFireworks(c *ui.Context, log func(string)) {
-	trigger(c, log, "Launch", func(run uint64) { fx.Fireworks(c, run, stage(c)).Width(360) })
+func demoSnowfall(log func(string)) { fx.Snowfall(stage).Style(s.Width(360)) }
+
+func demoRainfall(log func(string)) { fx.Rainfall(stage).Style(s.Width(360)) }
+
+func demoBubbles(log func(string)) { fx.Bubbles(stage).Style(s.Width(360)) }
+
+func demoMeteors(log func(string)) { fx.Meteors(stage).Style(s.Width(360)) }
+
+func demoSparkles(log func(string)) {
+	fx.Sparkles(func() { ui.Text("New").Style(bold, s.FontSize(24)) })
 }
 
-func demoSnowfall(c *ui.Context, log func(string)) { fx.Snowfall(c, stage(c)).Width(360) }
-
-func demoRainfall(c *ui.Context, log func(string)) { fx.Rainfall(c, stage(c)).Width(360) }
-
-func demoBubbles(c *ui.Context, log func(string)) { fx.Bubbles(c, stage(c)).Width(360) }
-
-func demoMeteors(c *ui.Context, log func(string)) { fx.Meteors(c, stage(c)).Width(360) }
-
-func demoSparkles(c *ui.Context, log func(string)) {
-	fx.Sparkles(c, func() { ui.Text(c, "New").Bold().FontSize(24) })
+func demoBorderBeam(log func(string)) {
+	fx.BorderBeam(func() { ui.Text("A beam runs round this card.") })
 }
 
-func demoBorderBeam(c *ui.Context, log func(string)) {
-	fx.BorderBeam(c, func() { ui.Text(c, "A beam runs round this card.") })
+func demoConicBorder(log func(string)) {
+	fx.ConicBorder(func() { ui.Text("Colors turn round this card.") })
 }
 
-func demoConicBorder(c *ui.Context, log func(string)) {
-	fx.ConicBorder(c, func() { ui.Text(c, "Colors turn round this card.") })
+func demoShineBorder(log func(string)) {
+	fx.ShineBorder(func() { ui.Text("A sheen crosses this border.") })
 }
 
-func demoShineBorder(c *ui.Context, log func(string)) {
-	fx.ShineBorder(c, func() { ui.Text(c, "A sheen crosses this border.") })
+func demoMagicCard(log func(string)) {
+	hover(log, "glow on", "glow off", func() {
+		fx.MagicCard(func() {
+			ui.Text("Magic card").Style(bold)
+			ui.Text("Move the pointer across it.")
+		})
+	}).Style(s.Width(300))
 }
 
-func demoMagicCard(c *ui.Context, log func(string)) {
-	m := fx.MagicCard(c, func() {
-		ui.Text(c, "Magic card").Bold()
-		ui.Text(c, "Move the pointer across it.")
-	}).Width(300)
-	hover(m, log, "glow on", "glow off")
-}
+func demoGradientText(log func(string)) { fx.GradientText("Small parts, put together") }
 
-func demoGradientText(c *ui.Context, log func(string)) {
-	fx.GradientText(c, "Small parts, put together")
-}
+func demoFlowingText(log func(string)) { fx.FlowingText("Colors that keep moving") }
 
-func demoFlowingText(c *ui.Context, log func(string)) { fx.FlowingText(c, "Colors that keep moving") }
+func demoShinyText(log func(string)) { fx.ShinyText("Loading your feed") }
 
-func demoShinyText(c *ui.Context, log func(string)) { fx.ShinyText(c, "Loading your feed") }
+func demoRetroGrid(log func(string)) { fx.RetroGrid(stage).Style(s.Width(360)) }
 
-func demoRetroGrid(c *ui.Context, log func(string)) { fx.RetroGrid(c, stage(c)).Width(360) }
-
-func demoRippleBackdrop(c *ui.Context, log func(string)) { fx.RippleBackdrop(c, stage(c)).Width(360) }
+func demoRippleBackdrop(log func(string)) { fx.RippleBackdrop(stage).Style(s.Width(360)) }

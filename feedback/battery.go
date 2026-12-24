@@ -3,40 +3,43 @@ package feedback
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Battery fills to a level; charging pulses a bolt.
-func Battery(c *ui.Context, label string, level float64, charging bool) ui.Element {
-	if label == "" {
-		panic("feedback: Battery needs a label")
+func Battery[V ui.FloatValue, B ui.BoolValue](label string, level V, charging B) ui.Element {
+	v := fraction("Battery", ui.Untrack(named("Battery", label)), "level", level)
+	needed("Battery", label, "charging", charging)
+	c, on, fill := ui.Current(), flag(charging), eases(v, ui.Smooth)
+	tint := func() s.Color {
+		switch {
+		case on():
+			return s.Palette.Accent
+		case v.Get() <= 0.2:
+			return s.Palette.Danger
+		}
+		return s.Palette.Success
 	}
-	v := fraction("Battery", level)
-	t := c.Theme()
-	w, h, line := t.Space(8), t.Space(4), t.Space(0.375)
-	tint := t.Success
-	switch {
-	case charging:
-		tint = t.Accent
-	case v <= 0.2:
-		tint = t.Danger
-	}
-	root := ui.Row(c).AlignSelf(ui.Start).Role(ui.RoleMeter).Label(label).Range(0, 1, level)
+	root := ui.Row().Style(atStart).Role(ui.RoleMeter).Label(label).Range(0, 1, v)
 	return root.Children(func() {
-		// One cell stacks the bolt over the body.
-		ui.Grid(c).Columns(1).Children(func() {
-			body := ui.Box(c).ColumnStart(1).RowStart(1).Size(w, h).Radius(t.Space(1)).Border(line, t.TextMuted)
+		ui.ZStack().Children(func() {
+			body := ui.Box().BaseStyle(s.Size(32, 16)).
+				Style(s.Radius(kit.Space(1)), s.BorderWidth(kit.Space(0.375)), s.BorderColor(s.Palette.TextMuted))
 			body.Children(func() {
-				fill := ui.Box(c).Absolute().Top(t.Space(0.5)).Bottom(t.Space(0.5)).Start(t.Space(0.5)).Radius(t.Space(0.5))
-				fill.Background(fill.AnimateColor("tint", tint, quick)).Width((w - 2*line - t.Space(1)) * fill.AnimateTo("v", v, ui.Smooth))
+				inset, room := kit.Space(0.5), kit.Space(6.25)
+				ui.Box().Style(s.Position(s.Absolute), s.Top(inset), s.Bottom(inset), s.InsetStart(inset), s.Radius(inset),
+					eased, s.Background(tint), s.Width(func() float32 { return room() * fill.Get() }))
 			})
-			if charging {
-				bolt := ui.Icon(c, icon.Must("zap")).ColumnStart(1).RowStart(1).JustifySelf(ui.Center).AlignSelf(ui.Center).
-					Size(16, 16).TextColor(t.Text)
-				bolt.Opacity(0.4 + 0.6*bolt.Loop("pulse", 1200*time.Millisecond, ui.Bounce(ui.EaseInOut)))
-			}
+			ui.Show(on, func() {
+				glyph("zap").Style(s.TextColor(s.Palette.Text),
+					ui.LiveOpacity(glow(0.4, 1, 1200*time.Millisecond, ui.Bounce(ui.EaseInOut))))
+			})
 		})
-		ui.Box(c).Size(t.Space(0.75), h/2).Radius(0, t.Space(0.5), t.Space(0.5), 0).Background(t.TextMuted)
+		ui.Box().BaseStyle(s.Size(3, 8)).Style(s.Background(s.Palette.TextMuted), s.Dynamic(func() s.Attr {
+			r := c.Theme().Space(0.5)
+			return s.Radius(0, r, r, 0)
+		}))
 	})
 }

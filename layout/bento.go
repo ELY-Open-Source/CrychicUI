@@ -2,28 +2,31 @@ package layout
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // BentoTile spans Cols and Rows; zero spans one.
 type BentoTile struct {
+	ID         string
 	Cols, Rows int
 	Content    func()
 }
 
 // Bento is a grid of spanning tiles; tiles lift.
-func Bento(c *ui.Context, columns int, tiles []BentoTile) ui.Element {
+func Bento(columns int, tiles []BentoTile) ui.Element {
 	if columns < 1 {
 		panic("layout: Bento needs a column")
 	}
-	t := c.Theme()
-	return ui.Grid(c).FillWidth().Columns(columns).Gap(t.Space(3)).Children(func() {
-		for i, tile := range tiles {
+	kit.Unique(tiles, func(t BentoTile) string { return t.ID }, "layout: Bento")
+	return ui.Box().BaseStyle(s.Gap(12)).Style(s.Width(s.Fill), s.Columns(s.Repeat(columns, s.Fr(1)))).Children(func() {
+		for _, tile := range tiles {
 			cols, rows := max(tile.Cols, 1), max(tile.Rows, 1)
 			if tile.Cols < 0 || tile.Rows < 0 || cols > columns {
 				panic("layout: Bento tile span out of range")
 			}
-			kit.Lift(kit.Card(c).Key(i).Padding(t.Space(4)).Gap(t.Space(2))).ColumnSpan(cols).RowSpan(rows).
+			need("Bento", "tile content", tile.Content)
+			kit.Lift(kit.Card().BaseStyle(s.Padding(16), s.Gap(8))).Style(s.ColumnSpan(cols), s.RowSpan(rows)).
 				Children(tile.Content)
 		}
 	})

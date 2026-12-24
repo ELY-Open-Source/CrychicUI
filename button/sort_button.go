@@ -1,9 +1,9 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,26 +18,26 @@ const (
 )
 
 // SortButton cycles none, ascending and descending.
-func SortButton(c *ui.Context, label string, direction *SortDirection) ui.Element {
-	if direction == nil || *direction < SortNone || *direction > SortDescending {
-		panic("button: SortButton needs a valid direction")
+func SortButton[L ui.StringValue](label L, direction *ui.Signal[SortDirection]) ui.Element {
+	const bad = "button: SortButton needs a valid direction"
+	if direction == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := textBase(c, label).Border(1, t.Border).Background(t.Surface)
-	root.Children(func() {
-		ui.Text(c, label).SingleLine()
-		name := "arrow-up-down"
-		if *direction != SortNone {
-			name = "arrow-up"
-		}
-		arrow := ui.Icon(c, icon.Must(name)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-		arrow.Rotate(arrow.AnimateTo("turn", 180*unit(*direction == SortDescending), ui.Snappy))
-	})
-	if root.Clicked() {
-		*direction = (*direction + 1) % 3
+	root := textBase("SortButton", label).Style(surface)
+	return kit.OnClick(root, sound.Tick, func() {
+		direction.Set((direction.Peek() + 1) % 3)
+		kit.Log("SortButton", "changed", "direction", direction.Peek())
 		root.SetChanged()
-		sound.Play(sound.Tick)
-		kit.Log("SortButton", "changed", "direction", *direction)
-	}
-	return root
+	}).Children(func() {
+		words(label)
+		swapping(func() string {
+			switch direction.Get() {
+			case SortNone:
+				return "arrow-up-down"
+			case SortAscending, SortDescending:
+				return "arrow-up"
+			}
+			panic(bad)
+		}).Style(snappy, s.When(func() bool { return direction.Get() == SortDescending }, s.Rotate(180)))
+	})
 }

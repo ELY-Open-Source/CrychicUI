@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,44 +15,34 @@ type CheckGroupOptions struct {
 }
 
 // CheckGroup is checks under a parent that goes mixed.
-func CheckGroup(c *ui.Context, labels []string, selected *[]string, o CheckGroupOptions) ui.Element {
-	distinct("CheckGroup", labels)
-	subset("CheckGroup", labels, selected)
+func CheckGroup[V ui.ListValue[string]](labels V, selected *ui.Signal[[]string], o CheckGroupOptions) ui.Element {
+	items := options("CheckGroup", labels)
+	subset("CheckGroup", items, selected)
 	if o.AllLabel == "" {
 		o.AllLabel = "Select all"
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
-	return root.Children(func() {
-		n := len(*selected)
-		all := n == len(labels)
-		c.Key("all")
-		parent := ui.CheckboxBase(c, &all).Label(o.AllLabel).Gap(t.Space(2))
-		if n > 0 && !all {
-			parent.Mixed()
-		}
-		parent.Children(func() {
-			box(c, parent, n == len(labels), n > 0 && n < len(labels))
-			ui.Text(c, o.AllLabel).Bold()
+	all := func() bool { return len(selected.Get()) == len(items()) }
+	some := func() bool { return len(selected.Get()) > 0 && !all() }
+	root := ui.Column()
+	set := func(event string, next []string) {
+		selected.Set(next)
+		root.SetChanged()
+		kit.Log("CheckGroup", event, "count", len(next))
+	}
+	return root.BaseStyle(s.Gap(8)).Style(s.Width(s.Fill)).Children(func() {
+		parent := toggled(ui.RoleCheckBox, all, func() {
+			if ui.Untrack(all) {
+				set("all", nil)
+			} else {
+				set("all", slices.Clone(ui.Untrack(items)))
+			}
 		})
-		if kit.Changed(parent, sound.Toggle) {
-			*selected = nil
-			if all {
-				*selected = slices.Clone(labels)
-			}
-			root.SetChanged()
-			kit.Log("CheckGroup", "all", "count", len(*selected))
-		}
-		ui.Column(c).PaddingStart(t.Space(6)).Gap(t.Space(2)).Children(func() {
-			for _, label := range labels {
-				on := slices.Contains(*selected, label)
-				c.Key(label)
-				if Check(c, label, &on).Changed() {
-					*selected = flip(*selected, label)
-					root.SetChanged()
-					kit.Log("CheckGroup", "toggled", "count", len(*selected))
-				}
-			}
+		checkRow(parent.AccessMixed(some), o.AllLabel, all, some, bold)
+		ui.Column().BaseStyle(s.Gap(8), s.PaddingStart(24)).Children(func() {
+			ui.For(items, same, func(label string) {
+				on := holds(selected, label)
+				checkRow(toggled(ui.RoleCheckBox, on, func() { set("toggled", flip(selected.Peek(), label)) }), label, on, nil)
+			})
 		})
 	})
 }

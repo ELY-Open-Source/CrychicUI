@@ -1,8 +1,11 @@
 package color
 
 import (
+	"fmt"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,43 +15,51 @@ type HarmonyOptions struct {
 	Names [3]string
 }
 
+// turns are each row's hues away from the base.
+var turns = [3][]float64{{180}, {120, 240}, {-30, 30}}
+
 // Harmony offers base's complement, triad and analogous colors.
-func Harmony(c *ui.Context, label string, base ui.Color, value *ui.Color, o HarmonyOptions) ui.Element {
+func Harmony[C s.ColorValue](label string, base C, value *ui.Signal[s.Color], o HarmonyOptions) ui.Element {
 	if label == "" || value == nil {
 		panic("color: Harmony needs a label and a color")
+	}
+	from := follow(base)
+	if from == nil {
+		panic(fmt.Sprintf("color: Harmony %q requires non-nil base", label))
 	}
 	if o.Names == ([3]string{}) {
 		o.Names = [3]string{"Complement", "Triad", "Analogous"}
 	}
-	t := c.Theme()
-	l, ch, h := oklch(base)
-	turn := func(by float64) ui.Color { return ui.Oklch(float32(l), float32(ch), float32(h+by)).SRGB() }
-	groups := [3][]ui.Color{{turn(180)}, {turn(120), turn(240)}, {turn(-30), turn(30)}}
-	size := t.Space(9)
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(2)).Label(label)
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(start).Role(ui.RoleGroup).Label(label)
 	return root.Children(func() {
-		for g, cols := range groups {
-			c.Key(g)
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				kit.Muted(c, o.Names[g]).Width(t.Space(24))
-				swatch(c, base, size, size)
-				for i, col := range cols {
-					c.Key(i)
-					b := kit.Press(ui.ButtonBase(c).Label(hexOf(col)).Tooltip(hexOf(col)).Size(size, size).Padding(t.Space(0.5)).Radius(t.Radius))
-					ring := t.Accent.Alpha(0)
-					if col == *value {
-						ring = t.Accent
-					}
-					b.Border(2, b.AnimateColor("ring", ring, ui.Snappy)).Children(func() {
-						swatch(c, col, size-t.Space(1)-4, size-t.Space(1)-4)
+		for g, by := range turns {
+			ui.Row().BaseStyle(row, s.Gap(8)).Children(func() {
+				kit.Muted(o.Names[g]).BaseStyle(s.Width(96))
+				swatch(from.Get, s.Size(36, 36))
+				for i, turn := range by {
+					col := ui.NewMemo(func() s.Color {
+						l, ch, h := oklch(from.Get())
+						return s.Oklch(float32(l), float32(ch), float32(h+turn)).SRGB()
 					})
-					if kit.Clicked(b, sound.Select) {
-						*value = col
+					pick(col, value, func() {
 						root.SetChanged()
 						kit.Log("Harmony", "picked", "row", g, "index", i)
-					}
+					}).BaseStyle(ringBase, s.Size(36, 36))
 				}
 			})
 		}
 	})
+}
+
+// pick is a button for col, ringed while chosen.
+func pick(col *ui.Memo[s.Color], value *ui.Signal[s.Color], picked func()) ui.Element {
+	name, chosen := func() string { return hexOf(col.Get()) }, follow(value)
+	b := kit.Press(ui.ButtonBase().Label(name).Tooltip(name)).
+		Style(ringLook, s.Radius(kit.Radius(1)), s.When(func() bool { return col.Get() == chosen.Get() }, ringed))
+	return kit.OnClick(b, sound.Select, func() {
+		if chosen.Peek() != col.Peek() {
+			value.Set(col.Peek())
+			picked()
+		}
+	}).Children(func() { swatch(col.Get, filled) })
 }

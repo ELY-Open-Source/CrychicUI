@@ -1,9 +1,14 @@
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // VDivider is a vertical hairline growing from center.
-func VDivider(c *ui.Context) ui.Element {
-	line := ui.Box(c).FillHeight().Width(1).Background(c.Theme().Border)
-	return line.Scale(1, grow(line))
+func VDivider() ui.Element {
+	long := grow()
+	return ui.Box().Style(s.Width(1), s.Height(s.Fill), s.Background(s.Palette.Border), ui.LivePose(func() s.Transform {
+		return s.Transform{ScaleY: max(long.Get(), least)}
+	}))
 }

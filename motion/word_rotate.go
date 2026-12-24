@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,8 +14,11 @@ type WordRotateOptions struct {
 	Every time.Duration
 }
 
-// WordRotate cycles words, each sliding up; Changed marks rotations.
-func WordRotate(c *ui.Context, words []string, o WordRotateOptions) ui.Element {
+// turning slides a word in from below and out above.
+var turning = s.Of(moving(ui.Snappy, nil), s.Enter(s.Y(17.5), s.Opacity(0)), s.Exit(s.Y(-17.5), s.Opacity(0)))
+
+// WordRotate cycles words, each sliding up; OnChange hears rotations.
+func WordRotate(words []string, o WordRotateOptions) ui.Element {
 	if len(words) == 0 || o.Every < 0 {
 		panic("motion: WordRotate needs words and a positive Every")
 	}
@@ -26,23 +30,24 @@ func WordRotate(c *ui.Context, words []string, o WordRotateOptions) ui.Element {
 	if o.Every == 0 {
 		o.Every = 2 * time.Second
 	}
-	h := c.Theme().Rem(1.25)
-	root := ui.Box(c).ClipY()
-	start := ui.Local(root, "start", func() time.Time { return c.Now() })
-	n := int(c.Now().Sub(*start) / o.Every)
+	c, turn := ui.Current(), ui.NewSignal(0)
+	start, root := c.Now(), ui.Box().Style(s.Overflow(s.ClipY))
 	if len(words) > 1 {
-		c.After(start.Add(time.Duration(n+1) * o.Every).Sub(c.Now()))
+		stop := func() {}
+		var rotate func()
+		wait := func() { stop = c.After(start.Add(time.Duration(turn.Peek()+1)*o.Every).Sub(c.Now()), rotate) }
+		rotate = func() {
+			if n := int(c.Now().Sub(start) / o.Every); n != turn.Peek() {
+				turn.Set(n)
+				kit.Log("WordRotate", "rotated", "index", n%len(words))
+				root.SetChanged()
+			}
+			wait()
+		}
+		wait()
+		ui.OnCleanup(func() { stop() })
 	}
-	i := n % len(words)
-	last := ui.Local(root, "last", func() int { return n })
-	if n != *last {
-		*last = n
-		kit.Log("WordRotate", "rotated", "index", i)
-		root.SetChanged()
-	}
-	slide := ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Y: h}, Exit: &ui.Motion{Y: -h}}
 	return root.Children(func() {
-		c.Key(n)
-		ui.Text(c, words[i]).Transition(slide)
+		ui.DynamicOn(turn.Get, func(n int) { ui.Text(words[n%len(words)]).Style(turning) })
 	})
 }

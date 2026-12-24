@@ -4,24 +4,32 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// TimelineItem is one event of a Timeline.
+type TimelineItem struct{ ID, Text string }
+
+var (
+	timelineBase = s.Of(s.Width(s.Fill), s.Gap(12))
+	eventBase    = s.Of(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(8))
+	stemBase     = s.Of(s.Width(1), s.Height(24), s.Background(s.Palette.Border))
+)
+
 // Timeline staggers vertical events with dots and a line.
-func Timeline(c *ui.Context, events []string) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-		for i, event := range events {
-			row := ui.Row(c).Key(i).Gap(t.Space(2)).AlignItems(ui.Start)
-			kit.Arrive(row, ui.Pose{Y: 4, Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				ui.Column(c).Width(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999).Background(t.Accent)
-					if i < len(events)-1 {
-						ui.Box(c).Width(1).Height(t.Space(6)).Background(t.Border)
-					}
+func Timeline[V ui.ListValue[TimelineItem]](events V) ui.Element {
+	all := follow("Timeline", events, func(it TimelineItem) string { return it.ID })
+	return ui.Column().BaseStyle(timelineBase).Children(func() {
+		rows(all, func(i int, at func() spot[TimelineItem]) {
+			row := ui.Box().BaseStyle(eventBase)
+			kit.Arrive(row, kit.From{Y: 4, Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
+				ui.Column().BaseStyle(s.Width(8), s.Align(s.Center)).Children(func() {
+					ui.Box().BaseStyle(smallDot, s.Background(s.Palette.Accent))
+					ui.Box().BaseStyle(stemBase).Hidden(func() bool { return at().last })
 				})
-				ui.Text(c, event).Grow(1)
+				ui.Text(func() string { return at().item.Text }).Style(s.Grow(1))
 			})
-		}
+		})
 	})
 }

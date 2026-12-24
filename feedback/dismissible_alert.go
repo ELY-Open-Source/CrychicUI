@@ -2,7 +2,6 @@ package feedback
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,29 +11,23 @@ type DismissibleAlertOptions struct {
 	Close string
 }
 
-var collapse = ui.ElementTransition{Exit: &ui.Motion{Collapse: true}}
-
 // DismissibleAlert is a closable alert that collapses out.
-func DismissibleAlert(c *ui.Context, tone Tone, title, body string, open *bool, o DismissibleAlertOptions) ui.Element {
+func DismissibleAlert(tone Tone, title, body string, open *ui.Signal[bool], o DismissibleAlertOptions) ui.Element {
 	if open == nil {
 		panic("feedback: DismissibleAlert needs open state")
 	}
-	if o.Close == "" {
-		o.Close = "Dismiss"
-	}
-	root := ui.Column(c).FillWidth()
+	def(&o.Close, "Dismiss")
+	root := ui.Column().Style(filled)
 	return root.Children(func() {
-		if !*open {
-			return
-		}
-		c.Key("alert")
-		box := alertBox(c, tone, title, body, func() {
-			if kit.Clicked(closer(c, o.Close), sound.Close) {
-				*open = false
-				root.SetChanged()
-				kit.Log("DismissibleAlert", "closed")
-			}
+		ui.Show(open, func() {
+			box := alertBox(tone, words(title), words(body), func() {
+				closer(o.Close, func() {
+					open.Set(false)
+					kit.Log("DismissibleAlert", "closed")
+					root.SetChanged()
+				})
+			})
+			kit.Arrive(box.Style(collapse), kit.From{Y: -6, Fade: 1}, 0)
 		})
-		kit.Arrive(box, ui.Pose{Y: -6, Fade: 1}, 0).Transition(collapse)
 	})
 }

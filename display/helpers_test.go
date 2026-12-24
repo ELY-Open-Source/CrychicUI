@@ -1,101 +1,122 @@
 package display
 
 import (
+	"fmt"
 	"image"
 	stdcolor "image/color"
-	"slices"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
-	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
-}
-
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	if !tt.FramePending() {
-		t.Errorf("%s: no animation", what)
-	}
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s: animation never settled", what)
-	}
-}
-
-func near(img *image.RGBA, x, y int, want ui.Color) bool {
+func near(img *image.RGBA, x, y int, want s.Color) bool {
 	p := img.RGBAAt(x, y)
 	d := func(a, b uint8) bool { return a-b < 4 || b-a < 4 }
 	return d(p.R, want.R) && d(p.G, want.G) && d(p.B, want.B)
 }
 
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
+// painted counts the pixels of r in color want.
+func painted(tt *ui.Tester, r ui.Rect, want s.Color) int {
+	img, n := tt.Image(), 0
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if near(img, x, y, want) {
+				n++
+			}
 		}
-	}()
-	fn()
+	}
+	return n
 }
 
-func testBitmap() *ui.Bitmap {
+// shape lists what r shows on the background.
+func shape(tt *ui.Tester, r ui.Rect) string {
+	img, box := tt.Image(), image.Rectangle{}
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if !near(img, x, y, ui.LightTheme().Background) {
+				box = box.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	out := fmt.Sprint(box.Size())
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		for x := box.Min.X; x < box.Max.X; x++ {
+			out += fmt.Sprint(img.RGBAAt(x, y))
+		}
+	}
+	return out
+}
+
+// glyph is the shape of a plain icon.
+func glyph(t *testing.T, name string, size float32, c s.Color) string {
+	t.Helper()
+	tt := uitest.Open(t, func() {
+		ui.Icon(icon.Must(name)).BaseStyle(s.Size(size, s.Length(size)), s.TextColor(c))
+	}, 100, 100)
+	return shape(tt, ui.Rect{W: 100, H: 100})
+}
+
+// measures checks the range and value that a gauge tells.
+func measures(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string, most, now float64) ui.AccessInfo {
+	t.Helper()
+	got, ok := tt.AccessByRole(role, name)
+	if !ok || got.Min != 0 || got.Max != most || got.Now != now {
+		t.Errorf("gauge %q found %v, at %v of %v to %v, want %v of 0 to %v", name, ok, got.Now, got.Min, got.Max, now, most)
+	}
+	return got
+}
+
+// all is the whole of a small window.
+var all = ui.Rect{W: 300, H: 200}
+
+// change sets a signal from outside and draws a frame.
+func change[T any](tt *ui.Tester, sig *ui.Signal[T], v T) {
+	sig.Set(v)
+	tt.Frame()
+}
+
+// refuses checks that making view panics with want.
+func refuses(t *testing.T, want string, view func()) {
+	t.Helper()
+	uitest.Panics(t, want, func() { ui.NewTester(view, 200, 100).Close() })
+}
+
+// later checks that a followed value that turns bad panics.
+func later[T any](t *testing.T, want string, sig *ui.Signal[T], bad, good T) {
+	t.Helper()
+	uitest.Panics(t, want, func() { sig.Set(bad) })
+	uitest.Panics(t, "<nil>", func() { sig.Set(good); panic("<nil>") })
+}
+
+func shows(t *testing.T, tt *ui.Tester, want ...string) {
+	t.Helper()
+	for _, text := range want {
+		if !tt.HasExactText(text) {
+			t.Errorf("%q not shown in %q", text, tt.Texts())
+		}
+	}
+}
+
+func bitmap(c stdcolor.RGBA) *ui.Bitmap {
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 	for y := range 4 {
 		for x := range 4 {
-			img.Set(x, y, stdcolor.RGBA{R: 120, G: 40, B: 200, A: 255})
+			img.Set(x, y, c)
 		}
 	}
 	return ui.NewBitmap(img)
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Swipe)
-	}
-	return sound.Recent()
-}
+var (
+	violet  = s.RGB(120, 40, 200)
+	orange  = s.RGB(240, 120, 20)
+	picture = bitmap(stdcolor.RGBA{R: 120, G: 40, B: 200, A: 255})
+	other   = bitmap(stdcolor.RGBA{R: 240, G: 120, B: 20, A: 255})
+)
 
-func appended(before []sound.Cue, want ...sound.Cue) bool {
-	if len(before) != 32 {
-		return false
-	}
-	filler := before[0]
-	for _, cue := range before {
-		if cue != filler {
-			return false
-		}
-	}
-	for _, cue := range want {
-		if cue == filler {
-			return false
-		}
-	}
-	after := sound.Recent()
-	if slices.Equal(before, after) {
-		return len(want) == 0
-	}
-	start := 0
-	for start < len(after) && after[start] == filler {
-		start++
-	}
-	added := after[start:]
-	if len(want) == 0 {
-		return len(added) == 0
-	}
-	matched := 0
-	for _, cue := range added {
-		if matched < len(want) && cue == want[matched] {
-			matched++
-		}
-	}
-	return matched == len(want)
-}
+func testBitmap() *ui.Bitmap { return picture }
+
+func fixed[T any](v T) func() T { return func() T { return v } }

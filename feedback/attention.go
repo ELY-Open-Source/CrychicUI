@@ -3,22 +3,25 @@ package feedback
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Attention pulses a ring around its content while on.
-func Attention(c *ui.Context, on bool, content func()) ui.Element {
+func Attention[V ui.BoolValue](on V, content func()) ui.Element {
+	needed("Attention", "", "on", on)
 	if content == nil {
 		panic("feedback: Attention needs content")
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	return root.Children(func() {
+	c := ui.Current()
+	return ui.Box().Style(atStart).Children(func() {
 		content()
-		if on {
-			ring := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(t.Radius + t.Space(1)).PassThrough()
-			k := ring.Loop("pulse", 1400*time.Millisecond, ui.EaseOut)
-			ring.Border(t.Space(0.5), t.Accent.Alpha(0.7*(1-k))).Scale(1+0.08*k, 1+0.08*k)
-		}
+		ui.Show(on, func() {
+			const beat = 1400 * time.Millisecond
+			ui.Box().PassThrough(true).Style(over, s.BorderWidth(kit.Space(0.5)), s.BorderColor(s.Palette.Accent.Alpha(0.7)),
+				s.Radius(func() float32 { return c.Theme().Radius + c.Theme().Space(1) }),
+				ui.LivePose(ui.AnimatedPose{Scale: pulse(1, 1.08, beat, ui.EaseOut)}), ui.LiveOpacity(glow(1, 0, beat, ui.EaseOut)))
+		})
 	})
 }

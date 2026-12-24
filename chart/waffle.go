@@ -10,62 +10,53 @@ import (
 type WaffleOptions = PieOptions
 
 // Waffle fills a 10 by 10 grid by share.
-func Waffle(c *ui.Context, label string, names []string, vs []float64, at *int, o WaffleOptions) ui.Element {
-	values("Waffle", label, names, vs)
-	sum := 0.0
-	for _, v := range vs {
-		if v < 0 {
-			panic(fmt.Sprintf("chart: Waffle %q values must not be negative", label))
-		}
-		sum += v
-	}
-	if sum == 0 {
-		panic(fmt.Sprintf("chart: Waffle %q needs a value above zero", label))
-	}
-	chosen("Waffle", label, at, len(names))
+func Waffle[N ui.ListValue[string], V ui.ListValue[float64]](label string, names N, vs V, at *ui.Signal[int], o WaffleOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	size := side("Waffle", label, o.Size, t.Space(56))
-	gap := t.Space(0.75)
-	cell := (size - 9*gap) / 10
-	want := shares(vs, 100)
-	root := ui.Column(c).Gap(t.Space(3)).AlignItems(ui.Center)
-	return root.Children(func() {
-		var owner []int
-		for i, k := range shares(springs(root, "v", vs), 100) {
+	readNames, nums := list[string](names), list[float64](vs)
+	data := laid("Waffle", label, at, amounts.count, func() amounts {
+		d := tally("Waffle", label, readNames(), nums())
+		if d.sum == 0 {
+			panic(fmt.Sprintf("chart: Waffle %q needs a value above zero", label))
+		}
+		return d
+	})
+	// owners is the part of each cell as shown now.
+	owners := func(now scene) (out []int) {
+		for i, k := range shares(now.rows[0], 100) {
 			for range k {
-				owner = append(owner, i)
+				out = append(out, i)
 			}
 		}
-		filled := func(k int, g float32) bool { return float32(k) < g*100 }
-		wheel{label: label, comp: "Waffle", n: len(names), size: size,
-			hit: func(x, y, g float32) int {
-				col, row := int((x+size/2)/(cell+gap)), int((y+size/2)/(cell+gap))
-				if x+size/2 < 0 || y+size/2 < 0 || col > 9 || row > 9 || !filled(row*10+col, g) {
-					return -1
+		return out
+	}
+	cells := func(now scene) (cell, step float32) {
+		gap := now.t.Space(0.75)
+		cell = (now.w - 9*gap) / 10
+		return cell, cell + gap
+	}
+	filled := func(k int, now scene) bool { return float32(k) < now.g*100 }
+	return wheel[amounts]{label: label, comp: "Waffle", st: newStage(data, at, amounts.sheet), n: amounts.count, w: side("Waffle", label, o.Size, 56),
+		hit: func(_ amounts, now scene, x, y float32) int {
+			_, step := cells(now)
+			x, y = x+now.w/2, y+now.w/2
+			col, row := int(x/step), int(y/step)
+			if x < 0 || y < 0 || col > 9 || row > 9 || !filled(row*10+col, now) {
+				return -1
+			}
+			return owners(now)[row*10+col]
+		},
+		describe: func(d amounts, i int) string {
+			return fmt.Sprintf("%s: "+o.Format+" (%d%%)", d.names[i], d.vs[i], shares(d.vs, 100)[i])
+		},
+		draw: func(p *ui.Painter, r ui.Rect, _ amounts, now scene) {
+			cell, step := cells(now)
+			for k, i := range owners(now) {
+				ink := now.t.Border.Alpha(0.5)
+				if filled(k, now) {
+					ink = now.lit(now.faded(tone(now.t, i), i, 0.35), i)
 				}
-				return owner[row*10+col]
-			},
-			describe: func(i int) string {
-				return fmt.Sprintf("%s: "+o.Format+" (%d%%)", names[i], vs[i], want[i])
-			},
-			draw: func(p *ui.Painter, r ui.Rect, hot int, g float32) {
-				for k, i := range owner {
-					box := ui.Rect{X: r.X + float32(k%10)*(cell+gap), Y: r.Y + float32(k/10)*(cell+gap), W: cell, H: cell}
-					ink := t.Border.Alpha(0.5)
-					if filled(k, g) {
-						ink = tone(t, i)
-						if *at >= 0 && *at != i {
-							ink = ink.Alpha(0.35)
-						}
-						if i == hot {
-							ink = ink.Mix(t.Text, 0.15)
-						}
-					}
-					p.Fill(box, ink, cell/4)
-				}
-			},
-		}.build(c, root, at, nil)
-		legend(c, names)
-	})
+				p.Fill(ui.Rect{X: r.X + float32(k%10)*step, Y: r.Y + float32(k/10)*step, W: cell, H: cell}, ink, cell/4)
+			}
+		},
+	}.chart(func(d amounts) []string { return d.names })
 }

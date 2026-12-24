@@ -6,6 +6,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,45 +17,38 @@ type PasswordFieldOptions struct {
 }
 
 // PasswordField masks input, reveals it and shows strength.
-func PasswordField(c *ui.Context, label string, value *string, o PasswordFieldOptions) ui.Element {
+func PasswordField(label string, value *ui.Signal[string], o PasswordFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: PasswordField needs a value")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	visible := ui.Local(root, "visible", func() bool { return false })
+	visible := ui.NewSignal(false)
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		row.Children(func() {
-			in := ui.TextInputBase(c, value).Grow(1).Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3))
-			if !*visible {
-				in.Password()
-			}
-			changed(root, in)
-			button := ui.ButtonBase(c).Label("Reveal " + label).Padding(t.Space(2)).TextColor(t.TextMuted)
-			kit.Press(button).Children(func() {
-				name := "eye"
-				if *visible {
-					name = "eye-off"
+		name := caption(label)
+		frame().Children(func() {
+			in := bare(value, o.Placeholder, fieldPad).Password(func() bool { return !visible.Get() })
+			in.LabelledBy(name)
+			forward(root, in.Element)
+			iconButton("Reveal "+label, func() *ui.SVG {
+				if visible.Get() {
+					return icon.Must("eye-off")
 				}
-				ui.Icon(c, icon.Must(name)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-			})
-			if kit.Clicked(button, sound.Toggle) {
-				*visible = !*visible
+				return icon.Must("eye")
+			}, 8, sound.Toggle, func() {
+				visible.Set(!visible.Peek())
 				root.SetChanged()
-				kit.Log("PasswordField", "toggled", "visible", *visible)
-			}
+				kit.Log("PasswordField", "toggled", "visible", visible.Peek())
+			})
 		})
-		score := passwordStrength(*value)
-		ui.Row(c).Gap(t.Space(1)).Children(func() {
+		score := ui.NewMemo(func() int { return passwordStrength(value.Get()) })
+		ui.Box().BaseStyle(across, s.Gap(4)).Style(filled).Children(func() {
 			for i := range 4 {
-				bar := ui.Box(c).Key(i).Grow(1).Basis(0).Height(t.Space(1)).Radius(999)
-				color := t.Border
-				if i < score {
-					color = t.Success
-				}
-				bar.Background(bar.AnimateColor("score", color, ui.Snappy))
+				ui.Box().BaseStyle(s.Height(4)).Style(s.Grow(1), s.Basis(0), s.Radius(999), easing, s.Background(func() s.Color {
+					if i < score.Get() {
+						return s.Palette.Success
+					}
+					return s.Palette.Border
+				}))
 			}
 		})
 	})

@@ -3,6 +3,7 @@ package fx
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -26,11 +27,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 // Plasma colors cells by moving sine fields behind content.
-func Plasma(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	mute := func(col ui.Color) ui.Color { return col.Mix(t.Surface, 0.55) }
-	o := shader.Options{Radius: t.Radius, Uniforms: map[string]any{"A": mute(t.Accent), "B": mute(t.Success),
-		"C": mute(t.Warning), "T": phase(c, root, 10*time.Second), "Cell": t.Space(2)}}
-	return root.Draw(func(p *ui.Painter, r ui.Rect) { field.Draw(p, r, o) }).Children(content)
+func Plasma(content func()) ui.Element {
+	return scene(content).Draw(loops(10*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
+		mute := func(col s.Color) s.Color { return mix(t, col, t.Surface, 0.55) }
+		field.Draw(p, r, shader.Options{Radius: t.Radius, Uniforms: map[string]any{"A": mute(t.Accent), "B": mute(t.Success),
+			"C": mute(t.Warning), "T": k, "Cell": t.Space(2)}})
+	})).Children(content)
 }

@@ -4,37 +4,31 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Counter is a big number counting toward its target.
-func Counter(c *ui.Context, target int) ui.Element {
-	if target < 0 {
-		panic("display: Counter target must be non-negative")
+func Counter(target func() int) ui.Element {
+	need(target, "Counter", "target")
+	goal := checked(target, natural, "display: Counter target must be non-negative")
+	from, to := 0, 0
+	// A float32 holds the way, not the number itself.
+	way := ui.NewAnimated(0, ui.Smooth)
+	at := func(p float32) int {
+		if p == 1 {
+			return to
+		}
+		return from + int(math.Round(float64(to-from)*float64(p)))
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	current := ui.Local(root, "current", func() int { return 0 })
-	targetValue := ui.Local(root, "target", func() int { return target })
-	started := ui.Local(root, "started", func() bool { return false })
-	if !*started {
-		*started = true
-		root.Jump("count", 0)
-	}
-	p := root.AnimateTo("count", 1, ui.Smooth)
-	shown := *current + int(math.Round(float64(*targetValue-*current)*float64(p)))
-	if *targetValue != target {
-		*current = shown
-		*targetValue = target
-		root.Jump("count", 0)
-		p = root.AnimateTo("count", 1, ui.Smooth)
-	}
-	shown = *current + int(math.Round(float64(*targetValue-*current)*float64(p)))
-	if p == 1 {
-		shown = *targetValue
-		*current = *targetValue
-	}
-	return root.Children(func() {
-		ui.Text(c, strconv.Itoa(shown)).Bold().FontSize(t.Rem(2)).FontFeatures("tnum")
+	ui.Watch(goal.Get, func(next, _ int) {
+		from, to = at(way.Peek()), next
+		way.Jump(0)
+		way.Set(1)
+	})
+	return ui.Box().Style(s.AlignSelf(s.Start)).Children(func() {
+		ui.Text(func() string { return strconv.Itoa(at(way.Get())) }).
+			Style(s.FontWeight(s.Bold), s.FontSize(kit.Rem(2)), s.FontFeatures("tnum"))
 	})
 }

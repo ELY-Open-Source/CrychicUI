@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,37 +18,46 @@ type ArcCounterOptions struct {
 var climb = ui.Animation{Duration: 800 * time.Millisecond, Ease: ui.EaseOut}
 
 // ArcCounter draws an arc to value of total, counting inside.
-func ArcCounter(c *ui.Context, label string, value, total float64, o ArcCounterOptions) ui.Element {
-	finite("ArcCounter", value)
+func ArcCounter[V ui.FloatValue](label string, value V, total float64, o ArcCounterOptions) ui.Element {
+	const want = "motion: ArcCounter needs a label and 0 ≤ value ≤ total"
+	read := number("ArcCounter", value)
 	finite("ArcCounter", total)
-	if label == "" || total <= 0 || value < 0 || value > total {
-		panic("motion: ArcCounter needs a label and 0 ≤ value ≤ total")
+	if label == "" || total <= 0 {
+		panic(want)
 	}
 	if o.Format == "" {
 		o.Format = "%.0f"
 	}
-	t := c.Theme()
-	d, w := t.Space(24), t.Space(2)
-	root := ui.Box(c).Size(d, d).Shrink(0).Center().Role(ui.RoleMeter).Label(label).Range(0, total, value)
-	fresh := ui.Local(root, "fresh", func() bool { return true })
-	if *fresh {
-		*fresh = false
-		root.Jump("v", 0)
-	}
-	v := root.AnimateTo("v", float32(value/total), climb)
-	shown := float64(v) * total
-	if root.Settled("v") {
-		shown = value
-	}
+	now := ui.NewMemo(func() float64 {
+		v := read()
+		if v < 0 || v > total {
+			panic(want)
+		}
+		return v
+	})
+	k := ui.NewAnimated(0, climb)
+	ui.Watch(now.Get, func(v, _ float64) { k.Set(float32(v / total)) })
+	root := ui.Box().BaseStyle(centered, s.Size(96)).Style(s.NoShrink(true)).Role(ui.RoleMeter).Label(label).Range(0, total, now)
+	ui.Effect(func() {
+		k.Get()
+		root.Repaint()
+	})
 	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		w := p.Theme().Space(2)
 		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, (r.W-w)/2
 		var track, arc ui.Path
-		p.StrokePath(track.Circle(cx, cy, rad), w, t.Border)
-		if v > 0 {
-			p.Transform(ui.Rotation(-90), cx, cy, func() { p.StrokePath(arc.Circle(cx, cy, rad).Trim(0, v), w, t.Accent) })
+		p.StrokePath(track.Circle(cx, cy, rad), w, s.Palette.Border)
+		if v := k.Peek(); v > 0 {
+			p.Transform(ui.Rotation(-90).Around(cx, cy), func() { p.StrokePath(arc.Circle(cx, cy, rad).Trim(0, v), w, s.Palette.Accent) })
 		}
 	})
 	return root.Children(func() {
-		ui.Text(c, fmt.Sprintf(o.Format, shown)).Bold().FontSize(t.Rem(1.25)).FontFeatures("tnum")
+		ui.Text(func() string {
+			shown := float64(k.Get()) * total
+			if k.Settled() {
+				shown = now.Get()
+			}
+			return fmt.Sprintf(o.Format, shown)
+		}).Style(bold, s.FontSize(kit.Rem(1.25)), s.FontFeatures("tnum"))
 	})
 }

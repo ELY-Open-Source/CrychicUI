@@ -3,37 +3,51 @@ package typography
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Monogram is a colored circle of name initials.
-func Monogram(c *ui.Context, name string) ui.Element {
+var (
+	monogramBase = s.Of(s.Align(s.Center), s.Justify(s.Center), s.Size(40, 40))
+	monogramInks = [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning}
+)
+
+// monogram is what a name turns into.
+type monogram struct {
+	initials string
+	ink      s.Color
+}
+
+// monogramOf takes the first letters of two words.
+func monogramOf(name string) monogram {
 	words := strings.Fields(name)
-	if len(words) == 0 {
-		panic("typography: Monogram needs a name")
-	}
-	initials := make([]rune, 0, 2)
 	var hash uint32
 	for _, r := range name {
 		hash = hash*31 + uint32(r)
 	}
-	for _, word := range words {
-		for _, r := range word {
-			initials = append(initials, unicode.ToUpper(r))
-			break
-		}
-		if len(initials) == 2 {
-			break
-		}
+	var initials strings.Builder
+	for _, word := range words[:min(len(words), 2)] {
+		r, _ := utf8.DecodeRuneInString(word)
+		initials.WriteRune(unicode.ToUpper(r))
 	}
-	t := c.Theme()
-	palette := [...]ui.Color{t.Accent, t.Success, t.Warning}
-	color := palette[hash%uint32(len(palette))]
-	root := ui.Column(c).AlignSelf(ui.Start).Size(t.Space(10), t.Space(10)).Center().Radius(999).
-		Background(color.Alpha(0.16)).TextColor(color).Bold().Children(func() {
-		ui.Text(c, string(initials))
+	return monogram{initials.String(), monogramInks[hash%uint32(len(monogramInks))]}
+}
+
+// Monogram is a colored circle of name initials.
+func Monogram[V ui.StringValue](name V) ui.Element {
+	need("Monogram", "", "name", name)
+	read := str(name)
+	if strings.TrimSpace(ui.Untrack(read)) == "" {
+		panic("typography: Monogram needs a name")
+	}
+	now := ui.NewMemo(func() monogram { return monogramOf(read()) })
+	root := ui.Column().BaseStyle(monogramBase).Style(hugged, bold, s.Radius(999),
+		s.Background(func() s.Color { return now.Get().ink.Alpha(0.16) }),
+		s.TextColor(func() s.Color { return now.Get().ink }))
+	return kit.Arrive(root, kit.From{Scale: 0.5, Fade: 1}, 0).Children(func() {
+		ui.Text(func() string { return now.Get().initials })
 	})
-	return kit.Arrive(root, ui.Pose{Scale: 0.5, Fade: 1}, 0)
 }

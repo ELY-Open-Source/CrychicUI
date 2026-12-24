@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -12,54 +13,59 @@ import (
 type RingsOptions = PieOptions
 
 // Rings draws progress rings; vs run 0 to 1.
-func Rings(c *ui.Context, label string, names []string, vs []float64, at *int, o RingsOptions) ui.Element {
-	values("Rings", label, names, vs)
-	for _, v := range vs {
-		if v < 0 || v > 1 {
-			panic(fmt.Sprintf("chart: Rings %q values must run 0 to 1", label))
+func Rings[N ui.ListValue[string], V ui.ListValue[float64]](label string, names N, vs V, at *ui.Signal[int], o RingsOptions) ui.Element {
+	def(&o.Format, "%.0f%%")
+	readNames, nums := list[string](names), list[float64](vs)
+	data := laid("Rings", label, at, amounts.count, func() amounts {
+		d := amounts{names: readNames(), vs: nums()}
+		values("Rings", label, d.names, d.vs)
+		for _, v := range d.vs {
+			if v < 0 || v > 1 {
+				panic(fmt.Sprintf("chart: Rings %q values must run 0 to 1", label))
+			}
+		}
+		return d
+	})
+	return arcs[amounts]{full: 2 * math.Pi, share: 0.7, thick: 0.78, rest: func(now scene, i int) s.Color { return tone(now.t, i).Alpha(0.15) },
+		sweep: func(_ amounts, now scene, i int) float64 { return 2 * math.Pi * nth(now.rows[0], i) },
+	}.wheel(wheel[amounts]{label: label, comp: "Rings", st: newStage(data, at, amounts.sheet), n: amounts.count, w: side("Rings", label, o.Size, 56),
+		describe: func(d amounts, i int) string { return d.names[i] + ": " + fmt.Sprintf(o.Format, 100*d.vs[i]) },
+	}).chart(func(d amounts) []string { return d.names })
+}
+
+// arcs draws a ring per part, the first outermost.
+type arcs[D any] struct {
+	full float64
+	// share is the rings' part of the radius.
+	share, thick float32
+	rest         func(now scene, i int) s.Color
+	sweep        func(d D, now scene, i int) float64
+}
+
+// wheel gives w the rings as its parts.
+func (a arcs[D]) wheel(w wheel[D]) wheel[D] {
+	ring := func(d D, now scene, i int) (lo, hi float32) {
+		outer := now.w/2 - now.t.Space(1)
+		width := outer * a.share / float32(w.n(d))
+		hi = outer - width*float32(i)
+		return hi - width*a.thick, hi
+	}
+	w.hit = func(d D, now scene, x, y float32) int {
+		r := radius(x, y)
+		for i := range w.n(d) {
+			if lo, hi := ring(d, now, i); r >= lo && r <= hi && turn(x, y) <= a.sweep(d, now, i)*float64(now.g) {
+				return i
+			}
+		}
+		return -1
+	}
+	w.draw = func(p *ui.Painter, r ui.Rect, d D, now scene) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		for i := range w.n(d) {
+			lo, hi := ring(d, now, i)
+			p.FillPath(mc.Sector(cx, cy, lo, hi, mc.Slice{End: a.full}), a.rest(now, i))
+			p.FillPath(mc.Sector(cx, cy, lo, hi, mc.Slice{End: a.sweep(d, now, i) * float64(now.g)}), now.lit(now.faded(tone(now.t, i), i, 0.4), i))
 		}
 	}
-	chosen("Rings", label, at, len(names))
-	def(&o.Format, "%.0f%%")
-	t := c.Theme()
-	size := side("Rings", label, o.Size, t.Space(56))
-	outer := size/2 - t.Space(1)
-	width := outer * 0.7 / float32(len(vs))
-	ring := func(i int) (float32, float32) {
-		hi := outer - width*float32(i)
-		return hi - width*0.78, hi
-	}
-	root := ui.Column(c).Gap(t.Space(3)).AlignItems(ui.Center)
-	return root.Children(func() {
-		shown := springs(root, "v", vs)
-		arc := func(i int, g float32) float64 { return 2 * math.Pi * shown[i] * float64(g) }
-		wheel{label: label, comp: "Rings", n: len(vs), size: size,
-			hit: func(x, y, g float32) int {
-				d := radius(x, y)
-				for i := range vs {
-					if lo, hi := ring(i); d >= lo && d <= hi && turn(x, y) <= arc(i, g) {
-						return i
-					}
-				}
-				return -1
-			},
-			describe: func(i int) string { return names[i] + ": " + fmt.Sprintf(o.Format, 100*vs[i]) },
-			draw: func(p *ui.Painter, r ui.Rect, hot int, g float32) {
-				cx, cy := r.X+r.W/2, r.Y+r.H/2
-				for i := range vs {
-					lo, hi := ring(i)
-					ink := tone(t, i)
-					p.FillPath(mc.Sector(cx, cy, lo, hi, mc.Slice{End: 2 * math.Pi}), ink.Alpha(0.15))
-					if *at >= 0 && *at != i {
-						ink = ink.Alpha(0.4)
-					}
-					if i == hot {
-						ink = ink.Mix(t.Text, 0.15)
-					}
-					p.FillPath(mc.Sector(cx, cy, lo, hi, mc.Slice{End: arc(i, g)}), ink)
-				}
-			},
-		}.build(c, root, at, nil)
-		legend(c, names)
-	})
+	return w
 }

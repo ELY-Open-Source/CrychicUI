@@ -3,7 +3,15 @@ package choice
 import (
 	"fmt"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	shown      = s.Of(s.Scale(1), s.Opacity(1))
+	bubbleLook = s.Of(s.NoWrap(true), snappy, s.Attach(s.AnchorTop, s.AnchorBottom), s.Background(s.Palette.Text), s.TextColor(s.Palette.Background),
+		s.Scale(0), s.Opacity(0), s.GroupHover(shown), s.GroupPressed(shown), s.GroupFocusWithin(shown))
 )
 
 // ValueSliderOptions tune a ValueSlider.
@@ -15,21 +23,15 @@ type ValueSliderOptions struct {
 }
 
 // ValueSlider is a slider whose value bubble follows the knob.
-func ValueSlider(c *ui.Context, label string, value *float64, lo, hi float64, o ValueSliderOptions) ui.Element {
+func ValueSlider(label string, value *ui.Signal[float64], lo, hi float64, o ValueSliderOptions) ui.Element {
 	sliderArgs("ValueSlider", label, value, lo, hi, o.Step)
 	if o.Format == "" {
 		o.Format = "%.0f"
 	}
-	t := c.Theme()
-	s := ui.SliderBase(c, value, lo, reach(lo, hi, o.Step)).Label(label).Step(o.Step)
-	show := s.Hovered() || s.Pressed() || s.Focused()
-	text := fmt.Sprintf(o.Format, *value)
-	rail(c, s, fraction(*value, lo, hi), false, func(ui.Element) {
-		bubble := ui.Text(c, text).SingleLine().Attach(ui.AnchorTop, ui.AnchorBottom).Top(-t.Space(1.5)).
-			Padding(t.Space(0.5), t.Space(2)).Radius(t.Radius).Background(t.Text).TextColor(t.Background).FontSize(t.Rem(0.85))
-		k := bubble.AnimateTo("shown", unit(show), ui.Snappy)
-		bubble.Scale(max(k, 0), max(k, 0)).Opacity(min(max(k, 0), 1))
+	root := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: o.Step}).Label(label).Group().BaseStyle(railBase)
+	rail(root, fraction(value, lo, hi), ticked(root, "ValueSlider", value), false, func() {
+		ui.Text(func() string { return fmt.Sprintf(o.Format, value.Get()) }).BaseStyle(s.Padding(2, 8)).
+			Style(bubbleLook, s.Top(kit.Space(-1.5)), s.Radius(kit.Radius(1)), s.FontSize(kit.Rem(0.85)))
 	})
-	released(s, "ValueSlider", *value)
-	return s
+	return root
 }

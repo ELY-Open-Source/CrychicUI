@@ -1,12 +1,15 @@
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Collapse shows content while open; its height springs.
-func Collapse(c *ui.Context, open bool, content func()) ui.Element {
-	return ui.Column(c).FillWidth().Transition(ui.ElementTransition{Size: true, Animation: &collapseSpring}).Children(func() {
-		if open {
-			ui.Column(c).Key("body").FillWidth().Transition(collapseMotion).Children(content)
-		}
+func Collapse[V ui.BoolValue](open V, content func()) ui.Element {
+	need("Collapse", "open", open)
+	need("Collapse", "content", content)
+	return ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.Show(open, func() { ui.Column().Style(springy, folds, s.Width(s.Fill)).Children(content) })
 	})
 }

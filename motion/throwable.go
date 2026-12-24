@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,53 +16,75 @@ type ThrowableOptions struct {
 }
 
 // Throwable is a tile thrown along slots, landing in one.
-func Throwable(c *ui.Context, label string, slot *int, o ThrowableOptions) ui.Element {
+func Throwable(label string, slot *ui.Signal[int], o ThrowableOptions) ui.Element {
 	if o.Slots == 0 {
 		o.Slots = 3
 	}
-	if label == "" || slot == nil || o.Slots < 2 || *slot < 0 || *slot >= o.Slots {
-		panic("motion: Throwable needs a label, two or more Slots and a slot among them")
+	const want = "motion: Throwable needs a label, two or more Slots and a slot among them"
+	if label == "" || slot == nil || o.Slots < 2 {
+		panic(want)
 	}
-	t := c.Theme()
-	size := t.Space(16)
-	step := size + t.Space(2)
-	dir := float32(1)
-	if c.Direction() == ui.RightToLeft {
-		dir = -1
+	c, step, size, drag := ui.Current(), kit.Space(18), kit.Space(16), ui.NewSignal(ui.Point{})
+	// pitch is the way to the next slot, signed.
+	pitch, bounds := float32(0), &ui.Rect{}
+	type aim struct {
+		slot  int
+		pitch float32
 	}
-	points := make([]ui.Point, o.Slots)
-	for i := range points {
-		points[i] = ui.Point{X: dir * step * float32(i)}
-	}
-	span := step * float32(o.Slots-1)
-	root := ui.Box(c).Width(span + size).Height(size)
-	drag := ui.Local(root, "drag", func() ui.Point { return points[*slot] })
-	synced := ui.Local(root, "synced", func() int { return *slot })
-	pitch := ui.Local(root, "pitch", func() float32 { return dir * step })
-	if *slot != *synced || dir*step != *pitch {
-		*synced, *pitch, *drag = *slot, dir*step, points[*slot]
-	}
+	ui.Watch(func() aim {
+		at := aim{slot.Get(), step()}
+		if at.slot < 0 || at.slot >= o.Slots {
+			panic(want)
+		}
+		if c.Direction() == ui.RightToLeft {
+			at.pitch = -at.pitch
+		}
+		return at
+	}, func(at, _ aim) {
+		pitch = at.pitch
+		span := pitch * float32(o.Slots-1)
+		*bounds = ui.Rect{X: min(0, span), W: abs(span)}
+		drag.Set(ui.Point{X: pitch * float32(at.slot)})
+	})
+	near := func(p ui.Point) int { return min(max(int(math.Round(float64(p.X/pitch))), 0), o.Slots-1) }
+	place := func(i int) ui.Point { return ui.Point{X: pitch * float32(min(max(i, 0), o.Slots-1))} }
+	root := ui.Box().BaseStyle(s.Height(64)).Style(s.Width(func() float32 { return step()*float32(o.Slots-1) + size() }))
 	return root.Children(func() {
 		for i := range o.Slots {
-			c.Key(i)
-			ui.Box(c).Absolute().Top(0).Start(step*float32(i)).Size(size, size).Radius(t.Radius).Border(1, t.Border)
+			ui.Box().BaseStyle(s.Size(64)).Style(over, s.Top(0), s.InsetStart(func() float32 { return step() * float32(i) }),
+				s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 		}
-		tile := ui.ButtonBase(c).Label(label).Absolute().Top(0).Start(0).Size(size, size).Radius(t.Radius).Center().
-			Background(t.Accent).TextColor(t.AccentText).Draggable(drag, ui.DraggableOptions{Axis: ui.Horizontal,
-			Bounds: &ui.Rect{X: min(0, dir*span), W: span}, Snap: ui.Nearest(points...), Animation: ui.Snappy})
-		at := int(math.Round(float64(abs(drag.X) / step)))
-		switch {
-		case tile.Shortcut(0, ui.KeyRight):
-			*drag = points[min(max(at+int(dir), 0), o.Slots-1)]
-		case tile.Shortcut(0, ui.KeyLeft):
-			*drag = points[min(max(at-int(dir), 0), o.Slots-1)]
-		}
-		kit.Press(tile).Children(func() { ui.Text(c, label).Bold() })
-		if at != *slot && kit.Resting(tile) {
-			*slot, *synced = at, at
-			root.SetChanged()
-			sound.Play(sound.Drop)
-			kit.Log("Throwable", "landed", "slot", at)
-		}
+		tile := ui.ButtonBase().BaseStyle(s.Direction(s.Horizontal), centered, s.NoShrink(true), s.Size(64)).Label(label).
+			Style(over, s.Top(0), s.InsetStart(0), s.Radius(kit.Radius(1)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+		tile.OnKey(func(e ui.KeyEvent) bool {
+			dir := 1
+			if e.Key == ui.KeyLeft {
+				dir = -1
+			}
+			if e.Mods != 0 || e.Key != ui.KeyLeft && e.Key != ui.KeyRight {
+				return false
+			}
+			if pitch < 0 {
+				dir = -dir
+			}
+			drag.Set(place(near(drag.Peek()) + dir))
+			return true
+		})
+		kit.Press(tile).Draggable(drag, ui.DraggableOptions{
+			Axis: s.Horizontal, Bounds: bounds, Animation: ui.Snappy,
+			Snap: func(p ui.Point) ui.Point { return place(near(p)) },
+			OnSettle: func(p ui.Point) {
+				at := near(p)
+				if at == slot.Peek() {
+					return
+				}
+				slot.Set(at)
+				root.SetChanged()
+				sound.Play(sound.Drop)
+				kit.Log("Throwable", "landed", "slot", at)
+				// The caller may have set slot back.
+				drag.Set(place(slot.Peek()))
+			},
+		}).Children(func() { ui.Text(label).Style(bold) })
 	})
 }

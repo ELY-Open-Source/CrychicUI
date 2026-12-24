@@ -2,9 +2,21 @@ package choice
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+var (
+	answerBase = s.Of(line, s.Padding(6, 20))
+	yesLook    = answerLook(s.Palette.Success)
+	noLook     = answerLook(s.Palette.Danger)
+)
+
+// answerLook is an answer that takes its tint when chosen.
+func answerLook(tint s.Color) s.Attr {
+	return s.Of(s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(tint.Alpha(0.16)), s.TextColor(tint)))
+}
 
 // YesNoOptions tune a YesNo.
 type YesNoOptions struct {
@@ -13,41 +25,22 @@ type YesNoOptions struct {
 }
 
 // YesNo is joined buttons; -1 unanswered, 0 no, 1 yes.
-func YesNo(c *ui.Context, label string, value *int, o YesNoOptions) ui.Element {
-	if label == "" || value == nil || *value < -1 || *value > 1 {
-		panic("choice: YesNo needs a label and a value from -1 to 1")
-	}
+func YesNo(label string, value *ui.Signal[int], o YesNoOptions) ui.Element {
+	within("YesNo needs a label and a value from -1 to 1", label, value, -1, 1)
 	if o.Yes == "" {
 		o.Yes = "Yes"
 	}
 	if o.No == "" {
 		o.No = "No"
 	}
-	t := c.Theme()
-	changed := false
-	root := ui.RadioGroup(c, func() {
+	return picker(func() { kit.Log("YesNo", "answered", "value", value.Peek()) }, func(heard func(ui.Element) ui.Element) {
 		for _, v := range []int{1, 0} {
-			name, tint := o.Yes, t.Success
+			name, look := o.Yes, yesLook
 			if v == 0 {
-				name, tint = o.No, t.Danger
+				name, look = o.No, noLook
 			}
-			c.Key(v)
-			b := ui.RadioBase(c, value, v).Label(name).Padding(t.Space(1.5), t.Space(5)).Radius(t.Radius - t.Space(0.5))
-			bg, fg := ui.Color{}, t.Text
-			if *value == v {
-				bg, fg = tint.Alpha(0.16), tint
-			} else if b.Hovered() {
-				bg = t.SurfaceHover
-			}
-			b.Background(b.AnimateColor("bg", bg, quick)).TextColor(b.AnimateColor("fg", fg, quick))
-			kit.Press(b).Children(func() { ui.Text(c, name).Bold() })
-			changed = kit.Changed(b, sound.Select) || changed
+			b := heard(ui.RadioBase(value, v)).Label(name).BaseStyle(answerBase).Style(look, s.Radius(corner(-0.5, 0)))
+			kit.Press(b).Children(func() { ui.Text(name).Style(bold) })
 		}
-	}).Label(label).Row().AlignSelf(ui.Start).Gap(t.Space(0.5)).Padding(t.Space(0.5)).Radius(t.Radius).
-		Background(t.Surface).Border(1, t.Border)
-	if changed {
-		root.SetChanged()
-		kit.Log("YesNo", "answered", "value", *value)
-	}
-	return root
+	}).Label(label).BaseStyle(segmentTrack).Style(trackLook, s.Radius(kit.Radius(1)))
 }

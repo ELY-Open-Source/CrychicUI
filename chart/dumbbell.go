@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -13,51 +13,35 @@ import (
 type DumbbellOptions = LineOptions
 
 // Dumbbell joins two dots per category, the first on top.
-func Dumbbell(c *ui.Context, label string, labels []string, from, to Series, at *int, o DumbbellOptions) ui.Element {
-	vals, names := table("Dumbbell", label, labels, []Series{from, to})
-	chosen("Dumbbell", label, at, len(labels))
+func Dumbbell[L ui.ListValue[string]](label string, labels L, from, to func() Series, at *ui.Signal[int], o DumbbellOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	up := slices.Clone(labels)
-	slices.Reverse(up)
-	y := mc.NewBand(up...)
-	lo, hi := mc.Extent(append(slices.Clone(vals[0]), vals[1]...)...)
-	if hi == lo {
-		hi = lo + 1
-	}
-	x := mc.NewLinear(lo, hi).Nice(4)
-	ticks := x.Ticks(4)
 	f := func(v float64) string { return fmt.Sprintf(o.Format, v) }
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: y.Ticks(), Bottom: ticks}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			aims := [2][]float32{}
-			for s := range aims {
-				for _, v := range vals[s] {
-					aims[s] = append(aims[s], x.At(v))
-				}
+	read := list[string](labels)
+	return marked{comp: "Dumbbell", h: o.Height, dim: 0.35, legend: true,
+		under: func(p *ui.Painter, r ui.Rect, b board, now scene) {
+			posts(p, r, b.axes)
+			for pair := range slices.Chunk(now.rows, 2) {
+				x0, x1, y := mc.X(r, float32(pair[0][0])), mc.X(r, float32(pair[1][0])), mc.Y(r, float32(pair[0][1]))
+				left, right := min(x0, x1), max(x0, x1)
+				p.Line(left, y, left+(right-left)*now.g, y, 3, s.Palette.Border)
 			}
-			a, b := eased(area, "a", aims[0]), eased(area, "b", aims[1])
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range ticks {
-					p.Line(mc.X(r, tick.At), r.Y, mc.X(r, tick.At), r.Y+r.H, 1, t.Border)
-				}
-				for i := range a {
-					yy := mc.Y(r, y.At(len(a)-1-i))
-					x0, x1 := mc.X(r, a[i]), mc.X(r, b[i])
-					p.Line(min(x0, x1), yy, min(x0, x1)+(max(x0, x1)-min(x0, x1))*g, yy, 3, t.Border)
-				}
-			}))
-			for i := range labels {
-				tip := fmt.Sprintf("%s: %s %s, %s %s", labels[i], names[0], f(vals[0][i]), names[1], f(vals[1][i]))
-				row := y.At(len(labels) - 1 - i)
-				for s := range 2 {
-					c.Key(fmt.Sprint(s, ".", i))
-					dot(c, root, at, i, aims[s][i], row, t.Space(3.5)*g, tone(t, s), tip, "Dumbbell")
-				}
+		},
+	}.show(label, at, func() board {
+		labels := read()
+		vals, names := table("Dumbbell", label, labels, []Series{one(from), one(to)})
+		lo, hi := mc.Extent(append(slices.Clone(vals[0]), vals[1]...)...)
+		if hi == lo {
+			hi = lo + 1
+		}
+		b := board{n: len(labels), names: names}
+		x, y := mc.NewLinear(lo, hi).Nice(4), upward(labels)
+		b.left, b.bottom = y.Ticks(), x.Ticks(4)
+		for i := range labels {
+			tip := fmt.Sprintf("%s: %s %s, %s %s", labels[i], names[0], f(vals[0][i]), names[1], f(vals[1][i]))
+			for k := range 2 {
+				b.dot(fmt.Sprint(k, ".", i), tip, i, k, x.At(vals[k][i]), y.At(len(labels)-1-i), 3.5)
 			}
-		})
-		legend(c, names)
+		}
+		return b
 	})
 }

@@ -5,74 +5,83 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // GoalStreakOptions word the card; Day and Days take the streak.
 type GoalStreakOptions struct{ Title, Day, Days, Best, Met, Missed string }
 
+// streak is the run up to today, and the best.
+type streak struct {
+	days      []bool
+	run, best int
+}
+
 // GoalStreak counts days in a row a goal was met.
-func GoalStreak(c *ui.Context, days []bool, o GoalStreakOptions) ui.Element {
+func GoalStreak[V ui.ListValue[bool]](days V, o GoalStreakOptions) ui.Element {
 	def(&o.Title, "Goal streak")
-	if len(days) == 0 || len(days) > 31 {
-		panic(fmt.Sprintf("health: GoalStreak %q needs 1 to 31 days", o.Title))
+	bad := fmt.Sprintf("health: GoalStreak %q needs 1 to 31 days", o.Title)
+	read := kit.List[bool](days)
+	if read == nil {
+		panic(bad)
 	}
+	now := ui.NewMemoFunc(func() streak {
+		v := streak{days: read()}
+		if len(v.days) == 0 || len(v.days) > 31 {
+			panic(bad)
+		}
+		for _, met := range v.days {
+			if met {
+				v.run++
+			} else {
+				v.run = 0
+			}
+			v.best = max(v.best, v.run)
+		}
+		return v
+	}, nil)
 	def(&o.Day, "%d day in a row")
 	def(&o.Days, "%d days in a row")
 	def(&o.Best, "Best %d")
 	def(&o.Met, "Day %d, met")
 	def(&o.Missed, "Day %d, missed")
-	streak, best, run := 0, 0, 0
-	for _, m := range days {
-		if m {
-			run++
-		} else {
-			run = 0
-		}
-		best = max(best, run)
-	}
-	streak = run
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			ink := t.Warning
-			if streak == 0 {
-				ink = t.TextMuted
-			}
-			flame := tile(c, "flame", ink, t.Space(12))
-			kit.Arrive(flame, ui.Pose{Scale: 0.5, Rotate: -20, Fade: 1}, 0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				kit.Muted(c, o.Title).FontSize(t.Rem(0.72)).FillWidth().MinWidth(0).SingleLine()
-				word := fmt.Sprintf(o.Days, streak)
-				if streak == 1 {
-					word = fmt.Sprintf(o.Day, streak)
+	return card(stackBase).Role(ui.RoleGroup).Children(func() {
+		ui.Box().BaseStyle(headBase).Style(filled).Children(func() {
+			flame := tile("flame", func() s.Color {
+				if now.Get().run == 0 {
+					return s.Palette.TextMuted
 				}
-				kit.Numeric(c, word).FontSize(t.Rem(1.15)).Bold().FillWidth().MinWidth(0).SingleLine().
-					ContentTransition(ui.ContentTransition{Numeric: true})
+				return s.Palette.Warning
+			}, 12)
+			kit.Arrive(flame, kit.From{Scale: 0.5, Fade: 1}, 0)
+			ui.Column().BaseStyle(wordsBase).Style(flexible).Children(func() {
+				kit.Muted(o.Title).Style(rem(0.72), fullLine)
+				kit.Numeric(func() string {
+					if n := now.Get().run; n != 1 {
+						return fmt.Sprintf(o.Days, n)
+					}
+					return fmt.Sprintf(o.Day, 1)
+				}).Style(rem(1.15), bold, fullLine)
 			})
-			kit.Chip(c, fmt.Sprintf(o.Best, best), t.Accent)
+			kit.Chip(func() string { return fmt.Sprintf(o.Best, now.Get().best) }, s.Palette.Accent)
 		})
-		dots := ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5))
-		dots.Children(func() {
-			for i, m := range days {
-				label := fmt.Sprintf(o.Missed, i+1)
-				if m {
-					label = fmt.Sprintf(o.Met, i+1)
-				}
-				d := ui.Box(c).Size(t.Space(5), t.Space(5)).Shrink(0).Radius(999).Label(label)
-				inTail := m && i >= len(days)-streak
-				switch {
-				case inTail:
-					d.Background(t.Warning)
-				case m:
-					d.Background(t.Warning.Alpha(0.35))
-				default:
-					d.Border(1, t.Border)
-				}
-				kit.Arrive(d, ui.Pose{Scale: 0.3, Fade: 1}, time.Duration(i)*25*time.Millisecond)
-			}
+		ui.Box().BaseStyle(across, s.Gap(6)).Style(filled, s.Wrap(true)).Children(func() {
+			places(func() int { return len(now.Get().days) }, func(i int) {
+				met := func() bool { return i < len(now.Get().days) && now.Get().days[i] }
+				tail := func() bool { return met() && i >= len(now.Get().days)-now.Get().run }
+				dot := ui.Box().BaseStyle(s.Size(20)).Style(kept, s.Radius(999),
+					s.When(func() bool { return !met() }, s.BorderWidth(1), s.BorderColor(s.Palette.Border)),
+					s.When(met, s.Background(s.Palette.Warning.Alpha(0.35))),
+					s.When(tail, s.Background(s.Palette.Warning)))
+				dot.Label(func() string {
+					if met() {
+						return fmt.Sprintf(o.Met, i+1)
+					}
+					return fmt.Sprintf(o.Missed, i+1)
+				})
+				kit.Arrive(dot, kit.From{Scale: 0.3, Fade: 1}, time.Duration(i)*25*time.Millisecond)
+			})
 		})
 	})
-	return root
 }

@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,39 +14,20 @@ type IPFieldOptions struct {
 }
 
 // IPField edits four octets and validates their range.
-func IPField(c *ui.Context, value *string, o IPFieldOptions) ui.Element {
+func IPField(value *ui.Signal[string], o IPFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: IPField needs a value")
 	}
-	if o.Label == "" {
-		o.Label = "IP address"
-	}
-	if o.Placeholder == "" {
-		o.Placeholder = "192.168.0.1"
-	}
-	if o.Error == "" {
-		o.Error = "Each octet must be 0 through 255."
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	pendingCaret := ui.Local(root, "pendingCaret", func() int { return -1 })
+	def(&o.Label, "IP address")
+	def(&o.Placeholder, "192.168.0.1")
+	def(&o.Error, "Each octet must be 0 through 255.")
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		if *pendingCaret >= 0 {
-			in.SetTextSelection(*pendingCaret, *pendingCaret)
-			*pendingCaret = -1
-		}
-		if changed(root, in) {
-			formatted := formatIPv4(*value)
-			if formatted != *value {
-				*value = formatted
-				*pendingCaret = len(formatted)
-			}
-		}
-		if *value != "" && !validIPv4(*value) {
-			kit.Arrive(ui.Text(c, o.Error).TextColor(t.Danger).FontSize(t.Rem(0.85)), ui.Pose{Fade: 1}, 0)
-		}
+		name := caption(o.Label)
+		in := themed(value, o.Placeholder)
+		in.LabelledBy(name)
+		forwardIf(root, in.Element, shaped(in, value, formatIPv4))
+		problem(func() bool { return value.Get() != "" && !validIPv4(value.Get()) }, o.Error)
 	})
 }
 

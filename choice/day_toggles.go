@@ -2,8 +2,15 @@ package choice
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	dayRow  = s.Of(across, s.Gap(6), s.AlignSelf(s.Start))
+	dayBase = s.Of(center, s.Size(36, 36))
+	dayLook = s.Of(round, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
 )
 
 // DayTogglesOptions tune DayToggles.
@@ -13,7 +20,7 @@ type DayTogglesOptions struct {
 }
 
 // DayToggles is weekday letters, each toggled on or off.
-func DayToggles(c *ui.Context, label string, days *[7]bool, o DayTogglesOptions) ui.Element {
+func DayToggles(label string, days *ui.Signal[[7]bool], o DayTogglesOptions) ui.Element {
 	if label == "" || days == nil {
 		panic("choice: DayToggles needs a label and days")
 	}
@@ -24,30 +31,22 @@ func DayToggles(c *ui.Context, label string, days *[7]bool, o DayTogglesOptions)
 		o.Names = [7]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
 	}
 	distinct("DayToggles", o.Names[:])
-	t := c.Theme()
-	root := ui.Row(c).Gap(t.Space(1.5)).AlignSelf(ui.Start).Label(label).FocusGroup(ui.Horizontal)
+	root := ui.Row().Label(label).FocusGroup(ui.Horizontal).BaseStyle(dayRow)
 	return root.Children(func() {
-		for i := range days {
-			c.Key(i)
-			b := ui.ToggleBase(c, &days[i]).Label(o.Names[i]).Tooltip(o.Names[i]).Size(t.Space(9), t.Space(9)).Radius(999)
-			bg, fg := t.Surface, t.Text
-			if days[i] {
-				bg, fg = t.Accent, t.AccentText
-			} else if b.Hovered() {
-				bg = t.SurfaceHover
-			}
-			b.Background(b.AnimateColor("bg", bg, quick)).TextColor(b.AnimateColor("fg", fg, quick))
-			kit.Press(b).Children(func() { ui.Text(c, o.Letters[i]).Bold() })
-			if kit.Changed(b, sound.Toggle) {
-				n := 0
-				for _, on := range days {
+		for i := range o.Names {
+			b := toggled(ui.RoleToggleButton, func() bool { return days.Get()[i] }, func() {
+				next, n := days.Peek(), 0
+				next[i] = !next[i]
+				for _, on := range next {
 					if on {
 						n++
 					}
 				}
+				days.Set(next)
 				root.SetChanged()
 				kit.Log("DayToggles", "toggled", "count", n)
-			}
+			}).Label(o.Names[i]).Tooltip(o.Names[i]).BaseStyle(dayBase).Style(dayLook)
+			kit.Press(b).Children(func() { ui.Text(o.Letters[i]).Style(bold) })
 		}
 	})
 }

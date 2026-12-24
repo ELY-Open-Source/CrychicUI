@@ -1,26 +1,27 @@
 package motion
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // drag presses, then moves by dx, dy in eight steps.
 func drag(tt *ui.Tester, x, y, dx, dy float32) {
-	tt.Press(x, y)
+	tt.Press(at(x, y), 0)
 	for i := 1; i <= 8; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(x+dx*float32(i)/8, y+dy*float32(i)/8)
+		tt.MoveTo(at(x+dx*float32(i)/8, y+dy*float32(i)/8))
 	}
-	tt.Release(x+dx, y+dy)
+	tt.Release(at(x+dx, y+dy))
 }
 
-// spot is the mean position of pixels exactly k.
-func spot(tt *ui.Tester, k ui.Color) (float32, float32) {
+// middle is the mean position of pixels exactly k.
+func middle(tt *ui.Tester, k s.Color) (float32, float32) {
 	img, n := tt.Image(), float32(0)
 	var sx, sy float32
 	for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
@@ -33,260 +34,350 @@ func spot(tt *ui.Tester, k ui.Color) (float32, float32) {
 	return sx / max(n, 1), sy / max(n, 1)
 }
 
+var (
+	cards = []string{"Card 0", "Card 1", "Card 2"}
+	pair  = []Item{{"a", "Archive"}, {"d", "Delete"}}
+)
+
+func card(name string) { ui.Box().Style(s.Size(160, 80)).Label(name) }
+
+func row() { ui.Box().Style(s.Size(300, 48), s.Background(s.Palette.Accent)).Label("row") }
+
 func TestCardStack(t *testing.T) {
-	top, changes := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if CardStack(c, 3, &top, func(i int) { ui.Box(c).Size(160, 80).Label(fmt.Sprint("Card ", i)) }, CardStackOptions{}).Changed() {
-			changes++
-		}
+	top, changes := ui.NewSignal(0), 0
+	tt := uitest.Open(t, padded(func() {
+		CardStack(cards, same[string], top, card, CardStackOptions{}).OnChange(func() { changes++ })
 	}), 400, 300)
-	r := find(t, tt, "Card 0")
+	r := uitest.Find(t, tt, "Card 0")
 	drag(tt, r.X+80, r.Y+40, 20, 0)
 	tt.Advance(2 * time.Second)
-	if top != 0 {
+	if top.Peek() != 0 {
 		t.Fatal("a short drag dismissed the card")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	drag(tt, r.X+80, r.Y+40, 220, 0)
 	tt.Advance(2 * time.Second)
-	if top != 1 || changes != 1 {
-		t.Fatalf("top %d, changes %d", top, changes)
+	if top.Peek() != 1 || changes != 1 {
+		t.Fatalf("top %d, changes %d", top.Peek(), changes)
 	}
-	cues(t, before, sound.Swipe)
-	find(t, tt, "Card 1")
-	top = 3
+	uitest.Cues(t, before, sound.Swipe)
+	if next := uitest.Find(t, tt, "Card 1"); next != r {
+		t.Errorf("next card at %v, want %v", next, r)
+	}
+	top.Set(3)
 	tt.Frame()
-	find(t, tt, "No more cards")
+	uitest.Find(t, tt, "No more cards")
+	top.Set(0)
+	tt.Frame()
+	if back := uitest.Find(t, tt, "Card 0"); back != r || tt.HasText("No more cards") || changes != 1 {
+		t.Errorf("back at %v, texts %q, changes %d", back, tt.Texts(), changes)
+	}
+	const want = "motion: CardStack needs n ≥ 0, a top from 0 to n and a card"
+	uitest.Panics(t, want, func() {
+		top.Set(4)
+		tt.Frame()
+	})
+	panics(t, want, func() { CardStack(cards, same[string], nil, card, CardStackOptions{}) })
+	panics(t, want, func() { CardStack(cards, same[string], ui.NewSignal(-1), card, CardStackOptions{}) })
+	panics(t, "motion: CardStack duplicate key a (keys must be unique)", func() {
+		CardStack([]string{"a", "a"}, same[string], ui.NewSignal(0), card, CardStackOptions{})
+	})
+}
+
+func TestCardStackKeepsACardPutBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		cards []string
+		back  func(cards *ui.Signal[[]string], top *ui.Signal[int])
+	}{
+		"top set back": {cards, func(_ *ui.Signal[[]string], top *ui.Signal[int]) { top.Set(0) }},
+		"only card":    {cards[:1], func(_ *ui.Signal[[]string], top *ui.Signal[int]) { top.Set(0) }},
+		"new card before it": {cards, func(all *ui.Signal[[]string], _ *ui.Signal[int]) {
+			all.Set(append([]string{"New"}, cards...))
+		}},
+	} {
+		top, all, changes := ui.NewSignal(0), ui.NewSignalFunc(c.cards, nil), 0
+		tt := uitest.Open(t, padded(func() {
+			CardStack(all, same[string], top, card, CardStackOptions{}).OnChange(func() {
+				changes++
+				c.back(all, top)
+			})
+		}), 400, 300)
+		r, ink := uitest.Find(t, tt, "Card 0"), inked(tt, ui.Rect{W: 400, H: 300})
+		before := uitest.Baseline()
+		drag(tt, r.X+80, r.Y+40, 220, 0)
+		tt.Advance(4 * time.Second)
+		if now := uitest.Find(t, tt, "Card 0"); now != r || inked(tt, ui.Rect{W: 400, H: 300}) != ink || changes != 1 {
+			t.Errorf("%s: card at %v, want %v drawn as before, changes %d", name, now, r, changes)
+		}
+		uitest.Cues(t, before, sound.Swipe)
+	}
+}
+
+func TestCardStackHoldsLowerCards(t *testing.T) {
+	top := ui.NewSignal(0)
+	tt := uitest.Open(t, padded(func() { CardStack(cards, same[string], top, card, CardStackOptions{}) }), 400, 300)
+	r, low := uitest.Find(t, tt, "Card 0"), uitest.Find(t, tt, "Card 1")
+	// The edge of the second card shows below the first.
+	drag(tt, r.X+80, r.Y+r.H+18, 200, 0)
+	if now := uitest.Find(t, tt, "Card 1"); now != low {
+		t.Errorf("a lower card moved from %v to %v", low, now)
+	}
+	tt.Advance(2 * time.Second)
+	if top.Peek() != 0 {
+		t.Errorf("dragging a lower card left top %d", top.Peek())
+	}
 }
 
 func TestSwipeActions(t *testing.T) {
-	chosen := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SwipeActions(c, []string{"Archive", "Delete"}, &chosen, func() {
-			ui.Box(c).Size(300, 48).Background(c.Theme().Accent).Label("row")
-		})
-	}), 400, 200)
-	th := ui.LightTheme()
-	r := find(t, tt, "row")
-	// Poses skip Find; the row's right end shows the drag.
-	covered := func() bool { return tinted(tt, int(r.X+290), int(r.Y+24), th.Accent) }
-	before := baseline()
+	chosen, changes := ui.NewSignal(""), 0
+	tt := uitest.Open(t, padded(func() { SwipeActions(pair, chosen, row).OnChange(func() { changes++ }) }), 400, 200)
+	accent := ui.LightTheme().Accent
+	r := uitest.Find(t, tt, "row")
+	// The row's right end shows the drag.
+	covered := func() bool { return tinted(tt, int(r.X+290), int(r.Y+24), accent) }
+	before := uitest.Baseline()
 	drag(tt, r.X+250, r.Y+24, -200, 0)
 	tt.Advance(2 * time.Second)
 	if covered() {
 		t.Fatal("row did not open")
 	}
-	cues(t, before, sound.Swipe)
-	click(t, tt, "Delete")
+	uitest.Cues(t, before, sound.Swipe)
+	uitest.Click(t, tt, "Delete")
 	tt.Advance(2 * time.Second)
-	if chosen != 1 || !covered() {
-		t.Errorf("chosen %d, closed %v", chosen, covered())
+	if chosen.Peek() != "d" || changes != 1 || !covered() {
+		t.Errorf("chosen %q, changes %d, closed %v", chosen.Peek(), changes, covered())
 	}
-	cues(t, before, sound.Swipe, sound.Tap)
-}
-
-func TestThrowable(t *testing.T) {
-	slot, changes := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Throwable(c, "Tile", &slot, ThrowableOptions{}).Changed() {
-			changes++
-		}
-	}), 400, 200)
-	r := find(t, tt, "Tile")
-	before := baseline()
-	drag(tt, r.X+30, r.Y+30, 150, 0)
+	uitest.Cues(t, before, sound.Swipe, sound.Tap)
+	drag(tt, r.X+250, r.Y+24, -200, 0)
 	tt.Advance(2 * time.Second)
-	if slot != 2 || changes != 1 {
-		t.Fatalf("slot %d, changes %d", slot, changes)
+	if covered() {
+		t.Fatal("row did not open again")
 	}
-	cues(t, before, sound.Drop)
-	tt.Key(0, ui.KeyLeft)
+	uitest.Click(t, tt, "Delete")
 	tt.Advance(2 * time.Second)
-	if slot != 1 {
-		t.Errorf("left arrow left slot %d", slot)
+	if chosen.Peek() != "d" || changes != 1 || !covered() {
+		t.Errorf("the same action again: chosen %q, changes %d, closed %v", chosen.Peek(), changes, covered())
 	}
-	slot = 0
-	tt.Frame()
-	tt.Advance(2 * time.Second)
-	cues(t, before, sound.Drop, sound.Drop)
-	if !tinted(tt, int(r.X+4), int(r.Y+4), ui.LightTheme().Accent) {
-		t.Error("app slot 0 did not bring the tile back")
-	}
-	panics(t, "slot past slots", func() {
-		render(func(c *ui.Context) { s := 3; Throwable(c, "x", &s, ThrowableOptions{}) })
+	const want = "motion: SwipeActions needs actions, a chosen pointer and content"
+	panics(t, want, func() { SwipeActions(nil, chosen, row) })
+	panics(t, want, func() { SwipeActions(pair, nil, row) })
+	panics(t, "motion: SwipeActions actions need labels", func() { SwipeActions([]Item{{"a", ""}}, chosen, row) })
+	panics(t, "motion: SwipeActions requires non-empty item ID", func() { SwipeActions([]Item{{"", "x"}}, chosen, row) })
+	panics(t, "motion: SwipeActions duplicate key a (keys must be unique)", func() {
+		SwipeActions([]Item{{"a", "x"}, {"a", "y"}}, chosen, row)
 	})
 }
 
-// spaced builds view under a theme with the given spacing.
-func spaced(spacing *float32, view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) {
-		th := *c.Theme()
-		th.Spacing = *spacing
-		c.SetTheme(&th)
-		ui.Column(c).Padding(40).Children(func() { view(c) })
+func TestThrowable(t *testing.T) {
+	slot, changes := ui.NewSignal(0), 0
+	tt := uitest.Open(t, padded(func() { Throwable("Tile", slot, ThrowableOptions{}).OnChange(func() { changes++ }) }), 400, 200)
+	r := uitest.Find(t, tt, "Tile")
+	before := uitest.Baseline()
+	drag(tt, r.X+30, r.Y+30, 150, 0)
+	tt.Advance(2 * time.Second)
+	if slot.Peek() != 2 || changes != 1 {
+		t.Fatalf("slot %d, changes %d", slot.Peek(), changes)
 	}
+	uitest.Cues(t, before, sound.Drop)
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(2 * time.Second)
+	if slot.Peek() != 1 || changes != 2 {
+		t.Errorf("left arrow left slot %d, changes %d", slot.Peek(), changes)
+	}
+	slot.Set(0)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	uitest.Cues(t, before, sound.Drop, sound.Drop)
+	if !tinted(tt, int(r.X+4), int(r.Y+4), ui.LightTheme().Accent) || changes != 2 {
+		t.Errorf("app slot 0 did not bring the tile back, or was heard: changes %d", changes)
+	}
+	const want = "motion: Throwable needs a label, two or more Slots and a slot among them"
+	uitest.Panics(t, want, func() {
+		slot.Set(3)
+		tt.Frame()
+	})
+	panics(t, want, func() { Throwable("x", ui.NewSignal(3), ThrowableOptions{}) })
+	panics(t, want, func() { Throwable("x", nil, ThrowableOptions{}) })
+	panics(t, want, func() { Throwable("x", ui.NewSignal(0), ThrowableOptions{Slots: 1}) })
+}
+
+func TestThrowableReturnsWhenSetBack(t *testing.T) {
+	slot, changes := ui.NewSignal(0), 0
+	tt := uitest.Open(t, padded(func() {
+		Throwable("Tile", slot, ThrowableOptions{}).OnChange(func() {
+			changes++
+			slot.Set(0)
+		})
+	}), 400, 200)
+	r := uitest.Find(t, tt, "Tile")
+	before := uitest.Baseline()
+	for i, move := range []func(){
+		func() { drag(tt, r.X+30, r.Y+30, 150, 0) },
+		func() { tt.Key(0, ui.KeyRight) },
+	} {
+		move()
+		tt.Advance(4 * time.Second)
+		if !tinted(tt, int(r.X+4), int(r.Y+4), ui.LightTheme().Accent) || slot.Peek() != 0 || changes != i+1 {
+			t.Errorf("move %d: tile not back in slot 0, or slot %d, changes %d", i, slot.Peek(), changes)
+		}
+	}
+	uitest.Cues(t, before, sound.Drop, sound.Drop)
 }
 
 func TestDragsFollowSpacing(t *testing.T) {
-	spacing, slot, chosen := float32(4), 2, -1
-	tt := ui.NewTester(spaced(&spacing, func(c *ui.Context) {
-		Throwable(c, "Tile", &slot, ThrowableOptions{})
-		SwipeActions(c, []string{"A", "B"}, &chosen, func() { ui.Box(c).Size(300, 48).Background(c.Theme().Accent).Label("row") })
+	spacing, slot, chosen := ui.NewSignal[float32](4), ui.NewSignal(2), ui.NewSignal("")
+	tt := uitest.Open(t, spaced(spacing, func() {
+		Throwable("Tile", slot, ThrowableOptions{})
+		SwipeActions(pair, chosen, row)
 	}), 600, 300)
-	th := ui.LightTheme()
-	r := find(t, tt, "row")
+	accent := ui.LightTheme().Accent
+	r := uitest.Find(t, tt, "row")
 	drag(tt, r.X+250, r.Y+24, -200, 0)
 	tt.Advance(2 * time.Second)
-	before := baseline()
-	spacing = 5
+	before := uitest.Baseline()
+	spacing.Set(5)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
-	if slot != 2 || !tinted(tt, 40+180+76, 40+40, th.Accent) {
-		t.Errorf("tile: slot %d, not at the new third slot", slot)
+	if slot.Peek() != 2 || !tinted(tt, 40+180+76, 40+40, accent) {
+		t.Errorf("tile: slot %d, not at the new third slot", slot.Peek())
 	}
-	if r = find(t, tt, "row"); tinted(tt, int(r.X+120), int(r.Y+24), th.Accent) {
+	if end := int(r.X + 120); tinted(tt, end, 40+80+24, accent) || !tinted(tt, int(r.X+80), 40+80+24, accent) {
 		t.Error("open row did not follow the wider actions")
 	}
-	cues(t, before)
+	uitest.Cues(t, before)
 }
 
 func TestCardStackSpacingMidFlight(t *testing.T) {
-	spacing, top := float32(4), 0
-	tt := ui.NewTester(spaced(&spacing, func(c *ui.Context) {
-		CardStack(c, 2, &top, func(i int) { ui.Box(c).Size(160, 80).Label(fmt.Sprint("Card ", i)) }, CardStackOptions{})
-	}), 400, 300)
-	r := find(t, tt, "Card 0")
-	before := baseline()
+	spacing, top := ui.NewSignal[float32](4), ui.NewSignal(0)
+	tt := uitest.Open(t, spaced(spacing, func() { CardStack(cards[:2], same[string], top, card, CardStackOptions{}) }), 400, 300)
+	r := uitest.Find(t, tt, "Card 0")
+	before := uitest.Baseline()
 	drag(tt, r.X+80, r.Y+40, 220, 0)
 	tt.Advance(50 * time.Millisecond)
-	spacing = 5
+	spacing.Set(5)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
-	if top != 1 {
-		t.Errorf("spacing change mid-flight left top %d", top)
+	if top.Peek() != 1 {
+		t.Errorf("spacing change mid-flight left top %d", top.Peek())
 	}
-	cues(t, before, sound.Swipe)
+	uitest.Cues(t, before, sound.Swipe)
 }
 
 func TestThrowableDirectionChange(t *testing.T) {
-	slot, changes := 2, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Throwable(c, "Tile", &slot, ThrowableOptions{}).Changed() {
-			changes++
-		}
-	}), 400, 200)
-	before := baseline()
+	slot, changes := ui.NewSignal(2), 0
+	tt := uitest.Open(t, padded(func() { Throwable("Tile", slot, ThrowableOptions{}).OnChange(func() { changes++ }) }), 400, 200)
+	before := uitest.Baseline()
 	tt.SetDirection(ui.RightToLeft)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
-	if slot != 2 || changes != 0 {
-		t.Errorf("direction change moved slot to %d with %d changes", slot, changes)
+	if slot.Peek() != 2 || changes != 0 {
+		t.Errorf("direction change moved slot to %d with %d changes", slot.Peek(), changes)
 	}
-	cues(t, before)
+	uitest.Cues(t, before)
+	if err := tt.Focus("Tile"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(2 * time.Second)
+	if slot.Peek() != 1 || changes != 1 {
+		t.Errorf("right arrow, right to left: slot %d, changes %d", slot.Peek(), changes)
+	}
 }
 
 // catch throws by dx, then holds it mid-flight.
 func catch(tt *ui.Tester, x, y, dx float32) {
 	drag(tt, x, y, dx, 0)
 	tt.Advance(16 * time.Millisecond)
-	tt.Press(x+dx, y)
+	tt.Press(at(x+dx, y), 0)
 	tt.Advance(time.Second)
-	tt.Move(x+dx+1, y)
+	tt.MoveTo(at(x+dx+1, y))
 	tt.Advance(100 * time.Millisecond)
 }
 
 func TestCaughtDragsWait(t *testing.T) {
-	top, chosen, slot, changes := 0, -1, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ui.Column(c).Gap(40).Children(func() {
-			CardStack(c, 2, &top, func(i int) { ui.Box(c).Size(160, 80).Label(fmt.Sprint("Card ", i)) }, CardStackOptions{})
-			SwipeActions(c, []string{"A", "B"}, &chosen, func() { ui.Box(c).Size(300, 48).Label("row") })
-			if Throwable(c, "Tile", &slot, ThrowableOptions{}).Changed() {
-				changes++
-			}
+	top, chosen, slot, changes := ui.NewSignal(0), ui.NewSignal(""), ui.NewSignal(0), 0
+	tt := uitest.Open(t, padded(func() {
+		ui.Column().Style(s.Gap(40)).Children(func() {
+			CardStack(cards[:2], same[string], top, card, CardStackOptions{})
+			SwipeActions(pair, chosen, row)
+			Throwable("Tile", slot, ThrowableOptions{}).OnChange(func() { changes++ })
 		})
 	}), 500, 500)
-	card, row, tile := find(t, tt, "Card 0"), find(t, tt, "row"), find(t, tt, "Tile")
-	before := baseline()
-	for _, at := range []struct{ x, y, dx float32 }{
-		{card.X + 80, card.Y + 40, 20}, {row.X + 250, row.Y + 24, -20}, {tile.X + 30, tile.Y + 30, 110},
+	first, line, tile := uitest.Find(t, tt, "Card 0"), uitest.Find(t, tt, "row"), uitest.Find(t, tt, "Tile")
+	before := uitest.Baseline()
+	for _, p := range []struct{ x, y, dx float32 }{
+		{first.X + 80, first.Y + 40, 20}, {line.X + 250, line.Y + 24, -20}, {tile.X + 30, tile.Y + 30, 110},
 	} {
-		catch(tt, at.x, at.y, at.dx)
-		if top != 0 || slot != 0 || changes != 0 {
-			t.Errorf("held at %v: top %d, slot %d, changes %d", at, top, slot, changes)
+		catch(tt, p.x, p.y, p.dx)
+		if top.Peek() != 0 || slot.Peek() != 0 || changes != 0 {
+			t.Errorf("held at %v: top %d, slot %d, changes %d", p, top.Peek(), slot.Peek(), changes)
 		}
-		cues(t, before)
-		tt.Release(at.x+at.dx+1, at.y)
+		uitest.Cues(t, before)
+		tt.Release(at(p.x+p.dx+1, p.y))
 		tt.Advance(2 * time.Second)
 	}
-	if top != 0 || slot == 0 || changes != 1 {
-		t.Errorf("after release: top %d, slot %d, changes %d", top, slot, changes)
+	if top.Peek() != 0 || slot.Peek() == 0 || changes != 1 {
+		t.Errorf("after release: top %d, slot %d, changes %d", top.Peek(), slot.Peek(), changes)
 	}
-	cues(t, before, sound.Drop)
+	uitest.Cues(t, before, sound.Drop)
 }
+
 func TestPullRefresh(t *testing.T) {
-	busy := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		PullRefresh(c, &busy, PullRefreshOptions{}, func() { ui.Box(c).Size(300, 200).Label("feed") })
+	busy, changes := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		PullRefresh(busy, PullRefreshOptions{}, func() { ui.Box().Style(s.Size(300, 200)).Label("feed") }).OnChange(func() { changes++ })
 	}, 300, 300)
-	r := find(t, tt, "feed")
+	y := func() float32 { return uitest.Find(t, tt, "feed").Y }
+	rest := y()
 	drag(tt, 150, 100, 0, 30)
 	tt.Advance(time.Second)
-	if busy || abs(find(t, tt, "feed").Y-r.Y) > 0.5 {
+	if busy.Peek() || abs(y()-rest) > 0.5 {
 		t.Fatal("a short pull refreshed or did not spring back")
 	}
-	before := baseline()
-	tt.Press(150, 100)
+	before := uitest.Baseline()
+	tt.Press(at(150, 100), 0)
 	for i := 1; i <= 8; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(150, 100+float32(i)*24)
+		tt.MoveTo(at(150, 100+float32(i)*24))
 	}
 	if !tt.HasText("Release to refresh") {
 		t.Errorf("past the threshold shows %q", tt.Texts())
 	}
-	tt.Release(150, 292)
+	tt.Release(at(150, 292))
 	tt.Advance(time.Second)
-	if !busy || !tt.HasText("Refreshing…") || find(t, tt, "feed").Y <= r.Y {
-		t.Fatalf("busy %v, texts %q", busy, tt.Texts())
+	if !busy.Peek() || changes != 1 || !tt.HasText("Refreshing…") || y() <= rest {
+		t.Fatalf("busy %v, changes %d, texts %q", busy.Peek(), changes, tt.Texts())
 	}
-	cues(t, before, sound.Pop)
-	busy = false
+	uitest.Cues(t, before, sound.Pop)
+	busy.Set(false)
+	tt.Frame()
+	uitest.Settles(t, tt, "spring back when done")
+	if abs(y()-rest) > 0.5 || changes != 1 {
+		t.Errorf("did not spring back when done: %v from %v, changes %d", y(), rest, changes)
+	}
+	busy.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if abs(find(t, tt, "feed").Y-r.Y) > 0.5 {
-		t.Error("did not spring back when done")
+	if abs(y()-rest-40) > 0.5 || !tt.HasText("Refreshing…") {
+		t.Errorf("refreshing by the app holds at %v, texts %q", y(), tt.Texts())
 	}
+	panics(t, "motion: PullRefresh needs a refreshing pointer and content", func() { PullRefresh(nil, PullRefreshOptions{}, dot) })
 }
 
-func TestMagnet(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Magnet(c, func() { dot(c) }) }), 300, 300)
-	r := find(t, tt, "dot")
-	tt.Move(r.X-20, r.Y-20)
-	tt.Frame()
-	tt.Advance(time.Second)
-	if p := find(t, tt, "dot"); p.X >= r.X || p.Y >= r.Y {
-		t.Errorf("not pulled toward the pointer: %v from %v", p, r)
+func TestPullRefreshDoneAtOnce(t *testing.T) {
+	busy, changes := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		PullRefresh(busy, PullRefreshOptions{}, func() { ui.Box().Style(s.Size(300, 200)).Label("feed") }).OnChange(func() {
+			changes++
+			busy.Set(false)
+		})
+	}, 300, 300)
+	rest := uitest.Find(t, tt, "feed").Y
+	before := uitest.Baseline()
+	drag(tt, 150, 100, 0, 192)
+	tt.Advance(3 * time.Second)
+	if y := uitest.Find(t, tt, "feed").Y; abs(y-rest) > 0.5 || !tt.HasText("Pull to refresh") || changes != 1 {
+		t.Errorf("feed at %v, want %v; texts %q, changes %d", y, rest, tt.Texts(), changes)
 	}
-	tt.Move(290, 290)
-	tt.Frame()
-	settles(t, tt, "spring back")
-	if p := find(t, tt, "dot"); abs(p.X-r.X) > 0.5 || abs(p.Y-r.Y) > 0.5 {
-		t.Errorf("rests at %v, want %v", p, r)
-	}
-}
-
-func TestFollower(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { Follower(c, FollowerOptions{}) }, 300, 200)
-	th := ui.LightTheme()
-	tt.Advance(time.Second)
-	cx, cy := spot(tt, th.Accent)
-	if cx < 140 || cx > 160 || cy < 70 || cy > 90 {
-		t.Errorf("idle dot at %v,%v, want the center", cx, cy)
-	}
-	tt.Move(50, 40)
-	tt.Frame()
-	settles(t, tt, "follow")
-	if x, y := spot(tt, th.Accent); x < 45 || x > 55 || y < 35 || y > 45 {
-		t.Errorf("dot at %v,%v, want 50,40", x, y)
-	}
+	uitest.Cues(t, before, sound.Pop)
 }

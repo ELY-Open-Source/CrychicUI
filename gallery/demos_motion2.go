@@ -1,13 +1,13 @@
-//go:build demos_motion
-
 package gallery
 
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/motion"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,296 +43,263 @@ var motionEntries2 = []Entry{
 
 func init() { register(motionEntries2...) }
 
-func demoRings(c *ui.Context, log func(string)) { motion.Rings(c, motion.RingsOptions{}) }
+func demoRings(log func(string)) { motion.Rings(motion.RingsOptions{}) }
 
-func demoMorph(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := boolState(root, "open", false)
-	root.Children(func() {
-		if motion.Morph(c, "Expand", open, func() { ui.Text(c, "Now a card.") }).Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
+func demoMorph(log func(string)) {
+	open := ui.NewSignal(false)
+	motion.Morph("Expand", open, func() { ui.Text("Now a card.") }).OnChange(func() { log(fmt.Sprintf("open: %v", open.Peek())) })
+}
+
+// place is the index of id in items, or -1.
+func place(items []motion.Item, id string) int {
+	return slices.IndexFunc(items, func(it motion.Item) bool { return it.ID == id })
+}
+
+func demoSharedMove(log func(string)) {
+	open, boxes := ui.NewSignal(""), []motion.Item{{ID: "inbox", Text: "Inbox"}, {ID: "drafts", Text: "Drafts"}, {ID: "sent", Text: "Sent"}}
+	ui.Column().Style(s.Width(320)).Children(func() {
+		motion.SharedMove(boxes, open, func(id string) {
+			ui.Text(fmt.Sprintf("%d messages.", 3*place(boxes, id)+4))
+		}, motion.SharedMoveOptions{}).OnChange(func() { log(fmt.Sprintf("open: %d", place(boxes, open.Peek()))) })
 	})
 }
 
-func demoSharedMove(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	open := intState(root, "open", -1)
-	root.Children(func() {
-		if motion.SharedMove(c, []string{"Inbox", "Drafts", "Sent"}, open, func(i int) {
-			ui.Text(c, fmt.Sprintf("%d messages.", 3*i+4))
-		}, motion.SharedMoveOptions{}).Changed() {
-			log(fmt.Sprintf("open: %d", *open))
-		}
-	})
+func demoShuffle(log func(string)) {
+	people := []motion.Item{{ID: "ada", Text: "Ada"}, {ID: "lin", Text: "Lin"}, {ID: "kai", Text: "Kai"}, {ID: "mo", Text: "Mo"}}
+	motion.Shuffle(people, motion.ShuffleOptions{}).OnChange(func() { log("shuffled") })
 }
 
-func demoShuffle(c *ui.Context, log func(string)) {
-	if motion.Shuffle(c, []string{"Ada", "Lin", "Kai", "Mo"}, motion.ShuffleOptions{}).Changed() {
-		log("shuffled")
-	}
-}
-
-func demoArriveList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(280)
-	n := intState(root, "n", 2)
-	root.Children(func() {
-		if ui.Button(c, "New message").Clicked() {
-			*n++
-			log(fmt.Sprintf("messages %d", *n))
-		}
-		var items []string
-		for i := *n; i > 0; i-- {
-			items = append(items, fmt.Sprintf("Message %d", i))
-		}
-		motion.ArriveList(c, items)
-	})
-}
-
-func demoMotionPresence(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	shown := boolState(root, "shown", true)
-	root.Children(func() {
-		if ui.Button(c, "Toggle").Clicked() {
-			*shown = !*shown
-			log(fmt.Sprintf("shown: %v", *shown))
-		}
-		motion.Presence(c, *shown, func() { tile(c, "Here now", 44) })
-	})
-}
-
-func demoExpand(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start).Width(280)
-	more := boolState(root, "more", false)
-	root.Children(func() {
-		if ui.Button(c, "More").Clicked() {
-			*more = !*more
-			log(fmt.Sprintf("more: %v", *more))
-		}
-		motion.Expand(c, func() {
-			ui.Text(c, "Every part moves.")
-			if *more {
-				ui.Text(c, "Height follows what the box holds, on a spring, with nothing to measure.")
+func demoArriveList(log func(string)) {
+	n := ui.NewSignal(2)
+	ui.Column().Style(s.Gap(12), s.Width(280)).Children(func() {
+		ui.Button("New message").OnClick(func() {
+			n.Set(n.Peek() + 1)
+			log(fmt.Sprintf("messages %d", n.Peek()))
+		})
+		motion.ArriveList(func() []motion.Item {
+			var items []motion.Item
+			for i := n.Get(); i > 0; i-- {
+				items = append(items, motion.Item{ID: fmt.Sprint(i), Text: fmt.Sprintf("Message %d", i)})
 			}
+			return items
 		})
 	})
 }
 
-func demoCrossFade(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	b := boolState(root, "b", false)
-	root.Children(func() {
-		if ui.Button(c, "Swap").Clicked() {
-			*b = !*b
-			log(fmt.Sprintf("second: %v", *b))
-		}
-		motion.CrossFade(c, *b, func() { tile(c, "Day", 44) }, func() { tile(c, "Night", 44) })
+func demoMotionPresence(log func(string)) {
+	shown := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Toggle").OnClick(func() {
+			shown.Set(!shown.Peek())
+			log(fmt.Sprintf("shown: %v", shown.Peek()))
+		})
+		motion.Presence(shown, func() { tile("Here now", 44) })
 	})
 }
 
-func demoCardStack(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start).Width(260)
-	top := intState(root, "top", 0)
-	root.Children(func() {
-		if motion.CardStack(c, 4, top, func(i int) { ui.Text(c, fmt.Sprintf("Card %d of 4", i+1)) }, motion.CardStackOptions{}).Changed() {
-			log(fmt.Sprintf("top %d", *top))
-		}
-		if ui.Button(c, "Restack").Clicked() {
-			*top = 0
+func demoExpand(log func(string)) {
+	more := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(280)).Children(func() {
+		ui.Button("More").OnClick(func() {
+			more.Set(!more.Peek())
+			log(fmt.Sprintf("more: %v", more.Peek()))
+		})
+		motion.Expand(func() {
+			ui.Text("Every part moves.")
+			ui.Show(more, func() { ui.Text("Height follows what the box holds, on a spring, with nothing to measure.") })
+		})
+	})
+}
+
+func demoCrossFade(log func(string)) {
+	b := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Swap").OnClick(func() {
+			b.Set(!b.Peek())
+			log(fmt.Sprintf("second: %v", b.Peek()))
+		})
+		motion.CrossFade(b, func() { tile("Day", 44) }, func() { tile("Night", 44) })
+	})
+}
+
+func demoCardStack(log func(string)) {
+	top := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(260)).Children(func() {
+		motion.CardStack(numbers(4), itself[int], top, func(card int) { ui.Text(fmt.Sprintf("Card %d of 4", card)) }, motion.CardStackOptions{}).
+			OnChange(func() { log(fmt.Sprintf("top %d", top.Peek())) })
+		ui.Button("Restack").OnClick(func() {
+			top.Set(0)
 			log("restacked")
-		}
+		})
 	})
 }
 
-func demoSwipeActions(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(340)
-	chosen := intState(root, "chosen", -1)
-	root.Children(func() {
-		if motion.SwipeActions(c, []string{"Archive", "Delete"}, chosen, func() {
-			ui.Row(c).Padding(14, 16).Children(func() { ui.Text(c, "Swipe this row left") })
-		}).Changed() {
-			log(fmt.Sprintf("action %d", *chosen))
-		}
+func demoSwipeActions(log func(string)) {
+	chosen, actions := ui.NewSignal(""), []motion.Item{{ID: "archive", Text: "Archive"}, {ID: "delete", Text: "Delete"}}
+	ui.Column().Style(s.Width(340)).Children(func() {
+		motion.SwipeActions(actions, chosen, func() {
+			ui.Row().Style(s.Padding(14, 16)).Children(func() { ui.Text("Swipe this row left") })
+		}).OnChange(func() { log(fmt.Sprintf("action %d", place(actions, chosen.Peek()))) })
 	})
 }
 
-func demoThrowable(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	slot := intState(root, "slot", 0)
-	root.Children(func() {
-		if motion.Throwable(c, "Go", slot, motion.ThrowableOptions{}).Changed() {
-			log(fmt.Sprintf("slot %d", *slot))
-		}
-	})
+func demoThrowable(log func(string)) {
+	slot := ui.NewSignal(0)
+	motion.Throwable("Go", slot, motion.ThrowableOptions{}).OnChange(func() { log(fmt.Sprintf("slot %d", slot.Peek())) })
 }
 
-func demoPullRefresh(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(300)
-	busy := boolState(root, "busy", false)
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	if *busy {
-		if left := until.Sub(c.Now()); left > 0 {
-			c.After(left)
-		} else {
-			*busy = false
-			log("refreshed")
-		}
-	}
-	root.Children(func() {
-		if motion.PullRefresh(c, busy, motion.PullRefreshOptions{}, func() {
-			ui.Column(c).Gap(8).Padding(12).Children(func() {
-				for _, s := range []string{"Morning run", "Lunch with Lin", "Ship the build"} {
-					ui.Text(c, s)
+func demoPullRefresh(log func(string)) {
+	c, busy, stop := ui.Current(), ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	ui.Column().Style(s.Width(300)).Children(func() {
+		motion.PullRefresh(busy, motion.PullRefreshOptions{}, func() {
+			ui.Column().Style(s.Gap(8), s.Padding(12)).Children(func() {
+				for _, text := range []string{"Morning run", "Lunch with Lin", "Ship the build"} {
+					ui.Text(text)
 				}
 			})
-		}).Changed() {
-			*until = c.Now().Add(1500 * time.Millisecond)
+		}).OnChange(func() {
 			log("refreshing")
-		}
+			stop = c.After(1500*time.Millisecond, func() {
+				busy.Set(false)
+				log("refreshed")
+			})
+		})
 	})
 }
 
-func demoMagnet(c *ui.Context, log func(string)) {
-	m := motion.Magnet(c, func() { tile(c, "Pull me", 44) })
-	hover(m, log, "near", "away")
+func demoMagnet(log func(string)) {
+	hover(log, "near", "away", func() { motion.Magnet(func() { tile("Pull me", 44) }) })
 }
 
-func demoFollower(c *ui.Context, log func(string)) {
-	f := motion.Follower(c, motion.FollowerOptions{Height: 160}).Width(320)
-	hover(f, log, "following", "resting")
+func demoFollower(log func(string)) {
+	hover(log, "following", "resting", func() { motion.Follower(motion.FollowerOptions{Height: 160}) }).Style(s.Width(320))
 }
 
 // ends logs the scroll reaching its end or its top.
-func ends(root ui.Element, st *ui.ScrollState, log func(string)) {
-	at := ui.Local(root, "demo.ends", func() int { return 0 })
-	now := 1
-	switch {
-	case st.Y <= 0:
-		now = 0
-	case st.MaxY > 0 && st.Y >= st.MaxY:
-		now = 2
-	}
-	if now != *at {
-		*at = now
-		switch now {
-		case 0:
+func ends(st *ui.ScrollState, log func(string)) {
+	const top, between, end = 0, 1, 2
+	ui.Watch(func() int {
+		switch {
+		case st.Y() <= 0:
+			return top
+		case st.MaxY() > 0 && st.Y() >= st.MaxY():
+			return end
+		}
+		return between
+	}, func(at, was int) {
+		switch {
+		case at == top && was != top:
 			log("at the top")
-		case 2:
+		case at == end:
 			log("at the end")
 		}
-	}
+	})
 }
 
-func demoScrollProgress(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8).Width(300)
-	st := ui.Local(root, "st", func() *ui.ScrollState { return &ui.ScrollState{} })
-	ends(root, *st, log)
-	root.Children(func() {
-		motion.ScrollProgress(c, "Reading", *st)
-		ui.Scroll(c).TrackScroll(*st).Height(140).Gap(8).Children(func() {
-			for i := range 12 {
-				ui.Text(c, fmt.Sprintf("Paragraph %d", i+1))
+func demoScrollProgress(log func(string)) {
+	st := ui.NewScrollState()
+	ends(st, log)
+	ui.Column().Style(s.Gap(8), s.Width(300)).Children(func() {
+		motion.ScrollProgress("Reading", st)
+		ui.ScrollView().TrackScroll(st).Focusable().Label("Reading").Style(s.Height(140), s.Gap(8)).Children(func() {
+			for _, i := range numbers(12) {
+				ui.Text(fmt.Sprintf("Paragraph %d", i))
 			}
 		})
 	})
 }
 
-func demoScrollFade(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(300)
-	st := ui.Local(root, "st", func() *ui.ScrollState { return &ui.ScrollState{} })
-	ends(root, *st, log)
-	root.Children(func() {
-		ui.Scroll(c).TrackScroll(*st).Height(160).Gap(8).Children(func() {
-			motion.ScrollFade(c, *st, motion.ScrollFadeOptions{}, func() { ui.Text(c, "Header").Bold().FontSize(24) })
-			for i := range 12 {
-				ui.Text(c, fmt.Sprintf("Line %d", i+1))
+func demoScrollFade(log func(string)) {
+	st := ui.NewScrollState()
+	ends(st, log)
+	ui.Column().Style(s.Width(300)).Children(func() {
+		var header ui.Element
+		view := ui.ScrollView().TrackScroll(st).Focusable().Style(s.Height(160), s.Gap(8)).Children(func() {
+			motion.ScrollFade(st, motion.ScrollFadeOptions{}, func() { header = ui.Text("Header").Style(bold, s.FontSize(24)) })
+			for _, i := range numbers(12) {
+				ui.Text(fmt.Sprintf("Line %d", i))
 			}
 		})
+		view.LabelledBy(header)
 	})
 }
 
-func demoScrollReveal(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(300)
-	st := ui.Local(root, "st", func() *ui.ScrollState { return &ui.ScrollState{} })
-	ends(root, *st, log)
-	root.Children(func() {
-		ui.Scroll(c).TrackScroll(*st).Height(180).Children(func() {
-			motion.ScrollReveal(c, 12, func(i int) { tile(c, fmt.Sprintf("Row %d", i+1), 40) })
+func demoScrollReveal(log func(string)) {
+	st := ui.NewScrollState()
+	ends(st, log)
+	ui.Column().Style(s.Width(300)).Children(func() {
+		ui.ScrollView().TrackScroll(st).Focusable().Label("Scroll reveal list").Style(s.Height(180)).Children(func() {
+			motion.ScrollReveal(numbers(12), itself[int], func(row int) { tile(fmt.Sprintf("Row %d", row), 40) })
 		})
 	})
 }
 
-func demoSequence(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start).Width(320)
-	run := ui.Local(root, "run", func() uint64 { return 0 })
-	root.Children(func() {
-		if ui.Button(c, "Replay").Clicked() {
-			*run++
-			log(fmt.Sprintf("run %d", *run))
-		}
-		if _, action := motion.Sequence(c, *run, "Welcome", "Three short steps to start.", motion.SequenceOptions{}); action.Clicked() {
-			log("continue")
-		}
+func demoSequence(log func(string)) {
+	run := ui.NewSignal(uint64(0))
+	ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(320)).Children(func() {
+		ui.Button("Replay").OnClick(func() {
+			run.Set(run.Peek() + 1)
+			log(fmt.Sprintf("run %d", run.Peek()))
+		})
+		motion.Sequence(run.Get, "Welcome", "Three short steps to start.", motion.SequenceOptions{OnAction: func() { log("continue") }})
 	})
 }
 
-func demoKeyPath(c *ui.Context, log func(string)) { motion.KeyPath(c) }
+func demoKeyPath(log func(string)) { motion.KeyPath() }
 
-func demoArcCounter(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(16).AlignItems(ui.Center)
-	v := numberState(root, "v", 72)
-	root.Children(func() {
-		motion.ArcCounter(c, "Score", *v, 100, motion.ArcCounterOptions{})
-		if ui.Button(c, "New score").Clicked() {
-			*v = math.Mod(*v+37, 101)
-			log(fmt.Sprintf("score %.0f", *v))
-		}
+func demoArcCounter(log func(string)) {
+	v := ui.NewSignal(72.0)
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		motion.ArcCounter("Score", v, 100, motion.ArcCounterOptions{})
+		ui.Button("New score").OnClick(func() {
+			v.Set(math.Mod(v.Peek()+37, 101))
+			log(fmt.Sprintf("score %.0f", v.Peek()))
+		})
 	})
 }
 
-func demoSweep(c *ui.Context, log func(string)) {
-	trigger(c, log, "Mark", func(run uint64) { motion.Sweep(c, run, "The part that matters") })
+func demoSweep(log func(string)) {
+	trigger(log, "Mark", func(run *ui.Signal[uint64]) { motion.Sweep(run.Get, "The part that matters") })
 }
 
-func demoUnderlineGrow(c *ui.Context, log func(string)) {
-	u := motion.UnderlineGrow(c, "Read the story")
-	hover(u, log, "underline", "plain")
+func demoUnderlineGrow(log func(string)) {
+	hover(log, "underline", "plain", func() { motion.UnderlineGrow("Read the story") }).Style(s.AlignSelf(s.Start))
 }
 
-func demoWipe(c *ui.Context, log func(string)) {
-	trigger(c, log, "Wipe again", func(run uint64) { motion.Wipe(c, run, "Revealed, left to right.") })
+func demoWipe(log func(string)) {
+	trigger(log, "Wipe again", func(run *ui.Signal[uint64]) { motion.Wipe(run.Get, "Revealed, left to right.") })
 }
 
-func demoIconSwap(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(16).AlignItems(ui.Center)
-	day := boolState(root, "day", true)
-	root.Children(func() {
-		name := "moon"
-		if *day {
-			name = "sun"
-		}
-		motion.IconSwap(c, name)
-		if ui.Button(c, "Swap").Clicked() {
-			*day = !*day
-			log(fmt.Sprintf("day: %v", *day))
-		}
+func demoIconSwap(log func(string)) {
+	day := ui.NewSignal(true)
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		motion.IconSwap(func() string {
+			if day.Get() {
+				return "sun"
+			}
+			return "moon"
+		})
+		ui.Button("Swap").OnClick(func() {
+			day.Set(!day.Peek())
+			log(fmt.Sprintf("day: %v", day.Peek()))
+		})
 	})
 }
 
-func demoDrawCheck(c *ui.Context, log func(string)) {
-	trigger(c, log, "Save", func(run uint64) { motion.DrawCheck(c, "Saved", run) })
+func demoDrawCheck(log func(string)) {
+	trigger(log, "Save", func(run *ui.Signal[uint64]) { motion.DrawCheck("Saved", run.Get) })
 }
 
-func demoTextShimmer(c *ui.Context, log func(string)) { motion.TextShimmer(c, "Loading your feed…") }
+func demoTextShimmer(log func(string)) { motion.TextShimmer("Loading your feed…") }
 
-func demoMagnify(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	picked := intState(root, "picked", -1)
-	items := []motion.MagnifyItem{{Icon: "house", Label: "Home"}, {Icon: "mail", Label: "Mail"}, {Icon: "camera", Label: "Camera"},
-		{Icon: "music", Label: "Music"}, {Icon: "settings", Label: "Settings"}}
-	root.Children(func() {
-		if motion.Magnify(c, items, picked).Changed() {
-			log("picked " + items[*picked].Label)
-		}
+func demoMagnify(log func(string)) {
+	picked := ui.NewSignal("")
+	items := []motion.MagnifyItem{{ID: "home", Icon: "house", Label: "Home"}, {ID: "mail", Icon: "mail", Label: "Mail"},
+		{ID: "camera", Icon: "camera", Label: "Camera"}, {ID: "music", Icon: "music", Label: "Music"},
+		{ID: "settings", Icon: "settings", Label: "Settings"}}
+	motion.Magnify(items, picked).OnChange(func() {
+		i := slices.IndexFunc(items, func(it motion.MagnifyItem) bool { return it.ID == picked.Peek() })
+		log("picked " + items[i].Label)
 	})
 }

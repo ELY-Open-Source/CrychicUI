@@ -2,26 +2,32 @@ package display
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	idCardBase = s.Of(s.Gap(12), s.Padding(16))
+	idHeadBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12))
+)
+
 // IDCard pairs an avatar and name with field rows.
-func IDCard(c *ui.Context, name string, image *ui.Bitmap, fields []KeyValuePair) ui.Element {
-	if len(fields) == 0 {
+func IDCard[N ui.StringValue, V ui.ListValue[KeyValuePair]](name N, image func() *ui.Bitmap, fields V) ui.Element {
+	if empty[KeyValuePair](fields) {
 		panic("display: IDCard needs fields")
 	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(4))
-	kit.Arrive(root, ui.Pose{Y: 8, Fade: 1}, 0).Children(func() {
-		ui.Row(c).Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			avatarCircle(c, name, image, t.Space(10))
-			ui.Text(c, name).Bold().FontSize(t.Rem(1.25))
+	who := text(name, "IDCard", "name")
+	all := follow(named("IDCard", ui.Untrack(who)), fields, KeyValuePair.id)
+	root := kit.Card().BaseStyle(idCardBase).Style(s.Width(s.Fill))
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(idHeadBase).Children(func() {
+			avatarCircle(who, image, 40)
+			ui.Text(who).Style(s.FontWeight(s.Bold), s.FontSize(kit.Rem(1.25)))
 		})
-		ui.Column(c).Gap(t.Space(2)).Children(func() {
-			for _, field := range fields {
-				KeyValue(c, field.Key, field.Value)
-			}
+		ui.Column().BaseStyle(s.Gap(8)).Children(func() {
+			rows(all, func(_ int, at func() spot[KeyValuePair]) {
+				KeyValue(func() string { return at().item.Key }, func() string { return at().item.Value })
+			})
 		})
 	})
-	return root
 }

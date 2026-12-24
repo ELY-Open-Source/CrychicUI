@@ -1,131 +1,144 @@
 package layout
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func TestSplitPaneDrags(t *testing.T) {
-	size, changes := float32(100), 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SplitPane(c, &size, func() { ui.Text(c, "Left") }, func() { ui.Text(c, "Right") }).Changed() {
-			changes++
-		}
-	}, 400, 200)
-	ticks := count(sound.Tick)
-	tt.Press(104, 100)
-	tt.Move(130, 100)
-	tt.Move(154, 100)
-	tt.Release(154, 100)
-	if size != 150 || changes == 0 || count(sound.Tick) != ticks+1 {
-		t.Errorf("size %v, changes %d, ticks %d", size, changes, count(sound.Tick)-ticks)
+func TestSplitStackDrags(t *testing.T) {
+	size, changes, before := ui.NewSignal[float32](80), 0, uitest.Baseline()
+	tt := uitest.Open(t, func() { SplitStack(size, area("Top"), area("Bottom")).OnChange(func() { changes++ }) }, 300, 300)
+	tt.Press(at(150, 84), 0)
+	tt.MoveTo(at(150, 120))
+	tt.MoveTo(at(150, 144))
+	uitest.Cues(t, before)
+	tt.Release(at(150, 144))
+	tt.Frame()
+	if size.Peek() != 140 || changes != 2 {
+		t.Errorf("size %v, changes %d, want 140 and one for each move", size.Peek(), changes)
 	}
-	if x := find(t, tt, "Right").X; x < 150 {
-		t.Errorf("right pane at %v", x)
+	uitest.Cues(t, before, sound.Tick)
+	if a, b := uitest.Find(t, tt, "Top"), uitest.Find(t, tt, "Bottom"); a.H != 140 || b.Y != 148 {
+		t.Errorf("panes %v, %v, want 140 high and at 148", a, b)
 	}
-	tt.Press(154, 100)
-	tt.Move(100, 100)
-	tt.Move(-50, 100)
-	tt.Release(-50, 100)
-	if size != minPane {
-		t.Errorf("size %v, want clamp to %d", size, minPane)
+	tt.Drag(at(150, 144), at(150, 600))
+	if want := float32(300 - 8 - 40); size.Peek() != want {
+		t.Errorf("size %v, want clamp to %v", size.Peek(), want)
 	}
-	panics(t, "nil size", func() { ui.Render(func(c *ui.Context) { SplitPane(c, nil, nil, nil) }, 10, 10, 1) })
+	tt.Drag(at(150, 256), at(150, -50))
+	if size.Peek() != 40 {
+		t.Errorf("size %v, want clamp to 40", size.Peek())
+	}
 }
 
-func TestSplitStackDrags(t *testing.T) {
-	size := float32(80)
-	tt := ui.NewTester(func(c *ui.Context) {
-		SplitStack(c, &size, func() { ui.Text(c, "Top") }, func() { ui.Text(c, "Bottom") })
-	}, 300, 300)
-	ticks := count(sound.Tick)
-	tt.Press(150, 84)
-	tt.Move(150, 120)
-	tt.Move(150, 144)
-	tt.Release(150, 144)
-	if size != 140 || count(sound.Tick) != ticks+1 {
-		t.Errorf("size %v, ticks %d", size, count(sound.Tick)-ticks)
+func TestSplitStackKeys(t *testing.T) {
+	size, before := ui.NewSignal[float32](50), uitest.Baseline()
+	tt := uitest.Open(t, func() { SplitStack(size, area("Top"), area("Bottom")) }, 300, 300)
+	if err := tt.Focus("Divider"); err != nil {
+		t.Fatal(err)
 	}
-	tt.Press(150, 144)
-	tt.Move(150, 400)
-	tt.Move(150, 600)
-	tt.Release(150, 600)
-	if want := 300 - 8 - float32(minPane); size != want {
-		t.Errorf("size %v, want clamp to %v", size, want)
+	for _, step := range []struct {
+		key  ui.Key
+		size float32
+	}{{ui.KeyDown, 60}, {ui.KeyUp, 50}, {ui.KeyLeft, 50}} {
+		tt.Key(0, step.key)
+		tt.Frame()
+		if size.Peek() != step.size {
+			t.Errorf("key %v: size %v, want %v", step.key, size.Peek(), step.size)
+		}
+	}
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+}
+
+func TestSplitStackLine(t *testing.T) {
+	size, th := ui.NewSignal[float32](100), ui.LightTheme()
+	tt := uitest.Open(t, func() { SplitStack(size, area("Top"), area("Bottom")) }, 300, 300)
+	border := th.Resolve(th.Border)
+	for y := 100; y < 108; y++ {
+		if got := near(tt.Image(), 150, y, border); got != (y == 104) {
+			t.Errorf("row %d: line %v", y, got)
+		}
+	}
+	size.Set(0)
+	tt.Frame()
+	if _, ok := tt.Find("Top"); ok {
+		t.Error("closed: first pane still shown")
+	}
+	if b := uitest.Find(t, tt, "Bottom"); b.Y != 0 || b.H != 300 {
+		t.Errorf("closed: second pane %v, want all 300", b)
+	}
+}
+
+func TestSplitStackKeepsItsPlaceByKey(t *testing.T) {
+	order, made := ui.NewSignalFunc([]string{"a", "b"}, slices.Equal), map[string]int{}
+	size := map[string]*ui.Signal[float32]{"a": ui.NewSignal[float32](60), "b": ui.NewSignal[float32](60)}
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(filled).Children(func() {
+			ui.For(order, same[string], func(k string) {
+				made[k]++
+				ui.Box().Style(s.Height(150), s.Width(s.Fill)).Children(func() { SplitStack(size[k], area(k), none) })
+			})
+		})
+	}, 300, 300)
+	order.Set([]string{"b", "a"})
+	tt.Frame()
+	tt.Advance(time2s)
+	if made["a"] != 1 || made["b"] != 1 {
+		t.Errorf("made again with the order: %v", made)
+	}
+	tt.Drag(at(150, 64), at(150, 84))
+	if size["b"].Peek() != 80 || size["a"].Peek() != 60 {
+		t.Errorf("sizes a %v, b %v, want 60 and 80", size["a"].Peek(), size["b"].Peek())
+	}
+}
+
+func TestSidebarLayoutIconFollows(t *testing.T) {
+	open := ui.NewSignal(true)
+	tt := uitest.Open(t, func() { SidebarLayout(open, text("Side"), text("Main")) }, 600, 300)
+	icon := func() string {
+		tt.Advance(time2s)
+		b := uitest.Find(t, tt, "Toggle sidebar")
+		return crop(tt.Image(), ui.Rect{X: b.X + b.W/2 - 8, Y: b.Y + b.H/2 - 8, W: 16, H: 16})
+	}
+	shown := icon()
+	open.Set(false)
+	tt.Frame()
+	if icon() == shown {
+		t.Error("the icon stayed as the sidebar closed")
+	}
+	open.Set(true)
+	tt.Frame()
+	if icon() != shown {
+		t.Error("the icon did not come back")
 	}
 }
 
 func TestSidebarLayoutToggles(t *testing.T) {
-	open, changes := true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SidebarLayout(c, &open, func() { ui.Text(c, "Side") }, func() { ui.Text(c, "Main") }).Changed() {
-			changes++
-		}
-	}, 600, 300)
-	before, toggles := find(t, tt, "Main").X, count(sound.Toggle)
-	if err := tt.Click("Toggle sidebar"); err != nil {
-		t.Fatal(err)
+	open, changes := ui.NewSignal(true), 0
+	tt := uitest.Open(t, func() { SidebarLayout(open, text("Side"), text("Main")).OnChange(func() { changes++ }) }, 600, 300)
+	uitest.Rests(t, tt, "SidebarLayout")
+	start, before := uitest.Find(t, tt, "Main").X, uitest.Baseline()
+	uitest.Click(t, tt, "Toggle sidebar")
+	if open.Peek() || changes != 1 {
+		t.Errorf("open %v, changes %d", open.Peek(), changes)
 	}
-	if open || changes != 1 || count(sound.Toggle) != toggles+1 {
-		t.Errorf("open %v, changes %d, toggles %d", open, changes, count(sound.Toggle)-toggles)
-	}
+	uitest.Cues(t, before, sound.Toggle)
 	tt.Advance(80 * time.Millisecond)
-	mid := find(t, tt, "Main").X
-	settles(t, tt, "SidebarLayout width")
-	if after := find(t, tt, "Main").X; !(before > mid && mid > after) {
-		t.Errorf("main did not slide: %v, %v, %v", before, mid, after)
+	mid := uitest.Find(t, tt, "Main").X
+	uitest.Settles(t, tt, "SidebarLayout width")
+	if after := uitest.Find(t, tt, "Main").X; !(start > mid && mid > after) {
+		t.Errorf("main did not slide: %v, %v, %v", start, mid, after)
 	}
-	panics(t, "nil open", func() { ui.Render(func(c *ui.Context) { SidebarLayout(c, nil, nil, nil) }, 10, 10, 1) })
-}
-
-func TestSplitPaneStillPressIsNoChange(t *testing.T) {
-	size, changes := float32(100), 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SplitPane(c, &size, func() { ui.Text(c, "Left") }, func() { ui.Text(c, "Right") }).Changed() {
-			changes++
-		}
-	}, 400, 200)
-	for range 3 {
-		tt.Press(104, 100)
-		tt.Frame()
-		tt.Release(104, 100)
-	}
-	if size != 100 || changes != 0 {
-		t.Errorf("still presses: size %v, %d changes", size, changes)
-	}
-}
-
-func TestSplitPaneNarrowKeepsMinimum(t *testing.T) {
-	size := float32(minPane)
-	tt := ui.NewTester(func(c *ui.Context) {
-		SplitPane(c, &size, func() {}, func() {})
-	}, 60, 100)
-	tt.Press(44, 50)
-	tt.Move(50, 50)
-	tt.Release(50, 50)
-	if size != minPane {
-		t.Errorf("size %v, want %d", size, minPane)
-	}
-}
-
-func TestSplitStackKeepsCallerKey(t *testing.T) {
-	order, ids := []string{"a", "b"}, map[string]uint64{}
-	sizes := map[string]*float32{"a": new(float32(60)), "b": new(float32(60))}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			for _, k := range order {
-				c.Key(k)
-				ids[k] = SplitStack(c, sizes[k], func() {}, func() {}).ID()
-			}
-		})
-	}, 300, 300)
-	a, b := ids["a"], ids["b"]
-	order = []string{"b", "a"}
+	open.Set(true)
 	tt.Frame()
-	if ids["a"] != a || ids["b"] != b {
-		t.Errorf("ids moved with order: a %d→%d, b %d→%d", a, ids["a"], b, ids["b"])
+	uitest.Settles(t, tt, "SidebarLayout opened from outside")
+	if x := uitest.Find(t, tt, "Main").X; x != start || changes != 1 {
+		t.Errorf("opened from outside: main at %v, changes %d", x, changes)
 	}
 }

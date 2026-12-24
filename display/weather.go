@@ -3,6 +3,7 @@ package display
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,15 +18,21 @@ const (
 	WeatherSnowy
 )
 
+func (w WeatherCondition) known() bool { return w >= WeatherSunny && w <= WeatherSnowy }
+
 // Weather is a condition icon and temperature.
-func Weather(c *ui.Context, condition WeatherCondition, temperature float64, unit string) ui.Element {
-	if condition < WeatherSunny || condition > WeatherSnowy || !finite(temperature) || unit == "" {
-		panic("display: Weather needs a condition, finite temperature and unit")
+func Weather[T ui.FloatValue](condition func() WeatherCondition, temperature T, unit string) ui.Element {
+	const bad = "display: Weather needs a condition, finite temperature and unit"
+	if unit == "" {
+		panic(bad)
 	}
-	t := c.Theme()
-	name := [...]string{"sun", "cloud", "cloud-rain", "snowflake"}[condition]
-	return ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon.Must(name)).Size(t.Space(5), t.Space(5)).TextColor(t.Accent).ContentTransition(ui.ContentTransition{})
-		kit.Numeric(c, formatNumber(c, temperature)+unit).Bold()
+	who := named("Weather", unit)
+	need(condition, who, "condition")
+	sky, degrees := checked(condition, WeatherCondition.known, bad), checked(number(temperature, who, "temperature"), finite, bad)
+	shown := formatNumber(degrees.Get)
+	return ui.Box().BaseStyle(valueBase).Children(func() {
+		ui.Icon(func() *ui.SVG { return icon.Must([...]string{"sun", "cloud", "cloud-rain", "snowflake"}[sky.Get()]) }).
+			BaseStyle(glyphBase).ContentTransition(ui.ContentTransition{})
+		kit.Numeric(func() string { return shown() + unit }).Style(s.FontWeight(s.Bold))
 	})
 }

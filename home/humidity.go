@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,8 +16,13 @@ type HumidityOptions struct {
 	Low, High                                  float64
 }
 
+var (
+	humidBase = s.Of(s.Align(s.Center), s.Gap(4), s.Padding(12, 12, 16, 12))
+	gaugeBase = s.Size(192, 104)
+)
+
 // Humidity gauges relative humidity against a comfort band.
-func Humidity(c *ui.Context, percent float64, o HumidityOptions) ui.Element {
+func Humidity[V ui.FloatValue](percent V, o HumidityOptions) ui.Element {
 	def(&o.Title, "Humidity")
 	def(&o.Unit, "%")
 	def(&o.Dry, "Dry")
@@ -25,53 +31,71 @@ func Humidity(c *ui.Context, percent float64, o HumidityOptions) ui.Element {
 	if o.Low == 0 && o.High == 0 {
 		o.Low, o.High = 40, 60
 	}
-	if !(percent >= 0 && percent <= 100) || !(o.Low >= 0 && o.Low < o.High && o.High <= 100) {
-		panic(fmt.Sprintf("home: Humidity %q needs 0 to 100 percent and a band inside it", o.Title))
+	text := fmt.Sprintf("home: Humidity %q needs 0 to 100 percent and a band inside it", o.Title)
+	read := num(percent)
+	if read == nil || !(o.Low >= 0 && o.Low < o.High && o.High <= 100) {
+		panic(text)
 	}
-	t := c.Theme()
-	state, ink := o.Comfortable, t.Success
-	switch {
-	case percent < o.Low:
-		state, ink = o.Dry, t.Warning
-	case percent > o.High:
-		state, ink = o.Humid, t.Accent
+	at := valid(read, func(v float64) bool { return v >= 0 && v <= 100 }, text)
+	// -1 is dry, 1 humid.
+	side := func() int {
+		switch v := at.Get(); {
+		case v < o.Low:
+			return -1
+		case v > o.High:
+			return 1
+		}
+		return 0
 	}
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.CardHead(c, "droplets", o.Title, nil)
-		ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(1)).Padding(t.Space(3), t.Space(3), t.Space(4), t.Space(3)).Children(func() {
-			w, h := t.Space(48), t.Space(26)
-			gauge := ui.Box(c).Size(w, h).Shrink(0)
-			grow := gauge.Keyframes("grow", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			k := grow * gauge.AnimateTo("share", float32(percent/100), ui.Smooth)
-			col := gauge.AnimateColor("ink", ink, ui.Snappy)
-			gauge.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				sw := t.Space(2.5)
-				cx, cy := r.X+r.W/2, r.Y+r.H-sw/2
-				rr := min(r.W/2, r.H) - sw
-				p.StrokePath(arc(cx, cy, rr, -90, 90), sw, t.SurfaceHover)
-				p.StrokePath(arc(cx, cy, rr, float32(-90+180*o.Low/100), float32(-90+180*o.High/100)), sw, t.Success.Alpha(0.35))
-				a := float64(-90+180*k) * math.Pi / 180
-				var needle ui.Path
-				needle.MoveTo(cx, cy).LineTo(cx+(rr-sw)*float32(math.Sin(a)), cy-(rr-sw)*float32(math.Cos(a)))
-				p.StrokePath(&needle, t.Space(0.75), col)
-				p.FillPath(ring(cx, cy, t.Space(1.25)), col)
-			}))
-			ui.Row(c).AlignItems(ui.Start).Gap(t.Space(0.5)).Children(func() {
-				kit.Numeric(c, fmt.Sprint(int(math.Round(percent)))).FontSize(t.Rem(1.8)).Bold().Shrink(0).
-					ContentTransition(ui.ContentTransition{Numeric: true})
-				kit.Muted(c, o.Unit).FontSize(t.Rem(0.8)).Shrink(0)
+	look := func(side int) (string, s.Color) {
+		switch side {
+		case -1:
+			return o.Dry, s.Palette.Warning
+		case 1:
+			return o.Humid, s.Palette.Accent
+		}
+		return o.Comfortable, s.Palette.Success
+	}
+	return card().Role(ui.RoleGroup).Children(func() {
+		kit.CardHead("droplets", o.Title, nil)
+		ui.Column().BaseStyle(humidBase).Style(filled).Children(func() {
+			humidGauge(at, o, func() s.Color {
+				_, ink := look(side())
+				return ink
 			})
-			c.Key(state)
-			chip := ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(2.5)).Radius(999).
-				Background(ink.Alpha(0.12)).TextColor(ink)
-			kit.Arrive(chip, ui.Pose{Scale: 0.8, Fade: 1}, 0).Children(func() {
-				ui.Text(c, state).FontSize(t.Rem(0.76)).Bold().Shrink(0)
+			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(2)).Children(func() {
+				kit.Numeric(func() string { return fmt.Sprint(int(math.Round(at.Get()))) }).Style(s.FontSize(kit.Rem(1.8)), bold, kept)
+				word(o.Unit, 0.8).Style(muted)
+			})
+			ui.DynamicOn(side, func(at int) {
+				state, ink := look(at)
+				badge(always(ink), 10, func() { word(state, 0.76).Style(bold) })
 			})
 			if o.Room != "" {
-				kit.Muted(c, o.Room).FontSize(t.Rem(0.72)).Shrink(0)
+				word(o.Room, 0.72).Style(muted)
 			}
 		})
 	})
-	return root
+}
+
+// humidGauge draws the band and a needle at the percent.
+func humidGauge(at *ui.Memo[float64], o HumidityOptions, ink func() s.Color) {
+	k := grow(700*time.Millisecond, func() float32 { return float32(at.Get() / 100) })
+	col := ui.AnimateColorTo(ink, ui.Snappy)
+	gauge := ui.Box().BaseStyle(gaugeBase).Style(kept).Role(ui.RoleMeter).Label(o.Title).Range(0, 100, at)
+	gauge.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		unit := r.H / 26
+		sw := 2.5 * unit
+		cx, cy := r.X+r.W/2, r.Y+r.H-sw/2
+		rr := min(r.W/2, r.H) - sw
+		p.StrokePath(arc(cx, cy, rr, -90, 90), sw, s.Palette.SurfaceHover)
+		p.StrokePath(arc(cx, cy, rr, float32(-90+180*o.Low/100), float32(-90+180*o.High/100)), sw, s.Palette.Success.Alpha(0.35))
+		a := float64(-90+180*k.Peek()) * math.Pi / 180
+		var needle ui.Path
+		needle.MoveTo(cx, cy).LineTo(cx+(rr-sw)*float32(math.Sin(a)), cy-(rr-sw)*float32(math.Cos(a)))
+		p.StrokePath(&needle, 0.75*unit, col.Peek())
+		p.FillPath(ring(cx, cy, 1.25*unit), col.Peek())
+	}))
+	repaint(gauge, k.Get)
+	repaint(gauge, col.Get)
 }

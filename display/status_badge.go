@@ -3,23 +3,26 @@ package display
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	statusBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.AlignSelf(s.Start), s.Gap(6), s.Padding(4, 8), s.Radius(999),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	pulsing = []ui.Keyframe{{Value: 0.35}, {At: 1200 * time.Millisecond, Value: 1, Ease: ui.Linear}}
+)
+
 // StatusBadge is a pill with a status dot and text.
-func StatusBadge(c *ui.Context, text string, live bool) ui.Element {
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).Padding(t.Space(1), t.Space(2)).Radius(999).
-		Background(t.Surface).Border(1, t.Border)
-	return root.Children(func() {
-		dot := ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999)
-		if live {
-			pulse := dot.Loop("pulse", 1200*time.Millisecond, ui.Linear)
-			alpha := 0.35 + 0.65*pulse
-			dot.Background(t.Success.Alpha(alpha))
-		} else {
-			dot.Background(t.TextMuted)
-		}
-		ui.Text(c, text).FontSize(t.Rem(0.85))
+func StatusBadge[T ui.StringValue, L ui.BoolValue](text T, live L) ui.Element {
+	need(text, "StatusBadge", "text")
+	need(live, "StatusBadge", "live")
+	return ui.Box().BaseStyle(statusBase).Children(func() {
+		ui.Show(live, func() {
+			pulse := ui.Keyframes(pulsing, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
+			ui.Box().BaseStyle(smallDot).Style(s.Background(s.Palette.Success), ui.LiveOpacity(pulse))
+		}, func() { ui.Box().BaseStyle(smallDot).Style(s.Background(s.Palette.TextMuted)) })
+		ui.Text(text).Style(s.FontSize(kit.Rem(0.85)))
 	})
 }

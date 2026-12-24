@@ -8,6 +8,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,65 +18,77 @@ type FanOptions struct {
 	Speeds [4]string
 }
 
+var (
+	bladesBase = s.Size(64, 64)
+	speedsBase = s.Of(row, s.Gap(4), s.Padding(4))
+	speedLook  = s.Of(share, pill, s.Background(s.Palette.SurfaceHover), s.Hover(s.Background(s.Palette.Background)),
+		s.Checked(s.Background(s.Palette.Background)))
+)
+
 // Fan sets speed; its blades spin to match; cue Tick.
-func Fan(c *ui.Context, name string, speed *int, o FanOptions) ui.Element {
-	if strings.TrimSpace(name) == "" || speed == nil || *speed < 0 || *speed > 3 {
-		panic(fmt.Sprintf("home: Fan %q needs a speed of 0 to 3", name))
+func Fan(name string, speed *ui.Signal[int], o FanOptions) ui.Element {
+	text := fmt.Sprintf("home: Fan %q needs a speed of 0 to 3", name)
+	if strings.TrimSpace(name) == "" || speed == nil {
+		panic(text)
 	}
 	for i, s := range [...]string{"Off", "Low", "Medium", "High"} {
 		def(&o.Speeds[i], s)
 	}
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			size := t.Space(16)
-			blades := ui.Box(c).Size(size, size).Shrink(0).Radius(999)
-			blades.Background(blades.AnimateColor("bg", t.SurfaceHover.Mix(t.Accent, 0.1*unit(*speed > 0)), ui.Snappy))
-			var turn float32
-			if *speed > 0 {
-				// Faster speeds turn in less time.
-				turn = blades.Loop("spin", time.Duration(1400 / *speed)*time.Millisecond, ui.Linear)
-			}
-			ink := blades.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(*speed > 0)), ui.Snappy)
-			blades.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-				cx, cy, rr := r.X+r.W/2, r.Y+r.H/2, r.W/2
-				for i := 0; i < 3; i++ {
-					a := float64(turn)*2*math.Pi + float64(i)*2*math.Pi/3
-					bx, by := cx+rr*0.42*float32(math.Sin(a)), cy-rr*0.42*float32(math.Cos(a))
-					p.FillPath(ring(bx, by, rr*0.3), ink.Alpha(0.85))
-				}
-				p.FillPath(ring(cx, cy, rr*0.16), ink)
-			}))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, name).FontSize(t.Rem(0.92)).Bold().FillWidth().MinWidth(0).SingleLine()
-				ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					c.Key(*speed)
-					kit.Arrive(ui.Text(c, o.Speeds[*speed]).FontSize(t.Rem(0.74)).Bold().TextColor(t.TextMuted.Mix(t.Accent, unit(*speed > 0))).Shrink(0),
-						ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-					if o.Room != "" {
-						kit.Muted(c, o.Room).FontSize(t.Rem(0.72)).Grow(1).MinWidth(0).SingleLine()
+	at := valid(speed.Get, func(v int) bool { return v >= 0 && v <= 3 }, text)
+	root := card(cardBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Row().BaseStyle(lineBase).Style(filled).Children(func() {
+			fanBlades(at)
+			heading(name, 0.92, 2, func() {
+				status(6, 0.74, at.Get, o.Room, func(v int) (string, s.Color) {
+					if v > 0 {
+						return o.Speeds[v], s.Palette.Accent
 					}
+					return o.Speeds[v], s.Palette.TextMuted
 				})
 			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(1)).Radius(999).Background(t.SurfaceHover).Children(func() {
-			for i, s := range o.Speeds {
-				on := i == *speed
-				b := kit.Press(ui.ButtonBase(c).Label(s).Checked(on).Grow(1).Basis(0).MinWidth(0).Padding(t.Space(1.5), t.Space(1)).Radius(999))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Mix(t.Background, unit(on || b.Hovered())), ui.Snappy))
-				b.Children(func() {
-					ui.Text(c, s).FontSize(t.Rem(0.74)).Bold().TextColor(t.TextMuted.Mix(t.Text, unit(on))).FillWidth().MinWidth(0).
-						TextAlign(ui.Center).SingleLine()
-				})
-				if b.Clicked() && !on {
-					*speed = i
+		ui.Row().BaseStyle(speedsBase).Style(filled, pill, s.Background(s.Palette.SurfaceHover)).Children(func() {
+			for i, word := range o.Speeds {
+				on := func() bool { return at.Get() == i }
+				b := kit.Press(ui.ButtonBase().BaseStyle(row, s.Justify(s.Center), s.Padding(6, 4)).Style(speedLook).Label(word).Checked(on))
+				b.OnClick(func() {
+					if speed.Peek() == i {
+						return
+					}
+					speed.Set(i)
 					root.SetChanged()
 					sound.Play(sound.Tick)
 					kit.Log("Fan", "speed", "level", i)
-				}
+				}).Children(func() {
+					line(word, 0.74).Style(bold, filled, s.TextAlign(s.Center), s.TextColor(pick(on, s.Palette.Text, s.Palette.TextMuted)))
+				})
 			}
 		})
 	})
-	return root
+}
+
+// fanBlades turn faster at a higher speed.
+func fanBlades(speed *ui.Memo[int]) {
+	on := func() bool { return speed.Get() > 0 }
+	turn := spin(func() time.Duration {
+		if v := speed.Get(); v > 0 {
+			return time.Duration(1400/v) * time.Millisecond
+		}
+		return 0
+	})
+	ink := ui.AnimateColorTo(pick(on, s.Palette.Accent, s.Palette.TextMuted), ui.Snappy)
+	plain, lit := always(s.Palette.SurfaceHover), mix(s.Palette.SurfaceHover, s.Palette.Accent, 0.1)
+	blades := ui.Box().BaseStyle(bladesBase).Style(kept, pill, eased, s.Background(func() s.Color { return pick(on, lit, plain)()() }))
+	blades.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
+		cx, cy, rr := r.X+r.W/2, r.Y+r.H/2, r.W/2
+		for i := range 3 {
+			a := float64(turn.Peek())*2*math.Pi + float64(i)*2*math.Pi/3
+			bx, by := cx+rr*0.42*float32(math.Sin(a)), cy-rr*0.42*float32(math.Cos(a))
+			p.FillPath(ring(bx, by, rr*0.3), ink.Peek().Alpha(0.85))
+		}
+		p.FillPath(ring(cx, cy, rr*0.16), ink.Peek())
+	}))
+	repaint(blades, turn.Get)
+	repaint(blades, ink.Get)
 }

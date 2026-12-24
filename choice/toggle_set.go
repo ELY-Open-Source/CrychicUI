@@ -1,47 +1,33 @@
 package choice
 
 import (
-	"slices"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var setLook = s.Of(s.Background(s.Transparent),
+	s.Checked(s.Background(s.LightDark(s.Palette.Background, s.Palette.SurfacePressed)),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: kit.Shade(0.12)})))
+
 // ToggleSet is joined toggles choosing several.
-func ToggleSet(c *ui.Context, label string, items []string, selected *[]string) ui.Element {
-	distinct(who("ToggleSet", label), items)
-	subset(who("ToggleSet", label), items, selected)
+func ToggleSet[V ui.ListValue[string]](label string, list V, selected *ui.Signal[[]string]) ui.Element {
+	name := who("ToggleSet", label)
+	items := options(name, list)
+	subset(name, items, selected)
 	if label == "" {
-		panic("choice: " + who("ToggleSet", label) + " needs a label")
+		panic("choice: " + name + " needs a label")
 	}
-	t := c.Theme()
-	raised := t.Background
-	if t.Dark {
-		raised = t.SurfacePressed
-	}
-	changed := false
-	root := ui.ToggleGroup(c, func() {
-		for _, item := range items {
-			on := slices.Contains(*selected, item)
-			c.Key(item)
-			b := ui.ToggleBase(c, &on).Label(item).Padding(t.Space(1), t.Space(3)).Radius(t.Radius - t.Space(0.5))
-			face := raised.Alpha(0)
-			if on {
-				face = raised
-				b.Shadow(0, 1, 2, 0, kit.Shade(0.12))
-			}
-			b.Background(b.AnimateColor("face", face, quick))
-			kit.Press(b).Children(func() { ui.Text(c, item).SingleLine() })
-			if kit.Changed(b, sound.Toggle) {
-				*selected = flip(*selected, item)
-				changed = true
-			}
-		}
-	}).Label(label).AlignSelf(ui.Start)
-	if changed {
-		root.SetChanged()
-		kit.Log("ToggleSet", "toggled", "count", len(*selected))
-	}
-	return root
+	var root ui.Element
+	root = ui.ToggleGroup(func() {
+		ui.For(items, same, func(item string) {
+			b := toggled(ui.RoleToggleButton, holds(selected, item), func() {
+				selected.Set(flip(selected.Peek(), item))
+				root.SetChanged()
+				kit.Log("ToggleSet", "toggled", "count", len(selected.Peek()))
+			}).Label(item).BaseStyle(pill).Style(setLook, s.Radius(corner(-0.5, 0)))
+			kit.Press(b).Children(func() { ui.Text(item).Style(single) })
+		})
+	}).Label(label)
+	return root.BaseStyle(segmentTrack).Style(trackLook, s.Radius(kit.Radius(1)))
 }

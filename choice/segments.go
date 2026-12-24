@@ -3,72 +3,91 @@ package choice
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// SegmentItem is a segment's label and optional Lucide icon.
-type SegmentItem struct{ Label, Icon string }
+var (
+	segmentTrack = s.Of(line, s.AlignSelf(s.Start), s.Gap(2), s.Padding(2))
+	segmentThumb = s.Of(cover, s.Background(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: kit.Shade(0.12)}))
+	segmentFace  = s.Of(across, s.Gap(6), s.Padding(4, 12))
+	segmentIcon  = s.Of(across, s.Padding(6))
+	trackLook    = s.Of(s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+)
 
-type thumbMatch struct{ id uint64 }
+// SegmentItem is a segment's label and optional Lucide icon.
+type SegmentItem struct{ ID, Label, Icon string }
+
+func segmentID(it SegmentItem) string { return it.ID }
+
+type thumbMatch struct{ of *int }
+
+// slides moves one control's thumb between its rows.
+func slides() s.Attr {
+	return ui.Animate(&ui.Transition{Animation: ui.Snappy, Match: thumbMatch{new(int)}})
+}
 
 // segmentControl is a segmented control whose thumb slides.
-func segmentControl(c *ui.Context, component, label string, items []SegmentItem, selected *int, iconOnly bool) ui.Element {
-	if label == "" || len(items) == 0 || selected == nil || *selected < 0 || *selected >= len(items) {
-		panic("choice: " + who(component, label) + " needs a label, items and a valid selection")
+func segmentControl(component, label string, read func() []SegmentItem, selected *ui.Signal[string], iconOnly bool) ui.Element {
+	name := who(component, label)
+	invalid := name + " needs a label, items and a valid selection"
+	if read == nil || label == "" || selected == nil {
+		panic("choice: " + invalid)
 	}
-	labels := make([]string, len(items))
-	for i, item := range items {
-		labels[i] = item.Label
-	}
-	distinct(who(component, label), labels)
-	t := c.Theme()
-	parts := ui.SegmentedBase(c, selected, len(items))
-	root := parts.Track.Label(label).AlignSelf(ui.Start).Gap(t.Space(0.5)).Padding(t.Space(0.5)).Radius(t.Radius).
-		Background(t.Surface).Border(1, t.Border)
-	id, r := root.ID(), t.Radius-t.Space(0.5)
-	root.Children(func() {
-		for i, item := range items {
-			c.Key(item.Label)
-			seg := parts.Segment(i).Label(item.Label).Radius(r)
-			if iconOnly {
-				seg.Tooltip(item.Label)
-			}
-			// One cell stacks the thumb under the label.
-			seg.Children(func() {
-				ui.Grid(c).Columns(1).Children(func() {
-					if i == *selected {
-						ui.Box(c).Key("thumb").ColumnStart(1).RowStart(1).Radius(r).Background(t.Background).
-							Shadow(0, 1, 2, 0, kit.Shade(0.12)).Transition(ui.ElementTransition{Animation: &ui.Snappy, Match: thumbMatch{id}})
-					}
-					face := ui.Row(c).Key("face").ColumnStart(1).RowStart(1).Gap(t.Space(1.5)).Padding(t.Space(1), t.Space(3)).
-						AlignItems(ui.Center)
-					if iconOnly {
-						face.Padding(t.Space(1.5))
-					}
-					face.Children(func() {
-						if item.Icon != "" {
-							ui.Icon(c, icon.Must(item.Icon)).Size(16, 16)
-						}
-						if !iconOnly {
-							ui.Text(c, item.Label).SingleLine()
-						}
-					})
-				})
-			})
+	items := entries(name, func() []SegmentItem {
+		now := read()
+		if len(now) == 0 {
+			panic("choice: " + invalid)
+		}
+		return now
+	}, segmentID, func(it SegmentItem) string { return it.Label }, func(it SegmentItem) {
+		if iconOnly && (it.Icon == "" || it.Label == "") {
+			panic("choice: " + name + " items need an icon and a label")
 		}
 	})
-	if kit.Changed(root, sound.Select) {
-		kit.Log(component, "selected", "index", *selected)
+	oneOf(invalid, label, items, segmentID, selected)
+	face := segmentFace
+	if iconOnly {
+		face = segmentIcon
 	}
-	return root
+	r, slide := corner(-0.5, 0), slides()
+	return picker(func() {
+		kit.Log(component, "selected", "index", place(items(), segmentID, selected.Peek()))
+	}, func(heard func(ui.Element) ui.Element) {
+		ui.For(items, segmentID, func(it SegmentItem) {
+			seg := heard(ui.RadioBase(selected, it.ID)).Label(it.Label).BaseStyle(center).Style(s.Radius(r))
+			if iconOnly {
+				seg.Tooltip(it.Label)
+			}
+			seg.Children(func() {
+				ui.Show(func() bool { return selected.Get() == it.ID }, func() {
+					ui.Box().Style(segmentThumb, s.Radius(r), slide)
+				})
+				ui.Row().BaseStyle(face).Children(func() {
+					if it.Icon != "" {
+						ui.Icon(icon.Must(it.Icon)).Style(small)
+					}
+					if !iconOnly {
+						ui.Text(it.Label).Style(single)
+					}
+				})
+			})
+		})
+	}).Label(label).BaseStyle(segmentTrack).Style(trackLook, s.Radius(kit.Radius(1)))
 }
 
 // Segments is a segmented control whose thumb slides.
-func Segments(c *ui.Context, label string, labels []string, selected *int) ui.Element {
-	items := make([]SegmentItem, len(labels))
-	for i, l := range labels {
-		items[i] = SegmentItem{Label: l}
+func Segments[V ui.ListValue[string]](label string, labels V, selected *ui.Signal[string]) ui.Element {
+	read := kit.List[string](labels)
+	if read == nil {
+		return segmentControl("Segments", label, nil, selected, false)
 	}
-	return segmentControl(c, "Segments", label, items, selected, false)
+	return segmentControl("Segments", label, func() []SegmentItem {
+		now := read()
+		items := make([]SegmentItem, len(now))
+		for i, l := range now {
+			items[i] = SegmentItem{ID: l, Label: l}
+		}
+		return items
+	}, selected, false)
 }

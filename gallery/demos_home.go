@@ -1,5 +1,3 @@
-//go:build demos_home
-
 package gallery
 
 import (
@@ -9,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/home"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,210 +36,214 @@ var homeEntries = []Entry{
 
 func init() { register(homeEntries...) }
 
-func demoHomeLight(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	on := boolState(root, "on", true)
-	level := numberState(root, "level", 0.7)
-	tone := intState(root, "tone", 0)
-	root.Children(func() {
-		if home.Light(c, "Ceiling light", on, level, tone, home.LightOptions{Room: "Living room"}).Changed() {
-			log(fmt.Sprintf("on %v, %d%%, tone %d", *on, int(math.Round(*level*100)), *tone))
-		}
+func demoHomeLight(log func(string)) {
+	on, level, tone := ui.NewSignal(true), ui.NewSignal(0.7), ui.NewSignal(0)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		home.Light("Ceiling light", on, level, tone, home.LightOptions{Room: "Living room"}).OnChange(func() {
+			log(fmt.Sprintf("on %v, %d%%, tone %d", on.Peek(), int(math.Round(level.Peek()*100)), tone.Peek()))
+		})
 	})
 }
 
-func demoHomeThermostat(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(340)
-	target := numberState(root, "target", 21.5)
-	root.Children(func() {
-		if home.Thermostat(c, "Living room", target, 20, home.ThermostatOptions{}).Changed() {
-			log("target " + strconv.FormatFloat(*target, 'f', 1, 64))
-		}
+func demoHomeThermostat(log func(string)) {
+	target := ui.NewSignal(21.5)
+	ui.Column().Style(s.Width(340)).Children(func() {
+		home.Thermostat("Living room", target, 20, home.ThermostatOptions{}).OnChange(func() {
+			log("target " + strconv.FormatFloat(target.Peek(), 'f', 1, 64))
+		})
 	})
 }
 
-func demoHomeLock(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	locked := boolState(root, "locked", true)
-	root.Children(func() {
-		if home.Lock(c, "Front door", locked, home.LockOptions{}).Changed() {
-			log(fmt.Sprintf("locked %v", *locked))
-		}
+func demoHomeLock(log func(string)) {
+	locked := ui.NewSignal(true)
+	ui.Column().Style(s.Width(320)).Children(func() {
+		home.Lock("Front door", locked, home.LockOptions{}).OnChange(func() {
+			log(fmt.Sprintf("locked %v", locked.Peek()))
+		})
 	})
 }
 
-func demoHomeCamera(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Gap(12).Children(func() {
-		home.Camera(c, "Front porch", photos()[1], time.Date(2026, 10, 25, 19, 42, 8, 0, time.UTC), home.CameraOptions{Room: "Entrance"})
+func demoHomeCamera(log func(string)) {
+	frame := func() *ui.Bitmap { return photos()[1] }
+	at := func() time.Time { return time.Date(2026, 10, 25, 19, 42, 8, 0, time.UTC) }
+	ui.Column().Style(s.Width(420), s.Gap(12)).Children(func() {
+		home.Camera("Front porch", frame, at, home.CameraOptions{Room: "Entrance"})
 	})
 }
 
-func demoHomeScene(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	active := textState(root, "active", "Evening")
-	runs := intState(root, "runs", 0)
-	root.Children(func() {
-		scenes := []home.SceneItem{{Name: "Good morning", Icon: "sunrise"}, {Name: "Evening", Icon: "sunset"},
-			{Name: "Movie night", Icon: "clapperboard"}, {Name: "Away", Icon: "house"}, {Name: "Bedtime", Icon: "moon"}, {Name: "Focus", Icon: "lamp-desk"}}
-		before := *runs
-		changed := home.Scene(c, scenes, active, home.SceneOptions{Runs: runs}).Changed()
-		if changed || *runs != before {
-			log(fmt.Sprintf("runs %d, scene %s", *runs, *active))
+func demoHomeScene(log func(string)) {
+	active, runs := ui.NewSignal("evening"), ui.NewSignal(0)
+	scenes := []home.SceneItem{{ID: "morning", Name: "Good morning", Icon: "sunrise"}, {ID: "evening", Name: "Evening", Icon: "sunset"},
+		{ID: "movie", Name: "Movie night", Icon: "clapperboard"}, {ID: "away", Name: "Away", Icon: "house"},
+		{ID: "bedtime", Name: "Bedtime", Icon: "moon"}, {ID: "focus", Name: "Focus", Icon: "lamp-desk"}}
+	// Running the active scene again is no change, but counts.
+	ui.Watch(runs.Get, func(n, _ int) {
+		for _, it := range scenes {
+			if n > 0 && it.ID == active.Peek() {
+				log(fmt.Sprintf("runs %d, scene %s", n, it.Name))
+			}
 		}
+	})
+	ui.Column().Style(s.Width(400)).Children(func() {
+		home.Scene(scenes, active, home.SceneOptions{Runs: runs})
 	})
 }
 
-func demoHomeRooms(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	picked := textState(root, "room", "Living room")
-	root.Children(func() {
-		rooms := []home.Room{{Name: "Living room", Icon: "sofa", On: 3}, {Name: "Kitchen", Icon: "utensils-crossed", On: 1},
-			{Name: "Bedroom", Icon: "bed-double"}, {Name: "Bathroom", Icon: "bath"}, {Name: "Studio", Icon: "palette", On: 2}}
-		if home.Rooms(c, rooms, picked, home.RoomsOptions{}).Changed() {
-			log("room " + *picked)
-		}
+func demoHomeRooms(log func(string)) {
+	picked := ui.NewSignal("living")
+	rooms := []home.Room{{ID: "living", Name: "Living room", Icon: "sofa", On: 3}, {ID: "kitchen", Name: "Kitchen", Icon: "utensils-crossed", On: 1},
+		{ID: "bedroom", Name: "Bedroom", Icon: "bed-double"}, {ID: "bathroom", Name: "Bathroom", Icon: "bath"},
+		{ID: "studio", Name: "Studio", Icon: "palette", On: 2}}
+	ui.Column().Style(s.Width(460)).Children(func() {
+		home.Rooms(rooms, picked, home.RoomsOptions{}).OnChange(func() {
+			for _, r := range rooms {
+				if r.ID == picked.Peek() {
+					log("room " + r.Name)
+				}
+			}
+		})
 	})
 }
 
-func demoHomeDevice(c *ui.Context, log func(string)) {
-	root := ui.Grid(c).Columns(2).Width(400).Gap(10)
-	coffee := boolState(root, "coffee", false)
-	tv := boolState(root, "tv", true)
-	root.Children(func() {
-		if home.Device(c, "Coffee maker", "coffee", coffee, home.DeviceOptions{Room: "Kitchen"}).Changed() {
-			log(fmt.Sprintf("coffee maker on %v", *coffee))
-		}
-		if home.Device(c, "Television", "tv", tv, home.DeviceOptions{Room: "Living room"}).Changed() {
-			log(fmt.Sprintf("television on %v", *tv))
-		}
+func demoHomeDevice(log func(string)) {
+	coffee, tv := ui.NewSignal(false), ui.NewSignal(true)
+	ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.Width(400), s.Gap(10)).Children(func() {
+		home.Device("Coffee maker", "coffee", coffee, home.DeviceOptions{Room: "Kitchen"}).OnChange(func() {
+			log(fmt.Sprintf("coffee maker on %v", coffee.Peek()))
+		})
+		home.Device("Television", "tv", tv, home.DeviceOptions{Room: "Living room"}).OnChange(func() {
+			log(fmt.Sprintf("television on %v", tv.Peek()))
+		})
 	})
 }
 
-func demoHomeFan(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	speed := intState(root, "speed", 2)
-	root.Children(func() {
-		if home.Fan(c, "Ceiling fan", speed, home.FanOptions{Room: "Bedroom"}).Changed() {
-			log(fmt.Sprintf("speed %d", *speed))
-		}
+func demoHomeFan(log func(string)) {
+	speed := ui.NewSignal(2)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		home.Fan("Ceiling fan", speed, home.FanOptions{Room: "Bedroom"}).OnChange(func() {
+			log(fmt.Sprintf("speed %d", speed.Peek()))
+		})
 	})
 }
 
-func demoHomeBlinds(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	open := numberState(root, "open", 0.35)
-	root.Children(func() {
-		if home.Blinds(c, "Bay window", open, home.BlindsOptions{Room: "Living room"}).Changed() {
-			log(fmt.Sprintf("open %d%%", int(math.Round(*open*100))))
-		}
+func demoHomeBlinds(log func(string)) {
+	open := ui.NewSignal(0.35)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		home.Blinds("Bay window", open, home.BlindsOptions{Room: "Living room"}).OnChange(func() {
+			log(fmt.Sprintf("open %d%%", int(math.Round(open.Peek()*100))))
+		})
 	})
 }
 
-func demoHomeEnergy(c *ui.Context, log func(string)) {
-	use := []float64{0.3, 0.2, 0.2, 0.2, 0.3, 0.4, 0.9, 1.1, 0.8, 0.5, 0.4, 0.5, 0.7, 0.6, 0.5, 0.5, 0.7, 1.0, 1.6, 1.4, 1.2, 0.9, 0.6, 0.4}
-	labels := make([]string, len(use))
-	for i := range labels {
-		labels[i] = fmt.Sprintf("%02d:00", i)
+func demoHomeEnergy(log func(string)) {
+	var use []home.EnergyUse
+	for i, v := range []float64{0.3, 0.2, 0.2, 0.2, 0.3, 0.4, 0.9, 1.1, 0.8, 0.5, 0.4, 0.5, 0.7, 0.6, 0.5, 0.5, 0.7, 1.0, 1.6, 1.4, 1.2, 0.9, 0.6, 0.4} {
+		use = append(use, home.EnergyUse{ID: strconv.Itoa(i), Label: fmt.Sprintf("%02d:00", i), Value: v})
 	}
-	ui.Column(c).Width(440).Children(func() {
-		home.Energy(c, use, home.EnergyOptions{Labels: labels})
+	ui.Column().Style(s.Width(440)).Children(func() {
+		home.Energy(use, home.EnergyOptions{})
 	})
 }
 
-func demoHomePlug(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	on := boolState(root, "on", true)
-	root.Children(func() {
-		if home.Plug(c, "Desk lamp plug", on, 42.6, home.PlugOptions{Room: "Studio", Today: 0.38}).Changed() {
-			log(fmt.Sprintf("plug %v", *on))
-		}
+func demoHomePlug(log func(string)) {
+	on := ui.NewSignal(true)
+	today := func() float64 { return 0.38 }
+	ui.Column().Style(s.Width(380)).Children(func() {
+		home.Plug("Desk lamp plug", on, 42.6, home.PlugOptions{Room: "Studio", Today: today}).OnChange(func() {
+			log(fmt.Sprintf("plug %v", on.Peek()))
+		})
 	})
 }
 
-func demoHomeSpeaker(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	playing := boolState(root, "playing", true)
-	volume := numberState(root, "volume", 0.45)
-	root.Children(func() {
-		tr := home.Track{Title: "Holocene", Artist: "Bon Iver", Art: photos()[2]}
-		if home.Speaker(c, "Kitchen speaker", tr, playing, volume, home.SpeakerOptions{Room: "Kitchen"}).Changed() {
-			log(fmt.Sprintf("playing %v, volume %d%%", *playing, int(math.Round(*volume*100))))
-		}
+func demoHomeSpeaker(log func(string)) {
+	playing, volume := ui.NewSignal(true), ui.NewSignal(0.45)
+	track := func() home.Track { return home.Track{Title: "Holocene", Artist: "Bon Iver", Art: photos()[2]} }
+	ui.Column().Style(s.Width(400)).Children(func() {
+		home.Speaker("Kitchen speaker", track, playing, volume, home.SpeakerOptions{Room: "Kitchen"}).OnChange(func() {
+			log(fmt.Sprintf("playing %v, volume %d%%", playing.Peek(), int(math.Round(volume.Peek()*100))))
+		})
 	})
 }
 
-func demoHomeAirQuality(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Children(func() {
-		home.AirQuality(c, 42, home.AirQualityOptions{Pollutants: []home.Pollutant{
-			{Name: "PM2.5", Value: "8", Unit: "µg/m³"}, {Name: "PM10", Value: "14", Unit: "µg/m³"},
-			{Name: "CO₂", Value: "640", Unit: "ppm"}, {Name: "VOC", Value: "0.3", Unit: "mg/m³"}}})
+func demoHomeAirQuality(log func(string)) {
+	pollutants := func() []home.Pollutant {
+		return []home.Pollutant{
+			{ID: "pm25", Name: "PM2.5", Value: "8", Unit: "µg/m³"}, {ID: "pm10", Name: "PM10", Value: "14", Unit: "µg/m³"},
+			{ID: "co2", Name: "CO₂", Value: "640", Unit: "ppm"}, {ID: "voc", Name: "VOC", Value: "0.3", Unit: "mg/m³"}}
+	}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		home.AirQuality(func() int { return 42 }, home.AirQualityOptions{Pollutants: pollutants})
 	})
 }
 
-func demoHomeHumidity(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(340).Children(func() {
-		home.Humidity(c, 48, home.HumidityOptions{Room: "Bedroom"})
+func demoHomeHumidity(log func(string)) {
+	ui.Column().Style(s.Width(340)).Children(func() {
+		home.Humidity(48, home.HumidityOptions{Room: "Bedroom"})
 	})
 }
 
-func demoHomeSensors(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Children(func() {
-		home.Sensors(c, []home.Sensor{
-			{Name: "Front door", Room: "Entrance", Since: "Closed 2h ago"},
-			{Name: "Balcony door", Room: "Living room", Since: "Open 12 min", Open: true},
-			{Name: "Kitchen window", Room: "Kitchen", Kind: home.WindowSensor, Since: "Open 40 min", Open: true},
-			{Name: "Bedroom window", Room: "Bedroom", Kind: home.WindowSensor, Since: "Closed since 07:10"},
+func demoHomeSensors(log func(string)) {
+	ui.Column().Style(s.Width(420)).Children(func() {
+		home.Sensors([]home.Sensor{
+			{ID: "front", Name: "Front door", Room: "Entrance", Since: "Closed 2h ago"},
+			{ID: "balcony", Name: "Balcony door", Room: "Living room", Since: "Open 12 min", Open: true},
+			{ID: "kitchen", Name: "Kitchen window", Room: "Kitchen", Kind: home.WindowSensor, Since: "Open 40 min", Open: true},
+			{ID: "bedroom", Name: "Bedroom window", Room: "Bedroom", Kind: home.WindowSensor, Since: "Closed since 07:10"},
 		}, home.SensorsOptions{})
 	})
 }
 
-func demoHomeAutomation(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	on := boolState(root, "on", true)
-	root.Children(func() {
-		r := home.Rule{Name: "Sunset lights", When: "The sun sets", Then: "Turn on the living room lights at 40%",
-			WhenIcon: "sunset", ThenIcon: "lightbulb", Last: "Ran yesterday at 18:14"}
-		if home.Automation(c, r, on, home.AutomationOptions{}).Changed() {
-			log(fmt.Sprintf("rule %v", *on))
-		}
+func demoHomeAutomation(log func(string)) {
+	on := ui.NewSignal(true)
+	r := home.Rule{Name: "Sunset lights", When: "The sun sets", Then: "Turn on the living room lights at 40%",
+		WhenIcon: "sunset", ThenIcon: "lightbulb", Last: "Ran yesterday at 18:14"}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		home.Automation(r, on, home.AutomationOptions{}).OnChange(func() {
+			log(fmt.Sprintf("rule %v", on.Peek()))
+		})
 	})
 }
 
-func demoHomeVacuum(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	state := ui.Local(root, "state", func() home.VacuumState { return home.Docked })
-	root.Children(func() {
-		if home.Vacuum(c, "Robo vacuum", state, 0.86, home.VacuumOptions{Room: "Living room"}).Changed() {
-			log(fmt.Sprintf("vacuum %d", *state))
-		}
+func demoHomeVacuum(log func(string)) {
+	state := ui.NewSignal(home.Docked)
+	ui.Column().Style(s.Width(400)).Children(func() {
+		home.Vacuum("Robo vacuum", state, 0.86, home.VacuumOptions{Room: "Living room"}).OnChange(func() {
+			log(fmt.Sprintf("vacuum %d", state.Peek()))
+		})
 	})
 }
 
-func demoHomeGarage(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	open := boolState(root, "open", false)
-	root.Children(func() {
-		if home.Garage(c, "Garage", open, home.GarageOptions{}).Changed() {
-			log(fmt.Sprintf("door %v", *open))
-		}
+func demoHomeGarage(log func(string)) {
+	open := ui.NewSignal(false)
+	ui.Column().Style(s.Width(360)).Children(func() {
+		home.Garage("Garage", open, home.GarageOptions{}).OnChange(func() {
+			log(fmt.Sprintf("door %v", open.Peek()))
+		})
 	})
 }
 
-func demoHomeSprinklers(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	running := textState(root, "running", "")
-	root.Children(func() {
-		zones := []home.Zone{{Name: "Front lawn", Minutes: 15}, {Name: "Back garden", Minutes: 20},
-			{Name: "Vegetable beds", Minutes: 10}, {Name: "Hedges", Minutes: 8}}
-		if home.Sprinklers(c, zones, running, home.SprinklersOptions{}).Changed() {
-			log("running " + *running)
-		}
+func demoHomeSprinklers(log func(string)) {
+	running := ui.NewSignal("")
+	zones := []home.Zone{{ID: "lawn", Name: "Front lawn", Minutes: 15}, {ID: "garden", Name: "Back garden", Minutes: 20},
+		{ID: "beds", Name: "Vegetable beds", Minutes: 10}, {ID: "hedges", Name: "Hedges", Minutes: 8}}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		home.Sprinklers(zones, running, home.SprinklersOptions{}).OnChange(func() {
+			name := ""
+			for _, z := range zones {
+				if z.ID == running.Peek() {
+					name = z.Name
+				}
+			}
+			log("running " + name)
+		})
 	})
 }
 
-func demoHomeSummary(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Children(func() {
-		home.HomeSummary(c, home.HomeStatus{Name: "14 Alder Street", Inside: 21.5, Energy: 8.2, Lights: 4, On: 7, Locked: true},
-			home.HomeSummaryOptions{})
+func demoHomeSummary(log func(string)) {
+	status := func() home.HomeStatus {
+		return home.HomeStatus{Name: "14 Alder Street", Inside: 21.5, Energy: 8.2, Lights: 4, On: 7, Locked: true}
+	}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		home.HomeSummary(status, home.HomeSummaryOptions{})
 	})
 }

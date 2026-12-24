@@ -1,11 +1,11 @@
-//go:build demos_layout
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/layout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,271 +39,228 @@ var layoutEntries2 = []Entry{
 
 func init() { register(layoutEntries2...) }
 
-func demoCollapse(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	open := ui.Local(root, "open", func() bool { return true })
-	root.Children(func() {
-		if ui.Toggle(c, open, "Details").Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
-		layout.Collapse(c, *open, func() { tile(c, "Shipping in two days", 80) })
+func demoCollapse(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(open, "Details").OnChange(func() { log(fmt.Sprintf("open: %v", open.Peek())) })
+		layout.Collapse(open, func() { tile("Shipping in two days", 80) })
 	})
 }
 
-func demoReveal(c *ui.Context, log func(string)) {
-	ui.Scroll(c).Height(220).Children(func() {
-		ui.Column(c).Gap(12).Padding(4).Children(func() {
+func demoReveal(log func(string)) {
+	ui.ScrollView().Style(s.Height(220)).Children(func() {
+		ui.Column().Style(s.Gap(12), s.Padding(4)).Children(func() {
 			for i := range 12 {
-				c.Key(i)
-				layout.Reveal(c, func() { tile(c, fmt.Sprintf("Story %d", i+1), 60) })
+				layout.Reveal(func() { tile(fmt.Sprintf("Story %d", i+1), 60) })
 			}
 		})
 	})
 }
 
-func demoDivider(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(16).Children(func() {
-		ui.Text(c, "Sign in with email")
-		layout.Divider(c, layout.DividerOptions{Label: "or"})
-		ui.Text(c, "Continue with a passkey")
-		layout.Divider(c, layout.DividerOptions{})
+func demoDivider(log func(string)) {
+	ui.Column().Style(s.Gap(16)).Children(func() {
+		ui.Text("Sign in with email")
+		layout.Divider(layout.DividerOptions{Label: func() string { return "or" }})
+		ui.Text("Continue with a passkey")
+		layout.Divider(layout.DividerOptions{})
 	})
 }
 
-func demoVDivider(c *ui.Context, log func(string)) {
-	ui.Row(c).Height(32).Gap(12).Children(func() {
-		ui.Text(c, "Edit")
-		layout.VDivider(c)
-		ui.Text(c, "View")
-		layout.VDivider(c)
-		ui.Text(c, "Help")
+func demoVDivider(log func(string)) {
+	ui.Row().Style(s.Height(32), s.Gap(12)).Children(func() {
+		ui.Text("Edit")
+		layout.VDivider()
+		ui.Text("View")
+		layout.VDivider()
+		ui.Text("Help")
 	})
 }
 
-func demoGutter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "units", 4, log)
-		ui.Row(c).Children(func() {
-			tile(c, "Left", 60)
-			layout.Gutter(c, float32(*n))
-			tile(c, "Right", 60)
+func demoGutter(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("units", 4, log)
+		ui.Row().Children(func() {
+			tile("Left", 60)
+			layout.Gutter(func() float64 { return float64(n.Get()) })
+			tile("Right", 60)
 		})
 	})
 }
 
-func demoBar(c *ui.Context, log func(string)) {
-	layout.Bar(c, func() { ui.Text(c, "Back") }, func() { ui.Text(c, "Inbox").Bold() }, func() {
-		if ui.Button(c, "Edit").Clicked() {
-			log("edit")
-		}
+func demoBar(log func(string)) {
+	layout.Bar(func() { ui.Text("Back") }, func() { ui.Text("Inbox").Style(s.FontWeight(s.Bold)) }, func() {
+		ui.Button("Edit").OnClick(func() { log("edit") })
 	})
 }
 
-func demoPageHeader(c *ui.Context, log func(string)) {
-	layout.PageHeader(c, "Projects", layout.PageHeaderOptions{
-		Subtitle: "Everything your team is working on.",
+func demoPageHeader(log func(string)) {
+	layout.PageHeader("Projects", layout.PageHeaderOptions{
+		Subtitle: func() string { return "Everything your team is working on." },
 		Actions: func() {
-			if ui.Button(c, "New project").Clicked() {
-				log("new project")
-			}
+			ui.Button("New project").OnClick(func() { log("new project") })
 		},
 	})
 }
 
-func demoPageFooter(c *ui.Context, log func(string)) {
-	layout.PageFooter(c, func() {
-		ui.Text(c, "© 2026 Crychic")
-		ui.Text(c, "Privacy")
-		ui.Text(c, "Terms")
+func demoPageFooter(log func(string)) {
+	layout.PageFooter(func() {
+		ui.Text("© 2026 Crychic")
+		ui.Text("Privacy")
+		ui.Text("Terms")
 	})
 }
 
-func demoPane(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	open := ui.Local(root, "open", func() bool { return true })
-	root.Children(func() {
-		if layout.Pane(c, "Properties", open, func() {
-			ui.Text(c, "Width 320")
-			ui.Text(c, "Height 180")
-		}).Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
+func demoPane(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Box().Children(func() {
+		layout.Pane("Properties", open, func() {
+			ui.Text("Width 320")
+			ui.Text("Height 180")
+		}).OnChange(func() { log(fmt.Sprintf("open: %v", open.Peek())) })
 	})
 }
 
-func demoDock(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	open := ui.Local(root, "open", func() bool { return true })
-	root.Children(func() {
-		if ui.Toggle(c, open, "Inspector").Changed() {
-			log(fmt.Sprintf("open: %v", *open))
-		}
-		ui.Box(c).Height(220).Clip().Children(func() {
-			tile(c, "Canvas", 220)
-			layout.Dock(c, layout.DockRight, *open, func() { ui.Text(c, "Inspector").Bold() })
+func demoDock(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(open, "Inspector").OnChange(func() { log(fmt.Sprintf("open: %v", open.Peek())) })
+		ui.Box().Style(s.Height(220), s.Overflow(s.Clip)).Children(func() {
+			tile("Canvas", 220)
+			layout.Dock(func() layout.DockSide { return layout.DockRight }, open, func() { ui.Text("Inspector").Style(s.FontWeight(s.Bold)) })
 		})
 	})
 }
 
-func demoRail(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	active := ui.Local(root, "active", func() int { return 0 })
+func demoRail(log func(string)) {
+	active := ui.NewSignal("home")
 	items := []layout.RailItem{
-		{Icon: "house", Label: "Home"}, {Icon: "search", Label: "Search"},
-		{Icon: "bell", Label: "Alerts"}, {Icon: "settings", Label: "Settings"},
+		{ID: "home", Icon: "house", Label: "Home"}, {ID: "search", Icon: "search", Label: "Search"},
+		{ID: "alerts", Icon: "bell", Label: "Alerts"}, {ID: "settings", Icon: "settings", Label: "Settings"},
 	}
-	root.Children(func() {
-		if layout.Rail(c, items, active).Changed() {
-			log("active: " + items[*active].Label)
-		}
-	})
-}
-
-func demoTiles(c *ui.Context, log func(string)) {
-	var items []func()
-	for i := range 8 {
-		items = append(items, func() { ui.Text(c, fmt.Sprintf("App %d", i+1)) })
-	}
-	layout.Tiles(c, 96, items)
-}
-
-func demoShowcase(c *ui.Context, log func(string)) {
-	layout.Showcase(c, func() {
-		if ui.Button(c, "Featured").Clicked() {
-			log("featured")
-		}
-	})
-}
-
-func demoRatio(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	wide := ui.Local(root, "wide", func() bool { return false })
-	root.Children(func() {
-		if ui.Toggle(c, wide, "Wide main").Changed() {
-			log(fmt.Sprintf("wide main: %v", *wide))
-		}
-		weights := []float32{1, 1, 1}
-		if *wide {
-			weights[1] = 3
-		}
-		layout.Ratio(c, weights, []func(){
-			func() { tile(c, "Nav", 60) }, func() { tile(c, "Main", 60) }, func() { tile(c, "Aside", 60) },
+	ui.Box().Children(func() {
+		layout.Rail(items, active).OnChange(func() {
+			i := slices.IndexFunc(items, func(it layout.RailItem) bool { return it.ID == active.Peek() })
+			log("active: " + items[i].Label)
 		})
 	})
 }
 
-func demoResponsive(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	narrow := ui.Local(root, "narrow", func() bool { return false })
-	root.Children(func() {
-		if ui.Toggle(c, narrow, "Narrow").Changed() {
-			log(fmt.Sprintf("narrow: %v", *narrow))
-		}
-		w := float32(520)
-		if *narrow {
-			w = 260
-		}
-		box := ui.Box(c)
-		box.Width(box.AnimateTo("w", w, ui.Snappy)).Children(func() {
-			layout.Responsive(c, 400, []func(){
-				func() { tile(c, "One", 50) }, func() { tile(c, "Two", 50) }, func() { tile(c, "Three", 50) },
-			})
-		})
+func demoTiles(log func(string)) {
+	layout.Tiles(96, upTo(func() int { return 8 }), sameNumber, func(i int) { ui.Text(fmt.Sprintf("App %d", i)) })
+}
+
+func demoShowcase(log func(string)) {
+	layout.Showcase(func() {
+		ui.Button("Featured").OnClick(func() { log("featured") })
 	})
 }
 
-func demoBreakpoint(c *ui.Context, log func(string)) {
-	layout.Breakpoint(c, func() { tile(c, "Compact window", 60) }, func() { tile(c, "Regular window", 60) },
-		func() { tile(c, "Wide window", 60) })
-}
-
-func demoStage(c *ui.Context, log func(string)) {
-	ui.Box(c).Height(200).Children(func() {
-		layout.Stage(c, 320, 240, func() { tile(c, "320 × 240 slide", 240) })
-	})
-}
-
-func demoCorner(c *ui.Context, log func(string)) {
-	ui.Box(c).Height(160).Children(func() {
-		tile(c, "Photo", 160)
-		layout.Corner(c, layout.CornerTopRight, func() { ui.Text(c, "New").Bold() })
-		layout.Corner(c, layout.CornerBottomLeft, func() { ui.Text(c, "4 MB") })
-	})
-}
-
-func demoFloat(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	spot := ui.Local(root, "spot", func() int { return 0 })
-	root.Children(func() {
-		if ui.Button(c, "Move").Clicked() {
-			*spot = (*spot + 1) % 3
-			log(fmt.Sprintf("spot: %d", *spot))
-		}
-		ui.Box(c).Height(140).Children(func() {
-			tile(c, "Map", 140)
-			layout.Float(c, float32(40+*spot*120), float32(20+*spot*30), func() { ui.Text(c, "Pin").Bold() })
-		})
-	})
-}
-
-func demoShelf(c *ui.Context, log func(string)) {
-	_, seeAll := layout.Shelf(c, "Recently played", layout.ShelfOptions{}, func() {
-		for i := range 10 {
-			ui.Column(c).Width(120).Children(func() { tile(c, fmt.Sprintf("Album %d", i+1), 120) })
-		}
-	})
-	if seeAll.Clicked() {
-		log("see all")
-	}
-}
-
-func demoIsland(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	root.Children(func() {
-		n := counter(c, root, "items", 1, log)
-		layout.Island(c, func() {
-			for i := range *n {
-				ui.Text(c, fmt.Sprintf("Task %d", i+1))
+func demoRatio(log func(string)) {
+	wide := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(wide, "Wide main").OnChange(func() { log(fmt.Sprintf("wide main: %v", wide.Peek())) })
+		layout.Ratio(func() []float32 {
+			if wide.Get() {
+				return []float32{1, 3, 1}
 			}
-		})
+			return []float32{1, 1, 1}
+		}, []layoutItem{{"nav", "Nav"}, {"main", "Main"}, {"aside", "Aside"}}, layoutItemID, func(it layoutItem) { tile(it.Text, 60) })
 	})
 }
 
-func demoBoard(c *ui.Context, log func(string)) {
-	var cols []func()
-	for _, name := range []string{"Backlog", "Doing", "Review", "Done"} {
-		cols = append(cols, func() {
-			ui.Text(c, name).Bold()
-			tile(c, name+" card", 60)
-		})
-	}
-	layout.Board(c, cols)
-}
-
-func demoLadder(c *ui.Context, log func(string)) {
-	var rows []func()
-	for i, s := range []string{"Founded", "First release", "Ten thousand users", "Version two"} {
-		rows = append(rows, func() { ui.Text(c, fmt.Sprintf("%d · %s", 2020+i, s)) })
-	}
-	layout.Ladder(c, rows)
-}
-
-func demoGrouped(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "rows", 3, log)
-		var rows []func()
-		for i := range *n {
-			rows = append(rows, func() { ui.Text(c, fmt.Sprintf("Setting %d", i+1)) })
+func demoResponsive(log func(string)) {
+	narrow := ui.NewSignal(false)
+	width := ui.AnimateTo(func() float32 {
+		if narrow.Get() {
+			return 260
 		}
-		layout.Grouped(c, rows)
+		return 520
+	}, ui.Snappy)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(narrow, "Narrow").OnChange(func() { log(fmt.Sprintf("narrow: %v", narrow.Peek())) })
+		ui.Box().Style(s.Width(width.Get)).Children(func() {
+			layout.Responsive(400, []layoutItem{{"one", "One"}, {"two", "Two"}, {"three", "Three"}}, layoutItemID,
+				func(it layoutItem) { tile(it.Text, 50) })
+		})
 	})
 }
 
-func demoSheet(c *ui.Context, log func(string)) {
-	layout.Sheet(c, func() {
-		ui.Text(c, "Quarterly letter").Bold()
-		ui.Text(c, "Dear shareholders, the quarter went well.")
+func demoBreakpoint(log func(string)) {
+	layout.Breakpoint(func() { tile("Compact window", 60) }, func() { tile("Regular window", 60) },
+		func() { tile("Wide window", 60) })
+}
+
+func demoStage(log func(string)) {
+	ui.Box().Style(s.Height(200)).Children(func() {
+		layout.Stage(320, 240, func() { tile("320 × 240 slide", 240) })
+	})
+}
+
+func demoCorner(log func(string)) {
+	ui.Box().Style(s.Height(160)).Children(func() {
+		tile("Photo", 160)
+		layout.Corner(layout.CornerTopRight, func() { ui.Text("New").Style(s.FontWeight(s.Bold)) })
+		layout.Corner(layout.CornerBottomLeft, func() { ui.Text("4 MB") })
+	})
+}
+
+func demoFloat(log func(string)) {
+	spot := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Move").OnClick(func() {
+			spot.Set((spot.Peek() + 1) % 3)
+			log(fmt.Sprintf("spot: %d", spot.Peek()))
+		})
+		ui.Box().Style(s.Height(140)).Children(func() {
+			tile("Map", 140)
+			layout.Float(func() float64 { return float64(40 + spot.Get()*120) }, func() float64 { return float64(20 + spot.Get()*30) },
+				func() { ui.Text("Pin").Style(s.FontWeight(s.Bold)) })
+		})
+	})
+}
+
+func demoShelf(log func(string)) {
+	layout.Shelf("Recently played", layout.ShelfOptions{OnAction: func() { log("see all") }}, func() {
+		for i := range 10 {
+			ui.Column().Style(s.Width(120)).Children(func() { tile(fmt.Sprintf("Album %d", i+1), 120) })
+		}
+	})
+}
+
+func demoIsland(log func(string)) {
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		n := counter("items", 1, log)
+		layout.Island(func() {
+			ui.For(upTo(n.Get), sameNumber, func(i int) { ui.Text(fmt.Sprintf("Task %d", i)) })
+		})
+	})
+}
+
+func demoBoard(log func(string)) {
+	columns := []layoutItem{{"backlog", "Backlog"}, {"doing", "Doing"}, {"review", "Review"}, {"done", "Done"}}
+	layout.Board(columns, layoutItemID, func(it layoutItem) {
+		ui.Text(it.Text).Style(s.FontWeight(s.Bold))
+		tile(it.Text+" card", 60)
+	})
+}
+
+func demoLadder(log func(string)) {
+	layout.Ladder([]layoutItem{
+		{"founded", "2020 · Founded"}, {"first", "2021 · First release"},
+		{"users", "2022 · Ten thousand users"}, {"second", "2023 · Version two"},
+	}, layoutItemID, func(it layoutItem) { ui.Text(it.Text) })
+}
+
+func demoGrouped(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("rows", 3, log)
+		layout.Grouped(upTo(n.Get), sameNumber, func(i int) { ui.Text(fmt.Sprintf("Setting %d", i)) })
+	})
+}
+
+func demoSheet(log func(string)) {
+	layout.Sheet(func() {
+		ui.Text("Quarterly letter").Style(s.FontWeight(s.Bold))
+		ui.Text("Dear shareholders, the quarter went well.")
 	})
 }

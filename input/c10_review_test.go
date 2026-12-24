@@ -4,47 +4,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestKeyValueFieldRemoveFirst(t *testing.T) {
-	rows := []KeyValueRow{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}}
-	tt := ui.NewTester(func(c *ui.Context) { KeyValueField(c, &rows, KeyValueFieldOptions{}) }, 500, 300)
-	if err := tt.Click("Remove row"); err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].Key != "b" {
-		t.Errorf("rows %+v", rows)
+	rows := ui.NewSignalFunc([]KeyValueRow{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}}, nil)
+	tt, _ := show(t, 500, 300, func() ui.Element { return KeyValueField(rows, KeyValueFieldOptions{}) })
+	uitest.Click(t, tt, "Remove row")
+	tt.Frame()
+	if len(rows.Peek()) != 1 || rows.Peek()[0].Key != "b" || !tt.HasExactText("b") || tt.HasExactText("a") {
+		t.Errorf("rows %+v, texts %q", rows.Peek(), tt.Texts())
 	}
 }
 
 func TestListFieldRemoveFirst(t *testing.T) {
-	items := []string{"a", "b"}
-	tt := ui.NewTester(func(c *ui.Context) { ListField(c, "Items", &items, ListFieldOptions{}) }, 500, 300)
-	if err := tt.Click("Remove Item"); err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 1 || items[0] != "b" {
-		t.Errorf("items %q", items)
+	items := list("a", "b")
+	tt, _ := show(t, 500, 300, func() ui.Element { return ListField("Items", items, ListFieldOptions{}) })
+	uitest.Click(t, tt, "Remove Item")
+	tt.Frame()
+	if len(items.Peek()) != 1 || items.Peek()[0] != "b" || !tt.HasExactText("b") || tt.HasExactText("a") {
+		t.Errorf("items %q, texts %q", items.Peek(), tt.Texts())
 	}
 }
 
 func TestMarkdownPreviewStaysVisible(t *testing.T) {
-	source := ""
-	var surface ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		surface = c.Theme().Surface
-		MarkdownEditor(c, &source, MarkdownEditorOptions{})
-	}, 700, 300)
+	tt, _ := show(t, 700, 300, func() ui.Element { return MarkdownEditor(text(""), MarkdownEditorOptions{}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Type("# Hello")
-	settles(t, tt, "MarkdownEditor preview")
-	r := find(t, tt, "Hello")
-	inked := false
-	for y := int(r.Y); y < int(r.Y+r.H); y++ {
-		for x := int(r.X); x < int(r.X+r.W); x++ {
-			inked = inked || !near(tt.Image(), x, y, surface)
+	uitest.Settles(t, tt, "MarkdownEditor preview")
+	img, inked := tt.Image(), false
+	for y := 12; y < 60; y++ {
+		for x := 370; x < 500; x++ {
+			inked = inked || !near(img, x, y, ui.LightTheme().Surface)
 		}
 	}
 	if !inked {
@@ -53,166 +47,156 @@ func TestMarkdownPreviewStaysVisible(t *testing.T) {
 }
 
 func TestIPFieldPreservesDots(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { IPField(c, &value, IPFieldOptions{}) }, 400, 200)
+	value := text("")
+	tt, _ := show(t, 400, 200, func() ui.Element { return IPField(value, IPFieldOptions{}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Type("192.168.1.1")
-	if value != "192.168.1.1" || tt.HasText("Each octet") {
-		t.Errorf("value %q, texts %q", value, tt.Texts())
+	if value.Peek() != "192.168.1.1" || tt.HasText("Each octet") {
+		t.Errorf("value %q, texts %q", value.Peek(), tt.Texts())
 	}
 }
 
 func TestIPFieldIncrementalEntry(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { IPField(c, &value, IPFieldOptions{}) }, 400, 200)
+	value := text("")
+	tt, _ := show(t, 400, 200, func() ui.Element { return IPField(value, IPFieldOptions{}) })
 	tt.Key(0, ui.KeyTab)
 	for _, step := range []struct{ text, want string }{
 		{"192", "192"}, {"168", "192.168"}, {"0", "192.168.0"}, {"1", "192.168.01"}, {"8", "192.168.018"}, {"1", "192.168.018.1"},
 	} {
 		tt.Type(step.text)
-		tt.Frame()
-		if value != step.want {
-			t.Fatalf("after %q: %q, want %q", step.text, value, step.want)
+		if value.Peek() != step.want {
+			t.Fatalf("after %q: %q, want %q", step.text, value.Peek(), step.want)
 		}
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	for _, text := range []string{"192.", "168.", "0.", "1"} {
 		tt.Type(text)
-		tt.Frame()
 	}
-	if value != "192.168.0.1" {
-		t.Errorf("dotted value %q", value)
+	if value.Peek() != "192.168.0.1" {
+		t.Errorf("dotted value %q", value.Peek())
 	}
 }
 
 func TestIPFieldEditsFirstOctet(t *testing.T) {
-	value := "192.168.0.1"
-	tt := ui.NewTester(func(c *ui.Context) { IPField(c, &value, IPFieldOptions{}) }, 400, 200)
+	value := text("192.168.0.1")
+	tt, _ := show(t, 400, 200, func() ui.Element { return IPField(value, IPFieldOptions{}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyDelete)
 	tt.Type("1")
-	if value != "192.168.0.1" {
-		t.Errorf("value %q", value)
+	if value.Peek() != "192.168.0.1" {
+		t.Errorf("value %q", value.Peek())
 	}
 }
 
 func TestIPFieldRejectsNegativeOctets(t *testing.T) {
-	value := "-1.2.3.4"
-	tt := ui.NewTester(func(c *ui.Context) { IPField(c, &value, IPFieldOptions{}) }, 400, 200)
+	tt, _ := show(t, 400, 200, func() ui.Element { return IPField(text("-1.2.3.4"), IPFieldOptions{}) })
 	if !tt.HasText("Each octet must be 0 through 255.") {
 		t.Errorf("texts %q", tt.Texts())
 	}
 }
 
 func TestIPFieldPlaceholderOverride(t *testing.T) {
-	value := ""
-	standard := ui.NewTester(func(c *ui.Context) { IPField(c, &value, IPFieldOptions{}) }, 400, 200)
-	custom := ""
-	customField := ui.NewTester(func(c *ui.Context) {
-		IPField(c, &custom, IPFieldOptions{Placeholder: "IPv4 address"})
-	}, 400, 200)
-	if !rectChanged(standard.Image(), customField.Image(), 0, 20, 300, 80) {
+	standard, _ := show(t, 400, 200, func() ui.Element { return IPField(text(""), IPFieldOptions{}) })
+	custom, _ := show(t, 400, 200, func() ui.Element { return IPField(text(""), IPFieldOptions{Placeholder: "IPv4 address"}) })
+	if !rectChanged(standard.Image(), custom.Image(), 0, 20, 300, 80) {
 		t.Error("IP placeholder override did not render")
 	}
 }
 
 func TestSignaturePadOffsetAndInk(t *testing.T) {
-	changed := 0
-	padAt := float32(50)
-	var background ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		background = c.Theme().Background
-		ui.Column(c).Padding(padAt).Children(func() {
-			if SignaturePad(c, SignaturePadOptions{}).Changed() {
-				changed++
-			}
+	heard, padAt := 0, ui.NewSignal[float32](50)
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Padding(padAt)).Children(func() {
+			SignaturePad(SignaturePadOptions{}).OnChange(func() { heard++ })
 		})
 	}, 500, 400)
-	before := tt.Image()
-	tt.Press(60, 60)
-	tt.Move(100, 60)
-	tt.Release(100, 60)
+	before, background := tt.Image(), ui.LightTheme().Background
+	tt.Press(ui.Point{X: 60, Y: 60}, 0)
+	tt.MoveTo(ui.Point{X: 100, Y: 60})
+	drawn := tt.Image()
+	tt.Release(ui.Point{X: 100, Y: 60})
 	tt.Advance(100 * time.Millisecond)
 	if !rectChanged(before, tt.Image(), 55, 55, 110, 70) {
 		t.Fatal("stroke did not draw at the pad's offset")
 	}
 	tt.Advance(200 * time.Millisecond)
-	padAt = 100
+	if rectChanged(drawn, tt.Image(), 50, 50, 370, 240) {
+		t.Error("the finished stroke lies elsewhere than the drawn one")
+	}
+	padAt.Set(100)
 	tt.Frame()
 	if !near(tt.Image(), 60, 60, background) {
 		t.Error("old stroke remained after the pad moved")
 	}
-	if near(tt.Image(), 110, 110, background) {
+	if near(tt.Image(), 115, 110, background) || near(tt.Image(), 115, 110, ui.LightTheme().Surface) {
 		t.Error("stroke did not move with the pad")
 	}
-	if changed != 1 || tt.FramePending() {
-		t.Errorf("changed %d, pending %v", changed, tt.FramePending())
+	if heard != 1 || tt.Animating() {
+		t.Errorf("heard %d, animating %v", heard, tt.Animating())
 	}
 }
 
 func TestVerifyFieldCountsDown(t *testing.T) {
-	code, changed := "", 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if VerifyField(c, "Code", &code, VerifyFieldOptions{}).Changed() {
-			changed++
+	tt, heard := show(t, 400, 240, func() ui.Element { return VerifyField("Code", text(""), VerifyFieldOptions{}) })
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Send code")
+	for _, want := range []string{"Resend in 3s", "Resend in 2s", "Resend in 1s", "Send code"} {
+		if !tt.HasText(want) {
+			t.Errorf("%q not in %q", want, tt.Texts())
 		}
-	}, 400, 240)
-	before := baseline()
-	if err := tt.Click("Send code"); err != nil {
-		t.Fatal(err)
+		tt.Advance(time.Second)
 	}
-	if !tt.HasText("Resend in 3s") || !appended(before, sound.Send) {
-		t.Fatalf("texts %q", tt.Texts())
+	uitest.Click(t, tt, "Send code")
+	if *heard != 2 {
+		t.Errorf("heard %d", *heard)
 	}
-	tt.Advance(time.Second)
-	if !tt.HasText("Resend in 2s") {
-		t.Errorf("countdown texts %q", tt.Texts())
-	}
-	tt.Advance(2 * time.Second)
-	if !tt.HasText("Send code") {
-		t.Error("resend did not re-enable")
-	}
-	if err := tt.Click("Send code"); err != nil {
-		t.Fatal(err)
-	}
-	if changed != 2 || !appended(before, sound.Send, sound.Send) {
-		t.Errorf("changed %d, cues %v", changed, sound.Recent())
-	}
+	uitest.Cues(t, before, sound.Send, sound.Send)
 }
 
 func TestFloatingLabelClickFocuses(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { FloatingLabel(c, "Email", &value, FloatingLabelOptions{}) }, 400, 200)
-	tt.ClickAt(20, 32)
+	value := text("")
+	tt, _ := show(t, 400, 200, func() ui.Element { return FloatingLabel("Email", value, FloatingLabelOptions{}) })
+	tt.ClickAt(ui.Point{X: 20, Y: 32})
 	tt.Type("a@b.co")
-	if value != "a@b.co" {
-		t.Errorf("value %q", value)
+	if value.Peek() != "a@b.co" {
+		t.Errorf("value %q", value.Peek())
 	}
 }
 
 func TestNoteInputClickFocuses(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { NoteInput(c, &value, "Write a note") }, 500, 300)
-	tt.ClickAt(20, 24)
+	value := text("")
+	tt, _ := show(t, 500, 300, func() ui.Element { return NoteInput(value, "Write a note") })
+	tt.ClickAt(ui.Point{X: 20, Y: 24})
 	tt.Type("A note")
-	if value != "A note" {
-		t.Errorf("value %q", value)
+	if value.Peek() != "A note" {
+		t.Errorf("value %q", value.Peek())
+	}
+}
+
+func TestOTPInputClickFocuses(t *testing.T) {
+	value := text("")
+	tt, _ := show(t, 400, 200, func() ui.Element { return OTPInput(value, 4, OTPInputOptions{}) })
+	tt.ClickAt(ui.Point{X: 20, Y: 20})
+	tt.Type("12")
+	if value.Peek() != "12" {
+		t.Errorf("value %q", value.Peek())
 	}
 }
 
 func TestConfirmPasswordProgrammaticMatchPlaysNoCue(t *testing.T) {
-	password, confirm := "secret", "secret"
-	before := baseline()
-	ui.NewTester(func(c *ui.Context) { ConfirmPassword(c, &password, &confirm, ConfirmPasswordOptions{}) }, 400, 240)
-	if !appended(before) {
-		t.Error("initial matching passwords played Success")
-	}
+	confirm := text("secret")
+	before := uitest.Baseline()
+	tt, _ := show(t, 400, 240, func() ui.Element { return ConfirmPassword(text("secret"), confirm, ConfirmPasswordOptions{}) })
+	confirm.Set("other")
+	tt.Frame()
+	confirm.Set("secret")
+	tt.Frame()
+	uitest.Cues(t, before)
 }
 
 func TestCountedFieldZeroOptions(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { CountedField(c, "Bio", &value, CountedFieldOptions{}) }, 400, 200)
+	tt, _ := show(t, 400, 200, func() ui.Element { return CountedField("Bio", text(""), CountedFieldOptions{}) })
 	if !tt.HasText("0/280") {
 		t.Errorf("texts %q", tt.Texts())
 	}
@@ -220,45 +204,34 @@ func TestCountedFieldZeroOptions(t *testing.T) {
 
 func TestQuantityInputAtMaximum(t *testing.T) {
 	maxInt := int(^uint(0) >> 1)
-	value, changed := maxInt, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if QuantityInput(c, "Items", &value, QuantityInputOptions{Max: maxInt}).Changed() {
-			changed++
-		}
-	}, 400, 200)
-	before := baseline()
-	if err := tt.Click("Increase Items"); err != nil {
-		t.Fatal(err)
+	value := ui.NewSignal(maxInt)
+	tt, heard := show(t, 400, 200, func() ui.Element {
+		return QuantityInput("Items", value, QuantityInputOptions{Max: maxInt})
+	})
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Increase Items")
+	if value.Peek() != maxInt || *heard != 0 {
+		t.Errorf("value %d, heard %d", value.Peek(), *heard)
 	}
-	if value != maxInt || changed != 0 || !appended(before) {
-		t.Errorf("value %d, changed %d, cues %v", value, changed, sound.Recent())
-	}
+	uitest.Cues(t, before)
 }
 
 func TestRegexAndJSONOverrides(t *testing.T) {
-	pattern := "a+"
-	ttRegex := ui.NewTester(func(c *ui.Context) {
-		RegexField(c, &pattern, "aa", RegexFieldOptions{Matches: "hits"})
-	}, 400, 200)
-	if !ttRegex.HasText("1 hits") {
-		t.Errorf("regex texts %q", ttRegex.Texts())
+	regex, _ := show(t, 400, 200, func() ui.Element { return RegexField(text("a+"), "aa", RegexFieldOptions{Matches: "hits"}) })
+	if !regex.HasText("1 hits") {
+		t.Errorf("regex texts %q", regex.Texts())
 	}
-	value := ""
-	standard := ui.NewTester(func(c *ui.Context) {
-		JSONField(c, &value, JSONFieldOptions{})
-	}, 500, 300)
-	custom := ""
-	customField := ui.NewTester(func(c *ui.Context) {
-		JSONField(c, &custom, JSONFieldOptions{Placeholder: "Paste JSON"})
-	}, 500, 300)
-	if !rectChanged(standard.Image(), customField.Image(), 0, 20, 400, 120) {
+	standard, _ := show(t, 500, 300, func() ui.Element { return JSONField(text(""), JSONFieldOptions{}) })
+	custom, _ := show(t, 500, 300, func() ui.Element { return JSONField(text(""), JSONFieldOptions{Placeholder: "Paste JSON"}) })
+	if !rectChanged(standard.Image(), custom.Image(), 0, 20, 400, 120) {
 		t.Error("placeholder override did not change the field")
 	}
 }
 
 func TestPortFieldLabelOverride(t *testing.T) {
-	value := 80
-	tt := ui.NewTester(func(c *ui.Context) { PortField(c, "Port", &value, PortFieldOptions{Label: "Public port"}) }, 400, 200)
+	tt, _ := show(t, 400, 200, func() ui.Element {
+		return PortField("Port", ui.NewSignal(80), PortFieldOptions{Label: "Public port"})
+	})
 	if !tt.HasText("Public port") {
 		t.Errorf("texts %q", tt.Texts())
 	}

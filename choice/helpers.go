@@ -1,16 +1,43 @@
 package choice
 
 import (
-	"fmt"
 	"math"
-	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var drawIn = ui.Animation{Duration: 160 * time.Millisecond}
+var (
+	drawIn = ui.Animation{Duration: 160 * time.Millisecond}
+	quick  = ui.Animation{Duration: 120 * time.Millisecond}
+
+	// An element keeps one Animate.
+	snappy  = ui.Animate(&ui.Transition{Animation: ui.Snappy})
+	quickly = ui.Animate(&ui.Transition{Animation: quick})
+	bouncy  = ui.Animate(&ui.Transition{Animation: ui.Bouncy})
+
+	// BaseStyle replaces a base's own row, so it is restated.
+	line    = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.NoShrink(true))
+	across  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center))
+	center  = s.Of(line, s.Justify(s.Center))
+	stacked = s.Of(s.Direction(s.Vertical), s.NoShrink(true))
+	small   = s.Of(s.Size(16, 16), s.NoShrink(true))
+	bold    = s.FontWeight(s.Bold)
+	single  = s.SingleLine(true)
+	round   = s.Radius(999)
+	cover   = s.Of(s.Position(s.Absolute), s.Insets(0))
+
+	wrapped = s.Of(s.Direction(s.Horizontal), s.NoShrink(true), s.Wrap(true), s.Gap(8))
+	pill    = s.Of(center, s.Padding(4, 12))
+
+	markBase = s.Of(s.Size(16, 16), s.NoShrink(true))
+	markLook = s.Of(snappy, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.GroupHover(s.BorderColor(s.Palette.Accent)))
+	markOn = s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent))
+)
 
 // unit converts on to an animation target.
 func unit(on bool) float32 {
@@ -20,24 +47,35 @@ func unit(on bool) float32 {
 	return 0
 }
 
-// box is a check box whose mark strokes in.
-func box(c *ui.Context, row ui.Element, on, mixed bool) ui.Element {
-	t := c.Theme()
-	b := ui.Box(c).Size(t.Space(4), t.Space(4)).Radius(t.Space(1)).Shrink(0)
-	fill, edge := t.Background, t.Border.Mix(t.Text, 0.25)
-	if on || mixed {
-		fill, edge = t.Accent, t.Accent
-	} else if row.Hovered() {
-		edge = t.Accent
+// follow animates to 1 while on holds; nil never does.
+func follow(on func() bool, a ui.Animation) *ui.Animated {
+	if on == nil {
+		return ui.NewAnimated(0, a)
 	}
-	b.Background(b.AnimateColor("fill", fill, ui.Snappy)).Border(1, b.AnimateColor("edge", edge, ui.Snappy))
-	drawn := b.AnimateTo("mark", unit(on || mixed), drawIn)
-	dash := b.AnimateTo("dash", unit(mixed), ui.Snappy)
-	return b.DrawOver(func(p *ui.Painter, r ui.Rect) { mark(p, r, drawn, dash, t.Space(0.5), t.AccentText) })
+	return ui.AnimateTo(func() float32 { return unit(on()) }, a)
+}
+
+// box strokes its check mark in; mixed may be nil.
+func box(on, mixed func() bool) {
+	lit := on
+	if mixed != nil {
+		lit = func() bool { return on() || mixed() }
+	}
+	drawn, dash, half := follow(lit, drawIn), follow(mixed, ui.Snappy), kit.Space(0.5)
+	b := ui.Box().BaseStyle(markBase).Style(markLook, s.Radius(kit.Space(1)), s.When(lit, markOn))
+	b.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		mark(p, r, drawn.Peek(), dash.Peek(), ui.Untrack(half), s.Palette.AccentText)
+	})
+	ui.Effect(func() {
+		drawn.Get()
+		dash.Get()
+		half()
+		b.Repaint()
+	})
 }
 
 // mark strokes a check, part drawn, morphed toward a dash.
-func mark(p *ui.Painter, r ui.Rect, drawn, dash, width float32, col ui.Color) {
+func mark(p *ui.Painter, r ui.Rect, drawn, dash, width float32, col s.Color) {
 	if drawn <= 0 {
 		return
 	}
@@ -52,13 +90,13 @@ func mark(p *ui.Painter, r ui.Rect, drawn, dash, width float32, col ui.Color) {
 	}
 	a, b := span(pts[0], pts[1]), span(pts[1], pts[2])
 	left := (a + b) * min(drawn, 1)
-	line := [][2]float32{pts[0]}
+	stroke := [][2]float32{pts[0]}
 	if left <= a {
-		line = append(line, along(pts[0], pts[1], left/a))
+		stroke = append(stroke, along(pts[0], pts[1], left/a))
 	} else {
-		line = append(line, pts[1], along(pts[1], pts[2], (left-a)/b))
+		stroke = append(stroke, pts[1], along(pts[1], pts[2], (left-a)/b))
 	}
-	p.StrokePolyline(line, width, col)
+	p.StrokePolyline(stroke, width, col)
 }
 
 func span(a, b [2]float32) float32 {
@@ -70,68 +108,81 @@ func along(a, b [2]float32, f float32) [2]float32 {
 }
 
 // dot is a radio circle whose center springs in.
-func dot(c *ui.Context, row ui.Element, on bool) ui.Element {
-	t := c.Theme()
-	d := ui.Box(c).Size(t.Space(4), t.Space(4)).Radius(t.Space(2)).Shrink(0)
-	fill, edge := t.Background, t.Border.Mix(t.Text, 0.25)
-	if on {
-		fill, edge = t.Accent, t.Accent
-	} else if row.Hovered() {
-		edge = t.Accent
-	}
-	d.Background(d.AnimateColor("fill", fill, ui.Snappy)).Border(1, d.AnimateColor("edge", edge, ui.Snappy))
-	k := d.AnimateTo("dot", unit(on), ui.Bouncy)
-	return d.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		s := t.Space(1.5) * max(k, 0)
-		p.Fill(ui.Rect{X: r.X + (r.W-s)/2, Y: r.Y + (r.H-s)/2, W: s, H: s}, t.AccentText, s/2)
+func dot(on func() bool) {
+	k, size := follow(on, ui.Bouncy), kit.Space(1.5)
+	d := ui.Box().BaseStyle(markBase).Style(markLook, s.Radius(999), s.When(on, markOn))
+	d.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		w := ui.Untrack(size) * max(k.Peek(), 0)
+		p.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-w)/2, W: w, H: w}, s.Palette.AccentText, w/2)
 	})
+	ui.Effect(func() {
+		k.Get()
+		size()
+		d.Repaint()
+	})
+}
+
+var (
+	trackBase = s.Of(s.Size(36, 20), s.NoShrink(true))
+	knobBase  = s.Size(16, 16)
+	knobLook  = s.Of(snappy, s.Position(s.Absolute), s.Radius(999), s.Background(s.Palette.AccentText),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.25)}))
+)
+
+// trackColor is a switch track's color, following the theme.
+func trackColor(on func() bool) s.Attr {
+	c := ui.Current()
+	return s.Background(func() s.Color {
+		if on() {
+			return s.Palette.Accent
+		}
+		t := c.Theme()
+		return t.Border.Mix(t.Text, 0.15)
+	})
+}
+
+// slid moves a knob by travel while on holds.
+func slid(on func() bool, travel func() float32) s.Attr {
+	return s.X(func() float32 { return travel() * unit(on()) })
 }
 
 // track is a switch track whose knob springs across.
-func track(c *ui.Context, on bool) ui.Element {
-	t := c.Theme()
-	w, h, in := t.Space(9), t.Space(5), t.Space(0.5)
-	tr := ui.Box(c).Size(w, h).Radius(h / 2).Shrink(0)
-	off := t.Border.Mix(t.Text, 0.15)
-	tr.Background(tr.AnimateColor("track", off.Mix(t.Accent, unit(on)), ui.Snappy))
-	return tr.Children(func() {
-		knob := ui.Box(c).Absolute().Top(in).Left(in).Size(h-2*in, h-2*in).Radius(h).Background(t.AccentText).
-			Shadow(0, 1, 3, 0, kit.Shade(0.25))
-		knob.Translate(knob.AnimateTo("x", (w-h)*unit(on), ui.Snappy), 0)
+func track(on func() bool) {
+	in := kit.Space(0.5)
+	ui.Box().BaseStyle(trackBase).Style(snappy, s.Radius(999), trackColor(on)).Children(func() {
+		ui.Box().BaseStyle(knobBase).Style(knobLook, s.Top(in), s.Left(in), slid(on, kit.Space(4)))
 	})
 }
 
-// who names a component and its caller's label.
-func who(component, label string) string { return fmt.Sprintf("%s %q", component, label) }
-
-// distinct panics unless items are non-empty and unique.
-func distinct(component string, items []string) {
-	if len(items) == 0 {
-		panic("choice: " + component + " needs items")
-	}
-	for i, item := range items {
-		if item == "" || slices.Contains(items[:i], item) {
-			panic("choice: " + component + " needs distinct, non-empty items")
-		}
-	}
+// edited plays cue and runs log on user edits.
+func edited(e ui.Element, cue sound.Cue, log func()) ui.Element {
+	return kit.OnChange(e, cue).OnChange(log)
 }
 
-// subset panics unless selected holds distinct items.
-func subset(component string, items []string, selected *[]string) {
-	if selected == nil {
-		panic("choice: " + component + " needs a selection")
-	}
-	for i, s := range *selected {
-		if !slices.Contains(items, s) || slices.Contains((*selected)[:i], s) {
-			panic("choice: " + component + " selection holds an unknown or repeated item")
-		}
-	}
+// picker is a radio group that reports its radios' picks.
+func picker(log func(), radios func(heard func(radio ui.Element) ui.Element)) ui.Element {
+	var root ui.Element
+	root = ui.RadioGroup(func() {
+		radios(func(radio ui.Element) ui.Element {
+			return edited(radio, sound.Select, func() {
+				root.SetChanged()
+				log()
+			})
+		})
+	})
+	return root
 }
 
-// flip adds item when absent and removes it when present.
-func flip(items []string, item string) []string {
-	if i := slices.Index(items, item); i >= 0 {
-		return slices.Delete(slices.Clone(items), i, i+1)
+// toggled is a toggle whose state the caller derives.
+func toggled(role ui.AccessRole, on func() bool, flip func()) ui.Element {
+	return kit.OnClick(ui.ButtonBase().Role(role).Checked(on), sound.Toggle, flip)
+}
+
+// corner follows the theme's radius, units of spacing and dips.
+func corner(units, dips float32) func() float32 {
+	c := ui.Current()
+	return func() float32 {
+		t := c.Theme()
+		return max(0, t.Radius+t.Space(units)+dips)
 	}
-	return append(slices.Clone(items), item)
 }

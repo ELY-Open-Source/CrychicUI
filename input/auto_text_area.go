@@ -1,6 +1,7 @@
 package input
 
 import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -13,7 +14,7 @@ type AutoTextAreaOptions struct {
 }
 
 // AutoTextArea grows with its lines and transitions height.
-func AutoTextArea(c *ui.Context, value *string, o AutoTextAreaOptions) ui.Element {
+func AutoTextArea(value *ui.Signal[string], o AutoTextAreaOptions) ui.Element {
 	if value == nil {
 		panic("input: AutoTextArea needs a value")
 	}
@@ -23,11 +24,6 @@ func AutoTextArea(c *ui.Context, value *string, o AutoTextAreaOptions) ui.Elemen
 	if o.MinLines <= 0 || o.MaxLines < o.MinLines {
 		panic("input: AutoTextArea needs valid line bounds")
 	}
-	in := ui.TextArea(c, value).FillWidth().Lines(o.MinLines, o.MaxLines).Placeholder(o.Placeholder).
-		Padding(c.Theme().Space(3)).Radius(c.Theme().Radius).Background(c.Theme().Background).Border(1, c.Theme().Border).
-		Transition(ui.ElementTransition{Size: true})
-	if in.Changed() {
-		sound.Play(sound.Tick)
-	}
-	return in
+	in := area(value, o.Placeholder).Lines(o.MinLines, o.MaxLines)
+	return kit.OnChange(in.Label(o.Placeholder).Style(ui.Animate(&ui.Transition{Animation: ui.Smooth, Size: true})), sound.Tick)
 }

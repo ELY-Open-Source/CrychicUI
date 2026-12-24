@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,62 +19,72 @@ type MacrosOptions struct {
 }
 
 // Macros shows protein, carbs and fat with an energy split.
-func Macros(c *ui.Context, macros [3]Macro, o MacrosOptions) ui.Element {
+func Macros(macros func() [3]Macro, o MacrosOptions) ui.Element {
 	def(&o.Title, "Macros")
-	energy := 0.0
-	kcal := [3]float64{4, 4, 9}
-	for i, m := range macros {
-		if m.Grams < 0 || m.Goal < 1 || m.Grams > 1e5 || m.Goal > 1e5 {
-			panic(fmt.Sprintf("health: Macros %q macro %d needs grams of 0 to 100,000 and a goal", o.Title, i))
+	now := ui.NewMemo(func() (all [3]Macro) {
+		if macros != nil {
+			all = macros()
 		}
-		energy += float64(m.Grams) * kcal[i]
-	}
+		for i, m := range all {
+			if m.Grams < 0 || m.Goal < 1 || m.Grams > 1e5 || m.Goal > 1e5 {
+				panic(fmt.Sprintf("health: Macros %q macro %d needs grams of 0 to 100,000 and a goal", o.Title, i))
+			}
+		}
+		return all
+	})
 	def(&o.Of, "%dg of %dg")
 	def(&o.Share, "%d%%")
 	for i, n := range [...]string{"Protein", "Carbs", "Fat"} {
 		def(&o.Names[i], n)
 	}
-	t := c.Theme()
-	inks := [3]ui.Color{t.Accent, t.Warning, t.Danger.Mix(t.Warning, 0.4)}
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Text(c, o.Title).FontSize(t.Rem(0.9)).Bold().FillWidth().MinWidth(0).SingleLine()
-		split := ui.Row(c).FillWidth().Height(t.Space(3)).Gap(t.Space(0.5))
-		split.Children(func() {
-			for i, m := range macros {
-				if energy == 0 || m.Grams == 0 {
-					continue
-				}
-				share := float64(m.Grams) * kcal[i] / energy
-				c.Key(i)
-				seg := ui.Box(c).Grow(float32(share)).Basis(0).FillHeight().Radius(999).Background(inks[i])
-				kit.Arrive(seg, ui.Pose{Fade: 1}, 0)
+	// split is each macro's share of the energy.
+	split := func() (shares [3]float64) {
+		total := 0.0
+		for i, m := range now.Get() {
+			shares[i] = float64(m.Grams) * [3]float64{4, 4, 9}[i]
+			total += shares[i]
+		}
+		for i := range shares {
+			shares[i] /= max(1, total)
+		}
+		return shares
+	}
+	inks := macroInks()
+	return card(stackBase).Role(ui.RoleGroup).Children(func() {
+		ui.Text(o.Title).Style(rem(0.9), bold, fullLine)
+		ui.Box().BaseStyle(across, s.Height(12), s.Gap(2)).Style(filled).Children(func() {
+			for i, ink := range inks {
+				ui.Show(func() bool { return now.Get()[i].Grams > 0 }, func() {
+					seg := ui.Box().Style(s.Grow(func() float64 { return split()[i] }), s.Basis(0), s.Height(s.Fill),
+						s.Radius(999), s.Background(ink))
+					kit.Arrive(seg, kit.From{Fade: 1}, 0)
+				})
 			}
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(2.5))
-		list.Children(func() {
-			for i, m := range macros {
-				pct := 0
-				if energy > 0 {
-					pct = int(math.Round(float64(m.Grams) * kcal[i] / energy * 100))
-				}
-				col := ui.Column(c).FillWidth().Gap(t.Space(1))
-				kit.Stagger(c, list, col, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Shrink(0).Radius(999).Background(inks[i])
-						ui.Text(c, o.Names[i]).FontSize(t.Rem(0.82)).Bold().Grow(1).MinWidth(0).SingleLine()
-						kit.Muted(c, fmt.Sprintf(o.Share, pct)).FontSize(t.Rem(0.7)).Shrink(0)
-						kit.Numeric(c, fmt.Sprintf(o.Of, m.Grams, m.Goal)).FontSize(t.Rem(0.76)).Bold().Shrink(0)
+		ui.Column().BaseStyle(s.Gap(10)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			for i, ink := range inks {
+				arrive(ui.Column().BaseStyle(s.Gap(4)).Style(filled)).Children(func() {
+					ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+						ui.Box().BaseStyle(dotBase).Style(kept, s.Radius(999), s.Background(ink))
+						ui.Text(o.Names[i]).Style(rem(0.82), bold, restLine)
+						kit.Muted(func() string { return fmt.Sprintf(o.Share, int(math.Round(split()[i]*100))) }).Style(rem(0.7), kept)
+						kit.Numeric(func() string { return fmt.Sprintf(o.Of, now.Get()[i].Grams, now.Get()[i].Goal) }).
+							Style(rem(0.76), bold, kept)
 					})
-					over := m.Grams > m.Goal
-					ink := inks[i]
-					if over {
-						ink = t.Danger
-					}
-					meter(c, float32(min(1, float64(m.Grams)/float64(m.Goal))), ink)
+					meter(o.Names[i], func() float64 { return float64(now.Get()[i].Grams) / float64(now.Get()[i].Goal) }, ui.AnimateColorTo(func() s.Color {
+						if m := now.Get()[i]; m.Grams > m.Goal {
+							return s.Palette.Danger
+						}
+						return ink()
+					}, ui.Snappy))
 				})
 			}
 		})
 	})
-	return root
+}
+
+// macroInks are the inks of protein, carbs and fat.
+func macroInks() [3]func() s.Color {
+	return [3]func() s.Color{always(s.Palette.Accent), always(s.Palette.Warning), blend(s.Palette.Danger, s.Palette.Warning, 0.4)}
 }

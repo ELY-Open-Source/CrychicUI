@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -19,12 +20,70 @@ type cell struct {
 	kids       []int
 }
 
+// cellMap is a Treemap's cells and its top ones.
+type cellMap struct {
+	axes
+	cells []cell
+	tops  []int
+	// vs holds the values, one row a cell.
+	vs sheet
+}
+
+var cellBase = s.Of(s.Padding(4))
+
 // Treemap nests rectangles by value; at indexes nodes.
-func Treemap(c *ui.Context, label string, roots []Node, at *int, o TreemapOptions) ui.Element {
+func Treemap[R ui.ListValue[Node]](label string, roots R, at *ui.Signal[int], o TreemapOptions) ui.Element {
+	def(&o.Format, "%g")
+	read := list[Node](roots)
+	data := laid("Treemap", label, at, func(d cellMap) int { return len(d.cells) }, func() cellMap { return layCells(label, read()) })
+	st := newStage(data, at, func(d cellMap) sheet { return d.vs })
+	c, small := ui.Current(), kit.Rem(0.8)
+	root := column()
+	return root.Children(func() {
+		plot(label, o.Height, sides(data), func(area ui.Element) {
+			size := area.Size()
+			// Head room holds a parent's name.
+			boxes := ui.NewMemoFunc(func() [][2]mc.Span {
+				d, now := st.get(c.Theme())
+				frac := func(px, whole float32) float32 {
+					if whole <= 0 {
+						return 0
+					}
+					return px / whole
+				}
+				pad, head, box := now.t.Space(1), now.t.Rem(0.8)*1.4+now.t.Space(2), size.Get()
+				return d.nest(now, frac(pad, box.Width), frac(pad, box.Height), frac(head, box.Height))
+			}, nil)
+			each(func() int { return len(data.Get().cells) }, func(i int) {
+				cl := func() cell { return nth(data.Get().cells, i) }
+				b := part{root, at, "Treemap"}.mark(fixed(i), func() (x, y mc.Span) {
+					at := nth(boxes.Get(), i)
+					return at[0], at[1]
+				}, func(t *ui.Theme) s.Color {
+					if len(cl().kids) > 0 {
+						return tone(t, cl().top).Mix(t.Background, 0.75)
+					}
+					return tone(t, cl().top).Mix(t.Background, 0.15*float32(cl().depth))
+				}, func() string { return fmt.Sprintf("%s: "+o.Format, cl().name, cl().value) })
+				b.BaseStyle(cellBase).Style(s.Overflow(s.Clip)).Children(func() {
+					ui.Text(func() string { return cl().name }).Style(s.FontSize(small), s.FontWeight(s.Bold), s.NoWrap(true), s.TextColor(func() s.Color {
+						if len(cl().kids) > 0 {
+							return s.Palette.Text
+						}
+						return s.Palette.AccentText
+					}))
+				})
+			})
+		})
+	})
+}
+
+// layCells checks the nodes and flattens them.
+func layCells(label string, roots []Node) cellMap {
 	if label == "" || len(roots) == 0 {
 		panic("chart: Treemap needs a label and nodes")
 	}
-	var cells []cell
+	var d cellMap
 	var add func(ns []Node, depth, top int) []int
 	add = func(ns []Node, depth, top int) []int {
 		var ids []int
@@ -36,84 +95,52 @@ func Treemap(c *ui.Context, label string, roots []Node, at *int, o TreemapOption
 			if n.Name == "" {
 				panic(fmt.Sprintf("chart: Treemap %q nodes need names", label))
 			}
-			id := len(cells)
-			cells = append(cells, cell{name: n.Name, depth: depth, top: top})
+			id := len(d.cells)
+			d.cells = append(d.cells, cell{name: n.Name, depth: depth, top: top})
 			kids := add(n.Children, depth+1, top)
 			v := n.Value
 			if len(kids) > 0 {
 				v = 0
 				for _, k := range kids {
-					v += cells[k].value
+					v += d.cells[k].value
 				}
 			}
 			if v <= 0 {
 				panic(fmt.Sprintf("chart: Treemap %q leaves need values above zero", label))
 			}
-			cells[id].value, cells[id].kids = v, kids
+			d.cells[id].value, d.cells[id].kids = v, kids
 			ids = append(ids, id)
 		}
 		return ids
 	}
-	tops := add(roots, 0, 0)
-	chosen("Treemap", label, at, len(cells))
-	def(&o.Format, "%g")
-	t := c.Theme()
-	vs := make([]float64, len(cells))
-	for i, cl := range cells {
-		vs[i] = cl.value
+	d.tops = add(roots, 0, 0)
+	for _, cl := range d.cells {
+		d.vs.rows = append(d.vs.rows, []float64{cl.value})
 	}
-	pad, head := t.Space(1), t.Rem(0.8)*1.4+t.Space(2)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		shown := springs(root, "v", vs)
-		plot(c, label, mc.Axes{}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			b := area.LayoutBounds()
-			kit.Settle(c, area, []float32{b.W, b.H}, func() []float32 {
-				r := area.LayoutBounds()
-				return []float32{r.W, r.H}
-			})
-			frac := func(px, size float32) float32 {
-				if size <= 0 {
-					return 0
-				}
-				return px / size
+	return d
+}
+
+// nest tiles the cells as shown now, children inside parents.
+func (d cellMap) nest(now scene, padX, padY, head float32) [][2]mc.Span {
+	boxes := make([][2]mc.Span, len(d.cells))
+	var lay func(ids []int, x, y mc.Span)
+	lay = func(ids []int, x, y mc.Span) {
+		part := make([]float64, len(ids))
+		for j, id := range ids {
+			part[j] = now.rows[id][0]
+		}
+		for j, tl := range squarify(part) {
+			id := ids[j]
+			bx := mc.Span{Lo: x.Lo + tl[0].Lo*(x.Hi-x.Lo), Hi: x.Lo + tl[0].Hi*(x.Hi-x.Lo)}
+			by := mc.Span{Lo: y.Lo + tl[1].Lo*(y.Hi-y.Lo), Hi: y.Lo + tl[1].Hi*(y.Hi-y.Lo)}
+			boxes[id] = [2]mc.Span{{Lo: bx.Lo * now.g, Hi: bx.Hi * now.g}, by}
+			if kids := d.cells[id].kids; len(kids) > 0 {
+				ix, iy := mc.Span{Lo: bx.Lo + padX, Hi: bx.Hi - padX}, mc.Span{Lo: by.Lo + padY, Hi: by.Hi - head}
+				ix.Hi, iy.Hi = max(ix.Hi, ix.Lo), max(iy.Hi, iy.Lo)
+				lay(kids, ix, iy)
 			}
-			boxes := make([][2]mc.Span, len(cells))
-			var lay func(ids []int, x, y mc.Span)
-			lay = func(ids []int, x, y mc.Span) {
-				part := make([]float64, len(ids))
-				for j, id := range ids {
-					part[j] = shown[id]
-				}
-				for j, tl := range squarify(part) {
-					id := ids[j]
-					bx := mc.Span{Lo: x.Lo + tl[0].Lo*(x.Hi-x.Lo), Hi: x.Lo + tl[0].Hi*(x.Hi-x.Lo)}
-					by := mc.Span{Lo: y.Lo + tl[1].Lo*(y.Hi-y.Lo), Hi: y.Lo + tl[1].Hi*(y.Hi-y.Lo)}
-					boxes[id] = [2]mc.Span{bx, by}
-					if kids := cells[id].kids; len(kids) > 0 {
-						ix := mc.Span{Lo: bx.Lo + frac(pad, b.W), Hi: bx.Hi - frac(pad, b.W)}
-						iy := mc.Span{Lo: by.Lo + frac(pad, b.H), Hi: by.Hi - frac(head, b.H)}
-						ix.Hi, iy.Hi = max(ix.Hi, ix.Lo), max(iy.Hi, iy.Lo)
-						lay(kids, ix, iy)
-					}
-				}
-			}
-			lay(tops, mc.Span{Hi: 1}, mc.Span{Hi: 1})
-			for i, cl := range cells {
-				c.Key(i)
-				x, y := boxes[i][0], boxes[i][1]
-				x = mc.Span{Lo: x.Lo * g, Hi: x.Hi * g}
-				tip := fmt.Sprintf("%s: "+o.Format, cl.name, cl.value)
-				ink, text := tone(t, cl.top).Mix(t.Background, 0.15*float32(cl.depth)), t.AccentText
-				if len(cl.kids) > 0 {
-					ink, text = tone(t, cl.top).Mix(t.Background, 0.75), t.Text
-				}
-				m := mark(c, root, at, i, x, y, ink, tip, "Treemap").Radius(t.Radius / 2).Padding(t.Space(1)).Clip()
-				m.Children(func() {
-					ui.Text(c, cl.name).FontSize(t.Rem(0.8)).Bold().TextColor(text).NoWrap()
-				})
-			}
-		})
-	})
+		}
+	}
+	lay(d.tops, mc.Span{Hi: 1}, mc.Span{Hi: 1})
+	return boxes
 }

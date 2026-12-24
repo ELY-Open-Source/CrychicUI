@@ -3,22 +3,20 @@ package motion
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 var sweep = replay(500*time.Millisecond, ui.EaseInOut)
 
 // Sweep marks text on first build and each run change.
-func Sweep(c *ui.Context, run uint64, text string) ui.Element {
-	if text == "" {
-		panic("motion: Sweep needs text")
-	}
-	t := c.Theme()
-	root := ui.Grid(c).Columns(1).AlignSelf(ui.Start)
-	k := root.Keyframes("crychic.sweep", sweep, ui.KeyframeOptions{Run: run})
-	return root.Children(func() {
-		ui.Box(c).ColumnStart(1).RowStart(1).JustifySelf(ui.Start).AlignSelf(ui.End).HeightPercent(45).
-			WidthPercent(100 * k).Radius(t.Space(0.5)).Background(t.Warning.Alpha(0.4))
-		ui.Text(c, text).ColumnStart(1).RowStart(1)
+func Sweep[V ui.StringValue](run func() uint64, text V) ui.Element {
+	read := words(text, "motion: Sweep needs text")
+	k := replays("Sweep", run, sweep)
+	return ui.Box().Style(s.AlignSelf(s.Start)).Children(func() {
+		ui.Box().Style(over, s.InsetStart(0), s.Bottom(0), s.Height(s.Percent(45)), s.Radius(kit.Space(0.5)),
+			s.Width(func() s.Length { return s.Percent(100 * k.Get()) }), s.Background(s.Palette.Warning.Alpha(0.4)))
+		ui.Text(read)
 	})
 }

@@ -3,25 +3,27 @@ package feedback
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SegmentProgress is n segments filling in order.
-func SegmentProgress(c *ui.Context, label string, n, done int) ui.Element {
-	if label == "" || n < 1 || done < 0 || done > n {
-		panic("feedback: SegmentProgress needs a label, n >= 1 and 0 <= done <= n")
+func SegmentProgress(label string, n int, done func() int) ui.Element {
+	const text = "feedback: SegmentProgress needs a label, n >= 1 and 0 <= done <= n"
+	if label == "" || n < 1 {
+		panic(text)
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(1)).Role(ui.RoleProgress).Label(label).Range(0, float64(n), float64(done))
+	needed("SegmentProgress", label, "done", done)
+	at := upTo(done, n, text)
+	root := ui.Box().BaseStyle(across, s.Gap(4)).Style(filled).Role(ui.RoleProgress).Label(label).
+		Range(0, float64(n), func() float64 { return float64(at.Get()) })
 	return root.Children(func() {
 		for i := range n {
-			c.Key(i)
-			seg := ui.Box(c).Grow(1).Basis(0).Height(t.Space(1.5)).Radius(t.Space(0.75)).Background(t.Border).Clip()
-			seg.Children(func() {
-				a := ui.Smooth
-				a.Delay = time.Duration(i) * 60 * time.Millisecond
-				fill := ui.Box(c).Absolute().Start(0).Top(0).Bottom(0).Background(t.Accent)
-				fill.WidthPercent(fill.AnimateTo("w", 100*unit(i < done), a))
+			a := ui.Smooth
+			a.Delay = time.Duration(i) * 60 * time.Millisecond
+			fill := ui.AnimateTo(func() float32 { return unit(i < at.Get()) }, a)
+			track(6, 0.75).Style(s.Width(s.Auto), s.Grow(1), s.Basis(0)).Children(func() {
+				ui.Box().Style(lane, s.Background(s.Palette.Accent), share(fill.Get))
 			})
 		}
 	})

@@ -4,24 +4,34 @@ import (
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var countBase = s.Of(s.Position(s.Absolute), s.Direction(s.Horizontal), s.Align(s.Center), s.Padding(2, 4), s.Radius(999),
+	s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText), s.BorderWidth(1), s.BorderColor(s.Palette.Background))
+
 // CountBadge shows a rolling count over a child's corner.
-func CountBadge(c *ui.Context, count int, content func()) ui.Element {
-	if count < 0 {
-		panic("display: CountBadge count must be non-negative")
-	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	return root.Children(func() {
+func CountBadge(count func() int, content func()) ui.Element {
+	need(count, "CountBadge", "count")
+	need(content, "CountBadge", "content")
+	n := checked(count, natural, "display: CountBadge count must be non-negative")
+	return ui.Box().Style(s.AlignSelf(s.Start)).Children(func() {
 		content()
-		text := strconv.Itoa(count)
-		if count > 99 {
-			text = "99+"
-		}
-		badge := ui.Row(c).Absolute().Top(-t.Space(1.5)).Right(-t.Space(1.5)).Padding(t.Space(0.5), t.Space(1)).Radius(999).
-			Background(t.Danger).TextColor(t.AccentText).Border(1, t.Background)
-		badge.Children(func() { kit.Numeric(c, text).FontSize(t.Rem(0.75)) })
+		out := past(1.5)
+		ui.Box().BaseStyle(countBase).Style(s.Top(out), s.Right(out)).Children(func() {
+			kit.Numeric(func() string {
+				if n.Get() > 99 {
+					return "99+"
+				}
+				return strconv.Itoa(n.Get())
+			}).Style(s.FontSize(kit.Rem(0.75)))
+		})
 	})
+}
+
+// past is an inset n units beyond the parent's edge.
+func past(n float32) func() float32 {
+	space := kit.Space(n)
+	return func() float32 { return -space() }
 }

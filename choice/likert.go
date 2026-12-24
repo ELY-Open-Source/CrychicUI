@@ -2,8 +2,15 @@ package choice
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	likertRow  = s.Of(s.Direction(s.Horizontal), s.Align(s.Start), s.NoShrink(true), s.Gap(4))
+	likertBase = s.Of(stacked, s.Align(s.Center), s.Gap(6), s.Padding(8, 4))
+	likertLook = s.Of(quickly, s.Grow(1), s.Basis(0), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Accent.Alpha(0.08))))
 )
 
 // LikertOptions tune a Likert.
@@ -13,41 +20,26 @@ type LikertOptions struct {
 }
 
 // Likert is a disagree to agree scale; -1 is unanswered.
-func Likert(c *ui.Context, statement string, value *int, o LikertOptions) ui.Element {
+func Likert(statement string, value *ui.Signal[int], o LikertOptions) ui.Element {
 	if len(o.Labels) == 0 {
 		o.Labels = []string{"Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"}
 	}
 	distinct("Likert", o.Labels)
-	if statement == "" || value == nil || *value < -1 || *value >= len(o.Labels) {
-		panic("choice: Likert needs a statement and a value from -1 to len(Labels)-1")
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	within("Likert needs a statement and a value from -1 to len(Labels)-1", statement, value, -1, len(o.Labels)-1)
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(s.Width(s.Fill))
 	return root.Children(func() {
-		ui.Text(c, statement).Bold()
-		changed := false
-		ui.RadioGroup(c, func() {
-			for i, name := range o.Labels {
-				c.Key(i)
-				b := ui.RadioBase(c, value, i).Label(name).Grow(1).Basis(0).Column().Gap(t.Space(1.5)).
-					Padding(t.Space(2), t.Space(1)).Radius(t.Radius).AlignItems(ui.Center)
-				on := *value == i
-				bg := ui.Color{}
-				if on {
-					bg = t.Accent.Alpha(0.08)
-				} else if b.Hovered() {
-					bg = t.SurfaceHover
-				}
-				b.Background(b.AnimateColor("bg", bg, quick)).Children(func() {
-					dot(c, b, on)
-					ui.Text(c, name).FontSize(t.Rem(0.85)).TextAlign(ui.Center)
-				})
-				changed = kit.Changed(b, sound.Select) || changed
-			}
-		}).Label(statement).Row().FillWidth().Gap(t.Space(1)).AlignItems(ui.Start)
-		if changed {
+		ui.Text(statement).Style(bold)
+		picker(func() {
 			root.SetChanged()
-			kit.Log("Likert", "answered", "value", *value)
-		}
+			kit.Log("Likert", "answered", "value", value.Peek())
+		}, func(heard func(ui.Element) ui.Element) {
+			for i, name := range o.Labels {
+				b := heard(ui.RadioBase(value, i)).Label(name).Group().BaseStyle(likertBase).Style(likertLook, s.Radius(kit.Radius(1)))
+				b.Children(func() {
+					dot(func() bool { return value.Get() == i })
+					ui.Text(name).Style(s.FontSize(kit.Rem(0.85)), s.TextAlign(s.Center))
+				})
+			}
+		}).Label(statement).BaseStyle(likertRow).Style(s.Width(s.Fill))
 	})
 }

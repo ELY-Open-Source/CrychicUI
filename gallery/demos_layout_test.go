@@ -1,5 +1,3 @@
-//go:build demos_layout
-
 package gallery
 
 import (
@@ -12,7 +10,7 @@ func TestScrollerDemoLogsArrows(t *testing.T) {
 	if e.Name != "Scroller" {
 		t.Fatalf("entry 24 is %s", e.Name)
 	}
-	_, tt := open(e.Path())
+	_, tt := open(t, e.Path())
 	tt.Advance(time.Second)
 	if err := tt.Click("Scroll forward"); err != nil {
 		t.Fatal(err)

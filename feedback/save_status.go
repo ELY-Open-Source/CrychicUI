@@ -1,8 +1,8 @@
 package feedback
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,30 +12,26 @@ type SaveStatusOptions struct {
 }
 
 // SaveStatus cross-fades a saving spinner to a saved check.
-func SaveStatus(c *ui.Context, saving bool, o SaveStatusOptions) ui.Element {
-	if o.Saving == "" {
-		o.Saving = "Saving…"
+func SaveStatus[V ui.BoolValue](saving V, o SaveStatusOptions) ui.Element {
+	needed("SaveStatus", "", "saving", saving)
+	def(&o.Saving, "Saving…")
+	def(&o.Saved, "Saved")
+	on := flag(saving)
+	text := func() string {
+		if on() {
+			return o.Saving
+		}
+		return o.Saved
 	}
-	if o.Saved == "" {
-		o.Saved = "Saved"
-	}
-	t := c.Theme()
-	text := o.Saved
-	if saving {
-		text = o.Saving
-	}
-	root := ui.Row(c).Gap(t.Space(1.5)).AlignSelf(ui.Start).Role(ui.RoleStatus).Label(text).TextColor(t.TextMuted)
+	root := ui.Box().BaseStyle(across, s.Gap(6)).Style(atStart, s.TextColor(s.Palette.TextMuted)).Role(ui.RoleStatus).Label(text)
 	return root.Children(func() {
-		ui.Box(c).Size(16, 16).Center().Children(func() {
-			if saving {
-				c.Key("spin")
-				Spin(c, o.Saving, SpinOptions{Size: SpinSmall}).Transition(fade)
-				return
-			}
-			c.Key("saved")
-			check := ui.Icon(c, icon.Must("check")).Size(16, 16).TextColor(t.Success)
-			kit.Arrive(check, ui.Pose{Scale: 0.4, Fade: 1}, 0).Transition(fade)
+		ui.Box().BaseStyle(centered).Style(s.Size(16, 16)).Children(func() {
+			ui.Show(on, func() {
+				Spin(o.Saving, SpinOptions{Size: SpinSmall}).Style(fade)
+			}, func() {
+				kit.Arrive(glyph("check").Style(s.TextColor(s.Palette.Success), fade), kit.From{Scale: 0.4, Fade: 1}, 0)
+			})
 		})
-		ui.Text(c, text).FontSize(t.Rem(0.85)).ContentTransition(ui.ContentTransition{})
+		ui.Text(text).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(kit.Rem(0.85)))
 	})
 }

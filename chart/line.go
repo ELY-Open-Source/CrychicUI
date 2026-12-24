@@ -20,6 +20,6 @@ type LineOptions struct {
 }
 
 // Line draws series as lines over axes.
-func Line(c *ui.Context, label string, labels []string, series []Series, at *int, o LineOptions) ui.Element {
-	return lines(c, label, labels, series, at, look{curve: mc.CurveMonotone, h: o.Height, format: o.Format, comp: "Line"})
+func Line[L ui.ListValue[string], S ui.ListValue[Series]](label string, labels L, series S, at *ui.Signal[int], o LineOptions) ui.Element {
+	return lines(label, list[string](labels), list[Series](series), at, look{curve: mc.CurveMonotone, h: o.Height, format: o.Format, comp: "Line"})
 }

@@ -1,5 +1,3 @@
-//go:build demos_chart
-
 package gallery
 
 import (
@@ -7,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,7 +43,7 @@ func TestChartDemosLog(t *testing.T) {
 			press, want = b[0], b[1]
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		do := func() error { return tt.Click(press) }
 		if a, ok := acts[e.Name]; ok {
@@ -64,7 +64,7 @@ func TestChartDemosLog(t *testing.T) {
 
 func TestShuffleClearsPick(t *testing.T) {
 	var logs []string
-	tt := ui.NewTester(func(c *ui.Context) { demoTreeDiagram(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+	tt := uitest.Open(t, func() { demoTreeDiagram(func(s string) { logs = append(logs, s) }) }, 900, 700)
 	tt.Advance(time.Second)
 	for _, press := range []string{"Shuffle data", "App", "Shuffle data"} {
 		if err := tt.Click(press); err != nil {
@@ -79,12 +79,25 @@ func TestShuffleClearsPick(t *testing.T) {
 
 func TestChartDemoLogsPick(t *testing.T) {
 	var logs []string
-	tt := ui.NewTester(func(c *ui.Context) { demoBars(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+	tt := uitest.Open(t, func() { demoBars(func(s string) { logs = append(logs, s) }) }, 900, 700)
 	tt.Advance(time.Second)
 	if err := tt.Click("Feb: 18"); err != nil {
 		t.Fatal(err)
 	}
 	if len(logs) == 0 || logs[len(logs)-1] != "chose 1" {
+		t.Errorf("logged %q", logs)
+	}
+}
+
+// A pick in the zoomed chart is no new range.
+func TestZoomDemoKeepsPickToItself(t *testing.T) {
+	var logs []string
+	tt := uitest.Open(t, func() { demoZoomChart(func(s string) { logs = append(logs, s) }) }, 900, 700)
+	tt.Advance(time.Second)
+	before := uitest.Baseline()
+	tt.ClickAt(ui.Point{X: 200, Y: 100})
+	uitest.Cues(t, before, sound.Select)
+	if len(logs) != 0 {
 		t.Errorf("logged %q", logs)
 	}
 }

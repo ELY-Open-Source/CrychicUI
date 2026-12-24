@@ -3,7 +3,14 @@ package choice
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	wideTrack = s.Of(s.Size(60, 26), s.NoShrink(true))
+	wideKnob  = s.Size(20, 20)
+	trackText = s.Of(s.Direction(s.Horizontal), s.Align(s.Center))
 )
 
 // LabeledSwitchOptions tune a LabeledSwitch.
@@ -13,7 +20,7 @@ type LabeledSwitchOptions struct {
 }
 
 // LabeledSwitch is a switch whose inner text cross-fades.
-func LabeledSwitch(c *ui.Context, label string, on *bool, o LabeledSwitchOptions) ui.Element {
+func LabeledSwitch(label string, on *ui.Signal[bool], o LabeledSwitchOptions) ui.Element {
 	if label == "" || on == nil {
 		panic("choice: LabeledSwitch needs a label and state")
 	}
@@ -23,29 +30,26 @@ func LabeledSwitch(c *ui.Context, label string, on *bool, o LabeledSwitchOptions
 	if o.Off == "" {
 		o.Off = "Off"
 	}
-	t := c.Theme()
-	root := ui.SwitchBase(c, on).Label(label).Gap(t.Space(2))
-	shown := *on
-	root.Children(func() {
-		w, h, in := t.Space(15), t.Space(6.5), t.Space(0.75)
-		tr := ui.Box(c).Size(w, h).Radius(h / 2).Shrink(0).Clip()
-		off := t.Border.Mix(t.Text, 0.15)
-		tr.Background(tr.AnimateColor("track", off.Mix(t.Accent, unit(shown)), ui.Snappy)).Children(func() {
-			text, align := o.Off, ui.End
-			if shown {
-				text, align = o.On, ui.Start
-			}
-			ui.Row(c).Absolute().Top(0).Bottom(0).Left(t.Space(2)).Right(t.Space(2)).Justify(align).Children(func() {
-				ui.Text(c, text).FontSize(t.Rem(0.75)).Bold().TextColor(t.AccentText).ContentTransition(ui.ContentTransition{})
+	in, side := kit.Space(0.75), kit.Space(2)
+	root := ui.SwitchBase(on).Label(label).BaseStyle(line, s.Gap(8)).Children(func() {
+		ui.Box().BaseStyle(wideTrack).Style(snappy, s.Radius(999), s.Overflow(s.Clip), trackColor(on.Get)).Children(func() {
+			ui.Box().BaseStyle(trackText).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(side), s.Right(side),
+				s.Justify(func() s.Alignment {
+					if on.Get() {
+						return s.Start
+					}
+					return s.End
+				})).Children(func() {
+				ui.Text(func() string {
+					if on.Get() {
+						return o.On
+					}
+					return o.Off
+				}).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(kit.Rem(0.75)), bold, s.TextColor(s.Palette.AccentText))
 			})
-			knob := ui.Box(c).Absolute().Top(in).Left(in).Size(h-2*in, h-2*in).Radius(h).Background(t.AccentText).
-				Shadow(0, 1, 3, 0, kit.Shade(0.25))
-			knob.Translate(knob.AnimateTo("x", (w-h)*unit(shown), ui.Snappy), 0)
+			ui.Box().BaseStyle(wideKnob).Style(knobLook, s.Top(in), s.Left(in), slid(on.Get, kit.Space(8.5)))
 		})
-		ui.Text(c, label)
+		ui.Text(label)
 	})
-	if kit.Changed(root, sound.Toggle) {
-		kit.Log("LabeledSwitch", "toggled", "on", *on)
-	}
-	return root
+	return edited(root, sound.Toggle, func() { kit.Log("LabeledSwitch", "toggled", "on", on.Peek()) })
 }

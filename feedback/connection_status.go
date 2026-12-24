@@ -3,6 +3,8 @@ package feedback
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,37 +24,20 @@ type ConnectionStatusOptions struct {
 }
 
 // ConnectionStatus is a colored dot and text; reconnecting pulses.
-func ConnectionStatus(c *ui.Context, state Connection, o ConnectionStatusOptions) ui.Element {
-	if o.Online == "" {
-		o.Online = "Online"
-	}
-	if o.Reconnecting == "" {
-		o.Reconnecting = "Reconnecting"
-	}
-	if o.Offline == "" {
-		o.Offline = "Offline"
-	}
-	t := c.Theme()
-	var text string
-	var tint ui.Color
-	switch state {
-	case Online:
-		text, tint = o.Online, t.Success
-	case Reconnecting:
-		text, tint = o.Reconnecting, t.Warning
-	case Offline:
-		text, tint = o.Offline, t.TextMuted
-	default:
-		panic("feedback: unknown Connection")
-	}
-	root := ui.Row(c).Gap(t.Space(2)).AlignSelf(ui.Start).Role(ui.RoleStatus).Label(text)
+func ConnectionStatus(state func() Connection, o ConnectionStatusOptions) ui.Element {
+	needed("ConnectionStatus", "", "state", state)
+	def(&o.Online, "Online")
+	def(&o.Reconnecting, "Reconnecting")
+	def(&o.Offline, "Offline")
+	now := upTo(state, Offline, "feedback: unknown Connection")
+	texts := [3]string{o.Online, o.Reconnecting, o.Offline}
+	tints := [3]s.Color{s.Palette.Success, s.Palette.Warning, s.Palette.TextMuted}
+	text := func() string { return texts[now.Get()] }
+	root := ui.Box().BaseStyle(across, s.Gap(8)).Style(atStart).Role(ui.RoleStatus).Label(text)
 	return root.Children(func() {
-		d := t.Space(2)
-		dot := ui.Box(c).Size(d, d).Radius(999)
-		dot.Background(dot.AnimateColor("tint", tint, quick))
-		if state == Reconnecting {
-			dot.Opacity(0.35 + 0.65*dot.Loop("pulse", time.Second, ui.Bounce(ui.EaseInOut)))
-		}
-		ui.Text(c, text).FontSize(t.Rem(0.85)).ContentTransition(ui.ContentTransition{})
+		beat := pulseWhile(func() bool { return now.Get() == Reconnecting }, fades, 1, 0.35, 1, time.Second, ui.Bounce(ui.EaseInOut))
+		ui.Box().BaseStyle(s.Size(8, 8)).
+			Style(s.Radius(999), eased, s.Background(func() s.Color { return tints[now.Get()] }), ui.LiveOpacity(beat))
+		ui.Text(text).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(kit.Rem(0.85)))
 	})
 }

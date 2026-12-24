@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,29 +16,32 @@ type RangeSliderOptions struct {
 }
 
 // RangeSlider is two knobs with rolling values above.
-func RangeSlider(c *ui.Context, label string, low, high *float64, lo, hi, step float64, o RangeSliderOptions) ui.Element {
+func RangeSlider(label string, low, high *ui.Signal[float64], lo, hi, step float64, o RangeSliderOptions) ui.Element {
 	if low == nil || high == nil || !(step > 0) {
 		panic("choice: " + who("RangeSlider", label) + " needs both values and a step")
 	}
 	sliderArgs("RangeSlider", label, low, lo, hi, step)
 	sliderArgs("RangeSlider", label, high, lo, hi, step)
-	if *low > *high || !onStep(*low, lo, step) || !onStep(*high, lo, step) {
-		panic("choice: " + who("RangeSlider", label) + " needs low <= high, both on the step")
-	}
+	needs(func() bool {
+		a, b := low.Get(), high.Get()
+		return a <= b && onStep(a, lo, step) && onStep(b, lo, step)
+	}, who("RangeSlider", label)+" needs low <= high, both on the step")
 	if o.Format == "" {
 		o.Format = "%.0f"
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	root := ui.Column().BaseStyle(s.Gap(4)).Style(s.Width(s.Fill))
+	written := func(v *ui.Signal[float64]) {
+		kit.Numeric(func() string { return fmt.Sprintf(o.Format, v.Get()) }).Style(s.TextColor(s.Palette.TextMuted))
+	}
 	return root.Children(func() {
-		ui.Row(c).Children(func() {
-			kit.Numeric(c, fmt.Sprintf(o.Format, *low)).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			kit.Numeric(c, fmt.Sprintf(o.Format, *high)).TextColor(t.TextMuted)
+		ui.Row().Children(func() {
+			written(low)
+			ui.Spacer()
+			written(high)
 		})
-		if kit.Changed(ui.RangeSlider(c, low, high, lo, reach(lo, hi, step), step).Label(label).FillWidth(), sound.Tick) {
+		edited(ui.RangeSlider(low, high, lo, hi, step).Label(label).Style(s.Width(s.Fill)), sound.Tick, func() {
 			root.SetChanged()
-			kit.Log("RangeSlider", "changed", "low", *low, "high", *high)
-		}
+			kit.Log("RangeSlider", "changed", "low", low.Peek(), "high", high.Peek())
+		})
 	})
 }

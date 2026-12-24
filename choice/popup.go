@@ -1,60 +1,110 @@
 package choice
 
 import (
-	"time"
-
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var quick = ui.Animation{Duration: 120 * time.Millisecond}
+var (
+	triggerBase = s.Of(line, s.Justify(s.SpaceBetween), s.MinWidth(140), s.Gap(8), s.Padding(6, 12))
+	triggerLook = s.Of(quickly, s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	chevronLook = s.Of(small, snappy, s.TextColor(s.Palette.TextMuted))
+
+	panelBase = s.Padding(4)
+	panelLook = s.Of(s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: kit.Shade(0.18)}))
+
+	hot       = s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+	entryBase = s.Of(line, s.Gap(8), s.Padding(6, 10))
+	entryLook = s.Of(quickly, s.TextColor(s.Palette.Text))
+
+	// MyGo ignores the margin of a popup's panel.
+	under = ui.Placement{Side: ui.SideBottom, Offset: 4}
+)
 
 // trigger styles a button that opens a popup below it.
-func trigger(c *ui.Context, b ui.Element, open bool, content func()) ui.Element {
-	t := c.Theme()
-	face := t.Surface
-	switch {
-	case b.Pressed():
-		face = t.SurfacePressed
-	case b.Hovered():
-		face = t.SurfaceHover
-	}
-	b.Justify(ui.SpaceBetween).MinWidth(t.Space(35)).Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius).
-		Background(b.AnimateColor("face", face, quick)).Border(1, t.Border)
-	return b.Children(func() {
+func trigger(b ui.Element, open func() bool, content func()) ui.Element {
+	return b.BaseStyle(triggerBase).Style(triggerLook, s.Radius(kit.Radius(1))).Children(func() {
 		content()
-		chevron := ui.Icon(c, icon.Must("chevron-down")).Size(16, 16).TextColor(t.TextMuted)
-		chevron.Rotate(chevron.AnimateTo("turn", 180*unit(open), ui.Snappy))
+		ui.Icon(icon.Must("chevron-down")).Style(chevronLook, s.When(open, s.Rotate(180)))
 	})
 }
 
-// panel styles a popup panel that scales in.
-func panel(c *ui.Context, p ui.Element) ui.Element {
-	t := c.Theme()
-	p.Margin(t.Space(1), 0, 0, 0).Padding(t.Space(1)).Radius(t.Radius+2).Background(t.Background).Border(1, t.Border).
-		Shadow(0, 6, 20, 0, kit.Shade(0.18))
-	return kit.Arrive(p, ui.Pose{Y: -4, Scale: 0.96, Fade: 1}, 0)
+// panel styles root's popup panel, which scales in.
+func panel(p, root ui.Element) ui.Element {
+	size := root.Size()
+	p.BaseStyle(panelBase).Style(panelLook, s.Radius(corner(0, 2)), s.MinWidth(func() float32 { return size.Get().Width }))
+	return kit.Arrive(p, kit.From{Y: -4, Scale: 0.96, Fade: 1}, 0)
 }
 
 // optionList bounds a popup's options and scrolls the rest.
-func optionList(c *ui.Context, fn func()) ui.Element {
-	return ui.Scroll(c).FillWidth().MaxHeight(c.Theme().Space(72)).Children(fn)
+func optionList(rows func(list ui.Element)) {
+	list := ui.Column().BaseStyle(s.MaxHeight(288)).Style(s.Width(s.Fill), s.Overflow(s.Scroll))
+	list.Children(func() { rows(list) })
 }
 
 // entry styles a popup row whose check pops in.
-func entry(c *ui.Context, item ui.Element, label string, chosen, hot bool) ui.Element {
-	t := c.Theme()
-	bg, fg := ui.Color{}, t.Text
-	if hot {
-		bg, fg = t.Accent, t.AccentText
-	}
-	item.Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).
-		Background(item.AnimateColor("bg", bg, quick)).TextColor(fg)
-	return item.Children(func() {
-		ui.Text(c, label).SingleLine().Grow(1)
-		check := ui.Icon(c, icon.Must("check")).Size(16, 16)
-		k := check.AnimateTo("on", unit(chosen), ui.Bouncy)
-		check.Scale(k, k).Opacity(min(max(k, 0), 1))
+func entry(item ui.Element, label string, chosen func() bool) ui.Element {
+	return item.Label(label).BaseStyle(entryBase).Style(entryLook, s.Radius(kit.Radius(1))).Children(func() {
+		ui.Text(label).Style(single, s.Grow(1))
+		ui.Icon(icon.Must("check")).Style(small, pops(chosen))
 	})
+}
+
+// picks are a select's options, shown under labels.
+type picks struct {
+	sel      *ui.SelectParts[string]
+	list     ui.Element
+	selected *ui.Signal[string]
+}
+
+// option is the row choosing value.
+func (p picks) option(value, label string) ui.Element {
+	row := entry(p.sel.Item(value), label, func() bool { return p.selected.Get() == value })
+	if p.selected.Peek() == value {
+		p.scrollTo(row)
+	}
+	// MyGo's hover also takes rows that scroll under the pointer.
+	row.OnHover(func(bool) {}).OnPointerMove(func(float32, float32) {
+		if !row.Focused() {
+			row.Focus(ui.FocusOptions{NoRing: true, PreventScroll: true})
+		}
+	})
+	return row.FocusRing(false).Style(s.Focused(hot))
+}
+
+// scrollTo shows row, the choice, once it is laid out.
+func (p picks) scrollTo(row ui.Element) {
+	// ScrollIntoView falls short while the panel scales in.
+	size := row.Size()
+	ui.Watch(func() bool { return size.Get().Height > 0 }, func(laid, _ bool) {
+		if laid {
+			r, view := row.LayoutBounds(), p.list.LayoutBounds()
+			p.list.ScrollTo(0, max(0, r.Y+r.H-view.Y-view.H))
+		}
+	})
+}
+
+// selectOne is a select whose popup scales in.
+func selectOne(label string, selected *ui.Signal[string], shown func() string, changes, log func(), rows func(picks)) ui.Element {
+	c, sel := ui.Current(), ui.SelectBase(selected)
+	root := trigger(sel.Trigger.Label(label).Value(shown), sel.Open, func() { ui.Text(shown).Style(single) })
+	sel.Popup(func(p ui.Element) {
+		panel(p, root)
+		optionList(func(list ui.Element) { rows(picks{sel, list, selected}) })
+		// An option that goes with the highlight leaves no keys.
+		ui.Effect(func() {
+			changes()
+			c.Post(func() {
+				if sel.Open() && !c.FocusInOverlay() {
+					p.Focus(ui.FocusOptions{NoRing: true})
+				}
+			})
+		})
+	}, under)
+	return edited(root, sound.Select, log)
 }

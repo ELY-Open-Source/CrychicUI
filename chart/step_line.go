@@ -9,6 +9,6 @@ import (
 type StepLineOptions = LineOptions
 
 // StepLine draws series in steps.
-func StepLine(c *ui.Context, label string, labels []string, series []Series, at *int, o StepLineOptions) ui.Element {
-	return lines(c, label, labels, series, at, look{curve: mc.CurveStepAfter, h: o.Height, format: o.Format, comp: "StepLine"})
+func StepLine[L ui.ListValue[string], S ui.ListValue[Series]](label string, labels L, series S, at *ui.Signal[int], o StepLineOptions) ui.Element {
+	return lines(label, list[string](labels), list[Series](series), at, look{curve: mc.CurveStepAfter, h: o.Height, format: o.Format, comp: "StepLine"})
 }

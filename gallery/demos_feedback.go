@@ -1,11 +1,10 @@
-//go:build demos_feedback
-
 package gallery
 
 import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,222 +42,196 @@ var feedbackEntries = []Entry{
 func init() { register(feedbackEntries...) }
 
 // progressControls steps a demo's value with two buttons.
-func progressControls(c *ui.Context, v *float64, log func(string)) {
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, "Less").Disabled(*v <= 0).Clicked() {
-			*v = max(0, *v-0.25)
-			log(fmt.Sprintf("value: %.2f", *v))
+func progressControls(v *ui.Signal[float64], log func(string)) {
+	step := func(by float64) func() {
+		return func() {
+			v.Set(min(1, max(0, v.Peek()+by)))
+			log(fmt.Sprintf("value: %.2f", v.Peek()))
 		}
-		if ui.Button(c, "More").Disabled(*v >= 1).Clicked() {
-			*v = min(1, *v+0.25)
-			log(fmt.Sprintf("value: %.2f", *v))
-		}
+	}
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Button("Less").Disabled(func() bool { return v.Get() <= 0 }).OnClick(step(-0.25))
+		ui.Button("More").Disabled(func() bool { return v.Get() >= 1 }).OnClick(step(0.25))
 	})
 }
 
-func demoAlert(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(8).MaxWidth(480).Children(func() {
-		feedback.Alert(c, feedback.ToneInfo, "Heads up", "The beta ends on Friday.")
-		feedback.Alert(c, feedback.ToneSuccess, "Deployed", "Version 2.4 is live.")
-		feedback.Alert(c, feedback.ToneWarning, "Disk almost full", "Free some space soon.")
-		feedback.Alert(c, feedback.ToneDanger, "Build failed", "Three tests did not pass.")
-	})
-}
-
-func demoDismissibleAlert(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8).MaxWidth(480)
-	open := boolState(root, "open", true)
-	root.Children(func() {
-		if feedback.DismissibleAlert(c, feedback.ToneWarning, "Trial ends soon", "Add a card to keep your data.", open, feedback.DismissibleAlertOptions{}).Changed() {
-			log("dismissed")
-		}
-		if !*open && ui.Button(c, "Show again").Clicked() {
-			*open = true
+// showAgain is a button that opens what the user closed.
+func showAgain(open *ui.Signal[bool], log func(string)) {
+	ui.Show(func() bool { return !open.Get() }, func() {
+		ui.Button("Show again").OnClick(func() {
+			open.Set(true)
 			log("shown")
-		}
-	})
-}
-
-func demoBanner(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8)
-	open := boolState(root, "open", true)
-	root.Children(func() {
-		bar, act := feedback.Banner(c, "A new version is ready.", "Update", open, feedback.BannerOptions{})
-		if act.Clicked() {
-			log("update")
-		}
-		if bar.Changed() {
-			log("closed")
-		}
-		if !*open && ui.Button(c, "Show again").Clicked() {
-			*open = true
-			log("shown")
-		}
-	})
-}
-
-func demoCallout(c *ui.Context, log func(string)) {
-	ui.Column(c).MaxWidth(480).Children(func() {
-		feedback.Callout(c, feedback.ToneInfo, "Tip", func() {
-			ui.Text(c, "Press Ctrl+K anywhere to search every component.")
 		})
 	})
 }
 
-func demoInlineMessage(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(8).Children(func() {
-		feedback.InlineMessage(c, feedback.ToneSuccess, "Changes saved")
-		feedback.InlineMessage(c, feedback.ToneDanger, "Name is taken")
+func demoAlert(log func(string)) {
+	ui.Column().Style(s.Gap(8), s.MaxWidth(480)).Children(func() {
+		feedback.Alert(feedback.ToneInfo, "Heads up", "The beta ends on Friday.")
+		feedback.Alert(feedback.ToneSuccess, "Deployed", "Version 2.4 is live.")
+		feedback.Alert(feedback.ToneWarning, "Disk almost full", "Free some space soon.")
+		feedback.Alert(feedback.ToneDanger, "Build failed", "Three tests did not pass.")
 	})
 }
 
-func demoToaster(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(8)
-	n := intState(root, "n", 0)
-	root.Children(func() {
+func demoDismissibleAlert(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(8), s.MaxWidth(480)).Children(func() {
+		feedback.DismissibleAlert(feedback.ToneWarning, "Trial ends soon", "Add a card to keep your data.", open, feedback.DismissibleAlertOptions{}).
+			OnChange(func() { log("dismissed") })
+		showAgain(open, log)
+	})
+}
+
+func demoBanner(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		feedback.Banner("A new version is ready.", "Update", func() { log("update") }, open, feedback.BannerOptions{}).
+			OnChange(func() { log("closed") })
+		showAgain(open, log)
+	})
+}
+
+func demoCallout(log func(string)) {
+	ui.Column().Style(s.MaxWidth(480)).Children(func() {
+		feedback.Callout(feedback.ToneInfo, "Tip", func() {
+			ui.Text("Press Ctrl+K anywhere to search every component.")
+		})
+	})
+}
+
+func demoInlineMessage(log func(string)) {
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		feedback.InlineMessage(feedback.ToneSuccess, "Changes saved")
+		feedback.InlineMessage(feedback.ToneDanger, "Name is taken")
+	})
+}
+
+func demoToaster(log func(string)) {
+	c, n := ui.Current(), 0
+	ui.Row().Style(s.Gap(8)).Children(func() {
 		for _, kind := range []string{"info", "success", "error"} {
-			if ui.Button(c, "Toast "+kind).Clicked() {
-				*n++
-				id := fmt.Sprint(*n)
+			ui.Button("Toast " + kind).OnClick(func() {
+				n++
+				id := fmt.Sprint(n)
 				c.AddToast(ui.Toast{ID: id, Title: "Toast " + id, Description: "A " + kind + " message.", Type: kind,
 					Action: "Undo", OnAction: func() { log("undo " + id) }, OnClose: func() { log("closed " + id) }})
 				log("added " + id)
-			}
+			})
 		}
 	})
-	feedback.Toaster(c, feedback.ToasterOptions{})
+	feedback.Toaster(feedback.ToasterOptions{})
 }
 
-func demoToastCard(c *ui.Context, log func(string)) {
-	_, act, dismiss := feedback.ToastCard(c, feedback.ToneSuccess, "Invite sent", "Ada will get an email.", feedback.ToastCardOptions{Action: "Copy link"})
-	if act.Clicked() {
-		log("copy link")
-	}
-	if dismiss.Clicked() {
-		log("close")
-	}
+func demoToastCard(log func(string)) {
+	feedback.ToastCard(feedback.ToneSuccess, "Invite sent", "Ada will get an email.", func() { log("close") },
+		feedback.ToastCardOptions{Action: "Copy link", OnAction: func() { log("copy link") }})
 }
 
-func demoSnackbar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(420)
-	open := boolState(root, "open", true)
-	root.Children(func() {
-		if ui.Button(c, "Archive").Clicked() {
-			*open = true
+func demoSnackbar(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(12), s.Width(420)).Children(func() {
+		ui.Button("Archive").OnClick(func() {
+			open.Set(true)
 			log("archived")
-		}
-		if _, act := feedback.Snackbar(c, "Conversation archived", "Undo", open); act.Clicked() {
-			log("undo")
-		}
+		})
+		feedback.Snackbar("Conversation archived", "Undo", func() { log("undo") }, open)
 	})
 }
 
-func demoNotice(c *ui.Context, log func(string)) {
-	feedback.Notice(c, "inbox", "All caught up", "Nothing new since this morning.")
+func demoNotice(log func(string)) {
+	feedback.Notice("inbox", "All caught up", "Nothing new since this morning.")
 }
 
-func demoProgressBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	v := numberState(root, "v", 0.5)
-	root.Children(func() {
-		feedback.ProgressBar(c, "Upload", *v)
-		progressControls(c, v, log)
+func demoProgressBar(log func(string)) {
+	v := ui.NewSignal(0.5)
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		feedback.ProgressBar("Upload", v)
+		progressControls(v, log)
 	})
 }
 
-func demoIndeterminateBar(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(320).Children(func() { feedback.IndeterminateBar(c, "Connecting") })
+func demoIndeterminateBar(log func(string)) {
+	ui.Column().Style(s.Width(320)).Children(func() { feedback.IndeterminateBar("Connecting") })
 }
 
-func demoStripedProgress(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	v := numberState(root, "v", 0.5)
-	root.Children(func() {
-		feedback.StripedProgress(c, "Sync", *v)
-		progressControls(c, v, log)
+func demoStripedProgress(log func(string)) {
+	v := ui.NewSignal(0.5)
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		feedback.StripedProgress("Sync", v)
+		progressControls(v, log)
 	})
 }
 
-func demoSegmentProgress(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(320)
-	v := numberState(root, "v", 0.5)
-	root.Children(func() {
-		feedback.SegmentProgress(c, "Steps", 4, int(*v*4))
-		progressControls(c, v, log)
+func demoSegmentProgress(log func(string)) {
+	v := ui.NewSignal(0.5)
+	ui.Column().Style(s.Gap(12), s.Width(320)).Children(func() {
+		feedback.SegmentProgress("Steps", 4, func() int { return int(v.Get() * 4) })
+		progressControls(v, log)
 	})
 }
 
-func demoProgressRing(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	v := numberState(root, "v", 0.75)
-	root.Children(func() {
-		feedback.ProgressRing(c, "Storage", *v, feedback.ProgressRingOptions{})
-		progressControls(c, v, log)
+func demoProgressRing(log func(string)) {
+	v := ui.NewSignal(0.75)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		feedback.ProgressRing("Storage", v, feedback.ProgressRingOptions{})
+		progressControls(v, log)
 	})
 }
 
-func demoGauge(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	v := numberState(root, "v", 0.5)
-	root.Children(func() {
-		feedback.Gauge(c, "CPU", *v*100, 0, 100, feedback.GaugeOptions{Format: "%.0f%%"})
-		progressControls(c, v, log)
+func demoGauge(log func(string)) {
+	v := ui.NewSignal(0.5)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		feedback.Gauge("CPU", func() float64 { return v.Get() * 100 }, 0, 100, feedback.GaugeOptions{Format: "%.0f%%"})
+		progressControls(v, log)
 	})
 }
 
-func demoSpin(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(16).Children(func() {
-		feedback.Spin(c, "Loading small", feedback.SpinOptions{Size: feedback.SpinSmall})
-		feedback.Spin(c, "Loading", feedback.SpinOptions{})
-		feedback.Spin(c, "Loading large", feedback.SpinOptions{Size: feedback.SpinLarge})
+func demoSpin(log func(string)) {
+	ui.Row().Style(s.Gap(16)).Children(func() {
+		feedback.Spin("Loading small", feedback.SpinOptions{Size: feedback.SpinSmall})
+		feedback.Spin("Loading", feedback.SpinOptions{})
+		feedback.Spin("Loading large", feedback.SpinOptions{Size: feedback.SpinLarge})
 	})
 }
 
-func demoDotsLoader(c *ui.Context, log func(string)) { feedback.DotsLoader(c, "Loading") }
+func demoDotsLoader(log func(string)) { feedback.DotsLoader("Loading") }
 
-func demoPulseLoader(c *ui.Context, log func(string)) { feedback.PulseLoader(c, "Loading") }
+func demoPulseLoader(log func(string)) { feedback.PulseLoader("Loading") }
 
-func demoBarsLoader(c *ui.Context, log func(string)) { feedback.BarsLoader(c, "Loading") }
+func demoBarsLoader(log func(string)) { feedback.BarsLoader("Loading") }
 
-func demoOrbitLoader(c *ui.Context, log func(string)) { feedback.OrbitLoader(c, "Loading") }
+func demoOrbitLoader(log func(string)) { feedback.OrbitLoader("Loading") }
 
-func demoSkeleton(c *ui.Context, log func(string)) {
-	ui.Column(c).Gap(8).Width(320).Children(func() {
-		feedback.Skeleton(c)
-		feedback.Skeleton(c).Height(80)
+func demoSkeleton(log func(string)) {
+	ui.Column().Style(s.Gap(8), s.Width(320)).Children(func() {
+		feedback.Skeleton()
+		feedback.Skeleton().Style(s.Height(80))
 	})
 }
 
-func demoSkeletonText(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(320).Children(func() { feedback.SkeletonText(c, 4) })
+func demoSkeletonText(log func(string)) {
+	ui.Column().Style(s.Width(320)).Children(func() { feedback.SkeletonText(4) })
 }
 
-func demoSkeletonCard(c *ui.Context, log func(string)) { feedback.SkeletonCard(c) }
+func demoSkeletonCard(log func(string)) { feedback.SkeletonCard() }
 
-func demoSkeletonList(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(360).Children(func() { feedback.SkeletonList(c, 3) })
+func demoSkeletonList(log func(string)) {
+	ui.Column().Style(s.Width(360)).Children(func() { feedback.SkeletonList(3) })
 }
 
-func demoEmptyState(c *ui.Context, log func(string)) {
-	if _, act := feedback.EmptyState(c, "inbox", "No messages", "Mail you get shows up here.", "Compose"); act.Clicked() {
-		log("compose")
-	}
+func demoEmptyState(log func(string)) {
+	feedback.EmptyState("inbox", "No messages", "Mail you get shows up here.", "Compose", func() { log("compose") })
 }
 
-func demoErrorState(c *ui.Context, log func(string)) {
-	if _, retry := feedback.ErrorState(c, "The server did not answer in time.", feedback.ErrorStateOptions{}); retry.Clicked() {
-		log("retry")
-	}
+func demoErrorState(log func(string)) {
+	feedback.ErrorState("The server did not answer in time.", func() { log("retry") }, feedback.ErrorStateOptions{})
 }
 
-func demoSuccessState(c *ui.Context, log func(string)) {
-	if _, act := feedback.SuccessState(c, "Payment complete", "A receipt is on its way.", "View order"); act.Clicked() {
-		log("view order")
-	}
+func demoSuccessState(log func(string)) {
+	feedback.SuccessState("Payment complete", "A receipt is on its way.", "View order", func() { log("view order") })
 }
 
-func demoNotFound(c *ui.Context, log func(string)) {
-	if _, home := feedback.NotFound(c, feedback.NotFoundOptions{}); home.Clicked() {
-		log("home")
-	}
+func demoNotFound(log func(string)) {
+	feedback.NotFound(func() { log("home") }, feedback.NotFoundOptions{})
 }

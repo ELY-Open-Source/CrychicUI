@@ -2,6 +2,7 @@ package fx
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -18,13 +19,15 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 // Frosted is a panel that blurs what lies behind it.
-func Frosted(c *ui.Context, content func()) ui.Element {
+func Frosted(content func()) ui.Element {
 	if content == nil {
 		panic("fx: Frosted needs content")
 	}
-	t := c.Theme()
-	o := shader.Options{BackdropBlur: t.Space(3), Radius: t.Radius, Uniforms: map[string]any{"Tint": t.Surface.Alpha(0.6)}}
-	root := ui.Box(c).AlignSelf(ui.Start).Padding(t.Space(4)).Radius(t.Radius).Border(1, t.Border).
-		Draw(func(p *ui.Painter, r ui.Rect) { frost.Draw(p, r, o) })
-	return kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0).Children(content)
+	root := ui.Box().BaseStyle(s.Padding(16)).Style(rimmed, s.Radius(kit.Radius(1))).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			t := p.Theme()
+			frost.Draw(p, r, shader.Options{BackdropBlur: t.Space(3), Radius: t.Radius,
+				Uniforms: map[string]any{"Tint": t.Surface.Alpha(0.6)}})
+		})
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(content)
 }

@@ -1,17 +1,20 @@
 package motion
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/egoist/mygo/ui"
+)
 
 // MarqueeOptions tune a Marquee.
 type MarqueeOptions struct {
-	// Speed is DIPs per second; t.Space(10) when zero.
+	// Speed is DIPs per second; 10 spaces when zero.
 	Speed float32
 }
 
 // Marquee loops a row of content; hover pauses it.
-func Marquee(c *ui.Context, o MarqueeOptions, content func()) ui.Element {
+func Marquee(o MarqueeOptions, content func()) ui.Element {
 	if content == nil {
 		panic("motion: Marquee needs content")
 	}
-	return marquee(c, false, positive("Marquee", "Speed", o.Speed, c.Theme().Space(10)), content)
+	return belt(false, positive("Marquee", "Speed", o.Speed, kit.Space(10)), content)
 }

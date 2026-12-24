@@ -2,9 +2,8 @@ package chart
 
 import (
 	"fmt"
-	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -13,38 +12,31 @@ import (
 type DotPlotOptions = LineOptions
 
 // DotPlot sets a dot per category, first on top.
-func DotPlot(c *ui.Context, label string, labels []string, vs []float64, at *int, o DotPlotOptions) ui.Element {
-	values("DotPlot", label, labels, vs)
-	chosen("DotPlot", label, at, len(labels))
+func DotPlot[L ui.ListValue[string], V ui.ListValue[float64]](label string, labels L, vs V, at *ui.Signal[int], o DotPlotOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	up := slices.Clone(labels)
-	slices.Reverse(up)
-	y := mc.NewBand(up...)
-	lo, hi := mc.Extent(vs...)
-	if hi == lo {
-		hi = lo + 1
-	}
-	x := mc.NewLinear(lo, hi).Nice(4)
-	ticks := x.Ticks(4)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: y.Ticks(), Bottom: ticks}, o.Height, func(area ui.Element) {
-			g := float64(grow(area))
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range ticks {
-					p.Line(mc.X(r, tick.At), r.Y, mc.X(r, tick.At), r.Y+r.H, 1, t.Border)
-				}
-				for i := range labels {
-					yy := mc.Y(r, y.At(i))
-					p.Line(r.X, yy, r.X+r.W, yy, 1, t.Border.Alpha(0.6))
-				}
-			}))
-			for i, v := range vs {
-				c.Key(i)
-				tip := labels[i] + ": " + fmt.Sprintf(o.Format, v)
-				dot(c, root, at, i, x.At(x.Lo+(v-x.Lo)*g), y.At(len(vs)-1-i), t.Space(3.5), tone(t, 0), tip, "DotPlot")
+	names, nums := list[string](labels), list[float64](vs)
+	return marked{comp: "DotPlot", h: o.Height, dim: 0.35, still: true,
+		place: func(v []float64, g float32) (x, y float32) { return lerp(0, v[0], g), float32(v[1]) },
+		under: func(p *ui.Painter, r ui.Rect, b board, _ scene) {
+			posts(p, r, b.axes)
+			for _, tick := range b.left {
+				y := mc.Y(r, tick.At)
+				p.Line(r.X, y, r.X+r.W, y, 1, s.Palette.Border.Alpha(0.6))
 			}
-		})
+		},
+	}.show(label, at, func() board {
+		labels, vs := names(), nums()
+		values("DotPlot", label, labels, vs)
+		lo, hi := mc.Extent(vs...)
+		if hi == lo {
+			hi = lo + 1
+		}
+		b := board{n: len(labels)}
+		x, y := mc.NewLinear(lo, hi).Nice(4), upward(labels)
+		b.left, b.bottom = y.Ticks(), x.Ticks(4)
+		for i, v := range vs {
+			b.dot(fmt.Sprint(i), labels[i]+": "+fmt.Sprintf(o.Format, v), i, 0, x.At(v), y.At(len(vs)-1-i), 3.5)
+		}
+		return b
 	})
 }

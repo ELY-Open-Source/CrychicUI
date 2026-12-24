@@ -1,10 +1,15 @@
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var insetLook = s.Of(s.Background(s.Palette.Surface), ui.Animate(&ui.Transition{Animation: ui.Smooth, Colors: true}))
 
 // Inset is a recessed surface whose color follows the theme.
-func Inset(c *ui.Context, content func()) ui.Element {
-	t := c.Theme()
-	e := ui.Column(c).Gap(t.Space(2)).Padding(t.Space(3)).Radius(t.Radius)
-	return e.Background(e.AnimateColor("bg", t.Surface, ui.Smooth)).Children(content)
+func Inset(content func()) ui.Element {
+	need("Inset", "content", content)
+	return ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(insetLook, s.Radius(kit.Radius(1))).Children(content)
 }

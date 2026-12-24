@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,33 +16,39 @@ type GaugeOptions struct {
 }
 
 // Gauge is a half circle whose needle springs.
-func Gauge(c *ui.Context, label string, value, lo, hi float64, o GaugeOptions) ui.Element {
-	if label == "" || !(lo < hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) || !(value >= lo && value <= hi) {
-		panic("feedback: Gauge needs a label and a value within finite lo < hi")
+func Gauge[V ui.FloatValue](label string, value V, lo, hi float64, o GaugeOptions) ui.Element {
+	const text = "feedback: Gauge needs a label and a value within finite lo < hi"
+	if label == "" || !(lo < hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+		panic(text)
 	}
-	if o.Format == "" {
-		o.Format = "%.0f"
-	}
-	t := c.Theme()
-	w := t.Space(1.5)
-	root := ui.Column(c).AlignSelf(ui.Start).AlignItems(ui.Center).Width(t.Space(36)).Role(ui.RoleMeter).Label(label).
-		Range(lo, hi, value)
-	at := root.AnimateTo("needle", float32((value-lo)/(hi-lo)), ui.Bouncy)
+	needed("Gauge", label, "value", value)
+	def(&o.Format, "%.0f")
+	read := number(value)
+	v := ui.NewMemo(func() float64 {
+		x := read()
+		if !(x >= lo && x <= hi) {
+			panic(text)
+		}
+		return x
+	})
+	at := ui.AnimateTo(func() float32 { return float32((v.Get() - lo) / (hi - lo)) }, ui.Bouncy)
+	root := ui.Column().BaseStyle(s.Align(s.Center), s.Width(144)).Style(atStart).Role(ui.RoleMeter).Label(label).Range(lo, hi, v)
 	return root.Children(func() {
-		ui.Box(c).FillWidth().Height(t.Space(19)).Draw(func(p *ui.Painter, r ui.Rect) {
-			cx, cy, rad := r.X+r.W/2, r.Y+r.H-w, r.W/2-w
-			var track, fill ui.Path
-			p.Transform(ui.Rotation(180), cx, cy, func() {
-				p.StrokePath(track.Circle(cx, cy, rad).Trim(0, 0.5), w, t.Border)
-				if f := min(max(at, 0), 1); f > 0 {
-					p.StrokePath(fill.Circle(cx, cy, rad).Trim(0, 0.5*f), w, t.Accent)
-				}
-			})
-			x, y := polar(cx, cy, rad-w*2, 180+180*float64(at))
+		dial := ui.Box().BaseStyle(s.Height(76)).Style(filled)
+		dial.Draw(func(p *ui.Painter, r ui.Rect) {
+			w, k := r.W/24, at.Peek()
+			g := ring{r.X + r.W/2, r.Y + r.H - w, r.W/2 - w, w}
+			g.arc(p, 180, 0.5, s.Palette.Border)
+			g.arc(p, 180, 0.5*min(k, 1), s.Palette.Accent)
+			x, y := g.at(g.r-w*2, 180+180*float64(k))
 			var needle ui.Path
-			p.StrokePath(needle.MoveTo(cx, cy).LineTo(x, y), w, t.Text)
-			p.Fill(ui.Rect{X: cx - w*1.5, Y: cy - w*1.5, W: w * 3, H: w * 3}, t.Text, w*1.5)
+			p.StrokePath(needle.MoveTo(g.x, g.y).LineTo(x, y), w, s.Palette.Text)
+			p.Fill(ui.Rect{X: g.x - w*1.5, Y: g.y - w*1.5, W: w * 3, H: w * 3}, s.Palette.Text, w*1.5)
 		})
-		kit.Numeric(c, fmt.Sprintf(o.Format, value)).Bold().Margin(t.Space(1), 0, 0, 0)
+		ui.Effect(func() {
+			at.Get()
+			dial.Repaint()
+		})
+		kit.Numeric(func() string { return fmt.Sprintf(o.Format, v.Get()) }).Style(bold, s.MarginTop(kit.Space(1)))
 	})
 }

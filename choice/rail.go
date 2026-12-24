@@ -7,104 +7,112 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// rail draws slider track, fill and knob at frac.
-func rail(c *ui.Context, s ui.Element, frac float32, vertical bool, extra func(knob ui.Element)) ui.Element {
-	t := c.Theme()
-	kw, kh, h, side := t.Space(5), t.Space(4), t.Space(1.5), t.Space(5)
-	if vertical {
-		kw, kh = kh, kw
-		s.Width(side).PaddingY(kh / 2)
-	} else {
-		s.Height(side).MinWidth(t.Space(20)).PaddingX(kw / 2)
-	}
-	_, _, held := s.Dragged()
-	rtl := c.Direction() == ui.RightToLeft
-	return s.Children(func() {
-		ui.Box(c).Fill().Children(func() {
-			tr := ui.Box(c).Absolute().Radius(h / 2).Background(t.Border)
-			fill := ui.Box(c).Absolute().Radius(h / 2).Background(t.Accent)
-			knob := ui.Box(c).Absolute().Size(kw, kh).Radius(min(kw, kh)/2).Background(t.AccentText).Border(1, t.Border).
-				Shadow(0, 1.5, 7, 0, kit.Shade(0.1))
+var (
+	filled    = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	railBase  = s.Of(s.Height(20), s.MinWidth(80), s.Padding(0, 10))
+	riseBase  = s.Of(s.Width(20), s.Padding(10, 0))
+	railTrack = s.Of(round, s.Position(s.Absolute), s.Background(s.Palette.Border))
+	railFill  = s.Of(round, s.Position(s.Absolute), s.Background(s.Palette.Accent))
+	railKnob  = s.Of(round, snappy, s.Position(s.Absolute), s.Background(s.Palette.AccentText), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 1.5, Blur: 7, Color: kit.Shade(0.1)}))
+)
+
+// rail draws a slider's track, fill and knob at frac.
+func rail(slider ui.Element, frac func() float32, held *ui.Signal[bool], vertical bool, extra func()) {
+	share := func() s.Length { return s.Percent(frac() * 100) }
+	grown := s.When(held, s.Scale(1.2))
+	slider.Children(func() {
+		ui.Box().Style(filled).Children(func() {
 			if vertical {
-				x := (side - h) / 2
-				tr.Top(0).Bottom(0).Left(x).Width(h)
-				fill.Bottom(0).Left(x).Width(h).HeightPercent(frac * 100)
-				knob.BottomPercent(frac*100).Left((side-kw)/2).Translate(0, kh/2)
-			} else {
-				y := (side - h) / 2
-				tr.Start(0).End(0).Top(y).Height(h)
-				fill.Start(0).Top(y).Height(h).WidthPercent(frac * 100)
-				dx := -kw / 2
-				if rtl {
-					dx = kw / 2
+				x := s.Left(kit.Space(1.75))
+				ui.Box().BaseStyle(s.Width(6)).Style(railTrack, s.Top(0), s.Bottom(0), x)
+				ui.Box().BaseStyle(s.Width(6)).Style(railFill, s.Bottom(0), x, s.Height(share))
+				ui.Box().BaseStyle(s.Size(16, 20)).Style(railKnob, grown, s.Bottom(share), s.Left(kit.Space(0.5)), s.Y(kit.Space(2.5)))
+				return
+			}
+			y := s.Top(kit.Space(1.75))
+			ui.Box().BaseStyle(s.Height(6)).Style(railTrack, s.InsetStart(0), s.InsetEnd(0), y)
+			ui.Box().BaseStyle(s.Height(6)).Style(railFill, s.InsetStart(0), y, s.Width(share))
+			spot := ui.Box().Style(s.Position(s.Absolute), s.InsetStart(share), s.Top(kit.Space(2.5)), s.Size(0, 0))
+			spot.Children(func() {
+				knob := ui.Box().BaseStyle(s.Size(20, 16)).Style(railKnob, grown, s.Attach(s.AnchorCenter, s.AnchorCenter))
+				if extra != nil {
+					knob.Children(extra)
 				}
-				knob.StartPercent(frac*100).Top((side-kh)/2).Translate(dx, 0)
-			}
-			pose := ui.Pose{}
-			if held {
-				pose.Scale = 1.2
-			}
-			knob.AnimatePose(pose, ui.Snappy)
-			if extra != nil {
-				knob.Children(func() { extra(knob) })
-			}
+			})
 		})
 	})
 }
 
-// reach is hi as MyGo's step grid reaches it.
-func reach(lo, hi, step float64) float64 {
-	if step <= 0 {
-		return hi
+// ticked ticks as a drag ends or a key moves.
+func ticked(slider ui.Element, component string, value *ui.Signal[float64]) *ui.Signal[bool] {
+	held, moved := ui.NewSignal(false), false
+	end := func() {
+		if moved {
+			moved = false
+			sound.Play(sound.Tick)
+			kit.Log(component, "changed", "value", value.Peek())
+		}
 	}
-	// MyGo drops a top above hi before rounding.
-	if top := lo + math.Round((hi-lo)/step)*step; top > hi && snap(top, lo, step) == hi {
-		return top
-	}
-	return hi
+	slider.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Button != 0:
+		case ev.Kind == ui.PointerPress:
+			held.Set(true)
+		case ev.Kind == ui.PointerRelease, ev.Kind == ui.PointerCancel:
+			held.Set(false)
+			end()
+		}
+	}).OnChange(func() {
+		moved = true
+		if !held.Peek() {
+			end()
+		}
+	})
+	return held
 }
 
-// fraction is where v sits from lo to hi.
-func fraction(v, lo, hi float64) float32 {
-	return float32(max(0, min(1, (v-lo)/(hi-lo))))
-}
-
-// released plays Tick after a drag or key move.
-func released(s ui.Element, component string, value float64) {
-	moved := ui.Local(s, "moved", func() bool { return false })
-	*moved = *moved || s.Changed()
-	if _, _, held := s.Dragged(); *moved && !held {
-		*moved = false
-		sound.Play(sound.Tick)
-		kit.Log(component, "changed", "value", value)
-	}
+// fraction follows where value sits from lo to hi.
+func fraction(value *ui.Signal[float64], lo, hi float64) func() float32 {
+	return func() float32 { return float32(max(0, min(1, (value.Get()-lo)/(hi-lo)))) }
 }
 
 // sliderArgs panics on a bad slider range or step.
-func sliderArgs(component, label string, value *float64, lo, hi, step float64) {
-	if label == "" || value == nil || !(lo < hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) ||
-		!(*value >= lo && *value <= hi) || !(step >= 0) || math.IsInf(step, 0) {
-		panic("choice: " + who(component, label) + " needs a label, finite lo < hi, a value within and a finite step")
+func sliderArgs(component, label string, value *ui.Signal[float64], lo, hi, step float64) {
+	text := who(component, label) + " needs a label, finite lo < hi, a value within and a finite step"
+	if label == "" || value == nil || !(lo < hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) || !(step >= 0) || math.IsInf(step, 0) {
+		panic("choice: " + text)
 	}
+	needs(func() bool { v := value.Get(); return v >= lo && v <= hi }, text)
 }
 
 // onStep reports whether MyGo's slider snap keeps v.
 func onStep(v, lo, step float64) bool { return snap(v, lo, step) == v }
 
+// stepped is v on the grid from lo to hi.
+func stepped(v, lo, hi, step float64) float64 {
+	v = snap(min(hi, max(lo, v)), lo, step)
+	if v > hi {
+		v -= step
+	}
+	return v
+}
+
 // snap rounds v to whole steps, as MyGo does.
 func snap(v, lo, step float64) float64 {
-	s := lo + math.Round((v-lo)/step)*step
+	at := lo + math.Round((v-lo)/step)*step
 	if d := max(decimals(step), decimals(lo)); d < 15 {
-		r, err := strconv.ParseFloat(strconv.FormatFloat(s, 'f', d, 64), 64)
+		r, err := strconv.ParseFloat(strconv.FormatFloat(at, 'f', d, 64), 64)
 		if err != nil {
 			panic(err)
 		}
-		s = r
+		at = r
 	}
-	return s
+	return at
 }
 
 // decimals counts the digits after the point, as MyGo does.

@@ -2,49 +2,35 @@ package choice
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	swatchBase = s.Of(line, s.Size(32, 32), s.Padding(3))
+	swatchLook = s.Of(round, s.BorderWidth(2), s.BorderColor(s.Transparent), s.Hover(s.BorderColor(s.Palette.Border)),
+		s.Checked(s.BorderColor(s.Palette.Accent)))
+	swatchFace = s.Of(round, s.Width(s.Fill), s.Height(s.Fill), s.BorderWidth(1), s.BorderColor(kit.Shade(0.1)))
 )
 
 // Swatch is a named color.
 type Swatch struct {
-	Name  string
-	Color ui.Color
+	ID, Name string
+	Color    s.Color
 }
 
+func swatchID(it Swatch) string { return it.ID }
+
 // ColorChoice is swatch radios; the chosen one rings.
-func ColorChoice(c *ui.Context, label string, swatches []Swatch, selected *int) ui.Element {
-	names := make([]string, len(swatches))
-	for i, s := range swatches {
-		names[i] = s.Name
-	}
-	distinct("ColorChoice", names)
-	if label == "" || selected == nil || *selected < 0 || *selected >= len(swatches) {
-		panic("choice: ColorChoice needs a label and a valid selection")
-	}
-	t := c.Theme()
-	changed := false
-	root := ui.RadioGroup(c, func() {
-		for i, s := range swatches {
-			c.Key(s.Name)
-			b := ui.RadioBase(c, selected, i).Label(s.Name).Tooltip(s.Name).Size(t.Space(8), t.Space(8)).
-				Padding(t.Space(0.75)).Radius(999)
-			ring := t.Accent.Alpha(0)
-			if *selected == i {
-				ring = t.Accent
-			} else if b.Hovered() {
-				ring = t.Border
-			}
-			b.Border(2, b.AnimateColor("ring", ring, quick))
-			kit.Press(b).Children(func() {
-				ui.Box(c).Fill().Radius(999).Background(s.Color).Border(1, kit.Shade(0.1))
-			})
-			changed = kit.Changed(b, sound.Select) || changed
-		}
-	}).Label(label).Row().Wrap().Gap(t.Space(2))
-	if changed {
-		root.SetChanged()
-		kit.Log("ColorChoice", "selected", "index", *selected)
-	}
-	return root
+func ColorChoice[V ui.ListValue[Swatch]](label string, swatches V, selected *ui.Signal[string]) ui.Element {
+	items := entries("ColorChoice", kit.List[Swatch](swatches), swatchID, func(it Swatch) string { return it.Name }, nil)
+	oneOf("ColorChoice needs a label and a valid selection", label, items, swatchID, selected)
+	return picker(func() {
+		kit.Log("ColorChoice", "selected", "index", place(items(), swatchID, selected.Peek()))
+	}, func(heard func(ui.Element) ui.Element) {
+		ui.For(items, swatchID, func(it Swatch) {
+			b := heard(ui.RadioBase(selected, it.ID)).Label(it.Name).Tooltip(it.Name).BaseStyle(swatchBase).Style(swatchLook)
+			kit.Press(b).Children(func() { ui.Box().Style(swatchFace, s.Background(it.Color)) })
+		})
+	}).Label(label).BaseStyle(wrapped)
 }

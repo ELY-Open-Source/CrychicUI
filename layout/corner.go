@@ -2,6 +2,7 @@ package layout
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,20 +18,21 @@ const (
 )
 
 // Corner places content at a parent's corner; content pops in.
-func Corner(c *ui.Context, spot CornerSpot, content func()) ui.Element {
-	in := c.Theme().Space(2)
-	b := ui.Box(c).Absolute()
+func Corner(spot CornerSpot, content func()) ui.Element {
+	need("Corner", "content", content)
+	in := kit.Space(2)
+	b := ui.Box().Style(s.Position(s.Absolute))
 	switch spot {
 	case CornerTopLeft:
-		b.Top(in).Left(in)
+		b.Style(s.Top(in), s.Left(in))
 	case CornerTopRight:
-		b.Top(in).Right(in)
+		b.Style(s.Top(in), s.Right(in))
 	case CornerBottomLeft:
-		b.Bottom(in).Left(in)
+		b.Style(s.Bottom(in), s.Left(in))
 	case CornerBottomRight:
-		b.Bottom(in).Right(in)
+		b.Style(s.Bottom(in), s.Right(in))
 	default:
 		panic("layout: Corner spot out of range")
 	}
-	return kit.Arrive(b, ui.Pose{Scale: 0.9, Fade: 1}, 0).Children(content)
+	return kit.Arrive(b, kit.From{Scale: 0.9, Fade: 1}, 0).Children(content)
 }

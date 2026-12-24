@@ -2,11 +2,15 @@ package motion
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // IconSwap shows the named Lucide icon, swapping in on change.
-func IconSwap(c *ui.Context, name string) ui.Element {
-	d := c.Theme().Space(6)
-	return ui.Icon(c, icon.Must(name)).Size(d, d).ContentTransition(ui.ContentTransition{})
+func IconSwap[V ui.StringValue](name V) ui.Element {
+	need(name, "IconSwap", "name")
+	read := reader(name)
+	// BaseStyle also drops the centering an Icon brings.
+	return ui.Icon(func() *ui.SVG { return icon.Must(read()) }).BaseStyle(s.Size(24)).
+		ContentTransition(ui.ContentTransition{})
 }

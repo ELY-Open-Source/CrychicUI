@@ -8,6 +8,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,78 +18,115 @@ type GradientEditorOptions struct {
 	Stop string
 }
 
+var (
+	handleLook = s.Of(s.Position(s.Absolute), s.Top(0), s.Radius(999), s.BorderWidth(2), s.BorderColor(s.Palette.Text),
+		s.Cursor(s.CursorGrab), snappy)
+	// The rail holds the handles' left edges, not their middles.
+	railBase = s.Size(288, 20)
+	railLook = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0))
+)
+
 // GradientEditor drags stops along a bar; a click adds one.
-func GradientEditor(c *ui.Context, label string, stops *[]ui.GradientStop, o GradientEditorOptions) ui.Element {
-	if label == "" || stops == nil || len(*stops) < 2 {
-		panic("color: GradientEditor needs a label and two stops")
+func GradientEditor(label string, stops *ui.Signal[[]ui.GradientStop], o GradientEditorOptions) ui.Element {
+	const need = "color: GradientEditor needs a label and two stops"
+	if label == "" || stops == nil {
+		panic(need)
 	}
-	for i, s := range *stops {
-		if !(s.At >= 0 && s.At <= 1) {
-			panic(fmt.Sprintf("color: GradientEditor stop %d is at %v, outside 0 to 1", i, s.At))
+	read := func() []ui.GradientStop {
+		all := stops.Get()
+		if len(all) < 2 {
+			panic(need)
 		}
+		for i, stop := range all {
+			if !(stop.At >= 0 && stop.At <= 1) {
+				panic(fmt.Sprintf("color: GradientEditor stop %d is at %v, outside 0 to 1", i, stop.At))
+			}
+		}
+		return all
 	}
+	ui.Untrack(read)
 	def(&o.Stop, "Stop at %.0f%%")
-	t := c.Theme()
-	w, h, hs := t.Space(72), t.Space(8), t.Space(5)
-	root := ui.Column(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(1)).Label(label)
+	c := ui.Current()
+	root := ui.Column().BaseStyle(s.Align(s.Center), s.Gap(4)).Style(start).Role(ui.RoleGroup).Label(label)
 	return root.Children(func() {
-		bar := kit.Press(ui.ButtonBase(c).Label(label).Size(w, h).Radius(t.Radius).Border(1, t.Border))
-		if bar.Clicked() {
+		bar := kit.Press(ui.ButtonBase().BaseStyle(s.Size(288, 32)).Label(label)).
+			Style(s.NoShrink(true), s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+		over, x := false, float32(0)
+		bar.OnHover(func(in bool) { over = in }).OnPointerMove(func(px, _ float32) { x = px })
+		bar.OnPointer(func(ev ui.PointerEvent) { over, x = true, ev.X })
+		kit.OnClick(bar, sound.Pop, func() {
 			at := float32(0.5)
-			if x, _, over := bar.PointerPosition(); over {
-				at = max(0, min(x/w, 1))
+			if over {
+				at = max(0, min(x/bar.LayoutBounds().W, 1))
 			}
-			*stops = append(*stops, ui.GradientStop{Color: sample(*stops, at), At: at})
+			all := stops.Peek()
+			stops.Set(append(slices.Clone(all), ui.GradientStop{Color: sample(c.Theme(), all, at), At: at}))
 			root.SetChanged()
-			sound.Play(sound.Pop)
-			kit.Log("GradientEditor", "added", "stops", len(*stops))
-		}
-		g := ui.LinearGradient{Angle: 90, Stops: sorted(*stops)}
-		bar.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-			checker(p, r, t)
-			p.FillGradient(r, g, 0)
-		}))
-		ui.Box(c).Size(w+hs, hs).Children(func() {
-			for i := range *stops {
-				c.Key(i)
-				handle(c, root, stops, i, w, hs, o.Stop)
-			}
+			kit.Log("GradientEditor", "added", "stops", len(all)+1)
+		})
+		ui.Effect(func() {
+			read()
+			bar.Repaint()
+		})
+		bar.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Clip(r, p.Theme().Radius, func() {
+				checker(p, r)
+				p.FillGradient(r, ui.LinearGradient{Angle: 90, Stops: sorted(stops.Peek())}, 0)
+			})
+		})
+		ui.Box().BaseStyle(s.Size(288+20, 20)).Children(func() {
+			rail := ui.Box().BaseStyle(railBase).Style(railLook)
+			rail.Children(func() {
+				ui.For(func() []int { return places(len(read())) }, func(i int) int { return i },
+					func(i int) { handle(root, rail, stops, i, o.Stop) })
+			})
 		})
 	})
 }
 
 // handle is one draggable stop; it cues Drop.
-func handle(c *ui.Context, root ui.Element, stops *[]ui.GradientStop, i int, w, hs float32, name string) {
-	t := c.Theme()
-	s := &(*stops)[i]
-	b := ui.Box(c).Absolute().Top(0).Left(s.At*w).Size(hs, hs).Radius(999).Border(2, t.Text).
-		Focusable().Role(ui.RoleSlider).Label(fmt.Sprintf(name, s.At*100)).Range(0, 1, float64(s.At)).Cursor(ui.CursorGrab)
-	held := ui.Local(b, "held", func() bool { return false })
-	moved := false
-	if dx, _, ok := b.Dragged(); ok {
-		*held = true
-		if dx != 0 {
-			s.At, moved = max(0, min(s.At+dx/w, 1)), true
+func handle(root, rail ui.Element, stops *ui.Signal[[]ui.GradientStop], i int, name string) {
+	stop := func() ui.GradientStop { return nth(stops.Get(), i) }
+	move := func(at float32) {
+		all := slices.Clone(stops.Peek())
+		if at = max(0, min(at, 1)); at == all[i].At {
+			return
 		}
-	} else if *held {
-		*held = false
-		sound.Play(sound.Drop)
-		kit.Log("GradientEditor", "dropped", "stop", i)
-	}
-	for _, k := range []struct {
-		key  ui.Key
-		step float32
-	}{{ui.KeyLeft, -0.01}, {ui.KeyRight, 0.01}} {
-		if b.Shortcut(0, k.key) {
-			s.At, moved = max(0, min(float32(math.Round(float64((s.At+k.step)*100)))/100, 1)), true
-			sound.Play(sound.Drop)
-		}
-	}
-	if moved {
+		all[i].At = at
+		stops.Set(all)
 		root.SetChanged()
 	}
-	k := 1 + 0.2*b.AnimateTo("grip", unit(*held), ui.Snappy)
-	b.Background(b.AnimateColor("col", s.Color, ui.Snappy)).Scale(k, k)
+	b := ui.Box().BaseStyle(s.Size(20, 20)).Focusable().Role(ui.RoleSlider).
+		Label(func() string { return fmt.Sprintf(name, stop().At*100) }).
+		Range(0, 1, func() float64 { return float64(stop().At) })
+	var last float32
+	held := drag(b, func(ev ui.PointerEvent) {
+		x, _, _ := rail.WindowToLocal(ev.Window.X, ev.Window.Y)
+		if ev.Kind == ui.PointerMove {
+			move(stops.Peek()[i].At + (x-last)/rail.LayoutBounds().W)
+		}
+		last = x
+	})
+	ui.Watch(held.Get, func(on, was bool) {
+		if was && !on {
+			sound.Play(sound.Drop)
+			kit.Log("GradientEditor", "dropped", "stop", i)
+		}
+	})
+	b.OnKey(func(k ui.KeyEvent) bool {
+		step := float32(0.01)
+		if k.Key == ui.KeyLeft {
+			step = -step
+		}
+		if k.Mods != 0 || k.Key != ui.KeyLeft && k.Key != ui.KeyRight {
+			return false
+		}
+		move(float32(math.Round(float64((stops.Peek()[i].At+step)*100))) / 100)
+		sound.Play(sound.Drop)
+		return true
+	})
+	b.Style(handleLook, s.Left(func() s.Length { return s.Percent(stop().At * 100) }),
+		s.Background(func() s.Color { return stop().Color }), s.When(held, s.Scale(1.2)))
 }
 
 // sorted copies stops in order along the bar.
@@ -98,16 +136,17 @@ func sorted(stops []ui.GradientStop) []ui.GradientStop {
 	return out
 }
 
-// sample is the gradient's color at at.
-func sample(stops []ui.GradientStop, at float32) ui.Color {
-	s := sorted(stops)
-	if at <= s[0].At {
-		return s[0].Color
+// sample is the gradient's color at at, in theme t.
+func sample(t *ui.Theme, stops []ui.GradientStop, at float32) s.Color {
+	all := sorted(stops)
+	if at <= all[0].At {
+		return all[0].Color
 	}
-	for i := 1; i < len(s); i++ {
-		if at <= s[i].At {
-			return s[i-1].Color.Mix(s[i].Color, (at-s[i-1].At)/max(s[i].At-s[i-1].At, 1e-6))
+	for i := 1; i < len(all); i++ {
+		a, b := all[i-1], all[i]
+		if at <= b.At {
+			return t.Resolve(a.Color).Mix(t.Resolve(b.Color), (at-a.At)/max(b.At-a.At, 1e-6))
 		}
 	}
-	return s[len(s)-1].Color
+	return all[len(all)-1].Color
 }

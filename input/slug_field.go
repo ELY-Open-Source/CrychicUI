@@ -17,42 +17,45 @@ type SlugFieldOptions struct {
 }
 
 // SlugField derives a slug from a title until locked.
-func SlugField(c *ui.Context, title string, slug *string, locked *bool, o SlugFieldOptions) ui.Element {
+func SlugField[V ui.StringValue](title V, slug *ui.Signal[string], locked *ui.Signal[bool], o SlugFieldOptions) ui.Element {
 	if slug == nil || locked == nil {
 		panic("input: SlugField needs slug and lock state")
 	}
-	if o.Label == "" {
-		o.Label = "Slug"
+	if kit.IsNil(title) {
+		panic("input: SlugField requires non-nil title")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	lastTitle := ui.Local(root, "title", func() string { return "" })
+	def(&o.Label, "Slug")
+	read := str(title)
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		if !*locked && title != *lastTitle {
-			*slug = slugify(title)
-		}
-		*lastTitle = title
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		row.Children(func() {
-			in := ui.TextInputBase(c, slug).Grow(1).Placeholder(o.Label).Padding(t.Space(2), t.Space(3))
-			if changed(root, in) {
-				*slug = slugify(*slug)
-				*locked = true
+		name := caption(o.Label)
+		ui.Watch(func() string {
+			locked.Get() // a fixed title alone would be a static Watch
+			return read()
+		}, func(now, last string) {
+			if now != last && !locked.Peek() {
+				slug.Set(slugify(now))
 			}
-			lock := ui.ButtonBase(c).Label("Lock " + o.Label).Padding(t.Space(2)).TextColor(t.TextMuted)
-			kit.Press(lock).Children(func() {
-				name := "lock-open"
-				if *locked {
-					name = "lock"
-				}
-				ui.Icon(c, icon.Must(name)).Size(16, 16).ContentTransition(ui.ContentTransition{})
+		})
+		frame().Children(func() {
+			in := bare(slug, o.Label, fieldPad)
+			in.LabelledBy(name)
+			edited := shaped(in, slug, slugify)
+			forwardIf(root, in.Element, func() bool {
+				was := locked.Peek()
+				locked.Set(true)
+				return edited() || !was
 			})
-			if kit.Clicked(lock, sound.Toggle) {
-				*locked = !*locked
+			iconButton("Lock "+o.Label, func() *ui.SVG {
+				if locked.Get() {
+					return icon.Must("lock")
+				}
+				return icon.Must("lock-open")
+			}, 8, sound.Toggle, func() {
+				locked.Set(!locked.Peek())
 				root.SetChanged()
-				kit.Log("SlugField", "locked", "locked", *locked)
-			}
+				kit.Log("SlugField", "locked", "locked", locked.Peek())
+			})
 		})
 	})
 }

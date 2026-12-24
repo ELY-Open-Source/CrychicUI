@@ -1,48 +1,40 @@
 package choice
 
 import (
-	"slices"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	listboxLook = s.Of(s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	listboxRow  = s.Of(line, s.Padding(6, 10))
+	listboxItem = s.Of(quickly, s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.TextColor(s.Palette.Accent), s.Background(s.Transparent)))
+	highlight = s.Of(cover, s.Background(s.Palette.Accent.Alpha(0.12)))
+)
+
 // Listbox is an inline list choosing one; its highlight slides.
-func Listbox(c *ui.Context, label string, options []string, selected *string) ui.Element {
-	distinct(who("Listbox", label), options)
-	if label == "" || selected == nil || !slices.Contains(options, *selected) {
-		panic("choice: " + who("Listbox", label) + " needs a label and a valid selection")
-	}
-	t := c.Theme()
-	root := ui.Box(c).Padding(t.Space(1)).Radius(t.Radius+2).Background(t.Background).Border(1, t.Border)
-	slide := ui.ElementTransition{Animation: &ui.Snappy, Match: thumbMatch{root.ID()}}
+func Listbox[V ui.ListValue[string]](label string, list V, selected *ui.Signal[string]) ui.Element {
+	name := who("Listbox", label)
+	items := options(name, list)
+	oneOf(name+" needs a label and a valid selection", label, items, same, selected)
+	root := ui.Box().BaseStyle(s.Padding(4)).Style(listboxLook, s.Radius(corner(0, 2)))
+	slide := slides()
 	return root.Children(func() {
-		changed := false
-		ui.RadioGroup(c, func() {
-			for _, option := range options {
-				c.Key(option)
-				row := ui.RadioBase(c, selected, option).Label(option).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius)
-				on := option == *selected
-				fg := t.Text
-				if on {
-					fg = t.Accent
-				} else if row.Hovered() {
-					row.Background(t.SurfaceHover)
-				}
-				row.TextColor(row.AnimateColor("fg", fg, quick)).Children(func() {
-					if on {
-						ui.Box(c).Key("highlight").Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(t.Radius).
-							Background(t.Accent.Alpha(0.12)).Transition(slide)
-					}
-					ui.Text(c, option).SingleLine()
-				})
-				changed = kit.Changed(row, sound.Select) || changed
-			}
-		}).Label(label).Gap(t.Space(0.5))
-		if changed {
+		picker(func() {
 			root.SetChanged()
-			kit.Log("Listbox", "selected", "index", slices.Index(options, *selected))
-		}
+			kit.Log("Listbox", "selected", "index", place(items(), same, selected.Peek()))
+		}, func(heard func(ui.Element) ui.Element) {
+			ui.For(items, same, func(option string) {
+				r := kit.Radius(1)
+				heard(ui.RadioBase(selected, option)).Label(option).BaseStyle(listboxRow).Style(listboxItem, s.Radius(r)).Children(func() {
+					ui.Show(func() bool { return selected.Get() == option }, func() {
+						ui.Box().Style(highlight, s.Radius(r), slide)
+					})
+					ui.Text(option).Style(single)
+				})
+			})
+		}).Label(label).BaseStyle(stacked, s.Gap(2))
 	})
 }

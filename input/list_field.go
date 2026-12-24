@@ -4,6 +4,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,49 +15,33 @@ type ListFieldOptions struct {
 }
 
 // ListField edits rows of strings with add and remove.
-func ListField(c *ui.Context, label string, items *[]string, o ListFieldOptions) ui.Element {
+func ListField(label string, items *ui.Signal[[]string], o ListFieldOptions) ui.Element {
 	if items == nil {
 		panic("input: ListField needs items")
 	}
-	if o.Add == "" {
-		o.Add = "Add item"
-	}
-	if o.Item == "" {
-		o.Item = "Item"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	def(&o.Add, "Add item")
+	def(&o.Item, "Item")
+	root := stack(8)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		removed := false
-		for i := range *items {
-			if removed {
-				break
-			}
-			c.Key(i)
-			row := ui.Row(c).FillWidth().Gap(t.Space(2)).Transition(ui.ElementTransition{Position: true, Size: true})
-			row.Children(func() {
-				in := ui.TextInput(c, &(*items)[i]).Grow(1).Placeholder(o.Item).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-				changed(root, in)
-				remove := ui.ButtonBase(c).Label("Remove " + o.Item).Padding(t.Space(2)).TextColor(t.TextMuted)
-				kit.Press(remove).Children(func() { ui.Icon(c, icon.Must("x")).Size(16, 16) })
-				if kit.Clicked(remove, sound.Delete) {
-					*items = append((*items)[:i], (*items)[i+1:]...)
+		caption(label)
+		each(items, func(i int) {
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled, gliding).Children(func() {
+				whole := func() string { return item(items, i) }
+				text := part(whole)
+				in := themed(text, o.Item)
+				in.Label(o.Item).Style(s.Grow(1))
+				forwardPart(root, in.Element, text, whole, func() { put(items, i, text.Peek()) })
+				iconButton("Remove "+o.Item, icon.Must("x"), 8, sound.Delete, func() {
+					drop(items, i)
 					root.SetChanged()
-					kit.Log("ListField", "removed", "count", len(*items))
-					removed = true
-				}
+					kit.Log("ListField", "removed", "count", len(items.Peek()))
+				})
 			})
-		}
-		add := ui.ButtonBase(c).Label(o.Add).Gap(t.Space(1)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
-		kit.Press(add).Children(func() {
-			ui.Icon(c, icon.Must("plus")).Size(16, 16)
-			ui.Text(c, o.Add)
 		})
-		if kit.Clicked(add, sound.Pop) {
-			*items = append(*items, "")
+		cardButton("plus", o.Add, fieldPad, sound.Pop, func() {
+			push(items, "")
 			root.SetChanged()
-			kit.Log("ListField", "added", "count", len(*items))
-		}
+			kit.Log("ListField", "added", "count", len(items.Peek()))
+		})
 	})
 }

@@ -1,32 +1,33 @@
 package feedback
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Busy is a spinner and text fading to done.
-func Busy(c *ui.Context, busy bool, working, done string) ui.Element {
+func Busy[V ui.BoolValue](busy V, working, done string) ui.Element {
 	if working == "" || done == "" {
 		panic("feedback: Busy needs working and done text")
 	}
-	t := c.Theme()
-	text := done
-	if busy {
-		text = working
+	needed("Busy", working, "busy", busy)
+	on := flag(busy)
+	text := func() string {
+		if on() {
+			return working
+		}
+		return done
 	}
-	root := ui.Row(c).Gap(t.Space(2)).AlignSelf(ui.Start).Role(ui.RoleStatus).Label(text)
+	root := ui.Box().BaseStyle(across, s.Gap(8)).Style(atStart).Role(ui.RoleStatus).Label(text)
 	return root.Children(func() {
-		ui.Box(c).Size(t.Space(4), t.Space(4)).Center().Children(func() {
-			if busy {
-				c.Key("spin")
-				Spin(c, working, SpinOptions{Size: SpinSmall}).Transition(fade)
-				return
-			}
-			c.Key("done")
-			mark := ui.Icon(c, icon.Must("check")).Size(16, 16).TextColor(t.Success)
-			mark.Transition(fade)
+		ui.Box().BaseStyle(centered, s.Size(16, 16)).Children(func() {
+			ui.Show(on, func() {
+				Spin(working, SpinOptions{Size: SpinSmall}).Style(fade)
+			}, func() {
+				glyph("check").Style(s.TextColor(s.Palette.Success), fade)
+			})
 		})
-		ui.Text(c, text).TextColor(t.TextMuted).ContentTransition(ui.ContentTransition{})
+		kit.Muted(text).ContentTransition(ui.ContentTransition{})
 	})
 }

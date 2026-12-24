@@ -4,89 +4,130 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// lit reports whether the pixel is off the background.
-func lit(tt *ui.Tester, x, y int, bg ui.Color) bool {
-	p := tt.Image().RGBAAt(x, y)
-	return p.R != bg.R || p.G != bg.G || p.B != bg.B
-}
-
 func TestSpotlight(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { Spotlight(c, func() {}).Height(200) }, 400, 200)
+	tt := uitest.Open(t, func() { Spotlight(empty).Style(s.Height(200)) }, 400, 200)
 	bg := ui.LightTheme().Background
 	if lit(tt, 80, 60, bg) {
 		t.Fatal("lit before the pointer came")
 	}
-	tt.Move(80, 60)
-	tt.Frame()
+	tt.MoveTo(at2(80, 60))
 	tt.Advance(time.Second)
 	if !lit(tt, 80, 60, bg) || lit(tt, 390, 190, bg) {
 		t.Errorf("near %v, far %v", lit(tt, 80, 60, bg), lit(tt, 390, 190, bg))
 	}
-	tt.Move(300, 150)
-	tt.Frame()
+	tt.MoveTo(at2(300, 150))
 	tt.Advance(time.Second)
 	if !lit(tt, 300, 150, bg) || lit(tt, 40, 20, bg) {
 		t.Error("light did not follow the pointer")
 	}
-	tt.Move(500, 500)
-	tt.Frame()
+	tt.MoveTo(at2(500, 500))
 	tt.Advance(2 * time.Second)
-	if tt.FramePending() || lit(tt, 300, 150, bg) {
+	if busy(tt) || lit(tt, 300, 150, bg) {
 		t.Error("light stayed after the pointer left")
 	}
 }
 
+func TestSpotlightStartsWhereThePointerEnters(t *testing.T) {
+	tt := uitest.Open(t, func() { Spotlight(empty).Style(s.Height(200)) }, 400, 200)
+	bg := ui.LightTheme().Background
+	for _, x := range []float32{330, 40} {
+		tt.MoveTo(at2(x, 100))
+		tt.Advance(100 * time.Millisecond)
+		if !lit(tt, int(x), 100, bg) || lit(tt, 185, 100, bg) {
+			t.Errorf("entered at %v: light there %v, midway %v", x, lit(tt, int(x), 100, bg), lit(tt, 185, 100, bg))
+		}
+		tt.MoveTo(at2(500, 500))
+		tt.Advance(2 * time.Second)
+	}
+}
+
+func TestPointerIsFollowedWhilePressingABareScene(t *testing.T) {
+	bg := ui.LightTheme().Background
+	for name, view := range map[string]func(func()) ui.Element{"Spotlight": Spotlight, "Trail": Trail} {
+		tt := still(t, view)
+		tt.Press(at2(60, 80), 0)
+		tt.MoveTo(at2(200, 80))
+		tt.Advance(300 * time.Millisecond)
+		if !lit(tt, 200, 80, bg) {
+			t.Errorf("%s did not follow a pressed pointer", name)
+		}
+		tt.Release(at2(200, 80))
+	}
+}
+
+func TestTapsLeaveTheMovesToAScene(t *testing.T) {
+	bg := ui.LightTheme().Background
+	for name, view := range map[string]func(func()) ui.Element{"ClickBurst": burstsPlain, "WaterRipple": ripplesPlain} {
+		tt := still(t, func(func()) ui.Element { return Spotlight(func() { view(empty) }) })
+		tt.MoveTo(at2(200, 80))
+		tt.Advance(time.Second)
+		if !lit(tt, 200, 80, bg) {
+			t.Errorf("no spotlight over a %s", name)
+		}
+	}
+}
+
 func TestMagicCard(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() {
-			MagicCard(c, func() { ui.Box(c).Size(240, 120).Label("face") })
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() {
+			MagicCard(func() { ui.Box().Style(s.Size(240, 120)).Label("face") })
 		})
 	}, 400, 260)
 	th := ui.LightTheme()
-	r := find(t, tt, "face")
-	edge := tt.Image().RGBAAt(int(r.X)-int(th.Space(4))-1, int(r.Y+60))
-	tt.Move(r.X+20, r.Y+20)
-	tt.Frame()
+	r := uitest.Find(t, tt, "face")
+	x, y := int(r.X)-int(th.Space(4))-1, int(r.Y+60)
+	if edge := pixel(tt, x, y); !near(edge, th.Border) {
+		t.Fatalf("edge %v at rest, want %v", edge, th.Border)
+	}
+	tt.MoveTo(at2(r.X+20, r.Y+20))
 	tt.Advance(time.Second)
 	if !lit(tt, int(r.X+20), int(r.Y+20), th.Background) || lit(tt, int(r.X+230), int(r.Y+110), th.Background) {
 		t.Error("glow not at the pointer")
 	}
-	if tt.Image().RGBAAt(int(r.X)-int(th.Space(4))-1, int(r.Y+60)) == edge {
-		t.Error("border did not take the accent")
+	if edge, want := pixel(tt, x, y), th.Border.Mix(th.Accent, 0.6); !near(edge, want) {
+		t.Errorf("border %v, want the accent mix %v", edge, want)
 	}
+	uitest.Panics(t, "fx: MagicCard needs content", func() { render(func() { MagicCard(nil) }) })
+}
+
+// bursts runs view, whose run the test bumps from outside.
+func bursts(t *testing.T, view func(run func() uint64, content func()) ui.Element) (*ui.Tester, *ui.Signal[uint64]) {
+	run := ui.NewSignal(uint64(5))
+	return uitest.Open(t, func() { view(run.Get, empty).Style(s.Height(200)) }, 300, 200), run
 }
 
 func TestConfetti(t *testing.T) {
-	var run uint64
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) { Confetti(c, run, func() {}).Height(200) }, 300, 200)
+	before := uitest.Baseline()
+	tt, run := bursts(t, Confetti)
 	rest := shot(tt)
-	if tt.FramePending() {
+	if busy(tt) {
 		t.Error("bursts on first build")
 	}
-	run = 1
+	run.Set(6)
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	if n := ink(tt, ui.Rect{W: 300, H: 200}); n < 200 {
 		t.Errorf("%d pixels of pieces mid-burst", n)
 	}
-	cues(t, before, sound.Pop)
+	uitest.Cues(t, before, sound.Pop)
 	tt.Advance(2 * time.Second)
-	if tt.FramePending() || shot(tt) != rest {
+	if busy(tt) || shot(tt) != rest {
 		t.Error("pieces stayed after the burst")
 	}
+	uitest.Panics(t, "fx: Confetti requires non-nil run", func() { render(func() { Confetti(nil, empty) }) })
 }
 
 func TestFireworks(t *testing.T) {
-	var run uint64
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) { Fireworks(c, run, func() {}).Height(200) }, 300, 200)
+	before := uitest.Baseline()
+	tt, run := bursts(t, Fireworks)
 	rest := shot(tt)
-	run = 1
+	run.Set(6)
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	rising := ink(tt, ui.Rect{X: 60, W: 30, H: 200})
@@ -95,45 +136,38 @@ func TestFireworks(t *testing.T) {
 	if rising == 0 || open == 0 {
 		t.Errorf("rising shell %d px, open sparks %d px", rising, open)
 	}
-	cues(t, before, sound.Pop)
+	uitest.Cues(t, before, sound.Pop)
 	tt.Advance(2 * time.Second)
-	if tt.FramePending() || shot(tt) != rest {
+	if busy(tt) || shot(tt) != rest {
 		t.Error("sparks stayed after the show")
 	}
+	uitest.Panics(t, "fx: Fireworks requires non-nil run", func() { render(func() { Fireworks(nil, empty) }) })
 }
 
-func TestGradientText(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { GradientText(c, "Gradient headline") }, 400, 80)
-	tt.Advance(time.Second)
-	r := find(t, tt, "Gradient headline")
-	left, right := tone(tt, ui.Rect{X: r.X, Y: r.Y, W: r.W / 5, H: r.H}), tone(tt, ui.Rect{X: r.X + r.W*0.8, Y: r.Y, W: r.W / 5, H: r.H})
-	if !(left[2] > left[1] && right[1] > right[2]) {
-		t.Errorf("left %v should lean blue, right %v green", left, right)
-	}
-}
-
-// tone is the mean color of r's dark pixels.
-func tone(tt *ui.Tester, r ui.Rect) [3]float32 {
-	img := tt.Image()
-	var sum [3]float32
-	n := float32(0)
-	for y := int(r.Y); y < int(r.Y+r.H); y++ {
-		for x := int(r.X); x < int(r.X+r.W); x++ {
-			if p := img.RGBAAt(x, y); int(p.R)+int(p.G)+int(p.B) < 500 {
-				sum[0], sum[1], sum[2], n = sum[0]+float32(p.R), sum[1]+float32(p.G), sum[2]+float32(p.B), n+1
-			}
+func TestBurstsRestartAndRespectReducedMotion(t *testing.T) {
+	for name, view := range map[string]func(func() uint64, func()) ui.Element{"Confetti": Confetti, "Fireworks": Fireworks} {
+		before := uitest.Baseline()
+		tt, run := bursts(t, view)
+		rest := shot(tt)
+		run.Set(6)
+		tt.Frame()
+		tt.Advance(1200 * time.Millisecond)
+		run.Set(7)
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !busy(tt) || shot(tt) == rest {
+			t.Errorf("%s: a second run did not start over", name)
 		}
-	}
-	return [3]float32{sum[0] / max(n, 1), sum[1] / max(n, 1), sum[2] / max(n, 1)}
-}
-
-func TestFlowingTextShifts(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { FlowingText(c, "Flowing headline") }, 400, 80)
-	r := find(t, tt, "Flowing headline")
-	left := ui.Rect{X: r.X, Y: r.Y, W: r.W / 5, H: r.H}
-	a := tone(tt, left)
-	tt.Advance(time.Second)
-	if b := tone(tt, left); a == b {
-		t.Errorf("left colors held at %v", a)
+		tt.SetReduceMotion(true)
+		tt.Frame()
+		if busy(tt) || shot(tt) != rest {
+			t.Errorf("%s kept drawing under reduced motion", name)
+		}
+		run.Set(8)
+		tt.Frame()
+		if busy(tt) || shot(tt) != rest {
+			t.Errorf("%s burst under reduced motion", name)
+		}
+		uitest.Cues(t, before, sound.Pop, sound.Pop, sound.Pop)
 	}
 }

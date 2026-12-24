@@ -4,8 +4,12 @@ import (
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// AvatarGroupItem is one person of an AvatarGroup.
+type AvatarGroupItem struct{ ID, Name string }
 
 // AvatarGroupOptions tune an AvatarGroup.
 type AvatarGroupOptions struct {
@@ -13,9 +17,16 @@ type AvatarGroupOptions struct {
 	Max int
 }
 
+var (
+	groupBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.AlignSelf(s.Start))
+	groupFace = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Background))
+	groupMore = s.Of(s.Padding(2, 4), s.Radius(999), s.Background(s.Palette.Surface), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border))
+)
+
 // AvatarGroup overlaps avatars and spreads them on hover.
-func AvatarGroup(c *ui.Context, names []string, o AvatarGroupOptions) ui.Element {
-	if len(names) == 0 {
+func AvatarGroup[V ui.ListValue[AvatarGroupItem]](names V, o AvatarGroupOptions) ui.Element {
+	if empty[AvatarGroupItem](names) {
 		panic("display: AvatarGroup needs names")
 	}
 	if o.Max == 0 {
@@ -24,25 +35,30 @@ func AvatarGroup(c *ui.Context, names []string, o AvatarGroupOptions) ui.Element
 	if o.Max < 1 {
 		panic("display: AvatarGroup Max must be positive")
 	}
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center)
-	target := -t.Space(2)
-	if root.Hovered() {
-		target = t.Space(1)
-	}
-	overlap := root.AnimateTo("spread", target, ui.Snappy)
-	return root.Children(func() {
-		shown := min(o.Max, len(names))
-		for i, name := range names[:shown] {
-			c.Key(i)
-			a := avatarCircle(c, name, nil, t.Space(8)).Border(1, t.Background)
-			if i > 0 {
-				a.Margin(0, 0, 0, overlap)
-			}
+	all := follow("AvatarGroup", names, func(it AvatarGroupItem) string { return it.ID })
+	hovered, apart, over := ui.NewSignal(false), kit.Space(1), kit.Space(2)
+	overlap := ui.AnimateTo(func() float32 {
+		if hovered.Get() {
+			return apart()
 		}
-		if len(names) > shown {
-			kit.Muted(c, "+"+strconv.Itoa(len(names)-shown)).Padding(t.Space(0.5), t.Space(1)).Radius(999).
-				Background(t.Surface).Border(1, t.Border).Margin(0, 0, 0, overlap)
-		}
+		return -over()
+	}, ui.Snappy)
+	return ui.Box().BaseStyle(groupBase).OnHover(hovered.Set).Children(func() {
+		ui.For(func() []string {
+			ids := all.Get().ids
+			return ids[:min(o.Max, len(ids))]
+		}, same, func(id string) {
+			at := find(all, id)
+			avatarCircle(func() string { return at().item.Name }, nil, 32).Style(groupFace, s.MarginLeft(func() float32 {
+				if at().index == 0 {
+					return 0
+				}
+				return overlap.Get()
+			}))
+		})
+		more := func() int { return len(all.Get().ids) - o.Max }
+		ui.Show(func() bool { return more() > 0 }, func() {
+			kit.Muted(func() string { return "+" + strconv.Itoa(more()) }).BaseStyle(groupMore).Style(s.MarginLeft(overlap.Get))
+		})
 	})
 }

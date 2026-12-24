@@ -3,26 +3,26 @@ package display
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var thumbBase = s.Of(s.AlignSelf(s.Start), s.Size(40, 40), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip),
+	s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+
 // Thumbnail is a small image with an icon fallback.
-func Thumbnail(c *ui.Context, image *ui.Bitmap, iconName string) ui.Element {
-	if image == nil && iconName == "" {
-		panic("display: Thumbnail needs an image or icon")
-	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start).Size(t.Space(10), t.Space(10)).Radius(t.Radius).Clip().
-		Background(t.Surface).Border(1, t.Border).Center()
-	root.Children(func() {
-		if image != nil {
-			c.Key("image")
-			img := ui.Image(c, image).Fill().Fit(ui.Cover).ContentTransition(ui.ContentTransition{})
-			kit.Arrive(img, ui.Pose{Fade: 1}, 0)
-			return
+func Thumbnail(image func() *ui.Bitmap, iconName string) ui.Element {
+	photo := checked(func() *ui.Bitmap {
+		if image == nil {
+			return nil
 		}
-		c.Key("icon")
-		kit.Arrive(ui.Icon(c, icon.Must(iconName)).Size(16, 16).TextColor(t.TextMuted), ui.Pose{Fade: 1}, 0)
+		return image()
+	}, func(b *ui.Bitmap) bool { return b != nil || iconName != "" }, "display: Thumbnail needs an image or icon")
+	root := ui.Box().BaseStyle(thumbBase).Style(s.Radius(kit.Radius(1))).Children(func() {
+		ui.Show(func() bool { return photo.Get() != nil }, func() { cover(photo) }, func() {
+			fallback := ui.Icon(icon.Must(iconName)).Style(s.Size(16, 16), s.TextColor(s.Palette.TextMuted))
+			kit.Arrive(fallback, kit.From{Fade: 1}, 0)
+		})
 	})
-	return kit.Arrive(root, ui.Pose{Fade: 1}, 0)
+	return kit.Arrive(root, kit.From{Fade: 1}, 0)
 }

@@ -3,7 +3,6 @@ package input
 import (
 	"regexp"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,30 +15,24 @@ type EmailFieldOptions struct {
 }
 
 // EmailField validates its address when focus leaves.
-func EmailField(c *ui.Context, label string, value *string, o EmailFieldOptions) ui.Element {
+func EmailField(label string, value *ui.Signal[string], o EmailFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: EmailField needs a value")
 	}
-	if o.Error == "" {
-		o.Error = "Enter a valid email address."
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	wasFocused := ui.Local(root, "focused", func() bool { return false })
-	errText := ui.Local(root, "error", func() string { return "" })
+	def(&o.Error, "Enter a valid email address.")
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).
-			Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		changed(root, in)
-		if in.Focused() {
-			*errText = ""
-		} else if *wasFocused && *value != "" && !emailPattern.MatchString(*value) {
-			*errText = o.Error
-		}
-		*wasFocused = in.Focused()
-		if *errText != "" {
-			kit.Arrive(ui.Text(c, *errText).TextColor(t.Danger).FontSize(t.Rem(0.85)), ui.Pose{Fade: 1}, 0)
-		}
+		name := caption(label)
+		in := themed(value, o.Placeholder)
+		in.LabelledBy(name)
+		forward(root, in.Element)
+		problem(leftBad(in.Element, value, emailPattern.MatchString).Get, o.Error)
 	})
+}
+
+// leftBad says whether in was left holding invalid text.
+func leftBad(in ui.Element, value *ui.Signal[string], valid func(string) bool) *ui.Signal[bool] {
+	bad := ui.NewSignal(false)
+	in.OnFocus(func(on bool) { bad.Set(!on && value.Peek() != "" && !valid(value.Peek())) })
+	return bad
 }

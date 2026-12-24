@@ -3,6 +3,7 @@ package input
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,29 +14,26 @@ type TemplateFieldOptions struct {
 }
 
 // TemplateField inserts variable tokens from a menu.
-func TemplateField(c *ui.Context, label string, value *string, variables []string, o TemplateFieldOptions) ui.Element {
+func TemplateField(label string, value *ui.Signal[string], variables []string, o TemplateFieldOptions) ui.Element {
 	if value == nil || len(variables) == 0 {
 		panic("input: TemplateField needs a value and variables")
 	}
-	if o.Insert == "" {
-		o.Insert = "Insert variable"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	def(&o.Insert, "Insert variable")
+	root := stack(8)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		in := ui.TextArea(c, value).FillWidth().Lines(3, 8).Placeholder(o.Placeholder).Padding(t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		changed(root, in)
-		menu := ui.MenuButton(c, o.Insert, func(m *ui.Menu) {
+		name := caption(label)
+		in := area(value, o.Placeholder).Lines(3, 8)
+		in.LabelledBy(name)
+		forward(root, in.Element)
+		ui.MenuButton(o.Insert, func(m *ui.Menu) {
 			for _, variable := range variables {
-				if m.Item(variable).Chosen() {
-					*value += "{" + variable + "}"
+				m.Item(variable).OnClick(func() {
+					value.Set(value.Peek() + "{" + variable + "}")
 					root.SetChanged()
 					sound.Play(sound.Select)
-					kit.Log("TemplateField", "inserted", "count", len(*value))
-				}
+					kit.Log("TemplateField", "inserted", "count", len(value.Peek()))
+				})
 			}
-		})
-		menu.AlignSelf(ui.Start)
+		}).Style(s.AlignSelf(s.Start))
 	})
 }

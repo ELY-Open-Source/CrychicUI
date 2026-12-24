@@ -1,6 +1,9 @@
 package input
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // UnderlineFieldOptions tune an UnderlineField.
 type UnderlineFieldOptions struct {
@@ -8,26 +11,27 @@ type UnderlineFieldOptions struct {
 	Placeholder string
 }
 
+var underline = s.Of(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0))
+
 // UnderlineField grows an underline from its center on focus.
-func UnderlineField(c *ui.Context, label string, value *string, o UnderlineFieldOptions) ui.Element {
+func UnderlineField(label string, value *ui.Signal[string], o UnderlineFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: UnderlineField needs a value")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		box := ui.Box(c).FillWidth()
-		box.Children(func() {
-			in := ui.TextInputBase(c, value).FillWidth().Placeholder(o.Placeholder).Padding(t.Space(2), 0)
-			changed(root, in)
-			ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1).Background(t.Border)
-			line := ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(t.Space(0.5)).Background(t.Accent).TransformOrigin(0.5, 0.5)
-			target := float32(0)
-			if in.Focused() {
-				target = 1
-			}
-			line.Scale(line.AnimateTo("focus", target, ui.Snappy), 1)
+		name := caption(label)
+		ui.Box().Style(filled).Children(func() {
+			in := bare(value, o.Placeholder, s.Padding(8, 0))
+			in.LabelledBy(name).Style(s.Grow(0), filled)
+			forward(root, in.Element)
+			ui.Box().Style(underline, s.Height(1), s.Background(s.Palette.Border))
+			ui.Box().BaseStyle(s.Height(2)).Style(underline, s.Background(s.Palette.Accent), easing, s.ScaleX(func() float32 {
+				if in.Focused() {
+					return 1
+				}
+				return 0
+			}))
 		})
 	})
 }

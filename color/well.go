@@ -3,33 +3,27 @@ package color
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var wellBase = s.Of(row, s.Justify(s.Center), s.Size(40, 40), s.Padding(4))
+
 // Well is a swatch button that opens MyGo's picker.
-func Well(c *ui.Context, label string, value *ui.Color) ui.Element {
+func Well(label string, value *ui.Signal[s.Color]) ui.Element {
 	if label == "" || value == nil {
 		panic("color: Well needs a label and a color")
 	}
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Tooltip(label).Size(t.Space(10), t.Space(10)).Shrink(0).Padding(t.Space(1)).
-		Radius(t.Radius).Background(t.Background))
-	open := ui.Local(b, "open", func() bool { return false })
-	edge := t.Border
-	if *open || b.Hovered() {
-		edge = t.Accent
-	}
-	b.Border(1, b.AnimateColor("edge", edge, ui.Snappy)).Expanded(*open).Children(func() {
-		swatch(c, *value, t.Space(8), t.Space(8))
-	})
-	if b.Clicked() {
-		if *open = !*open; *open {
+	col, open := follow(value), ui.NewSignal(false)
+	b := kit.Press(ui.ButtonBase().BaseStyle(wellBase).Label(label).Tooltip(label)).
+		Style(openerLook, s.Radius(kit.Radius(1)), s.When(open, ringed))
+	b.OnClick(func() {
+		open.Set(!open.Peek())
+		if open.Peek() {
 			sound.Play(sound.Open)
 			kit.Log("Well", "open")
 		}
-	}
-	if popover(c, b, open, value) {
-		b.SetChanged()
-	}
+	}).Children(func() { swatch(col.Get, s.Size(32, 32)) })
+	popover(b, open, value)
 	return b
 }

@@ -2,6 +2,7 @@ package layout
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,40 +17,43 @@ const (
 	DockBottom
 )
 
-var dockSpring = ui.Snappy
+var dockLook = s.Of(ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Pose: true, Size: true}), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: kit.Shade(0.1)}))
 
 // Dock slides an open panel from its parent's side.
-func Dock(c *ui.Context, side DockSide, open bool, content func()) ui.Element {
-	t := c.Theme()
-	root, from := ui.Box(c).Absolute().PassThrough(), ui.Motion{Opacity: 1}
-	w, h := t.Rem(16), t.Rem(12)
-	switch side {
-	case DockLeft:
-		root.Top(0).Bottom(0).Left(0).Width(w)
-		from.X = -w
-	case DockRight:
-		root.Top(0).Bottom(0).Right(0).Width(w)
-		from.X = w
-	case DockTop:
-		root.Top(0).Left(0).Right(0).Height(h)
-		from.Y = -h
-	case DockBottom:
-		root.Bottom(0).Left(0).Right(0).Height(h)
-		from.Y = h
-	default:
-		panic("layout: Dock side out of range")
+func Dock[V ui.BoolValue](side func() DockSide, open V, content func()) ui.Element {
+	need("Dock", "side", side)
+	need("Dock", "open", open)
+	need("Dock", "content", content)
+	wide, high := s.Width(kit.Rem(16)), s.Height(kit.Rem(12))
+	edges := [...]s.Attr{
+		DockLeft:   s.Of(s.Top(0), s.Bottom(0), s.Left(0), wide),
+		DockRight:  s.Of(s.Top(0), s.Bottom(0), s.Right(0), wide),
+		DockTop:    s.Of(s.Top(0), s.Left(0), s.Right(0), high),
+		DockBottom: s.Of(s.Bottom(0), s.Left(0), s.Right(0), high),
 	}
-	return root.Children(func() {
-		if !open {
-			return
-		}
-		panel := ui.Column(c).Key("panel").Gap(t.Space(2)).Padding(t.Space(3)).Background(t.Background).
-			Border(1, t.Border).Shadow(0, 4, 12, 0, kit.Shade(0.1))
-		if from.X != 0 {
-			panel.Width(w).FillHeight()
-		} else {
-			panel.Height(h).FillWidth()
-		}
-		panel.Transition(ui.ElementTransition{Animation: &dockSpring, Enter: &from, Exit: &from}).Children(content)
+	slide := func(x, y float32) s.Attr {
+		away := s.TranslatePercent(x, y)
+		return s.Of(s.Enter(away), s.Exit(away))
+	}
+	slides := [...]s.Attr{
+		DockLeft:   slide(-100, 0),
+		DockRight:  slide(100, 0),
+		DockTop:    slide(0, -100),
+		DockBottom: slide(0, 100),
+	}
+	at := func(looks [4]s.Attr) s.Attr {
+		return s.Dynamic(func() s.Attr {
+			v := side()
+			if v < DockLeft || v > DockBottom {
+				panic("layout: Dock side out of range")
+			}
+			return looks[v]
+		})
+	}
+	return ui.Box().PassThrough(true).Style(s.Position(s.Absolute), at(edges)).Children(func() {
+		ui.Show(open, func() {
+			ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(filled, dockLook, at(slides)).Children(content)
+		})
 	})
 }

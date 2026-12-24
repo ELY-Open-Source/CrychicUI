@@ -2,7 +2,6 @@ package choice
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,27 +16,23 @@ const (
 )
 
 // TriCheck is a check whose mark morphs to a dash.
-func TriCheck(c *ui.Context, label string, state *TriState) ui.Element {
-	if label == "" || state == nil || *state > TriMixed {
-		panic("choice: TriCheck needs a label and a valid state")
+func TriCheck(label string, state *ui.Signal[TriState]) ui.Element {
+	const bad = "TriCheck needs a label and a valid state"
+	if label == "" || state == nil {
+		panic("choice: " + bad)
 	}
-	t := c.Theme()
-	on := *state == TriOn
-	root := ui.CheckboxBase(c, &on).Label(label).Gap(t.Space(2))
-	if *state == TriMixed {
-		root.Mixed()
-	}
-	shown := *state
-	root.Children(func() {
-		box(c, root, shown == TriOn, shown == TriMixed)
-		ui.Text(c, label)
-	})
-	if kit.Changed(root, sound.Toggle) {
-		*state = TriOff
-		if on {
-			*state = TriOn
+	needs(func() bool { return state.Get() <= TriMixed }, bad)
+	on := func() bool { return state.Get() == TriOn }
+	mixed := func() bool { return state.Get() == TriMixed }
+	var root ui.Element
+	root = toggled(ui.RoleCheckBox, on, func() {
+		next := TriOn
+		if state.Peek() == TriOn {
+			next = TriOff
 		}
-		kit.Log("TriCheck", "toggled", "state", *state)
-	}
-	return root
+		state.Set(next)
+		root.SetChanged()
+		kit.Log("TriCheck", "toggled", "state", next)
+	})
+	return checkRow(root.AccessMixed(mixed), label, on, mixed)
 }

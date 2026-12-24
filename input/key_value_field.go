@@ -4,6 +4,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,53 +18,44 @@ type KeyValueFieldOptions struct {
 }
 
 // KeyValueField edits rows of keys and values.
-func KeyValueField(c *ui.Context, rows *[]KeyValueRow, o KeyValueFieldOptions) ui.Element {
+func KeyValueField(rows *ui.Signal[[]KeyValueRow], o KeyValueFieldOptions) ui.Element {
 	if rows == nil {
 		panic("input: KeyValueField needs rows")
 	}
-	if o.Add == "" {
-		o.Add = "Add row"
-	}
-	if o.Key == "" {
-		o.Key = "Key"
-	}
-	if o.Value == "" {
-		o.Value = "Value"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	def(&o.Add, "Add row")
+	def(&o.Key, "Key")
+	def(&o.Value, "Value")
+	root := stack(8)
 	return root.Children(func() {
-		removed := false
-		for i := range *rows {
-			if removed {
-				break
-			}
-			c.Key(i)
-			row := ui.Row(c).FillWidth().Gap(t.Space(2)).Transition(ui.ElementTransition{Position: true, Size: true})
-			row.Children(func() {
-				key := ui.TextInput(c, &(*rows)[i].Key).Grow(1).Basis(0).Placeholder(o.Key).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-				changed(root, key)
-				value := ui.TextInput(c, &(*rows)[i].Value).Grow(1).Basis(0).Placeholder(o.Value).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-				changed(root, value)
-				remove := ui.ButtonBase(c).Label("Remove row").Padding(t.Space(2)).TextColor(t.TextMuted)
-				kit.Press(remove).Children(func() { ui.Icon(c, icon.Must("x")).Size(16, 16) })
-				if kit.Clicked(remove, sound.Delete) {
-					*rows = append((*rows)[:i], (*rows)[i+1:]...)
-					root.SetChanged()
-					kit.Log("KeyValueField", "removed", "count", len(*rows))
-					removed = true
+		each(rows, func(i int) {
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled, gliding).Children(func() {
+				half := func(label string, of func(r *KeyValueRow) *string) {
+					whole := func() string {
+						r := item(rows, i)
+						return *of(&r)
+					}
+					text := part(whole)
+					in := themed(text, label)
+					in.Label(label).Style(s.Grow(1), s.Basis(0))
+					forwardPart(root, in.Element, text, whole, func() {
+						r := rows.Peek()[i]
+						*of(&r) = text.Peek()
+						put(rows, i, r)
+					})
 				}
+				half(o.Key, func(r *KeyValueRow) *string { return &r.Key })
+				half(o.Value, func(r *KeyValueRow) *string { return &r.Value })
+				iconButton("Remove row", icon.Must("x"), 8, sound.Delete, func() {
+					drop(rows, i)
+					root.SetChanged()
+					kit.Log("KeyValueField", "removed", "count", len(rows.Peek()))
+				})
 			})
-		}
-		add := ui.ButtonBase(c).Label(o.Add).Gap(t.Space(1)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
-		kit.Press(add).Children(func() {
-			ui.Icon(c, icon.Must("plus")).Size(16, 16)
-			ui.Text(c, o.Add)
 		})
-		if kit.Clicked(add, sound.Pop) {
-			*rows = append(*rows, KeyValueRow{})
+		cardButton("plus", o.Add, fieldPad, sound.Pop, func() {
+			push(rows, KeyValueRow{})
 			root.SetChanged()
-			kit.Log("KeyValueField", "added", "count", len(*rows))
-		}
+			kit.Log("KeyValueField", "added", "count", len(rows.Peek()))
+		})
 	})
 }

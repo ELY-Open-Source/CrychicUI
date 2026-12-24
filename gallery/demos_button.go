@@ -1,9 +1,8 @@
-//go:build demos_button
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
@@ -38,203 +37,132 @@ var buttonEntries = []Entry{
 
 func init() { register(buttonEntries...) }
 
-func demoSolid(c *ui.Context, log func(string)) {
-	if button.Solid(c, "Continue").Clicked() {
-		log("continue")
-	}
+func demoSolid(log func(string)) {
+	button.Solid("Continue", func() { log("continue") })
 }
 
-func demoSoft(c *ui.Context, log func(string)) {
-	if button.Soft(c, "Continue").Clicked() {
-		log("continue")
-	}
+func demoSoft(log func(string)) {
+	button.Soft("Continue", func() { log("continue") })
 }
 
-func demoOutline(c *ui.Context, log func(string)) {
-	if button.Outline(c, "Continue").Clicked() {
-		log("continue")
-	}
+func demoOutline(log func(string)) {
+	button.Outline("Continue", func() { log("continue") })
 }
 
-func demoGhost(c *ui.Context, log func(string)) {
-	if button.Ghost(c, "Continue").Clicked() {
-		log("continue")
-	}
+func demoGhost(log func(string)) {
+	button.Ghost("Continue", func() { log("continue") })
 }
 
-func demoDestructive(c *ui.Context, log func(string)) {
-	if button.Destructive(c, "Delete").Clicked() {
-		log("delete")
-	}
+func demoDestructive(log func(string)) {
+	button.Destructive("Delete", func() { log("delete") })
 }
 
-func demoIconButton(c *ui.Context, log func(string)) {
-	if button.IconButton(c, "Edit", "pencil").Clicked() {
-		log("edit")
-	}
+func demoIconButton(log func(string)) {
+	button.IconButton("Edit", "pencil", func() { log("edit") })
 }
 
-func demoIconLabel(c *ui.Context, log func(string)) {
-	if button.IconLabel(c, "Edit", "pencil").Clicked() {
-		log("edit")
-	}
+func demoIconLabel(log func(string)) {
+	button.IconLabel("Edit", "pencil", func() { log("edit") })
 }
 
-func demoPill(c *ui.Context, log func(string)) {
-	if button.Pill(c, "Continue").Clicked() {
-		log("continue")
-	}
+func demoPill(log func(string)) {
+	button.Pill("Continue", func() { log("continue") })
 }
 
-func demoFab(c *ui.Context, log func(string)) {
-	if button.Fab(c, "Add", "plus").Clicked() {
-		log("add")
-	}
+func demoFab(log func(string)) {
+	button.Fab("Add", "plus", func() { log("add") })
 }
 
-func demoSpeedDial(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	open := ui.Local(root, "open", func() bool { return false })
-	selected := ui.Local(root, "selected", func() int { return -1 })
-	actions := []button.SpeedDialAction{{Label: "Edit", Icon: "pencil"}, {Label: "Share", Icon: "share-2"}}
-	root.Children(func() {
-		if button.SpeedDial(c, open, actions, selected, button.SpeedDialOptions{}).Changed() {
-			log(fmt.Sprintf("open: %v, selected: %d", *open, *selected))
-		}
+func demoSpeedDial(log func(string)) {
+	open, selected := ui.NewSignal(false), ui.NewSignal("")
+	actions := []button.SpeedDialAction{{ID: "edit", Label: "Edit", Icon: "pencil"}, {ID: "share", Label: "Share", Icon: "share-2"}}
+	button.SpeedDial(open, actions, selected, button.SpeedDialOptions{}).OnChange(func() {
+		i := slices.IndexFunc(actions, func(a button.SpeedDialAction) bool { return a.ID == selected.Peek() })
+		log(fmt.Sprintf("open: %v, selected: %d", open.Peek(), i))
 	})
 }
 
-func demoSplitButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	selected := ui.Local(root, "selected", func() int { return -1 })
-	root.Children(func() {
-		view, main := button.SplitButton(c, "Publish", []string{"Draft", "Schedule"}, selected)
-		if view.Changed() {
-			log(fmt.Sprintf("selected: %d", *selected))
-		}
-		if main.Clicked() {
-			log("publish")
-		}
+func demoSplitButton(log func(string)) {
+	selected := ui.NewSignal("")
+	targets := []button.Item{{ID: "draft", Label: "Draft"}, {ID: "schedule", Label: "Schedule"}}
+	button.SplitButton("Publish", targets, selected, func() { log("publish") }).OnChange(func() {
+		i := slices.IndexFunc(targets, func(it button.Item) bool { return it.ID == selected.Peek() })
+		log(fmt.Sprintf("selected: %d", i))
 	})
 }
 
-func demoButtonGroup(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	selected := ui.Local(root, "selected", func() int { return 0 })
-	items := []string{"Day", "Week", "Month"}
-	root.Children(func() {
-		if button.ButtonGroup(c, items, selected).Changed() {
-			log("selected: " + items[*selected])
-		}
+func demoButtonGroup(log func(string)) {
+	selected := ui.NewSignal("day")
+	items := []button.Item{{ID: "day", Label: "Day"}, {ID: "week", Label: "Week"}, {ID: "month", Label: "Month"}}
+	button.ButtonGroup(items, selected).OnChange(func() {
+		i := slices.IndexFunc(items, func(it button.Item) bool { return it.ID == selected.Peek() })
+		log("selected: " + items[i].Label)
 	})
 }
 
-func demoToggleButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	on := ui.Local(root, "on", func() bool { return false })
-	root.Children(func() {
-		if button.ToggleButton(c, "Bold", on).Changed() {
-			log(fmt.Sprintf("on: %v", *on))
-		}
-	})
+func demoToggleButton(log func(string)) {
+	on := ui.NewSignal(false)
+	button.ToggleButton("Bold", on).OnChange(func() { log(fmt.Sprintf("on: %v", on.Peek())) })
 }
 
-func demoLoadingButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	busy := ui.Local(root, "busy", func() bool { return false })
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	if *busy && !c.Now().Before(*until) {
-		*busy = false
-		log("ready")
-	}
-	if button.LoadingButton(c, "Save", *busy).Clicked() {
-		*busy = true
-		*until = c.Now().Add(2 * time.Second)
-		c.After(2 * time.Second)
+func demoLoadingButton(log func(string)) {
+	c, busy, stop := ui.Current(), ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	button.LoadingButton("Save", busy, func() {
+		busy.Set(true)
 		log("saving")
-	}
-}
-
-func demoConfirmButton(c *ui.Context, log func(string)) {
-	b := button.ConfirmButton(c, "Delete", button.ConfirmButtonOptions{})
-	if b.Clicked() {
-		log("click")
-	}
-	if b.Changed() {
-		log("confirmed")
-	}
-}
-
-func demoHoldButton(c *ui.Context, log func(string)) {
-	if button.HoldButton(c, "Hold to confirm", button.HoldButtonOptions{}).Changed() {
-		log("completed")
-	}
-}
-
-func demoCopyButton(c *ui.Context, log func(string)) {
-	if button.CopyButton(c, "Copy", "CrychicUI").Clicked() {
-		log("copied")
-	}
-}
-
-func demoShareButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	selected := ui.Local(root, "selected", func() int { return -1 })
-	targets := []string{"Email", "Copy link"}
-	root.Children(func() {
-		if button.ShareButton(c, "Share", targets, selected).Changed() {
-			log("selected: " + targets[*selected])
-		}
+		stop = c.After(2*time.Second, func() {
+			busy.Set(false)
+			log("ready")
+		})
 	})
 }
 
-func demoLikeButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	liked := ui.Local(root, "liked", func() bool { return false })
-	likes := ui.Local(root, "likes", func() int { return 4 })
-	root.Children(func() {
-		if button.LikeButton(c, liked, likes, button.LikeButtonOptions{}).Changed() {
-			log(fmt.Sprintf("likes: %d", *likes))
-		}
+func demoConfirmButton(log func(string)) {
+	button.ConfirmButton("Delete", func() { log("confirmed") }, button.ConfirmButtonOptions{})
+}
+
+func demoHoldButton(log func(string)) {
+	button.HoldButton("Hold to confirm", func() { log("completed") }, button.HoldButtonOptions{})
+}
+
+func demoCopyButton(log func(string)) {
+	button.CopyButton("Copy", "CrychicUI", button.CopyButtonOptions{OnCopy: func() { log("copied") }})
+}
+
+func demoShareButton(log func(string)) {
+	selected := ui.NewSignal("")
+	targets := []button.Item{{ID: "email", Label: "Email"}, {ID: "link", Label: "Copy link"}}
+	button.ShareButton("Share", targets, selected).OnChange(func() {
+		i := slices.IndexFunc(targets, func(it button.Item) bool { return it.ID == selected.Peek() })
+		log("selected: " + targets[i].Label)
 	})
 }
 
-func demoStarButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	on := ui.Local(root, "on", func() bool { return false })
-	root.Children(func() {
-		if button.StarButton(c, on, button.StarButtonOptions{}).Changed() {
-			log(fmt.Sprintf("on: %v", *on))
-		}
+func demoLikeButton(log func(string)) {
+	liked, likes := ui.NewSignal(false), ui.NewSignal(4)
+	button.LikeButton(liked, likes, button.LikeButtonOptions{}).OnChange(func() {
+		log(fmt.Sprintf("likes: %d", likes.Peek()))
 	})
 }
 
-func demoFollowButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	following := ui.Local(root, "following", func() bool { return false })
-	root.Children(func() {
-		if button.FollowButton(c, following, button.FollowButtonOptions{}).Changed() {
-			log(fmt.Sprintf("following: %v", *following))
-		}
+func demoStarButton(log func(string)) {
+	on := ui.NewSignal(false)
+	button.StarButton(on, button.StarButtonOptions{}).OnChange(func() { log(fmt.Sprintf("on: %v", on.Peek())) })
+}
+
+func demoFollowButton(log func(string)) {
+	following := ui.NewSignal(false)
+	button.FollowButton(following, button.FollowButtonOptions{}).OnChange(func() {
+		log(fmt.Sprintf("following: %v", following.Peek()))
 	})
 }
 
-func demoCounterButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	n := ui.Local(root, "count", func() int { return 2 })
-	root.Children(func() {
-		if button.CounterButton(c, "Notifications", n).Changed() {
-			log(fmt.Sprintf("count: %d", *n))
-		}
-	})
+func demoCounterButton(log func(string)) {
+	n := ui.NewSignal(2)
+	button.CounterButton("Notifications", n).OnChange(func() { log(fmt.Sprintf("count: %d", n.Peek())) })
 }
 
-func demoUndoButton(c *ui.Context, log func(string)) {
-	b := button.UndoButton(c, "Undo", button.UndoButtonOptions{})
-	if b.Clicked() {
-		log("undo")
-	}
-	if b.Changed() {
-		log("commit")
-	}
+func demoUndoButton(log func(string)) {
+	button.UndoButton("Undo", func() { log("undo") }, button.UndoButtonOptions{OnCommit: func() { log("commit") }})
 }

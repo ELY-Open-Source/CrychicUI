@@ -5,13 +5,14 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // MoodDay is a past day's mood: 0–4, or -1 unrecorded.
 type MoodDay struct {
-	Label string
-	Mood  int
+	ID, Label string
+	Mood      int
 }
 
 // MoodOptions word the card; Names run from awful to great.
@@ -20,72 +21,102 @@ type MoodOptions struct {
 	Names         [5]string
 }
 
-var moodFaces = [5]string{"angry", "frown", "meh", "smile", "laugh"}
+var (
+	moodFaces = [5]string{"angry", "frown", "meh", "smile", "laugh"}
+	moodInks  = [5]s.Color{s.Palette.Danger, s.Palette.Warning, s.Palette.TextMuted, s.Palette.Accent, s.Palette.Success}
+
+	faceBase = s.Of(centered, s.Gap(4), s.Padding(8, 0))
+	faceLook = s.Of(flexible, s.Basis(0), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	underFace = s.Of(fullLine, s.TextAlign(s.Center))
+)
 
 // Mood picks today's mood below a week; cue Select.
-func Mood(c *ui.Context, week []MoodDay, mood *int, o MoodOptions) ui.Element {
+func Mood[V ui.ListValue[MoodDay]](week V, mood *ui.Signal[int], o MoodOptions) ui.Element {
 	def(&o.Title, "Mood")
-	if mood == nil || *mood < -1 || *mood > 4 || len(week) > 7 {
-		panic(fmt.Sprintf("health: Mood %q needs a mood of -1 to 4 and at most 7 past days", o.Title))
+	bad := fmt.Sprintf("health: Mood %q needs a mood of -1 to 4 and at most 7 past days", o.Title)
+	read := kit.List[MoodDay](week)
+	if mood == nil || read == nil {
+		panic(bad)
 	}
-	labels := make([]string, len(week))
-	for i, d := range week {
-		if d.Mood < -1 || d.Mood > 4 {
-			panic(fmt.Sprintf("health: Mood day %q has mood %d", d.Label, d.Mood))
+	id := func(d MoodDay) string { return d.ID }
+	picked := ui.NewMemo(func() int {
+		at := mood.Get()
+		if at < -1 || at > 4 {
+			panic(bad)
 		}
-		labels[i] = d.Label
-	}
-	unique("Mood", labels)
+		return at
+	})
+	past := ui.NewMemoFunc(func() []MoodDay {
+		all := read()
+		if len(all) > 7 {
+			panic(bad)
+		}
+		labels := make([]string, len(all))
+		for i, d := range all {
+			if d.Mood < -1 || d.Mood > 4 {
+				panic(fmt.Sprintf("health: Mood day %q has mood %d", d.Label, d.Mood))
+			}
+			labels[i] = d.Label
+		}
+		unique("Mood", labels)
+		kit.Unique(all, id, fmt.Sprintf("health: Mood %q", o.Title))
+		return all
+	}, nil)
 	def(&o.Prompt, "How are you today?")
 	for i, n := range [...]string{"Awful", "Low", "Okay", "Good", "Great"} {
 		def(&o.Names[i], n)
 	}
-	t := c.Theme()
-	inks := [5]ui.Color{t.Danger, t.Warning, t.TextMuted, t.Accent, t.Success}
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Text(c, o.Title).FontSize(t.Rem(0.9)).Bold().FillWidth().MinWidth(0).SingleLine()
-		if len(week) > 0 {
-			days := ui.Row(c).FillWidth().Gap(t.Space(1)).Justify(ui.SpaceBetween)
-			days.Children(func() {
-				for i, d := range week {
-					col := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).AlignItems(ui.Center)
-					kit.Stagger(c, days, col, i).Children(func() {
-						if d.Mood < 0 {
-							ui.Box(c).Size(t.Space(6), t.Space(6)).Shrink(0).Radius(999).Border(1, t.Border)
-						} else {
-							glyph(c, moodFaces[d.Mood], 24).TextColor(inks[d.Mood])
-						}
-						kit.Muted(c, d.Label).FontSize(t.Rem(0.62)).FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
-					})
-				}
+	root := card(stackBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Text(o.Title).Style(rem(0.9), bold, fullLine)
+		ui.Show(func() bool { return len(past.Get()) > 0 }, func() {
+			ui.Box().BaseStyle(across, s.Gap(4), s.Justify(s.SpaceBetween)).Style(filled).Children(func() {
+				arrive := kit.Stagger()
+				rows(past.Get, id, func(_ string, day func() MoodDay) { arrive(moodDay(day)) })
 			})
-		}
-		kit.Muted(c, o.Prompt).FontSize(t.Rem(0.8)).FillWidth().Wrap()
-		pick := ui.Row(c).FillWidth().Gap(t.Space(1.5)).Role(ui.RoleRadioGroup)
-		pick.Children(func() {
+		})
+		kit.Muted(o.Prompt).Style(rem(0.8), filled)
+		ui.Box().BaseStyle(across, s.Gap(6)).Style(filled).Role(ui.RoleRadioGroup).Label(o.Prompt).Children(func() {
 			for i, name := range o.Names {
-				on := *mood == i
-				c.Key(i)
-				b := kit.Press(ui.ButtonBase(c).Label(name).Role(ui.RoleRadio).Checked(on).Grow(1).Basis(0).MinWidth(0).Column().Center().
-					Gap(t.Space(1)).Padding(t.Space(2), 0).Radius(t.Radius))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(inks[i].Alpha(0.14), unit(on)), ui.Snappy))
-				b.Border(1, b.AnimateColor("line", t.Border.Mix(inks[i], unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(inks[i], unit(on)), ui.Snappy))
+				on, ink := func() bool { return picked.Get() == i }, moodInks[i]
+				b := kit.Press(ui.ButtonBase().BaseStyle(faceBase).Style(faceLook, s.Radius(kit.Radius(1)),
+					s.Checked(s.Background(ink.Alpha(0.14)), s.BorderColor(ink), s.TextColor(ink)))).
+					Role(ui.RoleRadio).Label(name).Checked(on)
 				b.Children(func() {
-					g := glyph(c, moodFaces[i], 26)
-					k := g.AnimateTo("pop", 1+0.2*unit(on), ui.Bouncy)
-					g.Scale(k, k)
-					ui.Text(c, name).FontSize(t.Rem(0.66)).Bold().FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
+					pop := ui.AnimateTo(func() float32 {
+						if on() {
+							return 1.2
+						}
+						return 1
+					}, ui.Bouncy)
+					glyph(moodFaces[i], 26).Style(ui.LivePose(ui.AnimatedPose{Scale: pop}))
+					ui.Text(name).Style(rem(0.66), bold, underFace)
 				})
-				if b.Clicked() && !on {
-					*mood = i
+				b.OnClick(func() {
+					if mood.Peek() == i {
+						return
+					}
+					mood.Set(i)
 					root.SetChanged()
 					sound.Play(sound.Select)
 					kit.Log("Mood", "picked", "mood", i)
-				}
+				})
 			}
 		})
 	})
-	return root
+}
+
+// moodDay is a past day's face, or an empty ring.
+func moodDay(day func() MoodDay) ui.Element {
+	return ui.Column().BaseStyle(s.Gap(4), s.Align(s.Center)).Style(flexible, s.Basis(0)).Children(func() {
+		ui.DynamicOn(func() int { return day().Mood }, func(mood int) {
+			if mood < 0 {
+				ui.Box().BaseStyle(s.Size(24)).Style(kept, s.Radius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			} else {
+				glyph(moodFaces[mood], 24).Style(s.TextColor(moodInks[mood]))
+			}
+		})
+		kit.Muted(func() string { return day().Label }).Style(rem(0.62), underFace)
+	})
 }

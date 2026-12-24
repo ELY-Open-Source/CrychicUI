@@ -3,30 +3,37 @@ package button
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PulseButton pulses a ring until clicked.
-func PulseButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	root := textBase(c, label).Border(1, t.Border).Background(t.Surface)
-	clicked := ui.Local(root, "clicked", func() bool { return false })
-	if root.Clicked() {
-		*clicked = true
-		sound.Play(sound.Tap)
-	}
-	if !*clicked {
-		phase := root.Loop("pulse", time.Second, ui.Linear)
-		pulse := phase * 2
+func PulseButton[L ui.StringValue](label L, onClick func()) ui.Element {
+	b := textBase("PulseButton", label).Style(surface)
+	needs("PulseButton", label, "onClick", onClick)
+	clicked := ui.NewSignal(false)
+	phase := looping(func() bool { return !clicked.Get() }, time.Second, 1, drawn)
+	b.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if clicked.Peek() {
+			return
+		}
+		pulse := phase.Peek() * 2
 		if pulse > 1 {
 			pulse = 2 - pulse
 		}
-		root.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			grow := 2 + 2*pulse
-			p.Stroke(ui.Rect{X: r.X - grow, Y: r.Y - grow, W: r.W + 2*grow, H: r.H + 2*grow},
-				t.Accent.Alpha(0.2+0.5*pulse), t.Radius+grow, 1)
-		})
-	}
-	return root.Children(func() { ui.Text(c, label).SingleLine() })
+		ring(p, r, 2+2*pulse, 0.2+0.5*pulse, p.Theme().Radius)
+	})
+	repaints(b, phase)
+	return kit.OnClick(b, sound.Tap, func() {
+		clicked.Set(true)
+		b.Repaint()
+		onClick()
+	}).Children(func() { words(label) })
+}
+
+// ring outlines r grown by grow in the accent.
+func ring(p *ui.Painter, r ui.Rect, grow, tint, radius float32) {
+	p.Border(ui.Rect{X: r.X - grow, Y: r.Y - grow, W: r.W + 2*grow, H: r.H + 2*grow}, s.Palette.Accent.Alpha(tint), 1, radius+grow)
 }

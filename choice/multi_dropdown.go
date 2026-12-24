@@ -1,59 +1,50 @@
 package choice
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	countLook = s.Of(round, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+	multiLook = s.Of(quickly, s.Hover(s.Background(s.Palette.Surface)))
+)
+
 // MultiDropdown is a select of checks with a count.
-func MultiDropdown(c *ui.Context, label string, options []string, selected *[]string) ui.Element {
-	distinct(who("MultiDropdown", label), options)
-	subset(who("MultiDropdown", label), options, selected)
+func MultiDropdown[V ui.ListValue[string]](label string, list V, selected *ui.Signal[[]string]) ui.Element {
+	name := who("MultiDropdown", label)
+	items := options(name, list)
+	subset(name, items, selected)
 	if label == "" {
-		panic("choice: " + who("MultiDropdown", label) + " needs a label")
+		panic("choice: " + name + " needs a label")
 	}
-	t := c.Theme()
-	root := ui.ButtonBase(c).Label(label)
-	open := ui.Local(root, "open", func() bool { return false })
-	if root.Clicked() {
-		*open = !*open
-	}
-	n := len(*selected)
-	trigger(c, root, *open, func() {
-		ui.Row(c).Gap(t.Space(2)).Children(func() {
-			ui.Text(c, label).SingleLine()
-			count := kit.Numeric(c, strconv.Itoa(n)).FontSize(t.Rem(0.85)).Padding(0, t.Space(1.5)).Radius(999).
-				Background(t.Accent).TextColor(t.AccentText)
-			k := count.AnimateTo("shown", unit(n > 0), ui.Bouncy)
-			count.Scale(k, k).Opacity(min(max(k, 0), 1))
+	open := ui.NewSignal(false)
+	root := trigger(ui.ButtonBase().Label(label).OnClick(func() { open.Set(!open.Peek()) }), open.Get, func() {
+		ui.Row().BaseStyle(across, s.Gap(8)).Children(func() {
+			ui.Text(label).Style(single)
+			kit.Numeric(func() string { return strconv.Itoa(len(selected.Get())) }).BaseStyle(s.Padding(0, 6)).
+				Style(countLook, s.FontSize(kit.Rem(0.85)), pops(func() bool { return len(selected.Get()) > 0 }))
 		})
 	})
-	w := root.LayoutBounds().W
-	kit.Settle(c, root, []float32{w}, func() []float32 { return []float32{root.LayoutBounds().W} })
-	ui.PopoverBase(c, root, open, func(p ui.Element) {
-		panel(c, p).MinWidth(w)
-		optionList(c, func() {
-			for _, option := range options {
-				on := slices.Contains(*selected, option)
-				c.Key(option)
-				row := ui.CheckboxBase(c, &on).Label(option).Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Surface.Alpha(unit(row.Hovered())), quick))
-				shown := on
-				row.Children(func() {
-					box(c, row, shown, false)
-					ui.Text(c, option).SingleLine()
-				})
-				if kit.Changed(row, sound.Toggle) {
-					*selected = flip(*selected, option)
+	ui.PopoverBase(root, open, func(p ui.Element) {
+		panel(p, root)
+		optionList(func(ui.Element) {
+			ui.For(items, same, func(option string) {
+				on := holds(selected, option)
+				row := toggled(ui.RoleCheckBox, on, func() {
+					selected.Set(flip(selected.Peek(), option))
 					root.SetChanged()
-					kit.Log("MultiDropdown", "toggled", "count", len(*selected))
-				}
-			}
+					kit.Log("MultiDropdown", "toggled", "count", len(selected.Peek()))
+				}).Label(option).Group().BaseStyle(entryBase).Style(multiLook, s.Radius(kit.Radius(1)))
+				row.Children(func() {
+					box(on, nil)
+					ui.Text(option).Style(single)
+				})
+			})
 		})
-	})
+	}, under)
 	return root
 }

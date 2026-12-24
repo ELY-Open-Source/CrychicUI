@@ -1,22 +1,20 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Destructive is a danger button with a delete cue.
-func Destructive(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := textBase(c, label).TextColor(t.AccentText)
-	bg := t.Danger
-	if b.Pressed() {
-		bg = t.Danger.Mix(t.Text, 0.16)
-	} else if b.Hovered() {
-		bg = t.Danger.Mix(t.Text, 0.08)
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() { ui.Text(c, label).SingleLine() })
-	kit.Clicked(b, sound.Delete)
-	return b
+func Destructive[L ui.StringValue](label L, onClick func()) ui.Element {
+	c := ui.Current()
+	darker := s.Dynamic(func() s.Attr {
+		t := c.Theme()
+		danger, text := t.Resolve(t.Danger), t.Resolve(t.Text)
+		return s.Of(s.Hover(s.Background(danger.Mix(text, 0.08))), s.Pressed(s.Background(danger.Mix(text, 0.16))))
+	})
+	return textButton("Destructive", label, sound.Delete, onClick).
+		Style(s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Danger), darker).
+		Children(func() { words(label) })
 }

@@ -14,41 +14,38 @@ type WaterfallOptions struct {
 	Format, Total string
 }
 
+// Tones of a rise and a fall.
+const rise, fall = 1, 3
+
 // Waterfall steps up and down to a total.
-func Waterfall(c *ui.Context, label string, labels []string, deltas []float64, at *int, o WaterfallOptions) ui.Element {
-	values("Waterfall", label, labels, deltas)
+func Waterfall[L ui.ListValue[string], V ui.ListValue[float64]](label string, labels L, deltas V, at *ui.Signal[int], o WaterfallOptions) ui.Element {
 	def(&o.Total, "Total")
 	def(&o.Format, "%+g")
-	all := append(append([]string(nil), labels...), o.Total)
-	named("Waterfall", label, all)
-	chosen("Waterfall", label, at, len(all))
-	t := c.Theme()
-	ends := []float64{0}
-	run := 0.0
-	for _, d := range deltas {
-		run += d
-		ends = append(ends, run)
-	}
-	x := mc.NewBand(all...).Padding(0.3, 0.15)
-	y := mc.NewLinear(extent(ends...)).Nice(4)
-	ticks := y.Ticks(4)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: ticks, Bottom: x.Ticks()}, o.Height, func(area ui.Element) {
-			g := float64(grow(area))
-			area.Draw(grid(t, ticks))
-			for i, d := range deltas {
-				c.Key(i)
-				ink := t.Success
-				if d < 0 {
-					ink = t.Danger
-				}
-				from := ends[i]
-				tip := labels[i] + ": " + fmt.Sprintf(o.Format, d)
-				mark(c, root, at, i, x.Band(i), y.Span(from, from+d*g), ink, tip, "Waterfall")
+	names, nums := list[string](labels), list[float64](deltas)
+	return marked{comp: "Waterfall", h: o.Height, lines: grid}.show(label, at, func() board {
+		labels, deltas := names(), nums()
+		values("Waterfall", label, labels, deltas)
+		all := append(append([]string(nil), labels...), o.Total)
+		named("Waterfall", label, all)
+		ends := []float64{0}
+		run := 0.0
+		for _, d := range deltas {
+			run += d
+			ends = append(ends, run)
+		}
+		b := board{n: len(all)}
+		x := mc.NewBand(all...).Padding(0.3, 0.15)
+		y := mc.NewLinear(extent(ends...)).Nice(4)
+		b.left, b.bottom = y.Ticks(4), x.Ticks()
+		for i, d := range deltas {
+			tint := rise
+			if d < 0 {
+				tint = fall
 			}
-			c.Key("total")
-			mark(c, root, at, len(deltas), x.Band(len(deltas)), y.Span(0, run*g), t.Accent, fmt.Sprintf("%s: "+o.Format, o.Total, run), "Waterfall")
-		})
+			b.bar(fmt.Sprint(i), labels[i]+": "+fmt.Sprintf(o.Format, d), i, tint, x.Band(i), y.Span(ends[i], ends[i+1]), y.At(ends[i]))
+		}
+		n := len(deltas)
+		b.bar("total", fmt.Sprintf("%s: "+o.Format, o.Total, run), n, 0, x.Band(n), y.Span(0, run), y.At(0))
+		return b
 	})
 }

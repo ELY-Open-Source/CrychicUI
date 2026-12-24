@@ -1,13 +1,13 @@
-//go:build demos_display
-
 package gallery
 
 import (
 	"fmt"
 	"image"
 	stdcolor "image/color"
+	"sync"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,215 +44,207 @@ var displayEntries = []Entry{
 
 func init() { register(displayEntries...) }
 
-var sampleBitmap = ui.NewBitmap(func() image.Image {
+var sampleBitmap = sync.OnceValue(func() *ui.Bitmap {
 	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	for y := range 32 {
 		for x := range 32 {
 			img.Set(x, y, stdcolor.RGBA{R: 80, G: 100, B: 220, A: 255})
 		}
 	}
-	return img
-}())
+	return ui.NewBitmap(img)
+})
 
-func demoBadge(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(8).Children(func() {
-		display.Badge(c, "Neutral", display.BadgeOptions{})
-		display.Badge(c, "Accent", display.BadgeOptions{Variant: display.BadgeAccent})
-		display.Badge(c, "Success", display.BadgeOptions{Variant: display.BadgeSuccess})
-		display.Badge(c, "Warning", display.BadgeOptions{Variant: display.BadgeWarning})
-		display.Badge(c, "Danger", display.BadgeOptions{Variant: display.BadgeDanger})
+func demoBadge(log func(string)) {
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		display.Badge("Neutral", display.BadgeOptions{})
+		display.Badge("Accent", display.BadgeOptions{Variant: display.BadgeAccent})
+		display.Badge("Success", display.BadgeOptions{Variant: display.BadgeSuccess})
+		display.Badge("Warning", display.BadgeOptions{Variant: display.BadgeWarning})
+		display.Badge("Danger", display.BadgeOptions{Variant: display.BadgeDanger})
 	})
 }
 
-func demoDotBadge(c *ui.Context, log func(string)) {
-	display.DotBadge(c, display.DotBadgeOptions{}, func() { ui.Text(c, "Inbox") })
+func demoDotBadge(log func(string)) {
+	display.DotBadge(display.DotBadgeOptions{}, func() { ui.Text("Inbox") })
 }
 
-func demoCountBadge(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "count", 98, log)
-		display.CountBadge(c, *n, func() { ui.Text(c, "Inbox") })
+func demoCountBadge(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("count", 98, log)
+		display.CountBadge(n.Get, func() { ui.Text("Inbox") })
 	})
 }
 
-func demoStatusBadge(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	live := ui.Local(root, "live", func() bool { return false })
-	root.Children(func() {
-		if ui.Toggle(c, live, "Live").Changed() {
-			log(fmt.Sprintf("live: %v", *live))
-		}
-		display.StatusBadge(c, "Deploy", *live)
+func demoStatusBadge(log func(string)) {
+	live := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(live, "Live").OnChange(func() { log(fmt.Sprintf("live: %v", live.Peek())) })
+		display.StatusBadge("Deploy", live)
 	})
 }
 
-func demoTag(c *ui.Context, log func(string)) {
-	display.Tag(c, "Design", display.TagOptions{Icon: "tag"})
+func demoTag(log func(string)) {
+	display.Tag("Design", display.TagOptions{Icon: "tag"})
 }
 
-func demoRemovableTag(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	visible := ui.Local(root, "visible", func() bool { return true })
-	root.Children(func() {
-		if display.RemovableTag(c, "Docs", visible).Changed() {
-			log("removed")
-		}
+func demoRemovableTag(log func(string)) {
+	visible := ui.NewSignal(true)
+	display.RemovableTag("Docs", visible).OnChange(func() { log("removed") })
+}
+
+func demoChip(log func(string)) {
+	display.Chip("Ada", sampleBitmap)
+}
+
+func demoAvatar(log func(string)) {
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		display.Avatar("Crychic UI", nil)
+		display.Avatar("Ada", sampleBitmap)
 	})
 }
 
-func demoChip(c *ui.Context, log func(string)) {
-	display.Chip(c, "Ada", sampleBitmap)
+func demoAvatarGroup(log func(string)) {
+	display.AvatarGroup([]display.AvatarGroupItem{
+		{ID: "ada", Name: "Ada Lovelace"},
+		{ID: "grace", Name: "Grace Hopper"},
+		{ID: "alan", Name: "Alan Turing"},
+		{ID: "katherine", Name: "Katherine Johnson"},
+	}, display.AvatarGroupOptions{})
 }
 
-func demoAvatar(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(12).Children(func() {
-		display.Avatar(c, "Crychic UI", nil)
-		display.Avatar(c, "Ada", sampleBitmap)
+func demoAvatarStatus(log func(string)) {
+	status := ui.NewSignal(display.PresenceOffline)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Cycle").OnClick(func() {
+			status.Set((status.Peek() + 1) % 4)
+			log(fmt.Sprintf("status: %d", status.Peek()))
+		})
+		display.AvatarStatus("Ada", nil, status.Get)
 	})
 }
 
-func demoAvatarGroup(c *ui.Context, log func(string)) {
-	display.AvatarGroup(c, []string{"Ada Lovelace", "Grace Hopper", "Alan Turing", "Katherine Johnson"}, display.AvatarGroupOptions{})
+func demoPersona(log func(string)) {
+	display.Persona("Ada Lovelace", "Engineer", nil)
 }
 
-func demoAvatarStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	status := ui.Local(root, "status", func() display.PresenceStatus { return display.PresenceOffline })
-	root.Children(func() {
-		if ui.Button(c, "Cycle").Clicked() {
-			*status = (*status + 1) % 4
-			log(fmt.Sprintf("status: %d", *status))
-		}
-		display.AvatarStatus(c, "Ada", nil, *status)
+func demoInfoCard(log func(string)) {
+	display.InfoCard("Release", "Version two is ready.", func() { ui.Text("Read the notes") })
+}
+
+func demoMediaCard(log func(string)) {
+	display.MediaCard("Photo", "A useful caption", sampleBitmap())
+}
+
+func demoStatCard(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("revenue", 1234, log)
+		display.StatCard("Revenue", func() float64 { return float64(n.Get()) + 0.5 }, 4.5)
 	})
 }
 
-func demoPersona(c *ui.Context, log func(string)) {
-	display.Persona(c, "Ada Lovelace", "Engineer", nil)
-}
-
-func demoInfoCard(c *ui.Context, log func(string)) {
-	display.InfoCard(c, "Release", "Version two is ready.", func() { ui.Text(c, "Read the notes") })
-}
-
-func demoMediaCard(c *ui.Context, log func(string)) {
-	display.MediaCard(c, "Photo", "A useful caption", sampleBitmap)
-}
-
-func demoStatCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "revenue", 1234, log)
-		display.StatCard(c, "Revenue", float64(*n)+0.5, 4.5)
+func demoStat(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("users", 12, log)
+		display.Stat("Users", func() float64 { return float64(n.Get()) })
 	})
 }
 
-func demoStat(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "users", 12, log)
-		display.Stat(c, "Users", float64(*n))
+func demoKPI(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("growth", 12000, log)
+		value := func() float64 { return float64(n.Get()) }
+		delta := func() float64 { return float64(n.Get()-11900) / 100 }
+		display.KPI("Growth", value, delta)
 	})
 }
 
-func demoKPI(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "growth", 12000, log)
-		display.KPI(c, "Growth", float64(*n), float64(*n-11900)/100)
+func demoDelta(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("delta", 8, log)
+		display.Delta(func() float64 { return float64(n.Get() - 10) })
 	})
 }
 
-func demoDelta(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "delta", 8, log)
-		display.Delta(c, float64(*n-10))
+func demoListItem(log func(string)) {
+	display.ListItem("Inbox", "Three messages", display.ListItemOptions{
+		Icon:    "inbox",
+		OnClick: func() { log("open inbox") },
+	}, func() { ui.Text("Now") })
+}
+
+func demoDescriptionList(log func(string)) {
+	display.DescriptionList([]display.KeyValuePair{
+		{ID: "name", Key: "Name", Value: "Crychic"},
+		{ID: "kind", Key: "Kind", Value: "UI"},
 	})
 }
 
-func demoListItem(c *ui.Context, log func(string)) {
-	if display.ListItem(c, "Inbox", "Three messages", display.ListItemOptions{Icon: "inbox", Clickable: true}, func() {
-		ui.Text(c, "Now")
-	}).Clicked() {
-		log("open inbox")
-	}
-}
-
-func demoDescriptionList(c *ui.Context, log func(string)) {
-	display.DescriptionList(c, []display.KeyValuePair{{Key: "Name", Value: "Crychic"}, {Key: "Kind", Value: "UI"}})
-}
-
-func demoKeyValue(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	root.Children(func() {
-		n := counter(c, root, "status", 1, log)
-		display.KeyValue(c, "Status", fmt.Sprintf("Revision %d", *n))
+func demoKeyValue(log func(string)) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		n := counter("status", 1, log)
+		display.KeyValue("Status", func() string { return fmt.Sprintf("Revision %d", n.Get()) })
 	})
 }
 
-func demoTimeline(c *ui.Context, log func(string)) {
-	display.Timeline(c, []string{"Created", "Reviewed", "Shipped"})
-}
-
-func demoActivity(c *ui.Context, log func(string)) {
-	display.Activity(c, "Ada", "edited", "Spec", "now")
-}
-
-func demoRibbon(c *ui.Context, log func(string)) {
-	display.Ribbon(c, "New", func() { ui.Box(c).Size(160, 100).Background(c.Theme().Surface) })
-}
-
-func demoIndicator(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	on := ui.Local(root, "on", func() bool { return false })
-	root.Children(func() {
-		if ui.Toggle(c, on, "Success").Changed() {
-			log(fmt.Sprintf("on: %v", *on))
-		}
-		color := c.Theme().Accent
-		if *on {
-			color = c.Theme().Success
-		}
-		display.Indicator(c, color)
+func demoTimeline(log func(string)) {
+	display.Timeline([]display.TimelineItem{
+		{ID: "created", Text: "Created"},
+		{ID: "reviewed", Text: "Reviewed"},
+		{ID: "shipped", Text: "Shipped"},
 	})
 }
 
-func demoIconView(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	settings := ui.Local(root, "settings", func() bool { return false })
-	root.Children(func() {
-		if ui.Toggle(c, settings, "Settings").Changed() {
-			log(fmt.Sprintf("settings: %v", *settings))
-		}
-		name := "house"
-		if *settings {
-			name = "settings"
-		}
-		display.IconView(c, name, display.IconViewOptions{})
+func demoActivity(log func(string)) {
+	display.Activity("Ada", "edited", "Spec", "now")
+}
+
+func demoRibbon(log func(string)) {
+	display.Ribbon("New", func() { ui.Box().Style(s.Size(160, 100), s.Background(s.Palette.Surface)) })
+}
+
+func demoIndicator(log func(string)) {
+	on := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(on, "Success").OnChange(func() { log(fmt.Sprintf("on: %v", on.Peek())) })
+		display.Indicator(func() s.Color {
+			if on.Get() {
+				return s.Palette.Success
+			}
+			return s.Palette.Accent
+		})
 	})
 }
 
-func demoIconBox(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	success := ui.Local(root, "success", func() bool { return false })
-	root.Children(func() {
-		if ui.Toggle(c, success, "Success").Changed() {
-			log(fmt.Sprintf("success: %v", *success))
-		}
-		color := c.Theme().Accent
-		if *success {
-			color = c.Theme().Success
-		}
-		display.IconBox(c, "bell", display.IconBoxOptions{Color: color})
+func demoIconView(log func(string)) {
+	settings := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(settings, "Settings").OnChange(func() { log(fmt.Sprintf("settings: %v", settings.Peek())) })
+		display.IconView(func() string {
+			if settings.Get() {
+				return "settings"
+			}
+			return "house"
+		}, display.IconViewOptions{})
 	})
 }
 
-func demoLogo(c *ui.Context, log func(string)) {
-	display.Logo(c, "sparkles", "CrychicUI")
+func demoIconBox(log func(string)) {
+	success := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Toggle(success, "Success").OnChange(func() { log(fmt.Sprintf("success: %v", success.Peek())) })
+		display.IconBox("bell", display.IconBoxOptions{Color: func() s.Color {
+			if success.Get() {
+				return s.Palette.Success
+			}
+			return s.Palette.Accent
+		}})
+	})
 }
 
-func demoPlaceholder(c *ui.Context, log func(string)) {
-	display.Placeholder(c, "Drop files", 240, 120)
+func demoLogo(log func(string)) {
+	display.Logo("sparkles", "CrychicUI")
+}
+
+func demoPlaceholder(log func(string)) {
+	display.Placeholder("Drop files", 240, 120)
 }

@@ -1,6 +1,8 @@
 package input
 
 import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,30 +14,39 @@ type AutosizeInputOptions struct {
 }
 
 // AutosizeInput follows its text width with a transition.
-func AutosizeInput(c *ui.Context, value *string, o AutosizeInputOptions) ui.Element {
+func AutosizeInput(value *ui.Signal[string], o AutosizeInputOptions) ui.Element {
 	if value == nil {
 		panic("input: AutosizeInput needs a value")
 	}
-	if o.MinWidth == 0 {
-		o.MinWidth = c.Theme().Rem(8)
-	}
-	if o.MaxWidth == 0 {
-		o.MaxWidth = c.Theme().Rem(40)
-	}
-	if !finite(float64(o.MinWidth)) || !finite(float64(o.MaxWidth)) || o.MinWidth <= 0 || o.MaxWidth < o.MinWidth {
-		panic("input: AutosizeInput needs valid width bounds")
-	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
+	low, high := orRem(o.MinWidth, 8), orRem(o.MaxWidth, 40)
+	root := ui.Box().Style(s.AlignSelf(s.Start), ui.Animate(&ui.Transition{Animation: ui.Snappy, Width: true}),
+		s.MaxWidth(high), s.MinWidth(func() float32 {
+			if !positive(low()) || !positive(high()) || high() < low() {
+				panic("input: AutosizeInput needs valid width bounds")
+			}
+			return low()
+		}))
 	return root.Children(func() {
-		text := *value
-		if text == "" {
-			text = o.Placeholder
-		}
-		textWidth, _ := c.MeasureText(0, ui.Span{Text: text})
-		target := min(o.MaxWidth, max(o.MinWidth, textWidth+t.Space(6)))
-		width := root.AnimateTo("width", target, ui.Snappy)
-		in := ui.TextInputBase(c, value).Width(width).Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		changed(root, in)
+		// An unseen copy of the text gives the width.
+		ui.Text(func() string {
+			if value.Get() == "" {
+				return o.Placeholder
+			}
+			return value.Get()
+		}).AccessHidden(true).BaseStyle(s.Padding(0, 12)).Style(s.Invisible(true), s.NoWrap(true), s.Height(0))
+		in := boxed(value, o.Placeholder)
+		in.Label(o.Placeholder)
+		forward(root, in.Element)
 	})
 }
+
+// orRem is size, or n rem for zero.
+func orRem(size, n float32) func() float32 {
+	if size != 0 {
+		return func() float32 { return size }
+	}
+	return kit.Rem(n)
+}
+
+// positive reports whether a size is finite and above zero.
+func positive(size float32) bool { return finite(float64(size)) && size > 0 }

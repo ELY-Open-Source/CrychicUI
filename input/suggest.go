@@ -5,56 +5,81 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Suggest is a text input with filtering styled suggestions.
-func Suggest(c *ui.Context, label string, value *string, suggestions []string) ui.Element {
+func Suggest(label string, value *ui.Signal[string], suggestions []string) ui.Element {
 	if value == nil || len(suggestions) == 0 {
 		panic("input: Suggest needs a value and suggestions")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	open := ui.Local(root, "open", func() bool { return false })
-	dismissed := ui.Local(root, "dismissed", func() string { return "" })
-	lastQuery := ui.Local(root, "lastQuery", func() string { return *value })
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder(label).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border)
-		changed(root, in)
-		var matches []string
-		for _, item := range suggestions {
-			if strings.Contains(strings.ToLower(item), strings.ToLower(*value)) {
-				matches = append(matches, item)
-			}
+		name := caption(label)
+		in := themed(value, label)
+		in.LabelledBy(name)
+		forward(root, in.Element)
+		offer(root, in.Element, value, "Suggest", func() typing {
+			return typing{token: value.Get(), wants: in.Focused()}
+		}, func() []string { return containing(suggestions, value.Get()) }, value.Set)
+	})
+}
+
+// containing returns the items holding text in any case.
+func containing(items []string, text string) []string {
+	var found []string
+	for _, item := range items {
+		if strings.Contains(strings.ToLower(item), strings.ToLower(text)) {
+			found = append(found, item)
 		}
-		if *value != *lastQuery {
-			*dismissed = ""
-			*lastQuery = *value
+	}
+	return found
+}
+
+// typing is the text that matches are offered for.
+type typing struct {
+	token string
+	// wants opens the list; ends closes it.
+	wants, ends bool
+}
+
+// offer lists matches below in until picked or dismissed.
+func offer(root, in ui.Element, value *ui.Signal[string], component string, now func() typing, matches func() []string, pick func(string)) {
+	open := ui.NewSignal(false)
+	last := ui.Untrack(now).token
+	dismissed := ""
+	ui.Watch(now, func(t, _ typing) {
+		if t.token != last {
+			last, dismissed = t.token, ""
 		}
-		if in.Focused() && len(matches) > 0 && *dismissed != *value {
-			*open = true
+		if t.ends {
+			open.Set(false)
+		} else if t.wants && dismissed != t.token && len(matches()) > 0 {
+			open.Set(true)
 		}
-		panel := ui.Popover(c, in, open, func() {
-			ui.Column(c).Gap(t.Space(1)).Children(func() {
-				for i, item := range matches {
-					c.Key(i)
-					row := ui.Button(c, item).FillWidth().Justify(ui.Start)
-					if kit.Clicked(row, sound.Select) {
-						*value = item
-						*lastQuery = item
-						*open = false
-						*dismissed = item
+	})
+	ui.Watch(open.Get, func(on, was bool) {
+		if was && !on {
+			dismissed = now().token
+		}
+	})
+	ui.Popover(in, open, func(panel ui.Element) {
+		panel.Style(s.MinWidth(in.LayoutBounds().W))
+		ui.Dynamic(func() {
+			for i, item := range matches() {
+				kit.OnClick(ui.Button(item).Style(filled, s.Justify(s.Start)), sound.Select, func() {
+					was := value.Peek()
+					pick(item)
+					last = now().token
+					dismissed = last
+					open.Set(false)
+					if value.Peek() != was {
 						root.SetChanged()
-						kit.Log("Suggest", "selected", "index", i)
 					}
-				}
-			})
+					kit.Log(component, "selected", "index", i)
+				})
+			}
 		})
-		if panel.Dismissed() {
-			*open = false
-			*dismissed = *value
-		}
 	})
 }

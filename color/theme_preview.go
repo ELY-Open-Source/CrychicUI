@@ -1,42 +1,80 @@
 package color
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var (
+	previewBar  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Height(24), s.Padding(0, 8))
+	previewSide = s.Of(s.Width(64), s.Gap(8), s.Padding(8))
+	previewBtn  = s.Of(s.Align(s.Center), s.Justify(s.Center), s.Size(64, 20))
+	smooth      = ui.Animate(&ui.Transition{Animation: ui.Smooth, Colors: true})
+)
 
 // ThemePreview draws a small window in th; colors animate.
-func ThemePreview(c *ui.Context, label string, th *ui.Theme) ui.Element {
-	if label == "" || th == nil {
-		panic("color: ThemePreview needs a label and a theme")
+func ThemePreview[T ui.ThemeValue](label string, th T) ui.Element {
+	const need = "color: ThemePreview needs a label and a theme"
+	if label == "" || kit.IsNil(th) {
+		panic(need)
 	}
-	t := c.Theme()
-	tint := func(e ui.Element, key string, col ui.Color) ui.Element {
-		return e.Background(e.AnimateColor(key, col, ui.Smooth))
+	var read func() *ui.Theme
+	switch x := any(th).(type) {
+	case *ui.Theme:
+		read = func() *ui.Theme { return x }
+	case func() *ui.Theme:
+		read = x
+	case ui.Reader[*ui.Theme]:
+		read = x.Get
 	}
-	bar := func(key string, w float32, col ui.Color) {
-		tint(ui.Box(c).Size(w, t.Space(1.5)).Radius(999), key, col)
+	look := func() *ui.Theme {
+		t := read()
+		if t == nil {
+			panic(need)
+		}
+		return t
 	}
-	root := ui.Column(c).Size(t.Space(64), t.Space(40)).Radius(t.Radius).Clip().Role(ui.RoleImage).Label(label)
-	tint(root, "bg", th.Background).Border(1, root.AnimateColor("edge", th.Border, ui.Smooth))
-	return root.Children(func() {
-		top := ui.Row(c).FillWidth().Height(t.Space(6)).Gap(t.Space(1)).AlignItems(ui.Center).PaddingX(t.Space(2))
-		tint(top, "top", th.Surface).Children(func() {
-			for i, col := range []ui.Color{th.Danger, th.Warning, th.Success} {
-				c.Key(i)
-				tint(ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999), "dot", col)
+	shade := func(pick func(t *ui.Theme) s.Color) func() s.Color {
+		return func() s.Color {
+			t := look()
+			return t.Resolve(pick(t))
+		}
+	}
+	tint := func(e ui.Element, pick func(t *ui.Theme) s.Color) ui.Element {
+		return e.Style(s.Background(shade(pick)), smooth)
+	}
+	bar := func(w float32, pick func(t *ui.Theme) s.Color) {
+		tint(ui.Box().BaseStyle(s.Size(w, 6)).Style(s.Radius(999)), pick)
+	}
+	background := func(t *ui.Theme) s.Color { return t.Background }
+	surface := func(t *ui.Theme) s.Color { return t.Surface }
+	muted := func(t *ui.Theme) s.Color { return t.TextMuted }
+	accent := func(t *ui.Theme) s.Color { return t.Accent }
+	root := ui.Column().BaseStyle(s.Size(256, 160)).Style(s.Radius(kit.Radius(1)), s.Overflow(s.Clip), s.BorderWidth(1),
+		s.BorderColor(shade(func(t *ui.Theme) s.Color { return t.Border }))).Role(ui.RoleImage).Label(label)
+	return tint(root, background).Children(func() {
+		tint(ui.Box().BaseStyle(previewBar).Style(s.Width(s.Fill)), surface).Children(func() {
+			for _, dot := range []func(t *ui.Theme) s.Color{
+				func(t *ui.Theme) s.Color { return t.Danger },
+				func(t *ui.Theme) s.Color { return t.Warning },
+				func(t *ui.Theme) s.Color { return t.Success },
+			} {
+				tint(ui.Box().BaseStyle(s.Size(8, 8)).Style(s.Radius(999)), dot)
 			}
 		})
-		ui.Row(c).FillWidth().Grow(1).Children(func() {
-			side := ui.Column(c).Width(t.Space(16)).FillHeight().Gap(t.Space(2)).Padding(t.Space(2))
-			tint(side, "side", th.Surface).Children(func() {
-				bar("s1", t.Space(10), th.TextMuted)
-				bar("s2", t.Space(8), th.TextMuted)
-				bar("s3", t.Space(9), th.Accent)
+		ui.Box().Style(row, s.Width(s.Fill), s.Grow(1)).Children(func() {
+			tint(ui.Column().BaseStyle(previewSide).Style(s.Height(s.Fill)), surface).Children(func() {
+				bar(40, muted)
+				bar(32, muted)
+				bar(36, accent)
 			})
-			ui.Column(c).Grow(1).Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-				bar("h", t.Space(24), th.Text)
-				bar("b1", t.Space(36), th.TextMuted)
-				bar("b2", t.Space(30), th.TextMuted)
-				btn := ui.Box(c).Size(t.Space(16), t.Space(5)).Radius(th.Radius).Center()
-				tint(btn, "btn", th.Accent).Children(func() { bar("label", t.Space(8), th.AccentText) })
+			ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(s.Grow(1)).Children(func() {
+				bar(96, func(t *ui.Theme) s.Color { return t.Text })
+				bar(144, muted)
+				bar(120, muted)
+				button := ui.Box().BaseStyle(previewBtn).Style(s.Radius(func() float32 { return look().Radius }))
+				tint(button, accent).Children(func() { bar(32, func(t *ui.Theme) s.Color { return t.AccentText }) })
 			})
 		})
 	})

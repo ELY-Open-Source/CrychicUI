@@ -3,68 +3,81 @@ package home
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Room is one tab; On counts devices switched on.
 type Room struct {
-	Name, Icon string
-	On         int
+	ID, Name, Icon string
+	On             int
 }
 
 // RoomsOptions word the tabs; On takes the count.
 type RoomsOptions struct{ Label, On string }
 
+var (
+	roomBase = s.Of(row, s.Justify(s.Center), s.Padding(8, 14))
+	roomLook = s.Of(kept, pill, s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.TextColor(s.Palette.Text),
+		s.Background(s.Palette.Background), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+)
+
 // Rooms picks a room from a tab strip; cue Select.
-func Rooms(c *ui.Context, rooms []Room, picked *string, o RoomsOptions) ui.Element {
+func Rooms[V ui.ListValue[Room]](rooms V, picked *ui.Signal[string], o RoomsOptions) ui.Element {
 	def(&o.Label, "Rooms")
 	def(&o.On, "%d on")
-	names := make([]string, len(rooms))
-	for i, r := range rooms {
-		if r.Icon == "" || r.On < 0 {
-			panic(fmt.Sprintf("home: Rooms room %q needs an icon and an on count of 0 or more", r.Name))
+	text := fmt.Sprintf("home: Rooms %q needs rooms and a picked name among them", o.Label)
+	read := kit.List[Room](rooms)
+	if read == nil || picked == nil {
+		panic(text)
+	}
+	id := func(r Room) string { return r.ID }
+	list := listed(read, id, fmt.Sprintf("home: Rooms %q", o.Label), func(all []Room) {
+		for _, r := range all {
+			if r.Icon == "" || r.On < 0 {
+				panic(fmt.Sprintf("home: Rooms room %q needs an icon and an on count of 0 or more", r.Name))
+			}
 		}
-		names[i] = r.Name
-	}
-	if len(rooms) == 0 || picked == nil || !slices.Contains(names, *picked) {
-		panic(fmt.Sprintf("home: Rooms %q needs rooms and a picked name among them", o.Label))
-	}
-	unique("Rooms", names)
-	t := c.Theme()
-	root := ui.ScrollHorizontal(c).FillWidth().Role(ui.RoleGroup).Label(o.Label)
-	root.Children(func() {
-		strip := ui.Row(c).Gap(t.Space(2)).Padding(t.Space(1), 0)
-		strip.Children(func() {
-			for i, r := range rooms {
-				on := r.Name == *picked
-				c.Key(strconv.Quote(r.Name))
-				b := kit.Press(ui.ButtonBase(c).Label(r.Name).Checked(on).Shrink(0).Padding(t.Space(2), t.Space(3.5)).Radius(999))
-				b.Border(1, b.AnimateColor("edge", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent, unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(on)), ui.Snappy))
-				kit.Stagger(c, strip, b, i).Children(func() {
-					ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						glyph(c, r.Icon, 16)
-						ui.Text(c, r.Name).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-						if r.On > 0 {
-							c.Key("count")
-							kit.Numeric(c, fmt.Sprintf(o.On, r.On)).FontSize(t.Rem(0.66)).Shrink(0).Padding(0, t.Space(1.5)).Radius(999).
-								Background(t.Background.Alpha(0.2*unit(on)).Mix(t.SurfaceHover, 1-unit(on)))
-						}
-					})
-				})
-				if b.Clicked() && !on {
-					*picked = r.Name
+		if !slices.Contains(column(all, id), picked.Get()) {
+			panic(text)
+		}
+		unique("Rooms", column(all, func(r Room) string { return r.Name }))
+	})
+	root := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), filled).Role(ui.RoleGroup).Label(o.Label)
+	return root.Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(8), s.Padding(4, 0)).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(id string, room func() Room) {
+				on := func() bool { return picked.Get() == id }
+				b := kit.Press(ui.ButtonBase().BaseStyle(roomBase).Style(roomLook).Label(func() string { return room().Name }).Checked(on))
+				b.OnClick(func() {
+					if picked.Peek() == id {
+						return
+					}
+					picked.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Select)
-					kit.Log("Rooms", "picked", "index", i)
-				}
-			}
+					kit.Log("Rooms", "picked", "index", slices.IndexFunc(list.all.Peek(), func(r Room) bool { return r.ID == id }))
+				})
+				stagger(b).Children(func() { roomTab(room, on, o.On) })
+			})
 		})
 	})
-	return root
+}
+
+// roomTab is a tab's icon, name and count.
+func roomTab(room func() Room, on func() bool, count string) {
+	ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+		ui.Icon(func() *ui.SVG { return icon.Must(room().Icon) }).Style(s.Size(16, 16), kept)
+		word(func() string { return room().Name }, 0.8).Style(bold)
+		ui.Show(func() bool { return room().On > 0 }, func() {
+			kit.Numeric(func() string { return fmt.Sprintf(count, room().On) }).BaseStyle(s.Padding(0, 6)).
+				Style(s.FontSize(kit.Rem(0.66)), kept, pill, s.Background(pick(on, s.Palette.Background.Alpha(0.2), s.Palette.SurfaceHover)))
+		})
+	})
 }

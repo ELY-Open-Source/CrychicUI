@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,11 +25,12 @@ type HomeSummaryOptions struct {
 	Inside, Lights, Devices, Energy, Degrees, Usage, Locked, Unlocked, Alerts string
 }
 
+var statBase = s.Of(s.Gap(4), s.Padding(10))
+
 // HomeSummary is an overview of the home's state.
-func HomeSummary(c *ui.Context, s HomeStatus, o HomeSummaryOptions) ui.Element {
-	if strings.TrimSpace(s.Name) == "" || !(s.Inside >= -60 && s.Inside <= 60) || !(s.Energy >= 0 && s.Energy <= 1e6) ||
-		s.Lights < 0 || s.On < 0 || s.Alerts < 0 {
-		panic(fmt.Sprintf("home: HomeSummary %q needs -60 to 60 degrees, 0 to 1e6 kWh and counts of 0 or more", s.Name))
+func HomeSummary(status func() HomeStatus, o HomeSummaryOptions) ui.Element {
+	if status == nil {
+		panic("home: HomeSummary requires non-nil status")
 	}
 	def(&o.Inside, "Inside")
 	def(&o.Lights, "Lights on")
@@ -39,47 +41,58 @@ func HomeSummary(c *ui.Context, s HomeStatus, o HomeSummaryOptions) ui.Element {
 	def(&o.Locked, "All doors locked")
 	def(&o.Unlocked, "A door is unlocked")
 	def(&o.Alerts, "%d alerts")
-	t := c.Theme()
-	status, mark, ink := o.Locked, "shield-check", t.Success
-	switch {
-	case s.Alerts > 0:
-		status, mark, ink = fmt.Sprintf(o.Alerts, s.Alerts), "shield-alert", t.Danger
-	case !s.Locked:
-		status, mark, ink = o.Unlocked, "lock-open", t.Warning
-	}
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			tile(c, "house", t.Accent, t.Space(11), true)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, s.Name).FontSize(t.Rem(1)).Bold().FillWidth().MinWidth(0).SingleLine()
-				ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(ink).Children(func() {
-					c.Key(mark)
-					kit.Arrive(glyph(c, mark, 14), ui.Pose{Scale: 0.6, Fade: 1}, 0)
-					ui.Text(c, status).FontSize(t.Rem(0.76)).Bold().Grow(1).MinWidth(0).SingleLine()
-				})
-			})
+	now := ui.NewMemo(func() HomeStatus {
+		v := status()
+		if strings.TrimSpace(v.Name) == "" || !(v.Inside >= -60 && v.Inside <= 60) || !(v.Energy >= 0 && v.Energy <= 1e6) ||
+			v.Lights < 0 || v.On < 0 || v.Alerts < 0 {
+			panic(fmt.Sprintf("home: HomeSummary %q needs -60 to 60 degrees, 0 to 1e6 kWh and counts of 0 or more", v.Name))
+		}
+		return v
+	})
+	return card(cardBase).Role(ui.RoleGroup).Children(func() {
+		ui.Row().BaseStyle(lineBase).Style(filled).Children(func() {
+			tile(always("house"), always(s.Palette.Accent), 11, always(true))
+			heading(func() string { return now.Get().Name }, 1, 2, func() { homeAlert(now, o) })
 		})
-		grid := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2))
-		grid.Children(func() {
-			stats := [4][3]string{
-				{o.Inside, fmt.Sprintf(o.Degrees, strconv.FormatFloat(math.Round(s.Inside*10)/10, 'f', 1, 64)), "thermometer"},
-				{o.Lights, number(c, s.Lights), "lightbulb"},
-				{o.Devices, number(c, s.On), "plug"},
-				{o.Energy, fmt.Sprintf(o.Usage, strconv.FormatFloat(s.Energy, 'f', 1, 64)), "zap"},
-			}
-			for i, st := range stats {
-				cell := ui.Column(c).MinWidth(0).Gap(t.Space(1)).Padding(t.Space(2.5)).Radius(t.Radius).Background(t.SurfaceHover.Alpha(0.6))
-				kit.Stagger(c, grid, cell, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-						glyph(c, st[2], 14)
-						ui.Text(c, st[0]).FontSize(t.Rem(0.68)).Grow(1).MinWidth(0).SingleLine()
+		ui.Box().BaseStyle(pairBase).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			stat := func(name, mark string, value func() string) {
+				cell := ui.Column().BaseStyle(statBase).Style(s.MinWidth(0), s.Radius(kit.Radius(1)), soft)
+				stagger(cell).Children(func() {
+					ui.Row().BaseStyle(row, s.Gap(6)).Style(filled, muted).Children(func() {
+						glyph(mark, 14)
+						line(name, 0.68).Style(s.Grow(1))
 					})
-					kit.Numeric(c, st[1]).FontSize(t.Rem(1.1)).Bold().FillWidth().MinWidth(0).SingleLine().
-						ContentTransition(ui.ContentTransition{Numeric: true})
+					kit.Numeric(value).Style(s.FontSize(kit.Rem(1.1)), bold, filled, s.MinWidth(0), s.SingleLine(true))
 				})
 			}
+			stat(o.Inside, "thermometer", func() string {
+				return fmt.Sprintf(o.Degrees, strconv.FormatFloat(math.Round(now.Get().Inside*10)/10, 'f', 1, 64))
+			})
+			stat(o.Lights, "lightbulb", number(func() int { return now.Get().Lights }))
+			stat(o.Devices, "plug", number(func() int { return now.Get().On }))
+			stat(o.Energy, "zap", func() string { return fmt.Sprintf(o.Usage, strconv.FormatFloat(now.Get().Energy, 'f', 1, 64)) })
 		})
 	})
-	return root
+}
+
+// homeAlert is the line under the name: alerts, then locks.
+func homeAlert(now *ui.Memo[HomeStatus], o HomeSummaryOptions) {
+	type look struct {
+		text, mark string
+		ink        s.Color
+	}
+	at := ui.NewMemo(func() look {
+		switch v := now.Get(); {
+		case v.Alerts > 0:
+			return look{fmt.Sprintf(o.Alerts, v.Alerts), "shield-alert", s.Palette.Danger}
+		case !v.Locked:
+			return look{o.Unlocked, "lock-open", s.Palette.Warning}
+		}
+		return look{o.Locked, "shield-check", s.Palette.Success}
+	})
+	ui.Row().BaseStyle(row, s.Gap(6)).Style(filled, s.TextColor(func() s.Color { return at.Get().ink })).Children(func() {
+		swap(func() string { return at.Get().mark }, 14)
+		line(func() string { return at.Get().text }, 0.76).Style(bold, s.Grow(1))
+	})
 }

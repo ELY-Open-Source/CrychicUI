@@ -6,47 +6,55 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var optionLook = s.Checked(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+
 // ComboField is a styled combobox with a scaling popup.
-func ComboField(c *ui.Context, label string, selected *string, options []string) ui.Element {
-	if selected == nil || !slices.Contains(options, *selected) {
+func ComboField(label string, selected *ui.Signal[string], options []string) ui.Element {
+	if selected == nil {
 		panic("input: ComboField needs a selected option")
 	}
-	t := c.Theme()
-	root := ui.Box(c).FillWidth()
-	text := ui.Local(root, "text", func() string { return *selected })
+	c := ui.Current()
+	text := ui.NewSignal("")
+	root := ui.Box().Style(filled)
 	return root.Children(func() {
-		c.Key("combo")
-		combo := ui.ComboboxBase(c, text)
-		combo.Input.FillWidth().Label(label).Placeholder(label).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border)
-		if !combo.Input.Focused() && *text != *selected {
-			*text = *selected
-		}
-		combo.Popup(func(panel ui.Element) {
-			panel.Padding(t.Space(1)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-			kit.Arrive(panel, ui.Pose{Scale: 0.96, Fade: 1}, 0)
-			shown := options
-			if combo.Filtering() {
-				shown = matchingOptions(options, *text)
+		combo := ui.ComboboxBase(text)
+		in := combo.Input.Placeholder(label)
+		in.Label(label).BaseStyle(s.Cursor(s.CursorText), fieldPad).
+			Style(filled, s.MinWidth(0), frameLook, s.Radius(kit.Radius(1)))
+		ui.Watch(func() string {
+			if !slices.Contains(options, selected.Get()) {
+				panic("input: ComboField needs a selected option")
 			}
-			for _, option := range shown {
-				item := combo.Item(option).Padding(t.Space(2), t.Space(3)).Radius(t.Radius - t.Space(0.5))
-				if item.Highlighted() {
-					item.Background(t.Accent).TextColor(t.AccentText)
-				}
-				item.Children(func() { ui.Text(c, option) })
+			return selected.Get()
+		}, func(now, _ string) {
+			if !in.Focused() {
+				text.Set(now)
 			}
 		})
-		if chosen, ok := combo.Chosen(); ok {
-			*selected = chosen
-			*text = chosen
-			root.SetChanged()
-			sound.Play(sound.Select)
-			kit.Log("ComboField", "selected", "index", slices.Index(options, chosen))
-		}
+		in.OnFocusLeave(func() { text.Set(selected.Peek()) })
+		combo.Popup(func(panel ui.Element) {
+			// BaseStyle drops the width Popup gave the panel.
+			panel.BaseStyle(s.Padding(4)).Style(frameLook, s.Radius(kit.Radius(1)), s.MinWidth(combo.Input.LayoutBounds().W))
+			kit.Arrive(panel, kit.From{Scale: 0.96, Fade: 1}, 0)
+			ui.Dynamic(func() {
+				for _, option := range matchingOptions(options, combo.Filter()) {
+					row := combo.Item(option).BaseStyle(across, fieldPad)
+					row.Style(optionLook, s.Radius(func() float32 { return max(0, c.Theme().Radius-c.Theme().Space(0.5)) }))
+					row.OnClick(func() {
+						sound.Play(sound.Select)
+						kit.Log("ComboField", "selected", "index", slices.Index(options, option))
+						if option != selected.Peek() {
+							selected.Set(option)
+							root.SetChanged()
+						}
+					}).Children(func() { ui.Text(option) })
+				}
+			})
+		}, ui.Placement{})
 	})
 }
 

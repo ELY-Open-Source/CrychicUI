@@ -6,25 +6,20 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var flicker = []ui.Keyframe{{Value: 1}, {At: 450 * time.Millisecond, Value: 1.08, Ease: ui.Linear},
+	{At: 900 * time.Millisecond, Value: 1, Ease: ui.Linear}}
+
 // Streak is a flickering flame beside a rolling day count.
-func Streak(c *ui.Context, days int) ui.Element {
-	if days < 0 {
-		panic("display: Streak days must be non-negative")
-	}
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center)
-	return root.Children(func() {
-		flame := ui.Icon(c, icon.Must("flame")).Size(16, 16).TextColor(t.Warning)
-		phase := root.Loop("flicker", 900*time.Millisecond, ui.Linear)
-		pulse := phase * 2
-		if pulse > 1 {
-			pulse = 2 - pulse
-		}
-		scale := 1 + 0.08*pulse
-		flame.Scale(scale, scale)
-		kit.Numeric(c, strconv.Itoa(days)).Bold().FontSize(t.Rem(1.25))
+func Streak(days func() int) ui.Element {
+	need(days, "Streak", "days")
+	n := checked(days, natural, "display: Streak days must be non-negative")
+	return ui.Box().BaseStyle(valueBase).Children(func() {
+		scale := ui.Keyframes(flicker, ui.KeyframeOptions{Repeat: ui.RepeatForever})
+		ui.Icon(icon.Must("flame")).Style(s.Size(16, 16), s.TextColor(s.Palette.Warning), ui.LivePose(ui.AnimatedPose{Scale: scale}))
+		kit.Numeric(func() string { return strconv.Itoa(n.Get()) }).Style(s.FontWeight(s.Bold), s.FontSize(kit.Rem(1.25)))
 	})
 }

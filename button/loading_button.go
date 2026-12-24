@@ -1,27 +1,25 @@
 package button
 
 import (
-	"time"
-
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// LoadingButton shows a spinner and disables while busy.
-func LoadingButton(c *ui.Context, label string, busy bool) ui.Element {
-	t := c.Theme()
-	spring := ui.Snappy
-	b := textBase(c, label).Disabled(busy).Border(1, t.Border).Background(t.Surface).
-		Transition(ui.ElementTransition{Size: true, Animation: &spring})
-	b.Children(func() {
-		if busy {
-			spin := ui.Icon(c, icon.Must("loader-circle")).Size(16, 16)
-			spin.Rotate(spin.Loop("spin", time.Second, ui.Linear) * 360)
+// LoadingButton shows a spinner and takes no clicks while busy.
+func LoadingButton[L ui.StringValue, B ui.BoolValue](label L, busy B, onClick func()) ui.Element {
+	b := textBase("LoadingButton", label).Style(surface, resizing)
+	needs("LoadingButton", label, "busy", busy)
+	needs("LoadingButton", label, "onClick", onClick)
+	loading := ui.NewMemo(flag(busy))
+	return b.Style(s.When(loading, faded)).Busy(loading).OnClick(func() {
+		if loading.Peek() {
+			return
 		}
-		ui.Text(c, label).SingleLine()
+		sound.Play(sound.Tap)
+		onClick()
+	}).Children(func() {
+		ui.Show(loading, func() { glyph("loader-circle").Style(spinning(loading.Get)) })
+		words(label)
 	})
-	kit.Clicked(b, sound.Tap)
-	return b
 }

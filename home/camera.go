@@ -6,58 +6,83 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CameraOptions word the tile; Format lays out the frame time.
 type CameraOptions struct{ Room, Live, Offline, Format string }
 
+var (
+	tagBase = s.Of(row, s.Gap(6), s.Padding(2, 8))
+	corner  = s.Position(s.Absolute)
+)
+
 // Camera shows a live frame; nil frame is offline.
-func Camera(c *ui.Context, name string, frame *ui.Bitmap, at time.Time, o CameraOptions) ui.Element {
-	if strings.TrimSpace(name) == "" || frame != nil && at.IsZero() {
-		panic(fmt.Sprintf("home: Camera %q needs a name and a frame time", name))
+func Camera(name string, frame func() *ui.Bitmap, at func() time.Time, o CameraOptions) ui.Element {
+	text := fmt.Sprintf("home: Camera %q needs a name and a frame time", name)
+	if strings.TrimSpace(name) == "" || frame != nil && at == nil {
+		panic(text)
 	}
 	def(&o.Live, "LIVE")
 	def(&o.Offline, "Offline")
 	def(&o.Format, "15:04:05")
-	t := c.Theme()
-	root := card(c).Clip().Role(ui.RoleGroup)
-	root.Children(func() {
-		view := ui.Box(c).FillWidth().AspectRatio(16.0 / 9).Clip().Background(t.Text.Mix(t.Background, 0.15))
-		view.Children(func() {
-			if frame == nil {
-				ui.Column(c).Fill().Center().Gap(t.Space(1.5)).TextColor(t.Background.Alpha(0.7)).Children(func() {
-					glyph(c, "video-off", 24)
-					ui.Text(c, o.Offline).FontSize(t.Rem(0.78)).Bold().Shrink(0)
+	if frame == nil {
+		frame = always[*ui.Bitmap](nil)
+	}
+	now := ui.NewMemo(func() *ui.Bitmap {
+		f := frame()
+		if f != nil && at().IsZero() {
+			panic(text)
+		}
+		return f
+	})
+	live := func() bool { return now.Get() != nil }
+	root := card().Style(s.Overflow(s.Clip)).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().Style(filled, s.AspectRatio(16.0/9), s.Overflow(s.Clip), s.Background(mix(s.Palette.Text, s.Palette.Background, 0.15))).
+			Children(func() {
+				ui.Show(live, func() {
+					cameraFrame(now)
+					cameraTags(func() string { return at().Format(o.Format) }, o.Live)
+				}, func() {
+					ui.Column().BaseStyle(middle, s.Gap(6)).Style(whole, s.TextColor(s.Palette.Background.Alpha(0.7))).Children(func() {
+						glyph("video-off", 24)
+						word(o.Offline, 0.78).Style(bold)
+					})
 				})
-				return
-			}
-			kit.Arrive(ui.Image(c, frame).Fill().Fit(ui.Cover), ui.Pose{Scale: 1.04, Fade: 1}, 0)
-			ui.Row(c).Absolute().Left(t.Space(2.5)).Top(t.Space(2.5)).Gap(t.Space(1.5)).AlignItems(ui.Center).
-				Padding(t.Space(0.5), t.Space(2)).Radius(t.Radius).Background(t.Danger).TextColor(t.AccentText).Children(func() {
-				dot := ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Shrink(0).Radius(999).Background(t.AccentText)
-				beat := dot.Loop("beat", 1200*time.Millisecond, ui.EaseInOut)
-				dot.Opacity(0.35 + 0.65*(1-beat))
-				ui.Text(c, o.Live).FontSize(t.Rem(0.68)).Bold().Shrink(0)
 			})
-			ui.Row(c).Absolute().Right(t.Space(2.5)).Bottom(t.Space(2.5)).Padding(t.Space(0.5), t.Space(2)).Radius(t.Radius).
-				Background(t.Text.Alpha(0.55)).TextColor(t.Background).Children(func() {
-				kit.Numeric(c, at.Format(o.Format)).Font("monospace").FontSize(t.Rem(0.68)).Bold().Shrink(0)
-			})
-		})
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(3)).Children(func() {
-			mark := "cctv"
-			if frame == nil {
-				mark = "video-off"
-			}
-			tile(c, mark, t.Accent, t.Space(9), frame != nil)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-				ui.Text(c, name).FontSize(t.Rem(0.88)).Bold().FillWidth().MinWidth(0).SingleLine()
-				if o.Room != "" {
-					kit.Muted(c, o.Room).FontSize(t.Rem(0.72)).FillWidth().MinWidth(0).SingleLine()
-				}
-			})
+		ui.Row().BaseStyle(row, s.Gap(10), s.Padding(12)).Style(filled).Children(func() {
+			tile(pick(live, "cctv", "video-off"), always(s.Palette.Accent), 9, live)
+			heading(name, 0.88, 1, func() { place(o.Room) })
 		})
 	})
-	return root
+}
+
+// cameraFrame shows the newest frame there was.
+func cameraFrame(now *ui.Memo[*ui.Bitmap]) {
+	last := now.Peek()
+	img := ui.Image(func() ui.ImageSource {
+		if f := now.Get(); f != nil {
+			last = f
+		}
+		return last
+	}).Fit(ui.Cover)
+	kit.Arrive(img.Style(whole), kit.From{Scale: 1.04, Fade: 1}, 0)
+}
+
+// cameraTags lie over the frame: live dot and time.
+func cameraTags(at func() string, live string) {
+	inset := kit.Space(2.5)
+	ui.Row().BaseStyle(tagBase).Style(corner, s.Left(inset), s.Top(inset), s.Radius(kit.Radius(1)),
+		s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)).Children(func() {
+		beat := ui.Keyframes([]ui.Keyframe{{Value: 1}, {At: 1200 * time.Millisecond, Value: 0.35, Ease: ui.EaseInOut}},
+			ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
+		ui.Box().BaseStyle(s.Size(6, 6)).Style(kept, pill, s.Background(s.Palette.AccentText), ui.LiveOpacity(beat))
+		word(live, 0.68).Style(bold)
+	})
+	ui.Row().BaseStyle(tagBase).Style(corner, s.Right(inset), s.Bottom(inset), s.Radius(kit.Radius(1)),
+		s.Background(s.Palette.Text.Alpha(0.55)), s.TextColor(s.Palette.Background)).Children(func() {
+		kit.Numeric(at).Style(s.Font("monospace"), s.FontSize(kit.Rem(0.68)), bold, kept)
+	})
 }

@@ -1,68 +1,55 @@
 package choice
 
 import (
-	"slices"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	planRow  = s.Of(s.Direction(s.Horizontal), s.NoShrink(true), s.Wrap(true), s.Align(s.Stretch), s.Gap(12))
+	planBase = s.Of(stacked, s.Align(s.Stretch), s.Gap(8), s.Padding(16), s.MinWidth(160))
+	planLook = s.Of(s.Grow(1), s.Basis(0), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)}),
+		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+		s.Checked(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.05))))
 )
 
 // Plan is a priced plan card's copy.
 type Plan struct {
-	Name, Price, Period, Note string
+	ID, Name, Price, Period, Note string
 }
 
+func planID(it Plan) string { return it.ID }
+
 // PlanChoice is plan radio cards with prices.
-func PlanChoice(c *ui.Context, label string, plans []Plan, selected *string) ui.Element {
-	names := make([]string, len(plans))
-	for i, p := range plans {
-		if p.Price == "" {
+func PlanChoice[V ui.ListValue[Plan]](label string, plans V, selected *ui.Signal[string]) ui.Element {
+	items := entries("PlanChoice", kit.List[Plan](plans), planID, func(it Plan) string { return it.Name }, func(it Plan) {
+		if it.Price == "" {
 			panic("choice: PlanChoice plans need a price")
 		}
-		names[i] = p.Name
-	}
-	distinct("PlanChoice", names)
-	if label == "" || selected == nil || !slices.Contains(names, *selected) {
-		panic("choice: PlanChoice needs a label and a valid selection")
-	}
-	t := c.Theme()
-	changed := false
-	root := ui.RadioGroup(c, func() {
-		for _, p := range plans {
-			c.Key(p.Name)
-			b := ui.RadioBase(c, selected, p.Name).Label(p.Name).Column().Grow(1).Basis(0).MinWidth(t.Space(40)).
-				AlignItems(ui.Stretch).Gap(t.Space(2)).Padding(t.Space(4)).Radius(t.Radius + 2)
-			on := *selected == p.Name
-			edge, fill := t.Border, t.Background
-			if on {
-				edge, fill = t.Accent, t.Accent.Alpha(0.05)
-			} else if b.Hovered() {
-				edge = t.Border.Mix(t.Text, 0.25)
-			}
-			b.Background(b.AnimateColor("fill", fill, ui.Snappy)).Border(1, b.AnimateColor("edge", edge, ui.Snappy)).
-				Shadow(0, 1, 3, 0, kit.Shade(0.06))
+	})
+	oneOf("PlanChoice needs a label and a valid selection", label, items, planID, selected)
+	return picker(func() {
+		kit.Log("PlanChoice", "selected", "index", place(items(), planID, selected.Peek()))
+	}, func(heard func(ui.Element) ui.Element) {
+		ui.For(items, planID, func(p Plan) {
+			b := heard(ui.RadioBase(selected, p.ID)).Label(p.Name).Group().BaseStyle(planBase).Style(planLook, s.Radius(corner(0, 2)))
 			kit.Lift(b).Children(func() {
-				ui.Row(c).Gap(t.Space(2)).Children(func() {
-					dot(c, b, on)
-					ui.Text(c, p.Name).Bold()
+				ui.Row().BaseStyle(across, s.Gap(8)).Children(func() {
+					dot(func() bool { return selected.Get() == p.ID })
+					ui.Text(p.Name).Style(bold)
 				})
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-					ui.Text(c, p.Price).FontSize(t.Rem(1.8)).Bold()
+				ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(4)).Children(func() {
+					ui.Text(p.Price).Style(s.FontSize(kit.Rem(1.8)), bold)
 					if p.Period != "" {
-						kit.Muted(c, p.Period).Padding(0, 0, t.Space(1), 0)
+						kit.Muted(p.Period).BaseStyle(s.Padding(0, 0, 4, 0))
 					}
 				})
 				if p.Note != "" {
-					kit.Muted(c, p.Note).FontSize(t.Rem(0.85))
+					kit.Muted(p.Note).Style(s.FontSize(kit.Rem(0.85)))
 				}
 			})
-			changed = kit.Changed(b, sound.Select) || changed
-		}
-	}).Label(label).Row().Wrap().FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch)
-	if changed {
-		root.SetChanged()
-		kit.Log("PlanChoice", "selected", "index", slices.Index(names, *selected))
-	}
-	return root
+		})
+	}).Label(label).BaseStyle(planRow).Style(s.Width(s.Fill))
 }

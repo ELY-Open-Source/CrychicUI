@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,59 +19,62 @@ type VerifyFieldOptions struct {
 }
 
 // VerifyField has a send button with a countdown.
-func VerifyField(c *ui.Context, label string, code *string, o VerifyFieldOptions) ui.Element {
+func VerifyField(label string, code *ui.Signal[string], o VerifyFieldOptions) ui.Element {
 	if code == nil {
 		panic("input: VerifyField needs a code")
 	}
-	if o.Send == "" {
-		o.Send = "Send code"
-	}
-	if o.Resend == "" {
-		o.Resend = "Resend in"
-	}
+	def(&o.Send, "Send code")
+	def(&o.Resend, "Resend in")
 	if o.Countdown == 0 {
 		o.Countdown = 3 * time.Second
 	}
 	if o.Countdown < 0 {
 		panic("input: VerifyField countdown must be positive")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	sent := ui.Local(root, "sent", func() bool { return false })
-	due := ui.Local(root, "due", func() time.Time { return time.Time{} })
+	c := ui.Current()
+	// left counts the seconds until another send.
+	left := ui.NewSignal(0)
+	var due time.Time
+	cancel := func() {}
+	ui.OnCleanup(func() { cancel() })
+	var count func()
+	count = func() {
+		rest := due.Sub(c.Now())
+		left.Set(max(0, int(math.Ceil(rest.Seconds()))))
+		if rest > 0 {
+			next := rest % time.Second
+			if next == 0 {
+				next = time.Second
+			}
+			cancel = c.After(next, count)
+		}
+	}
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			in := ui.TextInput(c, code).Grow(1).Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-			changed(root, in)
-			remaining := 0
-			if *sent {
-				left := due.Sub(c.Now())
-				if left <= 0 {
-					*sent = false
-				} else {
-					remaining = int(math.Ceil(left.Seconds()))
-					next := left % time.Second
-					if next == 0 {
-						next = time.Second
-					}
-					c.After(next)
+		name := caption(label)
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			in := themed(code, o.Placeholder)
+			in.LabelledBy(name).Style(s.Grow(1))
+			forward(root, in.Element)
+			text := func() string {
+				if left.Get() > 0 {
+					return fmt.Sprintf("%s %ds", o.Resend, left.Get())
 				}
+				return o.Send
 			}
-			label := o.Send
-			if *sent {
-				label = fmt.Sprintf("%s %ds", o.Resend, remaining)
-			}
-			button := ui.ButtonBase(c).Label(label).Disabled(*sent).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Accent).TextColor(t.AccentText).
-				Transition(ui.ElementTransition{Size: true})
-			kit.Press(button).Children(func() { ui.Text(c, label).SingleLine().ContentTransition(ui.ContentTransition{}) })
-			if kit.Clicked(button, sound.Send) {
-				*sent = true
-				*due = c.Now().Add(o.Countdown)
-				c.After(o.Countdown)
+			send := ui.ButtonBase().Label(text).BaseStyle(buttonBase, fieldPad).Disabled(func() bool { return left.Get() > 0 })
+			kit.Press(send).Style(s.Radius(kit.Radius(1)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), resizing)
+			kit.OnClick(send, sound.Send, func() {
+				if send.Focused() {
+					in.Focus() // Send turns off under the focus
+				}
+				due = c.Now().Add(o.Countdown)
+				count()
 				root.SetChanged()
 				kit.Log("VerifyField", "sent")
-			}
+			}).Children(func() {
+				ui.Text(text).Style(s.SingleLine(true)).ContentTransition(ui.ContentTransition{})
+			})
 		})
 	})
 }

@@ -1,59 +1,61 @@
 package choice
 
 import (
-	"slices"
-
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	tileBase = s.Of(stacked, s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Size(96, 80))
+	tileLook = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background),
+		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+		s.Checked(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.06))))
+	badgeBase = s.Of(center, s.Size(20, 20))
+	badgeLook = s.Of(round, s.Attach(s.AnchorTopRight, s.AnchorTopRight), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+)
+
 // Tile is a labeled Lucide icon tile.
-type Tile struct{ Label, Icon string }
+type Tile struct{ ID, Label, Icon string }
+
+func tileID(it Tile) string { return it.ID }
 
 // OptionTiles is icon tiles choosing several; checks pop in.
-func OptionTiles(c *ui.Context, label string, tiles []Tile, selected *[]string) ui.Element {
-	labels := make([]string, len(tiles))
-	for i, tl := range tiles {
-		labels[i] = tl.Label
-		icon.Must(tl.Icon)
-	}
-	distinct("OptionTiles", labels)
-	subset("OptionTiles", labels, selected)
+func OptionTiles[V ui.ListValue[Tile]](label string, tiles V, selected *ui.Signal[[]string]) ui.Element {
+	items := entries("OptionTiles", kit.List[Tile](tiles), tileID, func(it Tile) string { return it.Label }, func(it Tile) { icon.Must(it.Icon) })
+	subset("OptionTiles", func() []string {
+		var ids []string
+		for _, it := range items() {
+			ids = append(ids, it.ID)
+		}
+		return ids
+	}, selected)
 	if label == "" {
 		panic("choice: OptionTiles needs a label")
 	}
-	t := c.Theme()
-	root := ui.Row(c).Wrap().Gap(t.Space(3)).Label(label).FocusGroup(ui.Horizontal)
+	root := ui.Row().Label(label).FocusGroup(ui.Horizontal).BaseStyle(across, s.Wrap(true), s.Gap(12))
 	return root.Children(func() {
-		for _, tl := range tiles {
-			on := slices.Contains(*selected, tl.Label)
-			shown := on
-			c.Key(tl.Label)
-			b := ui.ToggleBase(c, &on).Label(tl.Label).Column().Gap(t.Space(2)).Size(t.Space(24), t.Space(20)).Radius(t.Radius + 2)
-			edge, fill, fg := t.Border, t.Background, t.Text
-			if shown {
-				edge, fill, fg = t.Accent, t.Accent.Alpha(0.06), t.Accent
-			} else if b.Hovered() {
-				edge = t.Border.Mix(t.Text, 0.25)
-			}
-			b.Background(b.AnimateColor("fill", fill, ui.Snappy)).Border(1, b.AnimateColor("edge", edge, ui.Snappy))
+		ui.For(items, tileID, func(it Tile) {
+			on, in := holds(selected, it.ID), kit.Space(1.5)
+			b := toggled(ui.RoleToggleButton, on, func() {
+				selected.Set(flip(selected.Peek(), it.ID))
+				root.SetChanged()
+				kit.Log("OptionTiles", "toggled", "count", len(selected.Peek()))
+			}).Label(it.Label).BaseStyle(tileBase).Style(tileLook, s.Radius(corner(0, 2)))
 			kit.Press(b).Children(func() {
-				ui.Icon(c, icon.Must(tl.Icon)).Size(16, 16).TextColor(b.AnimateColor("fg", fg, quick))
-				ui.Text(c, tl.Label).FontSize(t.Rem(0.85))
-				badge := ui.Box(c).Attach(ui.AnchorTopRight, ui.AnchorTopRight).Top(t.Space(1.5)).Right(t.Space(1.5)).
-					Size(t.Space(5), t.Space(5)).Center().Radius(999).Background(t.Accent).TextColor(t.AccentText)
-				k := badge.AnimateTo("pop", unit(shown), ui.Bouncy)
-				badge.Scale(max(k, 0), max(k, 0)).Opacity(min(max(k, 0), 1)).Children(func() {
-					ui.Icon(c, icon.Must("check")).Size(16, 16)
+				ui.Icon(icon.Must(it.Icon)).Style(small, quickly, s.TextColor(s.Palette.Text), s.When(on, s.TextColor(s.Palette.Accent)))
+				ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.85)))
+				ui.Box().BaseStyle(badgeBase).Style(badgeLook, s.Top(in), s.Right(in), pops(on)).Children(func() {
+					ui.Icon(icon.Must("check")).Style(small)
 				})
 			})
-			if kit.Changed(b, sound.Toggle) {
-				*selected = flip(*selected, tl.Label)
-				root.SetChanged()
-				kit.Log("OptionTiles", "toggled", "count", len(*selected))
-			}
-		}
+		})
 	})
+}
+
+// pops scales and fades an element in while on holds.
+func pops(on func() bool) s.Attr {
+	k := follow(on, ui.Bouncy)
+	return s.Of(s.Scale(func() float32 { return max(k.Get(), 0) }), s.Opacity(func() float32 { return min(max(k.Get(), 0), 1) }))
 }

@@ -2,19 +2,22 @@ package layout
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var tileLook = s.Of(s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+
 // Tiles lays square tiles in a wrapping grid; tiles lift.
-func Tiles(c *ui.Context, size float32, items []func()) ui.Element {
+func Tiles[T any, K comparable, V ui.ListValue[T]](size float32, items V, key func(T) K, item func(T)) ui.Element {
+	need("Tiles", "items", items)
+	need("Tiles", "item", item)
 	if !finite(size) || size <= 0 {
 		panic("layout: Tiles size must be finite and positive")
 	}
-	t := c.Theme()
-	return ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).Children(func() {
-		for i, it := range items {
-			b := ui.Column(c).Key(i).Size(size, size).Center().Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
-			kit.Lift(b).Children(it)
-		}
+	return ui.Box().BaseStyle(rowed, s.Wrap(true), s.Gap(12)).Style(s.Width(s.Fill)).Children(func() {
+		each("Tiles", items, key, func(it T) {
+			kit.Lift(ui.Column().Style(tileLook, s.Size(size, s.Length(size)), s.Radius(kit.Radius(1)))).Children(func() { item(it) })
+		})
 	})
 }

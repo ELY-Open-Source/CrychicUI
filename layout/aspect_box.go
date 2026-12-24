@@ -1,12 +1,20 @@
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // AspectBox holds width over height at ratio; it resizes smoothly.
-func AspectBox(c *ui.Context, ratio float32, content func()) ui.Element {
-	if !finite(ratio) || ratio <= 0 {
-		panic("layout: AspectBox ratio must be finite and positive")
-	}
-	return ui.Box(c).FillWidth().AspectRatio(ratio).Clip().Transition(ui.ElementTransition{Size: true}).
-		Children(content)
+func AspectBox[V ui.FloatValue](ratio V, content func()) ui.Element {
+	need("AspectBox", "ratio", ratio)
+	need("AspectBox", "content", content)
+	read := number(ratio)
+	return ui.Box().Style(sized, s.Width(s.Fill), s.Overflow(s.Clip), s.AspectRatio(func() float32 {
+		r := read()
+		if !finite(r) || r <= 0 {
+			panic("layout: AspectBox ratio must be finite and positive")
+		}
+		return r
+	})).Children(content)
 }

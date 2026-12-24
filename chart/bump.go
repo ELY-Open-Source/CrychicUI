@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -18,69 +18,61 @@ type BumpOptions struct {
 }
 
 // Bump draws ranks over labels; at picks series.
-func Bump(c *ui.Context, label string, labels []string, series []Series, at *int, o BumpOptions) ui.Element {
-	vals, names := table("Bump", label, labels, series)
-	chosen("Bump", label, at, len(series))
+func Bump[L ui.ListValue[string], S ui.ListValue[Series]](label string, labels L, series S, at *ui.Signal[int], o BumpOptions) ui.Element {
 	def(&o.Tip, "%s: #%d in %s")
-	t := c.Theme()
-	n := len(series)
-	ranks := make([][]float64, n)
-	for s := range ranks {
-		ranks[s] = make([]float64, len(labels))
-	}
-	for i := range labels {
-		order := make([]int, n)
-		for s := range order {
-			order[s] = s
-		}
-		sort.SliceStable(order, func(a, b int) bool { return vals[order[a]][i] > vals[order[b]][i] })
-		for r, s := range order {
-			ranks[s][i] = float64(r + 1)
-		}
-	}
-	place := func(rank float64) float32 {
-		if n == 1 {
-			return 0.5
-		}
-		return 1 - float32((rank-1)/float64(n-1))*0.9 - 0.05
-	}
-	var left []mc.Tick
-	for r := 1; r <= n; r++ {
-		left = append(left, mc.Tick{At: place(float64(r)), Label: fmt.Sprintf("#%d", r)})
-	}
-	x := mc.NewBand(labels...)
-	xs := make([]float32, len(labels))
-	for i := range labels {
-		xs[i] = x.At(i)
-	}
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: left, Bottom: x.Ticks()}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			aims, ys := make([][]float32, n), make([][]float32, n)
-			for s := range ranks {
-				for _, r := range ranks[s] {
-					aims[s] = append(aims[s], place(r))
-				}
-				ys[s] = eased(area, fmt.Sprint("r", s), aims[s])
+	names, rows := list[string](labels), list[Series](series)
+	return marked{comp: "Bump", h: o.Height, dim: 0.35, legend: true, tight: true,
+		under: func(p *ui.Painter, r ui.Rect, b board, now scene) {
+			threads(p, r, b, now, mc.CurveMonotone, 3, 0.25)
+		},
+	}.show(label, at, func() board {
+		labels := names()
+		vals, names := table("Bump", label, labels, rows())
+		n := len(vals)
+		place := func(rank int) float32 {
+			if n == 1 {
+				return 0.5
 			}
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				for s := range ys {
-					ink := tone(t, s)
-					if *at >= 0 && *at != s {
-						ink = ink.Alpha(0.25)
-					}
-					p.StrokePath(mc.Line(r, xs, ys[s], mc.CurveMonotone).Trim(0, g), 3, ink)
-				}
-			}))
-			for s := range series {
-				for i := range labels {
-					c.Key(fmt.Sprint(s, ".", i))
-					tip := fmt.Sprintf(o.Tip, names[s], int(ranks[s][i]), labels[i])
-					dot(c, root, at, s, xs[i], aims[s][i], t.Space(3)*g, tone(t, s), tip, "Bump")
-				}
+			return 1 - float32(float64(rank-1)/float64(n-1))*0.9 - 0.05
+		}
+		ranks := make([][]int, n)
+		for k := range ranks {
+			ranks[k] = make([]int, len(labels))
+		}
+		for i := range labels {
+			order := make([]int, n)
+			for k := range order {
+				order[k] = k
 			}
-		})
-		legend(c, names)
+			sort.SliceStable(order, func(a, b int) bool { return vals[order[a]][i] > vals[order[b]][i] })
+			for r, k := range order {
+				ranks[k][i] = r + 1
+			}
+		}
+		b := board{n: n, names: names}
+		for r := 1; r <= n; r++ {
+			b.left = append(b.left, mc.Tick{At: place(r), Label: fmt.Sprintf("#%d", r)})
+		}
+		x := mc.NewBand(labels...)
+		b.bottom = x.Ticks()
+		for k := range ranks {
+			for i, r := range ranks[k] {
+				b.dot(fmt.Sprint(k, ".", i), fmt.Sprintf(o.Tip, names[k], r, labels[i]), k, k, x.At(i), place(r), 3)
+			}
+		}
+		return b
 	})
+}
+
+// threads draws a line through each series' dots.
+func threads(p *ui.Painter, r ui.Rect, b board, now scene, curve mc.Curve, width, dim float32) {
+	m := len(now.rows) / len(b.names)
+	for k := range b.names {
+		var xs, ys []float32
+		for _, v := range now.rows[k*m : (k+1)*m] {
+			xs, ys = append(xs, float32(v[0])), append(ys, float32(v[1]))
+		}
+		var ink s.Color = now.faded(tone(now.t, k), k, dim)
+		p.StrokePath(mc.Line(r, xs, ys, curve).Trim(0, now.g), width, ink)
+	}
 }

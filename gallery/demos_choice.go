@@ -1,12 +1,12 @@
-//go:build demos_choice
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,276 +40,209 @@ var choiceEntries = []Entry{
 
 func init() { register(choiceEntries...) }
 
-func demoCheck(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8)
-	a, b := boolState(root, "a", true), boolState(root, "b", false)
-	root.Children(func() {
-		if choice.Check(c, "Sync across devices", a).Changed() {
-			log(fmt.Sprintf("sync: %v", *a))
-		}
-		if choice.Check(c, "Show hidden files", b).Changed() {
-			log(fmt.Sprintf("hidden: %v", *b))
+func demoCheck(log func(string)) {
+	a, b := ui.NewSignal(true), ui.NewSignal(false)
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		choice.Check("Sync across devices", a).OnChange(func() { log(fmt.Sprintf("sync: %v", a.Peek())) })
+		choice.Check("Show hidden files", b).OnChange(func() { log(fmt.Sprintf("hidden: %v", b.Peek())) })
+	})
+}
+
+func demoCheckCard(log func(string)) {
+	on := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(8), s.MaxWidth(360)).Children(func() {
+		choice.CheckCard("Nightly backups", "Copies your files at 2 AM.", on).
+			OnChange(func() { log(fmt.Sprintf("backups: %v", on.Peek())) })
+	})
+}
+
+func demoCheckGroup(log func(string)) {
+	sel := ui.NewSignalFunc([]string{"Mail"}, slices.Equal)
+	choice.CheckGroup([]string{"Mail", "Calendar", "Messages"}, sel, choice.CheckGroupOptions{}).
+		OnChange(func() { log(fmt.Sprintf("selected: %d", len(sel.Peek()))) })
+}
+
+func demoToggle(log func(string)) {
+	on := ui.NewSignal(true)
+	choice.Toggle("Wi-Fi", on).OnChange(func() { log(fmt.Sprintf("wi-fi: %v", on.Peek())) })
+}
+
+func demoToggleRow(log func(string)) {
+	cues, dark := ui.NewSignal(true), ui.NewSignal(false)
+	ui.Column().Style(s.MaxWidth(420)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+		choice.ToggleRow("Sound cues", "Play a cue on each action.", cues).
+			OnChange(func() { log(fmt.Sprintf("sound: %v", cues.Peek())) })
+		choice.ToggleRow("Dim at night", "Lower the brightness after sunset.", dark).
+			OnChange(func() { log(fmt.Sprintf("dim: %v", dark.Peek())) })
+	})
+}
+
+func demoOption(log func(string)) {
+	size := ui.NewSignal("Small")
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		for _, name := range []string{"Small", "Large"} {
+			choice.Option(name, name, size).OnChange(func() { log("size: " + size.Peek()) })
 		}
 	})
 }
 
-func demoCheckCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8).MaxWidth(360)
-	on := boolState(root, "on", false)
-	root.Children(func() {
-		if choice.CheckCard(c, "Nightly backups", "Copies your files at 2 AM.", on).Changed() {
-			log(fmt.Sprintf("backups: %v", *on))
-		}
-	})
-}
-
-func demoCheckGroup(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	sel := listState(root, "sel", "Mail")
-	root.Children(func() {
-		if choice.CheckGroup(c, []string{"Mail", "Calendar", "Messages"}, sel, choice.CheckGroupOptions{}).Changed() {
-			log(fmt.Sprintf("selected: %d", len(*sel)))
-		}
-	})
-}
-
-func demoToggle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	on := boolState(root, "on", true)
-	root.Children(func() {
-		if choice.Toggle(c, "Wi-Fi", on).Changed() {
-			log(fmt.Sprintf("wi-fi: %v", *on))
-		}
-	})
-}
-
-func demoToggleRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).MaxWidth(420).Dividers(1, c.Theme().Border)
-	cues, dark := boolState(root, "sound", true), boolState(root, "dark", false)
-	root.Children(func() {
-		if choice.ToggleRow(c, "Sound cues", "Play a cue on each action.", cues).Changed() {
-			log(fmt.Sprintf("sound: %v", *cues))
-		}
-		if choice.ToggleRow(c, "Dim at night", "Lower the brightness after sunset.", dark).Changed() {
-			log(fmt.Sprintf("dim: %v", *dark))
-		}
-	})
-}
-
-func demoOption(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8)
-	size := textState(root, "size", "Small")
-	root.Children(func() {
-		for _, s := range []string{"Small", "Large"} {
-			c.Key(s)
-			if choice.Option(c, s, s, size).Changed() {
-				log("size: " + *size)
-			}
-		}
-	})
-}
-
-func demoOptionCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8).MaxWidth(360)
-	plan := textState(root, "plan", "Pro")
-	root.Children(func() {
+func demoOptionCard(log func(string)) {
+	plan := ui.NewSignal("Pro")
+	ui.Column().Style(s.Gap(8), s.MaxWidth(360)).Children(func() {
 		for _, p := range [][2]string{{"Pro", "For one person."}, {"Team", "For five or more."}} {
-			c.Key(p[0])
-			if choice.OptionCard(c, p[0], p[1], p[0], plan).Changed() {
-				log("plan: " + *plan)
-			}
+			choice.OptionCard(p[0], p[1], p[0], plan).OnChange(func() { log("plan: " + plan.Peek()) })
 		}
 	})
 }
 
-func demoOptionGroup(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	align := textState(root, "align", "Left")
-	root.Children(func() {
-		if choice.OptionGroup(c, "Alignment", []string{"Left", "Center", "Right"}, align, choice.OptionGroupOptions{Row: true}).Changed() {
-			log("align: " + *align)
-		}
+func demoOptionGroup(log func(string)) {
+	align := ui.NewSignal("Left")
+	choice.OptionGroup("Alignment", []string{"Left", "Center", "Right"}, align, choice.OptionGroupOptions{Row: true}).
+		OnChange(func() { log("align: " + align.Peek()) })
+}
+
+func demoSegments(log func(string)) {
+	ranges, view := []string{"Day", "Week", "Month"}, ui.NewSignal("Day")
+	choice.Segments("Range", ranges, view).
+		OnChange(func() { log(fmt.Sprintf("view: %d", slices.Index(ranges, view.Peek()))) })
+}
+
+func demoIconSegments(log func(string)) {
+	view := ui.NewSignal("list")
+	items := []choice.SegmentItem{{ID: "list", Label: "List", Icon: "list"}, {ID: "grid", Label: "Grid", Icon: "layout-grid"}, {ID: "columns", Label: "Columns", Icon: "columns-3"}}
+	choice.IconSegments("Layout", items, view).OnChange(func() {
+		i := slices.IndexFunc(items, func(it choice.SegmentItem) bool { return it.ID == view.Peek() })
+		log("layout: " + items[i].Label)
 	})
 }
 
-func demoSegments(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	view := ui.Local(root, "view", func() int { return 0 })
-	root.Children(func() {
-		if choice.Segments(c, "Range", []string{"Day", "Week", "Month"}, view).Changed() {
-			log(fmt.Sprintf("view: %d", *view))
-		}
-	})
+func demoToggleSet(log func(string)) {
+	sel := ui.NewSignalFunc([]string{"Bold"}, slices.Equal)
+	choice.ToggleSet("Style", []string{"Bold", "Italic", "Underline"}, sel).
+		OnChange(func() { log("style: " + strings.Join(sel.Peek(), ", ")) })
 }
 
-func demoIconSegments(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	view := ui.Local(root, "view", func() int { return 0 })
-	items := []choice.SegmentItem{{Label: "List", Icon: "list"}, {Label: "Grid", Icon: "layout-grid"}, {Label: "Columns", Icon: "columns-3"}}
-	root.Children(func() {
-		if choice.IconSegments(c, "Layout", items, view).Changed() {
-			log("layout: " + items[*view].Label)
-		}
-	})
+func demoChipChoice(log func(string)) {
+	size := ui.NewSignal("M")
+	choice.ChipChoice("Size", []string{"XS", "S", "M", "L", "XL"}, size).OnChange(func() { log("size: " + size.Peek()) })
 }
 
-func demoToggleSet(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	sel := listState(root, "sel", "Bold")
-	root.Children(func() {
-		if choice.ToggleSet(c, "Style", []string{"Bold", "Italic", "Underline"}, sel).Changed() {
-			log("style: " + strings.Join(*sel, ", "))
-		}
-	})
+func demoFilterChips(log func(string)) {
+	sel := ui.NewSignalFunc([]string(nil), slices.Equal)
+	choice.FilterChips("Filters", []string{"Open", "Assigned to me", "Has PR", "Stale"}, sel).
+		OnChange(func() { log(fmt.Sprintf("filters: %d", len(sel.Peek()))) })
 }
 
-func demoChipChoice(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	size := textState(root, "size", "M")
-	root.Children(func() {
-		if choice.ChipChoice(c, "Size", []string{"XS", "S", "M", "L", "XL"}, size).Changed() {
-			log("size: " + *size)
-		}
-	})
+func demoDropdown(log func(string)) {
+	plan := ui.NewSignal("Free")
+	choice.Dropdown("Plan", []string{"Free", "Pro", "Team", "Enterprise"}, plan).OnChange(func() { log("plan: " + plan.Peek()) })
 }
 
-func demoFilterChips(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	sel := listState(root, "sel")
-	root.Children(func() {
-		if choice.FilterChips(c, "Filters", []string{"Open", "Assigned to me", "Has PR", "Stale"}, sel).Changed() {
-			log(fmt.Sprintf("filters: %d", len(*sel)))
-		}
-	})
+func demoMultiDropdown(log func(string)) {
+	sel := ui.NewSignalFunc([]string{"Bug"}, slices.Equal)
+	choice.MultiDropdown("Labels", []string{"Bug", "Docs", "Feature", "UI"}, sel).
+		OnChange(func() { log(fmt.Sprintf("labels: %d", len(sel.Peek()))) })
 }
 
-func demoDropdown(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	plan := textState(root, "plan", "Free")
-	root.Children(func() {
-		if choice.Dropdown(c, "Plan", []string{"Free", "Pro", "Team", "Enterprise"}, plan).Changed() {
-			log("plan: " + *plan)
-		}
-	})
-}
-
-func demoMultiDropdown(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	sel := listState(root, "sel", "Bug")
-	root.Children(func() {
-		if choice.MultiDropdown(c, "Labels", []string{"Bug", "Docs", "Feature", "UI"}, sel).Changed() {
-			log(fmt.Sprintf("labels: %d", len(*sel)))
-		}
-	})
-}
-
-func demoGroupedDropdown(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	city := textState(root, "city", "Paris")
-	groups := []choice.DropdownGroup{{Title: "Europe", Options: []string{"Paris", "Rome", "Berlin"}}, {Title: "Asia", Options: []string{"Tokyo", "Seoul"}}}
-	root.Children(func() {
-		if choice.GroupedDropdown(c, "City", groups, city).Changed() {
-			log("city: " + *city)
-		}
-	})
-}
-
-func demoSearchDropdown(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	lang := textState(root, "lang", "Go")
-	root.Children(func() {
-		options := []string{"Go", "Rust", "Ruby", "Python", "TypeScript", "Swift", "Kotlin"}
-		if choice.SearchDropdown(c, "Language", options, lang, choice.SearchDropdownOptions{}).Changed() {
-			log("language: " + *lang)
-		}
-	})
-}
-
-func demoTreeDropdown(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	item := textState(root, "item", "Guides")
-	tree := []choice.TreeItem{
-		{Label: "Docs", Children: []choice.TreeItem{{Label: "Guides"}, {Label: "API", Children: []choice.TreeItem{{Label: "REST"}, {Label: "GraphQL"}}}}},
-		{Label: "Blog"},
+func demoGroupedDropdown(log func(string)) {
+	city := ui.NewSignal("Paris")
+	groups := []choice.DropdownGroup{
+		{ID: "europe", Title: "Europe", Options: []string{"Paris", "Rome", "Berlin"}},
+		{ID: "asia", Title: "Asia", Options: []string{"Tokyo", "Seoul"}},
 	}
-	root.Children(func() {
-		if choice.TreeDropdown(c, "Section", tree, item, choice.TreeDropdownOptions{}).Changed() {
-			log("section: " + *item)
-		}
-	})
+	choice.GroupedDropdown("City", groups, city).OnChange(func() { log("city: " + city.Peek()) })
 }
 
-func demoCascade(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	path := listState(root, "path")
-	tree := []choice.TreeItem{
-		{Label: "France", Children: []choice.TreeItem{{Label: "Paris"}, {Label: "Lyon"}}},
-		{Label: "Japan", Children: []choice.TreeItem{{Label: "Tokyo"}, {Label: "Osaka"}}},
+func demoSearchDropdown(log func(string)) {
+	lang := ui.NewSignal("Go")
+	options := []string{"Go", "Rust", "Ruby", "Python", "TypeScript", "Swift", "Kotlin"}
+	choice.SearchDropdown("Language", options, lang, choice.SearchDropdownOptions{}).
+		OnChange(func() { log("language: " + lang.Peek()) })
+}
+
+// treeItemLabel finds the label of id, or nothing.
+func treeItemLabel(items []choice.TreeItem, id string) string {
+	for _, it := range items {
+		if it.ID == id {
+			return it.Label
+		}
+		if label := treeItemLabel(it.Children, id); label != "" {
+			return label
+		}
 	}
-	root.Children(func() {
-		if choice.Cascade(c, "Place", tree, path).Changed() {
-			log("place: " + strings.Join(*path, " / "))
+	return ""
+}
+
+func demoTreeDropdown(log func(string)) {
+	item := ui.NewSignal("guides")
+	tree := []choice.TreeItem{
+		{ID: "docs", Label: "Docs", Children: []choice.TreeItem{
+			{ID: "guides", Label: "Guides"},
+			{ID: "api", Label: "API", Children: []choice.TreeItem{{ID: "rest", Label: "REST"}, {ID: "graphql", Label: "GraphQL"}}},
+		}},
+		{ID: "blog", Label: "Blog"},
+	}
+	choice.TreeDropdown("Section", tree, item, choice.TreeDropdownOptions{}).
+		OnChange(func() { log("section: " + treeItemLabel(tree, item.Peek())) })
+}
+
+func demoCascade(log func(string)) {
+	path := ui.NewSignalFunc([]string(nil), slices.Equal)
+	tree := []choice.TreeItem{
+		{ID: "fr", Label: "France", Children: []choice.TreeItem{{ID: "paris", Label: "Paris"}, {ID: "lyon", Label: "Lyon"}}},
+		{ID: "jp", Label: "Japan", Children: []choice.TreeItem{{ID: "tokyo", Label: "Tokyo"}, {ID: "osaka", Label: "Osaka"}}},
+	}
+	choice.Cascade("Place", tree, path).OnChange(func() {
+		var names []string
+		for _, id := range path.Peek() {
+			names = append(names, treeItemLabel(tree, id))
 		}
+		log("place: " + strings.Join(names, " / "))
 	})
 }
 
-func demoListbox(c *ui.Context, log func(string)) {
-	root := ui.Box(c).Width(320)
-	fruit := textState(root, "fruit", "Apple")
-	root.Children(func() {
-		if choice.Listbox(c, "Fruit", []string{"Apple", "Pear", "Plum", "Cherry"}, fruit).Changed() {
-			log("fruit: " + *fruit)
-		}
+func demoListbox(log func(string)) {
+	fruit := ui.NewSignal("Apple")
+	ui.Box().Style(s.Width(320)).Children(func() {
+		choice.Listbox("Fruit", []string{"Apple", "Pear", "Plum", "Cherry"}, fruit).OnChange(func() { log("fruit: " + fruit.Peek()) })
 	})
 }
 
-func demoTransfer(c *ui.Context, log func(string)) {
-	root := ui.Box(c).MaxWidth(520)
-	left, right := listState(root, "left", "Alpha", "Beta", "Delta"), listState(root, "right", "Gamma")
-	root.Children(func() {
-		if choice.Transfer(c, left, right, choice.TransferOptions{}).Changed() {
-			log(fmt.Sprintf("chosen: %d", len(*right)))
-		}
+func demoTransfer(log func(string)) {
+	left := ui.NewSignalFunc([]string{"Alpha", "Beta", "Delta"}, slices.Equal)
+	right := ui.NewSignalFunc([]string{"Gamma"}, slices.Equal)
+	ui.Box().Style(s.MaxWidth(520)).Children(func() {
+		choice.Transfer(left, right, choice.TransferOptions{}).
+			OnChange(func() { log(fmt.Sprintf("chosen: %d", len(right.Peek()))) })
 	})
 }
 
-func demoValueSlider(c *ui.Context, log func(string)) {
-	root := ui.Box(c).Width(320).PaddingY(24)
-	v := numberState(root, "v", 40)
-	root.Children(func() {
-		if choice.ValueSlider(c, "Volume", v, 0, 100, choice.ValueSliderOptions{}).Changed() {
-			log(fmt.Sprintf("volume: %.0f", *v))
-		}
+func demoValueSlider(log func(string)) {
+	v := ui.NewSignal(40.0)
+	ui.Box().Style(s.Width(320), s.Padding(24, 0)).Children(func() {
+		choice.ValueSlider("Volume", v, 0, 100, choice.ValueSliderOptions{}).
+			OnChange(func() { log(fmt.Sprintf("volume: %.0f", v.Peek())) })
 	})
 }
 
-func demoRangeSlider(c *ui.Context, log func(string)) {
-	root := ui.Box(c).Width(320)
-	low, high := numberState(root, "low", 200), numberState(root, "high", 800)
-	root.Children(func() {
-		if choice.RangeSlider(c, "Price", low, high, 0, 1000, 50, choice.RangeSliderOptions{Format: "$%.0f"}).Changed() {
-			log(fmt.Sprintf("price: %.0f–%.0f", *low, *high))
-		}
+func demoRangeSlider(log func(string)) {
+	low, high := ui.NewSignal(200.0), ui.NewSignal(800.0)
+	ui.Box().Style(s.Width(320)).Children(func() {
+		choice.RangeSlider("Price", low, high, 0, 1000, 50, choice.RangeSliderOptions{Format: "$%.0f"}).
+			OnChange(func() { log(fmt.Sprintf("price: %.0f–%.0f", low.Peek(), high.Peek())) })
 	})
 }
 
-func demoTickSlider(c *ui.Context, log func(string)) {
-	root := ui.Box(c).Width(320)
-	v := numberState(root, "v", 2)
-	root.Children(func() {
+func demoTickSlider(log func(string)) {
+	v := ui.NewSignal(2.0)
+	ui.Box().Style(s.Width(320)).Children(func() {
 		o := choice.TickSliderOptions{Labels: []string{"XS", "S", "M", "L", "XL"}}
-		if choice.TickSlider(c, "Size", v, 0, 4, 1, o).Changed() {
-			log("size: " + o.Labels[int(*v)])
-		}
+		choice.TickSlider("Size", v, 0, 4, 1, o).OnChange(func() { log("size: " + o.Labels[int(v.Peek())]) })
 	})
 }
 
-func demoVerticalSlider(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := numberState(root, "v", 30)
-	root.Children(func() {
-		if choice.VerticalSlider(c, "Level", v, 0, 100, choice.VerticalSliderOptions{}).Changed() {
-			log(fmt.Sprintf("level: %.0f", *v))
-		}
-	})
+func demoVerticalSlider(log func(string)) {
+	v := ui.NewSignal(30.0)
+	choice.VerticalSlider("Level", v, 0, 100, choice.VerticalSliderOptions{}).
+		OnChange(func() { log(fmt.Sprintf("level: %.0f", v.Peek())) })
 }

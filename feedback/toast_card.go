@@ -1,9 +1,8 @@
 package feedback
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,55 +10,58 @@ import (
 type ToastCardOptions struct {
 	// Action labels an optional action button.
 	Action string
+	// OnAction runs as the user clicks Action.
+	OnAction func()
 	// Close names the close button; "Close" when empty.
 	Close string
 }
 
+var (
+	toastBase = s.Of(atTop, s.Gap(12), s.Width(360), s.Padding(12))
+	toastLook = s.Of(s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: kit.Shade(0.18)}))
+)
+
 // toastFace styles a toast card's surface.
-func toastFace(c *ui.Context, e ui.Element) ui.Element {
-	t := c.Theme()
-	return e.Row().AlignItems(ui.Start).Gap(t.Space(3)).Width(t.Space(90)).Padding(t.Space(3)).Radius(t.Radius+2).
-		Background(t.Background).Border(1, t.Border).Shadow(0, 6, 20, 0, kit.Shade(0.18))
+func toastFace(e ui.Element) ui.Element {
+	return e.BaseStyle(toastBase).Style(toastLook, s.Radius(rounder()))
 }
 
 // toastBody is a toast's icon, title and description.
-func toastBody(c *ui.Context, tone Tone, title, body string) {
-	t := c.Theme()
-	col, glyph := look(t, tone)
-	ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(col).Margin(t.Space(0.5), 0, 0, 0)
-	ui.Column(c).Grow(1).Gap(t.Space(1)).Children(func() {
-		ui.Text(c, title).Bold()
+func toastBody(tone Tone, title, body string) {
+	col, mark := look(tone)
+	toneIcon(mark, col)
+	ui.Column().BaseStyle(s.Gap(4)).Style(s.Grow(1)).Children(func() {
+		ui.Text(title).Style(bold)
 		if body != "" {
-			kit.Muted(c, body)
+			kit.Muted(body)
 		}
 	})
 }
 
 // ToastCard is one toast: icon, title, body, action and close.
-func ToastCard(c *ui.Context, tone Tone, title, body string, o ToastCardOptions) (root, act, dismiss ui.Element) {
+func ToastCard(tone Tone, title, body string, onClose func(), o ToastCardOptions) ui.Element {
 	if title == "" {
 		panic("feedback: ToastCard needs a title")
 	}
-	if o.Close == "" {
-		o.Close = "Close"
-	}
-	t := c.Theme()
-	root = toastFace(c, ui.Row(c)).Role(ui.RoleStatus).Label(title)
-	kit.Arrive(root, ui.Pose{X: t.Space(6), Fade: 1}, 0)
-	root.Children(func() {
-		toastBody(c, tone, title, body)
-		ui.Column(c).Gap(t.Space(2)).AlignItems(ui.End).Children(func() {
-			dismiss = closer(c, o.Close)
-			if kit.Clicked(dismiss, sound.Close) {
+	needed("ToastCard", title, "onClose", onClose)
+	def(&o.Close, "Close")
+	root := toastFace(ui.Box()).Role(ui.RoleStatus).Label(title)
+	return kit.Arrive(root, kit.From{X: 24, Fade: 1}, 0).Children(func() {
+		toastBody(tone, title, body)
+		ui.Column().BaseStyle(s.Gap(8)).Style(s.Align(s.End)).Children(func() {
+			closer(o.Close, func() {
 				kit.Log("ToastCard", "closed")
-			}
+				onClose()
+			})
 			if o.Action != "" {
-				act = button(c, o.Action, false)
-				if kit.Clicked(act, sound.Tap) {
+				button(o.Action, false, func() {
 					kit.Log("ToastCard", "action")
-				}
+					if o.OnAction != nil {
+						o.OnAction()
+					}
+				})
 			}
 		})
 	})
-	return root, act, dismiss
 }

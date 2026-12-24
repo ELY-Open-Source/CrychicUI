@@ -4,22 +4,34 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var swatchBase = s.Of(s.Size(32, 32), s.BorderWidth(1), s.BorderColor(s.Palette.Border), recolor)
+
 // Swatch is a color sample with its hex value.
-func Swatch(c *ui.Context, color ui.Color) ui.Element {
-	if color.A == 0 {
-		panic("display: Swatch needs a color")
+func Swatch[C s.ColorValue](color C) ui.Element {
+	need(color, "Swatch", "color")
+	var read func() s.Color
+	switch x := any(color).(type) {
+	case s.Color:
+		read = func() s.Color { return x }
+	case func() s.Color:
+		read = x
+	case ui.Reader[s.Color]:
+		read = x.Get
 	}
-	label := fmt.Sprintf("#%02X%02X%02X", color.R, color.G, color.B)
-	if color.A != 255 {
-		label = fmt.Sprintf("#%02X%02X%02X%02X", color.R, color.G, color.B, color.A)
-	}
-	t := c.Theme()
-	return ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-		box := ui.Box(c).Size(t.Space(8), t.Space(8)).Radius(t.Radius).Border(1, t.Border)
-		box.Background(box.AnimateColor("color", color, ui.Snappy))
-		kit.Muted(c, label).Font("monospace").FontSize(t.Rem(0.85))
+	c, shown := ui.Current(), checked(read, paints, "display: Swatch needs a color")
+	return ui.Box().BaseStyle(valueBase).Children(func() {
+		ui.Box().BaseStyle(swatchBase).Style(s.Radius(kit.Radius(1)), s.Background(shown))
+		kit.Muted(func() string {
+			// A palette color has channels only in a theme.
+			v := c.Theme().Resolve(shown.Get())
+			if v.A != 255 {
+				return fmt.Sprintf("#%02X%02X%02X%02X", v.R, v.G, v.B, v.A)
+			}
+			return fmt.Sprintf("#%02X%02X%02X", v.R, v.G, v.B)
+		}).Style(s.Font("monospace"), s.FontSize(kit.Rem(0.85)))
 	})
 }

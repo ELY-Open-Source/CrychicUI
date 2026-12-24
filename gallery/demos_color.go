@@ -1,12 +1,12 @@
-//go:build demos_color
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/color"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,217 +36,168 @@ var colorEntries = []Entry{
 func init() { register(colorEntries...) }
 
 // swatches is a demo palette.
-var swatches = []ui.Color{ui.Hex("#EF4444"), ui.Hex("#F97316"), ui.Hex("#EAB308"), ui.Hex("#22C55E"),
-	ui.Hex("#06B6D4"), ui.Hex("#3B82F6"), ui.Hex("#8B5CF6"), ui.Hex("#EC4899")}
+var swatches = []s.Color{s.Hex("#EF4444"), s.Hex("#F97316"), s.Hex("#EAB308"), s.Hex("#22C55E"),
+	s.Hex("#06B6D4"), s.Hex("#3B82F6"), s.Hex("#8B5CF6"), s.Hex("#EC4899")}
 
-// tint is a demo color kept across builds.
-func tint(root ui.Element) *ui.Color {
-	return ui.Local(root, "tint", func() ui.Color { return ui.Hex("#3B82F6") })
-}
+// tint is a demo color to edit.
+func tint() *ui.Signal[s.Color] { return ui.NewSignal(s.Hex("#3B82F6")) }
 
 // hex writes a demo log line for a color.
-func hex(col ui.Color) string { return fmt.Sprintf("#%02X%02X%02X%02X", col.R, col.G, col.B, col.A) }
+func hex(col s.Color) string { return fmt.Sprintf("#%02X%02X%02X%02X", col.R, col.G, col.B, col.A) }
 
-func demoPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.Picker(c, "Brand", v).Changed() {
-			log(hex(*v))
-		}
+func demoPicker(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.Picker("Brand", v).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoColorWell(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.Well(c, "Accent", v).Changed() {
-			log(hex(*v))
-		}
+func demoColorWell(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.Well("Accent", v).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoHexField(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.HexField(c, "Hex color", v, color.HexFieldOptions{}).Changed() {
-			log(hex(*v))
-		}
+func demoHexField(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.HexField("Hex color", v, color.HexFieldOptions{}).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoRGBFields(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.RGBFields(c, "Color", v, color.RGBFieldsOptions{}).Changed() {
-			log(hex(*v))
-		}
+func demoRGBFields(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.RGBFields("Color", v, color.RGBFieldsOptions{}).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoHSLFields(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.HSLFields(c, "Color", v, color.HSLFieldsOptions{}).Changed() {
-			log(hex(*v))
-		}
+func demoHSLFields(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.HSLFields("Color", v, color.HSLFieldsOptions{}).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoOklchFields(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.OklchFields(c, "Color", v, color.OklchFieldsOptions{}).Changed() {
-			log(hex(*v))
-		}
+func demoOklchFields(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.OklchFields("Color", v, color.OklchFieldsOptions{}).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoHueRing(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	h := ui.Local(root, "hue", func() float64 { return 210 })
-	root.Children(func() {
-		if color.HueRing(c, "Hue", h).Changed() {
-			log(fmt.Sprintf("hue %.0f", *h))
-		}
+func demoHueRing(log func(string)) {
+	h := ui.NewSignal(210.0)
+	ui.Column().Children(func() {
+		color.HueRing("Hue", h).OnChange(func() { log(fmt.Sprintf("hue %.0f", h.Peek())) })
 	})
 }
 
-func demoShadePad(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.ShadePad(c, "Shade", v).Changed() {
-			log(hex(*v))
-		}
+func demoShadePad(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.ShadePad("Shade", v).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoAlphaSlider(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.AlphaSlider(c, "Opacity", v).Changed() {
-			log(fmt.Sprintf("alpha %d", v.A))
-		}
+func demoAlphaSlider(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.AlphaSlider("Opacity", v).OnChange(func() { log(fmt.Sprintf("alpha %d", v.Peek().A)) })
 	})
 }
 
-func demoSwatchGrid(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.SwatchGrid(c, "Swatches", swatches, v, color.SwatchGridOptions{Columns: 4}).Changed() {
-			log(hex(*v))
-		}
+func demoSwatchGrid(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.SwatchGrid("Swatches", swatches, v, color.SwatchGridOptions{Columns: 4}).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoPalette(c *ui.Context, log func(string)) {
-	color.Palette(c, ui.Hex("#3B82F6"), color.PaletteOptions{})
+func demoPalette(log func(string)) {
+	color.Palette(s.Hex("#3B82F6"), color.PaletteOptions{})
 }
 
-func demoContrast(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	fg := ui.Local(root, "fg", func() ui.Color { return ui.Hex("#767676") })
-	root.Children(func() {
-		color.Contrast(c, *fg, ui.Hex("#FFFFFF"), color.ContrastOptions{})
-		if button.Outline(c, "Darker text").Clicked() {
-			*fg = fg.Mix(ui.Hex("#000000"), 0.3)
-			log(hex(*fg))
-		}
+func demoContrast(log func(string)) {
+	fg := ui.NewSignal(s.Hex("#767676"))
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		color.Contrast(fg, s.Hex("#FFFFFF"), color.ContrastOptions{})
+		button.Outline("Darker text", func() {
+			fg.Set(fg.Peek().Mix(s.Hex("#000000"), 0.3))
+			log(hex(fg.Peek()))
+		})
 	})
 }
 
-func demoGradientEditor(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	stops := ui.Local(root, "stops", func() []ui.GradientStop {
-		return []ui.GradientStop{{Color: ui.Hex("#3B82F6"), At: 0}, {Color: ui.Hex("#EC4899"), At: 1}}
-	})
-	root.Children(func() {
-		if color.GradientEditor(c, "Fill", stops, color.GradientEditorOptions{}).Changed() {
-			log(fmt.Sprintf("%d stops", len(*stops)))
-		}
+func demoGradientEditor(log func(string)) {
+	stops := ui.NewSignalFunc([]ui.GradientStop{{Color: s.Hex("#3B82F6"), At: 0}, {Color: s.Hex("#EC4899"), At: 1}}, slices.Equal)
+	ui.Column().Children(func() {
+		color.GradientEditor("Fill", stops, color.GradientEditorOptions{}).
+			OnChange(func() { log(fmt.Sprintf("%d stops", len(stops.Peek()))) })
 	})
 }
 
-func demoRecentColors(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	v := tint(root)
-	recent := ui.Local(root, "recent", func() []ui.Color { return swatches[5:] })
-	next := ui.Local(root, "next", func() int { return 0 })
-	root.Children(func() {
-		if color.RecentColors(c, "Recent", *recent, v, color.RecentColorsOptions{}).Changed() {
-			log(hex(*v))
-		}
-		if button.Outline(c, "Choose another").Clicked() {
-			*recent = append([]ui.Color{swatches[*next%5]}, *recent...)
-			*next++
-			log(fmt.Sprintf("%d recent", len(*recent)))
-		}
+func demoRecentColors(log func(string)) {
+	v, recent, next := tint(), ui.NewSignalFunc(swatches[5:], slices.Equal), 0
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		color.RecentColors("Recent", recent, v, color.RecentColorsOptions{}).OnChange(func() { log(hex(v.Peek())) })
+		button.Outline("Choose another", func() {
+			recent.Set(append([]s.Color{swatches[next%5]}, recent.Peek()...))
+			next++
+			log(fmt.Sprintf("%d recent", len(recent.Peek())))
+		})
 	})
 }
 
-func demoColorName(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	i := ui.Local(root, "i", func() int { return 0 })
-	names := []color.NamedColor{{Name: "Tomato", Color: ui.Hex("#FF6347")}, {Name: "Gold", Color: ui.Hex("#FFD700")},
-		{Name: "Sea green", Color: ui.Hex("#2E8B57")}, {Name: "Royal blue", Color: ui.Hex("#4169E1")},
-		{Name: "Orchid", Color: ui.Hex("#DA70D6")}, {Name: "Slate gray", Color: ui.Hex("#708090")}}
-	root.Children(func() {
-		color.ColorName(c, swatches[*i%len(swatches)], names)
-		if button.Outline(c, "Next color").Clicked() {
-			*i++
-			log(hex(swatches[*i%len(swatches)]))
-		}
+func demoColorName(log func(string)) {
+	i := ui.NewSignal(0)
+	names := []color.NamedColor{{Name: "Tomato", Color: s.Hex("#FF6347")}, {Name: "Gold", Color: s.Hex("#FFD700")},
+		{Name: "Sea green", Color: s.Hex("#2E8B57")}, {Name: "Royal blue", Color: s.Hex("#4169E1")},
+		{Name: "Orchid", Color: s.Hex("#DA70D6")}, {Name: "Slate gray", Color: s.Hex("#708090")}}
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		color.ColorName(func() s.Color { return swatches[i.Get()%len(swatches)] }, names)
+		button.Outline("Next color", func() {
+			i.Set(i.Peek() + 1)
+			log(hex(swatches[i.Peek()%len(swatches)]))
+		})
 	})
 }
 
-func demoHarmony(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.Harmony(c, "Harmony", ui.Hex("#3B82F6"), v, color.HarmonyOptions{}).Changed() {
-			log(hex(*v))
-		}
+func demoHarmony(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.Harmony("Harmony", s.Hex("#3B82F6"), v, color.HarmonyOptions{}).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoBeforeAfter(c *ui.Context, log func(string)) {
-	color.BeforeAfter(c, ui.Hex("#94A3B8"), ui.Hex("#3B82F6"), color.BeforeAfterOptions{})
+func demoBeforeAfter(log func(string)) {
+	color.BeforeAfter(s.Hex("#94A3B8"), s.Hex("#3B82F6"), color.BeforeAfterOptions{})
 }
 
-func demoThemePreview(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(12).AlignItems(ui.Center)
-	dark := ui.Local(root, "dark", func() bool { return false })
-	root.Children(func() {
-		th := ui.LightTheme()
-		if *dark {
-			th = ui.DarkTheme()
-		}
-		color.ThemePreview(c, "Theme", th)
-		if button.Outline(c, "Switch theme").Clicked() {
-			*dark = !*dark
-			log(fmt.Sprintf("dark %v", *dark))
-		}
+func demoThemePreview(log func(string)) {
+	dark, day, night := ui.NewSignal(false), ui.LightTheme(), ui.DarkTheme()
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		color.ThemePreview("Theme", func() *ui.Theme {
+			if dark.Get() {
+				return night
+			}
+			return day
+		})
+		button.Outline("Switch theme", func() {
+			dark.Set(!dark.Peek())
+			log(fmt.Sprintf("dark %v", dark.Peek()))
+		})
 	})
 }
 
-func demoEyedropper(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	v := tint(root)
-	root.Children(func() {
-		if color.Eyedropper(c, "Strip", swatches, v).Changed() {
-			log(hex(*v))
-		}
+func demoEyedropper(log func(string)) {
+	v := tint()
+	ui.Column().Children(func() {
+		color.Eyedropper("Strip", swatches, v).OnChange(func() { log(hex(v.Peek())) })
 	})
 }
 
-func demoColorBlind(c *ui.Context, log func(string)) {
-	color.ColorBlind(c, swatches, color.ColorBlindOptions{})
+func demoColorBlind(log func(string)) {
+	color.ColorBlind(swatches, color.ColorBlindOptions{})
 }

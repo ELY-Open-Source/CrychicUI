@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -16,15 +15,71 @@ type look struct {
 	h                           float32
 	format, comp                string
 	// off hides series by index; hidden ones fade out.
-	off []bool
+	off func() []bool
 	// also are values the axis must hold.
-	also []float64
+	also func() []float64
 	// over adds marks over the plot.
-	over func(area ui.Element, y mc.Linear, xs []float32, aims [][]float32, hover int)
+	over func(st stage[lineData], hover func() int)
+	// says reads out what over writes.
+	says func() string
+}
+
+// lineData is a line chart laid out.
+type lineData struct {
+	labels, names []string
+	vals          [][]float64
+	off           []bool
+	xs            []float32
+	axes
+	// spread holds tops, bottoms, then opacities and also.
+	spread sheet
 }
 
 // lines draws series over labels as lines or areas.
-func lines(c *ui.Context, label string, labels []string, series []Series, at *int, l look) ui.Element {
+func lines(label string, labels func() []string, series func() []Series, at *ui.Signal[int], l look) ui.Element {
+	def(&l.format, "%g")
+	data := laid(l.comp, label, at, func(d lineData) int { return len(d.labels) },
+		func() lineData { return l.lay(label, labels(), series()) })
+	st := newStage(data, at, func(d lineData) sheet { return d.spread })
+	hover := ui.NewSignal(-1)
+	root := column()
+	return root.Children(func() {
+		plot(label, l.h, sides(data), func(area ui.Element) {
+			st.draw(area, l.draw)
+			// Every shown series has a ring on the chosen point.
+			picked := func() []int {
+				var out []int
+				for k := range data.Get().names {
+					if at.Get() >= 0 && !nth(data.Get().off, k) {
+						out = append(out, k)
+					}
+				}
+				return out
+			}
+			ui.For(picked, func(k int) int { return k }, func(k int) {
+				ring(fixed(0), func() sheet {
+					d, i := data.Get(), at.Get()
+					return sheet{rows: [][]float64{{float64(nth(d.xs, i)), nth(nth(d.spread.rows, k), i)}}}
+				}, toned(k))
+			})
+			xs := func() []float32 { return data.Get().xs }
+			follow(root, area, at, hover, label, xs, l.describe(data), l.comp)
+			if l.over != nil {
+				l.over(st, within(hover, func() int { return len(xs()) }))
+			}
+			if l.says != nil {
+				area.Description(l.says)
+			}
+		})
+		if l.off == nil {
+			names := func() []string { return data.Get().names }
+			ui.Show(func() bool { return len(names()) > 1 }, func() { legend(names) })
+		}
+	})
+}
+
+// lay checks the data and places it.
+func (l look) lay(label string, labels []string, series []Series) lineData {
 	vals, names := table(l.comp, label, labels, series)
 	for _, vs := range vals {
 		for _, v := range vs {
@@ -33,26 +88,30 @@ func lines(c *ui.Context, label string, labels []string, series []Series, at *in
 			}
 		}
 	}
-	if l.off != nil && len(l.off) != len(series) {
-		panic(fmt.Sprintf("chart: %s %q needs a shown flag per series", l.comp, label))
+	d := lineData{labels: labels, names: names, vals: vals}
+	if l.off != nil {
+		if d.off = l.off(); len(d.off) != len(series) {
+			panic(fmt.Sprintf("chart: %s %q needs a shown flag per series", l.comp, label))
+		}
 	}
-	finite(l.comp, label, l.also...)
-	chosen(l.comp, label, at, len(labels))
-	def(&l.format, "%g")
-	t := c.Theme()
+	var also []float64
+	if l.also != nil {
+		also = l.also()
+	}
+	finite(l.comp, label, also...)
 	how := mc.StackStandard
 	if l.center {
 		how = mc.StackCenter
 	}
 	segs := mc.Stack(vals, how)
 	lo, hi := 0.0, 0.0
-	for _, v := range l.also {
+	for _, v := range also {
 		lo, hi = min(lo, v), max(hi, v)
 	}
-	for s, vs := range vals {
+	for k, vs := range vals {
 		for i, v := range vs {
 			if l.stack {
-				lo, hi = min(lo, segs[s][i].Lo), max(hi, segs[s][i].Hi)
+				lo, hi = min(lo, segs[k][i].Lo), max(hi, segs[k][i].Hi)
 			} else {
 				lo, hi = min(lo, v), max(hi, v)
 			}
@@ -61,82 +120,75 @@ func lines(c *ui.Context, label string, labels []string, series []Series, at *in
 	if hi == lo {
 		hi = lo + 1
 	}
-	x := mc.NewBand(labels...)
-	y := mc.NewLinear(lo, hi).Nice(4)
-	ticks := y.Ticks(4)
-	xs := make([]float32, len(labels))
+	x, y := mc.NewBand(labels...), mc.NewLinear(lo, hi).Nice(4)
+	d.left, d.bottom = y.Ticks(4), x.Ticks()
 	for i := range labels {
-		xs[i] = x.At(i)
+		d.xs = append(d.xs, x.At(i))
 	}
-	describe := func(i int) string {
-		var parts []string
-		for s, n := range names {
-			parts = append(parts, n+" "+fmt.Sprintf(l.format, vals[s][i]))
+	add := func(key string, n int, v func(i int) float64) {
+		row := make([]float64, n)
+		for i := range row {
+			row[i] = v(i)
 		}
-		return labels[i] + ": " + strings.Join(parts, ", ")
+		d.spread.keys, d.spread.rows = append(d.spread.keys, key), append(d.spread.rows, row)
 	}
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
-	hover := ui.Local(root, "hover", func() int { return -1 })
-	root.Children(func() {
-		plot(c, label, mc.Axes{Left: ticks, Bottom: x.Ticks()}, l.h, func(area ui.Element) {
-			g := grow(area)
-			aims := make([][]float32, len(vals))
-			tops := make([][]float32, len(vals))
-			bots := make([][]float32, len(vals))
-			shown := make([]float32, len(vals))
-			for s := range vals {
-				top, bot := vals[s], make([]float64, len(labels))
-				if l.stack {
-					top = make([]float64, len(labels))
-					for i := range labels {
-						top[i], bot[i] = segs[s][i].Hi, segs[s][i].Lo
-					}
-				}
-				var floor []float32
-				for i := range labels {
-					aims[s] = append(aims[s], y.At(top[i]))
-					floor = append(floor, y.At(bot[i]))
-				}
-				tops[s], bots[s] = eased(area, fmt.Sprint("hi", s), aims[s]), eased(area, fmt.Sprint("lo", s), floor)
-				shown[s] = 1
-				if l.off != nil {
-					shown[s] = area.AnimateTo(fmt.Sprintf("off.%d", s), 1-unit(l.off[s]), ui.Snappy)
-				}
+	for k, vs := range vals {
+		add(fmt.Sprint("top", k), len(labels), func(i int) float64 {
+			if l.stack {
+				return float64(y.At(segs[k][i].Hi))
 			}
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				grid(t, ticks)(p, r)
-				for s := len(vals) - 1; s >= 0; s-- {
-					ink := tone(t, s).Alpha(shown[s])
-					if l.fill {
-						p.FillPath(mc.Area(r, xs, bots[s], tops[s], l.curve), ink.Alpha(0.2*g))
-					}
-					path := mc.Line(r, xs, tops[s], l.curve)
-					if l.smooth {
-						path = catmull(r, xs, tops[s])
-					}
-					p.StrokePath(path.Trim(0, g), 2, ink)
-				}
-			}))
-			if i := *at; i >= 0 {
-				for s := range vals {
-					if l.off != nil && l.off[s] {
-						continue
-					}
-					c.Key(s)
-					mc.Point(c, xs[i], aims[s][i], t.Space(3), t.Space(3)).Radius(999).Background(t.Background).
-						Border(2, tone(t, s)).Transition(spring)
-				}
-			}
-			follow(c, root, area, at, hover, xs, 1, describe, l.comp)
-			if l.over != nil {
-				l.over(area, y, xs, aims, *hover)
-			}
+			return float64(y.At(vs[i]))
 		})
-		if len(series) > 1 && l.off == nil {
-			legend(c, names)
+	}
+	for k := range vals {
+		add(fmt.Sprint("low", k), len(labels), func(i int) float64 {
+			if l.stack {
+				return float64(y.At(segs[k][i].Lo))
+			}
+			return float64(y.At(0))
+		})
+	}
+	add("shown", len(vals), func(i int) float64 { return float64(1 - unit(nth(d.off, i))) })
+	add("also", len(also), func(i int) float64 { return float64(y.At(also[i])) })
+	return d
+}
+
+// describe tips point i with every series.
+func (l look) describe(data *ui.Memo[lineData]) func(i int) string {
+	return func(i int) string {
+		d := data.Get()
+		var parts []string
+		for k, n := range d.names {
+			parts = append(parts, n+" "+fmt.Sprintf(l.format, nth(d.vals[k], i)))
 		}
-	})
-	return root
+		return nth(d.labels, i) + ": " + strings.Join(parts, ", ")
+	}
+}
+
+func (l look) draw(p *ui.Painter, r ui.Rect, d lineData, now scene) {
+	grid(p, r, d.axes)
+	n := len(d.names)
+	for k := n - 1; k >= 0; k-- {
+		tops, lows := narrow(now.rows[k]), narrow(now.rows[n+k])
+		ink := tone(now.t, k).Alpha(float32(now.rows[2*n][k]))
+		if l.fill {
+			p.FillPath(mc.Area(r, d.xs, lows, tops, l.curve), ink.Alpha(0.2*now.g))
+		}
+		path := mc.Line(r, d.xs, tops, l.curve)
+		if l.smooth {
+			path = catmull(r, d.xs, tops)
+		}
+		p.StrokePath(path.Trim(0, now.g), 2, ink)
+	}
+}
+
+// narrow is vs for the engine's shapes.
+func narrow(vs []float64) []float32 {
+	out := make([]float32, len(vs))
+	for i, v := range vs {
+		out[i] = float32(v)
+	}
+	return out
 }
 
 // catmull is a Catmull-Rom curve through the points.

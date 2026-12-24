@@ -3,6 +3,7 @@ package color
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,7 +16,7 @@ type OklchFieldsOptions struct {
 }
 
 // OklchFields edits lightness, chroma and hue, noting sRGB's edge.
-func OklchFields(c *ui.Context, label string, value *ui.Color, o OklchFieldsOptions) ui.Element {
+func OklchFields(label string, value *ui.Signal[s.Color], o OklchFieldsOptions) ui.Element {
 	if label == "" || value == nil {
 		panic("color: OklchFields needs a label and a color")
 	}
@@ -23,27 +24,32 @@ func OklchFields(c *ui.Context, label string, value *ui.Color, o OklchFieldsOpti
 		o.Names = [3]string{"L", "C", "H"}
 	}
 	def(&o.Gamut, "Outside sRGB; most screens show the nearest color")
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).Label(label)
-	vals, made := kept(root, value, func(v ui.Color) [3]float64 {
-		l, ch, h := oklch(v)
-		return [3]float64{l * 100, ch, h}
-	})
+	root := ui.Column().BaseStyle(s.Gap(6)).Style(start).Role(ui.RoleGroup).Label(label)
 	return root.Children(func() {
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.End).Children(func() {
-			swatch(c, *value, t.Space(9), t.Space(9))
-			if triple(c, o.Names, vals, [3]float64{100, 0.4, 360}, [3]float64{1, 0.001, 1}) {
-				*value = ui.Oklch(float32(vals[0]/100), float32(vals[1]), float32(vals[2])).Alpha(float32(value.A) / 255)
-				*made = *value
-				root.SetChanged()
-				kit.Log("OklchFields", "changed")
-			}
+		var numbers func() [3]float64
+		ui.Row().BaseStyle(fieldsBase).Children(func() {
+			numbers = channels{
+				names: o.Names,
+				his:   [3]float64{100, 0.4, 360},
+				steps: [3]float64{1, 0.001, 1},
+				split: func(v s.Color) [3]float64 {
+					l, ch, h := oklch(v)
+					return [3]float64{l * 100, ch, h}
+				},
+				join: func(v [3]float64, alpha uint8) s.Color {
+					return s.Oklch(float32(v[0]/100), float32(v[1]), float32(v[2])).Alpha(float32(alpha) / 255)
+				},
+			}.edit("OklchFields", root, value)
 		})
-		if !inSRGB(vals[0]/100, vals[1], vals[2]) {
-			ui.Row(c).Key("gamut").Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.Warning).Transition(kit.Enter).Children(func() {
-				ui.Icon(c, icon.Must("triangle-alert")).Size(16, 16)
-				ui.Text(c, o.Gamut).FontSize(t.Rem(0.85))
-			})
+		outside := func() bool {
+			v := numbers()
+			return !inSRGB(v[0]/100, v[1], v[2])
 		}
+		ui.Show(outside, func() {
+			ui.Row().BaseStyle(row, s.Gap(6)).Style(s.TextColor(s.Palette.Warning), kit.Enter).Children(func() {
+				ui.Icon(icon.Must("triangle-alert")).Style(s.Size(16, 16))
+				ui.Text(o.Gamut).Style(s.FontSize(kit.Rem(0.85)))
+			})
+		})
 	})
 }

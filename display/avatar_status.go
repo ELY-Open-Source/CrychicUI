@@ -1,6 +1,10 @@
 package display
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // PresenceStatus is a person's availability.
 type PresenceStatus int
@@ -13,25 +17,22 @@ const (
 	PresenceBusy
 )
 
+func (p PresenceStatus) known() bool { return p >= PresenceOffline && p <= PresenceBusy }
+
+func (p PresenceStatus) color() s.Color {
+	return [...]s.Color{s.Palette.TextMuted, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}[p]
+}
+
+var statusDot = s.Of(s.Position(s.Absolute), s.Size(10, 10), s.Radius(999), s.BorderColor(s.Palette.Background), recolor)
+
 // AvatarStatus adds an animated presence dot to an avatar.
-func AvatarStatus(c *ui.Context, name string, image *ui.Bitmap, status PresenceStatus) ui.Element {
-	if status < PresenceOffline || status > PresenceBusy {
-		panic("display: AvatarStatus status out of range")
-	}
-	t := c.Theme()
-	color := t.TextMuted
-	switch status {
-	case PresenceOnline:
-		color = t.Success
-	case PresenceAway:
-		color = t.Warning
-	case PresenceBusy:
-		color = t.Danger
-	}
-	root := ui.Box(c).AlignSelf(ui.Start)
-	return root.Children(func() {
-		avatarCircle(c, name, image, t.Space(10))
-		dot := ui.Box(c).Absolute().Bottom(0).Right(0).Size(t.Space(2.5), t.Space(2.5)).Radius(999).Border(t.Space(0.5), t.Background)
-		dot.Background(dot.AnimateColor("presence", color, ui.Snappy))
+func AvatarStatus[N ui.StringValue](name N, image func() *ui.Bitmap, status func() PresenceStatus) ui.Element {
+	who := text(name, "AvatarStatus", "name")
+	need(status, named("AvatarStatus", ui.Untrack(who)), "status")
+	now := checked(status, PresenceStatus.known, "display: AvatarStatus status out of range")
+	return ui.Box().Style(s.AlignSelf(s.Start)).Children(func() {
+		avatarCircle(who, image, 40)
+		ui.Box().BaseStyle(statusDot).Style(s.Bottom(0), s.Right(0), s.BorderWidth(kit.Space(0.5)),
+			s.Background(func() s.Color { return now.Get().color() }))
 	})
 }

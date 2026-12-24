@@ -1,103 +1,142 @@
 package motion
 
 import (
-	"math"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestTypewriter(t *testing.T) {
-	text := "Hi there you"
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) { Typewriter(c, text, TypewriterOptions{}) }, 300, 80)
+	text := ui.NewSignal("Hi there you")
+	before := uitest.Baseline()
+	tt := uitest.Open(t, func() { Typewriter(text, TypewriterOptions{}) }, 300, 80)
 	tt.Advance(160 * time.Millisecond)
-	part := find(t, tt, text).W
+	part := uitest.Find(t, tt, "Hi there you").W
 	tt.Advance(time.Second)
-	full := find(t, tt, text).W
+	full := uitest.Find(t, tt, "Hi there you").W
 	if part <= 0 || part >= full/2 {
 		t.Errorf("typed widths %v then %v", part, full)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick)
-	text = "New"
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick)
+	text.Set("New")
 	tt.Frame()
-	if w := find(t, tt, "New").W; w > 0 {
+	if w := uitest.Find(t, tt, "New").W; w > 0 {
 		t.Errorf("new text did not restart: %v wide", w)
 	}
 	loops(t, tt, "caret")
-	if find(t, tt, "New").W == 0 {
+	if uitest.Find(t, tt, "New").W == 0 {
 		t.Error("new text never typed")
 	}
-	before = baseline()
-	burst := ui.NewTester(func(c *ui.Context) { Typewriter(c, "a b c d", TypewriterOptions{Every: time.Millisecond}) }, 300, 80)
+	text.Set("")
+	tt.Frame()
+	loops(t, tt, "caret after no text")
+	before = uitest.Baseline()
+	burst := uitest.Open(t, func() { Typewriter("a b c d", TypewriterOptions{Every: time.Millisecond}) }, 300, 80)
 	burst.Advance(20 * time.Millisecond)
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	panics(t, "empty", func() { render(func(c *ui.Context) { Typewriter(c, "", TypewriterOptions{}) }) })
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
+	const want = "motion: Typewriter needs text and a positive Every"
+	panics(t, want, func() { Typewriter("", TypewriterOptions{}) })
+	panics(t, want, func() { Typewriter("x", TypewriterOptions{Every: -1}) })
 }
 
 func TestScramble(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { Scramble(c, "CRYCHIC", ScrambleOptions{}) }, 300, 80)
+	text := ui.NewSignal("CRYCHIC")
+	tt := uitest.Open(t, func() { Scramble(text, ScrambleOptions{}) }, 300, 80)
 	if looks(tt, "CRYCHIC") {
 		t.Error("starts settled")
 	}
-	settles(t, tt, "scramble")
+	uitest.Settles(t, tt, "scramble")
 	if !looks(tt, "CRYCHIC") {
 		t.Error("never settled")
 	}
-	tt2 := ui.NewTester(func(c *ui.Context) { Scramble(c, "AB C", ScrambleOptions{Glyphs: "#"}) }, 300, 80)
-	if !looks(tt2, "## #") {
+	text.Set("OTHER")
+	tt.Frame()
+	if looks(tt, "OTHER") {
+		t.Error("new text starts settled")
+	}
+	uitest.Settles(t, tt, "new text")
+	if !looks(tt, "OTHER") {
+		t.Error("new text never settled")
+	}
+	hashes := uitest.Open(t, func() { Scramble("AB C", ScrambleOptions{Glyphs: "#"}) }, 300, 80)
+	if !looks(hashes, "## #") {
 		t.Error("custom glyphs not drawn")
 	}
+	panics(t, "motion: Scramble needs text", func() { Scramble("", ScrambleOptions{}) })
 }
 
 func TestWordRotate(t *testing.T) {
-	turns := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if WordRotate(c, []string{"fast", "calm"}, WordRotateOptions{Every: time.Second}).Changed() {
-			turns++
-		}
+	turns, shown := 0, ui.NewSignal(true)
+	tt := uitest.Open(t, func() {
+		ui.Show(shown, func() {
+			WordRotate([]string{"fast", "calm"}, WordRotateOptions{Every: time.Second}).OnChange(func() { turns++ })
+		})
 	}, 300, 80)
-	find(t, tt, "fast")
+	uitest.Find(t, tt, "fast")
 	tt.Advance(1100 * time.Millisecond)
-	find(t, tt, "calm")
+	uitest.Find(t, tt, "calm")
 	tt.Advance(time.Second)
-	find(t, tt, "fast")
-	if turns != 2 || !tt.FramePending() {
-		t.Errorf("turns %d, pending %v", turns, tt.FramePending())
+	uitest.Find(t, tt, "fast")
+	if turns != 2 || tt.Timers() != 1 {
+		t.Errorf("turns %d, timers %d", turns, tt.Timers())
 	}
-	panics(t, "empty word", func() { render(func(c *ui.Context) { WordRotate(c, []string{""}, WordRotateOptions{}) }) })
+	shown.Set(false)
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	if turns != 2 || tt.Timers() != 0 {
+		t.Errorf("gone, it still turned: turns %d, timers %d", turns, tt.Timers())
+	}
+	panics(t, "motion: WordRotate words need text", func() { WordRotate([]string{""}, WordRotateOptions{}) })
+	panics(t, "motion: WordRotate needs words and a positive Every", func() { WordRotate(nil, WordRotateOptions{}) })
 }
 
 func TestWordFade(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { WordFade(c, "one two three") }, 300, 80)
-	y0 := find(t, tt, "three").Y
-	settles(t, tt, "words")
-	if y1 := find(t, tt, "three").Y; y0 <= y1 {
+	text := ui.NewSignal("one two three")
+	tt := uitest.Open(t, func() { WordFade(text) }, 300, 80)
+	y0 := uitest.Find(t, tt, "three").Y
+	uitest.Settles(t, tt, "words")
+	if y1 := uitest.Find(t, tt, "three").Y; y0 <= y1 {
 		t.Errorf("last word did not rise: %v to %v", y0, y1)
 	}
-	panics(t, "blank", func() { render(func(c *ui.Context) { WordFade(c, "  ") }) })
+	text.Set("four")
+	tt.Frame()
+	uitest.Find(t, tt, "four")
+	uitest.Settles(t, tt, "new words")
+	panics(t, "motion: WordFade needs words", func() { WordFade("  ") })
+	panics(t, "motion: WordFade needs words", func() { WordFade("") })
 }
 
 func TestLetterPull(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(30).Children(func() { LetterPull(c, "Crychic") })
-	}, 300, 120)
-	r := find(t, tt, "Crychic")
-	if n := inked(tt, r); n != 0 {
+	text := ui.NewSignal("Crychic")
+	tt := uitest.Open(t, padded(func() { LetterPull(text) }), 300, 160)
+	r := uitest.Find(t, tt, "Crychic")
+	// 16 ms in, only C has begun.
+	rest := func(r ui.Rect) ui.Rect { return ui.Rect{X: r.X + 18, Y: r.Y, W: r.W - 18, H: r.H} }
+	if n := inked(tt, rest(r)); n != 0 {
 		t.Errorf("starts with %d pixels inked", n)
 	}
-	settles(t, tt, "letters")
+	uitest.Settles(t, tt, "letters")
 	if n := inked(tt, r); n < 50 {
 		t.Errorf("letters never landed: %d pixels", n)
 	}
+	text.Set("Ave Mujica")
+	tt.Frame()
+	if n := inked(tt, rest(uitest.Find(t, tt, "Ave Mujica"))); n != 0 {
+		t.Errorf("new text starts with %d pixels inked", n)
+	}
+	uitest.Settles(t, tt, "new letters")
+	panics(t, "motion: LetterPull needs text", func() { LetterPull("") })
 }
 
 func TestWaveText(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { WaveText(c, "Wave") }, 300, 80)
-	r := find(t, tt, "Wave")
+	text := ui.NewSignal("Wave")
+	tt := uitest.Open(t, func() { WaveText(text) }, 300, 80)
+	r := uitest.Find(t, tt, "Wave")
 	a := inkRows(tt, r)
 	tt.Advance(300 * time.Millisecond)
 	if slices.Equal(a, inkRows(tt, r)) {
@@ -106,40 +145,33 @@ func TestWaveText(t *testing.T) {
 	loops(t, tt, "wave")
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
-	if tt.FramePending() {
+	if inMotion(tt) {
 		t.Error("reduced motion still waves")
 	}
-}
-
-// inkRows counts inked pixels per row of r.
-func inkRows(tt *ui.Tester, r ui.Rect) []int {
-	bg, img := ui.LightTheme().Background, tt.Image()
-	var rows []int
-	for y := int(r.Y); y < int(r.Y+r.H); y++ {
-		n := 0
-		for x := int(r.X); x < int(r.X+r.W); x++ {
-			if p := img.RGBAAt(x, y); p.R != bg.R || p.G != bg.G || p.B != bg.B {
-				n++
-			}
-		}
-		rows = append(rows, n)
+	text.Set("Longer wave")
+	tt.Frame()
+	if w := uitest.Find(t, tt, "Longer wave").W; w <= r.W {
+		t.Errorf("longer text %v wide, shorter %v", w, r.W)
 	}
-	return rows
-}
-
-// looks compares tt's frame with a plain Text of s.
-func looks(tt *ui.Tester, s string, features ...string) bool {
-	b := tt.Image().Bounds()
-	ref := ui.NewTester(func(c *ui.Context) { ui.Text(c, s).FontFeatures(features...) }, b.Dx(), b.Dy())
-	r := ui.Rect{W: float32(b.Dx()), H: float32(b.Dy())}
-	return slices.Equal(inkRows(tt, r), inkRows(ref, r))
+	fixed := uitest.Open(t, func() { WaveText(text).Style(s.Size(200, 40)) }, 300, 80)
+	fixed.SetPreferences(ui.Preferences{ReduceMotion: true})
+	fixed.Frame()
+	whole := ui.Rect{W: 300, H: 80}
+	long := inkRows(fixed, whole)
+	text.Set("Short")
+	fixed.Frame()
+	if slices.Equal(long, inkRows(fixed, whole)) {
+		t.Error("new text of the same size keeps the old picture")
+	}
+	panics(t, "motion: WaveText needs text", func() { WaveText("") })
 }
 
 func TestNumberTicker(t *testing.T) {
-	v := 1000.0
-	tt := ui.NewTester(func(c *ui.Context) { NumberTicker(c, v, NumberTickerOptions{}) }, 300, 80)
-	if !looks(tt, "0", "tnum") {
-		t.Error("does not start at 0")
+	v := ui.NewSignal(1000.0)
+	tt := uitest.Open(t, func() { NumberTicker(v, NumberTickerOptions{}) }, 300, 80)
+	// The first frame comes 16 ms in, at 5.9 %.
+	if !looks(tt, "59", "tnum") {
+		t.Errorf("does not start near 0: %q", tt.Texts())
 	}
 	tt.Advance(300 * time.Millisecond)
 	if looks(tt, "0", "tnum") || looks(tt, "1000", "tnum") {
@@ -149,29 +181,51 @@ func TestNumberTicker(t *testing.T) {
 	if !looks(tt, "1000", "tnum") {
 		t.Error("does not end at 1000")
 	}
-	v = 500
+	v.Set(500)
 	tt.Frame()
+	uitest.Find(t, tt, "500")
 	tt.Advance(100 * time.Millisecond)
 	if looks(tt, "500", "tnum") || looks(tt, "1000", "tnum") {
 		t.Error("no count between 1000 and 500")
 	}
-	settles(t, tt, "count down")
+	uitest.Settles(t, tt, "count down")
 	if !looks(tt, "500", "tnum") {
 		t.Error("does not end at 500")
 	}
-	tt2 := ui.NewTester(func(c *ui.Context) { NumberTicker(c, 2.5, NumberTickerOptions{From: 2.5, Format: "%.1f"}) }, 300, 80)
-	if !looks(tt2, "2.5", "tnum") || tt2.FramePending() {
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	v.Set(7)
+	tt.Frame()
+	if !looks(tt, "7", "tnum") {
+		t.Error("less motion does not show the number at once")
+	}
+	rest := uitest.Open(t, func() { NumberTicker(2.5, NumberTickerOptions{From: 2.5, Format: "%.1f"}) }, 300, 80)
+	if !looks(rest, "2.5", "tnum") || inMotion(rest) {
 		t.Error("format or from ignored")
 	}
-	panics(t, "NaN", func() { render(func(c *ui.Context) { NumberTicker(c, math.NaN(), NumberTickerOptions{}) }) })
+	const want = "motion: NumberTicker needs finite numbers"
+	uitest.Panics(t, want, func() {
+		v.Set(nan())
+		tt.Frame()
+	})
+	panics(t, want, func() { NumberTicker(nan(), NumberTickerOptions{}) })
+	panics(t, want, func() { NumberTicker(1, NumberTickerOptions{From: nan()}) })
+	var none func() float64
+	panics(t, "motion: NumberTicker requires non-nil value", func() { NumberTicker(none, NumberTickerOptions{}) })
 }
 
 func TestRollingDigits(t *testing.T) {
-	v := int64(41)
-	tt := ui.NewTester(func(c *ui.Context) { RollingDigits(c, v) }, 300, 80)
-	find(t, tt, "41")
-	v = 42
+	v := ui.NewSignal[int64](41)
+	tt := uitest.Open(t, func() { RollingDigits(v.Get) }, 300, 80)
+	uitest.Find(t, tt, "41")
+	v.Set(42)
 	tt.Frame()
-	settles(t, tt, "roll")
-	find(t, tt, "42")
+	uitest.Settles(t, tt, "roll")
+	uitest.Find(t, tt, "42")
+	size := func(view func()) ui.Rect { return uitest.Find(t, uitest.Open(t, view, 300, 80), "41") }
+	small := size(func() { RollingDigits(func() int64 { return 41 }).Style(s.FontSize(12)) })
+	plain := size(func() { ui.Text("41").Style(s.FontSize(12), s.FontWeight(s.Bold), s.FontFeatures("tnum")) })
+	if small.W != plain.W || small.H != plain.H {
+		t.Errorf("a caller's font size: %v, want the bold %v", small, plain)
+	}
+	panics(t, "motion: RollingDigits requires non-nil value", func() { RollingDigits(nil) })
 }

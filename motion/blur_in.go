@@ -1,15 +1,16 @@
 package motion
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // BlurIn sharpens content from a blur on first build.
-func BlurIn(c *ui.Context, content func()) ui.Element {
+func BlurIn(content func()) ui.Element {
 	if content == nil {
 		panic("motion: BlurIn needs content")
 	}
-	root := ui.Box(c)
-	if k := root.Keyframes("crychic.in", arrive); k < 1 {
-		root.Blur(c.Theme().Space(2) * (1 - k))
-	}
-	return root.Children(content)
+	k, most := ui.Keyframes(arrive), kit.Space(2)
+	return ui.Box().Style(s.Blur(func() float32 { return most() * (1 - k.Get()) })).Children(content)
 }

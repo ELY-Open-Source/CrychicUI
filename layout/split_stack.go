@@ -2,7 +2,7 @@ package layout
 
 import "github.com/egoist/mygo/ui"
 
-// SplitStack holds two panes stacked; *size is the first's height.
-func SplitStack(c *ui.Context, size *float32, first, second func()) ui.Element {
-	return split(c, "SplitStack", true, size, first, second)
+// SplitStack stacks two panes; size is first's height, 0 closed.
+func SplitStack(size *ui.Signal[float32], first, second func()) ui.Element {
+	return split("SplitStack", true, size, first, second)
 }

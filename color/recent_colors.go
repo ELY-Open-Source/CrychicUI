@@ -1,10 +1,12 @@
 package color
 
 import (
+	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,44 +20,44 @@ type RecentColorsOptions struct {
 
 // recentKey tells apart repeated colors by their order.
 type recentKey struct {
-	col ui.Color
+	col s.Color
 	n   int
 }
 
+// sliding moves neighbors aside as a color comes or goes.
+var sliding = s.Of(s.Enter(s.X(-32), s.Opacity(0)), s.Exit(s.Scale(0.6), s.Opacity(0)),
+	ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond},
+		Colors: true, Opacity: true, Pose: true, Position: true}))
+
 // RecentColors shows colors newest first; a new one slides in.
-func RecentColors(c *ui.Context, label string, colors []ui.Color, value *ui.Color, o RecentColorsOptions) ui.Element {
+func RecentColors[V ui.ListValue[s.Color]](label string, colors V, value *ui.Signal[s.Color], o RecentColorsOptions) ui.Element {
 	if o.Max == 0 {
 		o.Max = 8
 	}
 	if label == "" || value == nil || o.Max < 1 {
 		panic("color: RecentColors needs a label, a color and Max >= 1")
 	}
+	list := followAll(colors)
+	if list == nil {
+		panic(fmt.Sprintf("color: RecentColors %q requires non-nil colors", label))
+	}
 	def(&o.Empty, "No recent colors")
-	t := c.Theme()
-	size := t.Space(8)
-	shown := colors[:min(len(colors), o.Max)]
-	slide := ui.ElementTransition{Enter: &ui.Motion{X: -size}, Exit: &ui.Motion{Scale: 0.6}}
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).MinHeight(size).AlignItems(ui.Center).Label(label)
+	recent := func() []recentKey {
+		all := list.Get()
+		keys := make([]recentKey, min(len(all), o.Max))
+		for i := range keys {
+			keys[i] = recentKey{all[i], i - slices.Index(all, all[i])}
+		}
+		return keys
+	}
+	root := ui.Row().BaseStyle(row, s.Gap(6), s.MinHeight(32)).Style(start).Role(ui.RoleGroup).Label(label)
 	return root.Children(func() {
-		if len(shown) == 0 {
-			kit.Muted(c, o.Empty).Key("empty").Transition(kit.Enter)
-			return
-		}
-		for i, col := range shown {
-			c.Key(recentKey{col, i - slices.Index(shown, col)})
-			b := kit.Press(ui.ButtonBase(c).Label(hexOf(col)).Tooltip(hexOf(col)).Size(size, size).Padding(t.Space(0.5)).Radius(t.Radius))
-			ring := t.Accent.Alpha(0)
-			if col == *value {
-				ring = t.Accent
-			}
-			b.Border(2, b.AnimateColor("ring", ring, ui.Snappy)).Transition(slide).Children(func() {
-				swatch(c, col, size-t.Space(1)-4, size-t.Space(1)-4)
-			})
-			if kit.Clicked(b, sound.Select) {
-				*value = col
+		ui.Show(func() bool { return len(list.Get()) == 0 }, func() { kit.Muted(o.Empty).Style(kit.Enter) })
+		ui.For(recent, func(k recentKey) recentKey { return k }, func(k recentKey) {
+			pick(follow(k.col), value, func() {
 				root.SetChanged()
-				kit.Log("RecentColors", "picked", "index", i)
-			}
-		}
+				kit.Log("RecentColors", "picked", "index", slices.Index(recent(), k))
+			}).BaseStyle(ringBase, s.Size(32, 32)).Style(sliding)
+		})
 	})
 }

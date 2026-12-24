@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,18 +15,17 @@ type StepCountOptions struct {
 }
 
 // StepCount is "Step 2 of 5" over a filling bar.
-func StepCount(c *ui.Context, step, total int, o StepCountOptions) ui.Element {
-	if total < 1 || step < 0 || step > total {
-		panic("feedback: StepCount needs 0 <= step <= total, total >= 1")
+func StepCount(step func() int, total int, o StepCountOptions) ui.Element {
+	const text = "feedback: StepCount needs 0 <= step <= total, total >= 1"
+	if total < 1 {
+		panic(text)
 	}
-	if o.Format == "" {
-		o.Format = "Step %d of %d"
-	}
-	text := fmt.Sprintf(o.Format, step, total)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-	return root.Children(func() {
-		kit.Numeric(c, text).TextColor(t.TextMuted).FontSize(t.Rem(0.85))
-		ProgressBar(c, text, float64(step)/float64(total))
+	needed("StepCount", "", "step", step)
+	def(&o.Format, "Step %d of %d")
+	at := upTo(step, total, text)
+	line := func() string { return fmt.Sprintf(o.Format, at.Get(), total) }
+	return ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+		kit.Numeric(line).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(kit.Rem(0.85)))
+		ProgressBar(line, func() float64 { return float64(at.Get()) / float64(total) })
 	})
 }

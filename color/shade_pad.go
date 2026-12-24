@@ -3,64 +3,97 @@ package color
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// tone is a color's hue, saturation and value.
+type tone struct{ h, s, v float64 }
+
 // ShadePad sets saturation across and value up.
-func ShadePad(c *ui.Context, label string, value *ui.Color) ui.Element {
+func ShadePad(label string, value *ui.Signal[s.Color]) ui.Element {
 	if label == "" || value == nil {
 		panic("color: ShadePad needs a label and a color")
 	}
-	t := c.Theme()
-	w, h := t.Space(48), t.Space(32)
-	root := ui.Box(c).Size(w, h).Shrink(0).Radius(t.Radius).Focusable().Role(ui.RoleSlider).Label(label).Cursor(ui.CursorPointer)
-	vals := ui.Local(root, "hsv", func() [3]float64 { h, s, v := hsv(*value); return [3]float64{h, s, v} })
-	made := ui.Local(root, "made", func() ui.Color { return *value })
-	if *value != *made {
-		h, s, v := hsv(*value)
-		if s == 0 || v == 0 {
-			h = vals[0]
-		}
-		*vals, *made = [3]float64{h, s, v}, *value
+	col := follow(value)
+	split := func(c s.Color) (t tone) {
+		t.h, t.s, t.v = hsv(c)
+		return t
 	}
-	bucket := ui.Local(root, "bucket", func() [2]int { return [2]int{int(vals[1] * 10), int(vals[2] * 10)} })
-	set := func(ns, nv float64, keyed bool) {
-		ns, nv = max(0, min(ns, 1)), max(0, min(nv, 1))
-		if ns == vals[1] && nv == vals[2] {
+	made := col.Peek()
+	now := ui.NewSignal(split(made))
+	show := func(v, _ s.Color) {
+		if v == made {
 			return
 		}
-		vals[1], vals[2] = ns, nv
-		*value = fromHSV(vals[0], ns, nv, value.A)
-		*made = *value
-		root.SetChanged()
-		if b := [2]int{int(ns * 10), int(nv * 10)}; keyed || b != *bucket {
-			*bucket = b
+		made = v
+		next := split(v)
+		if next.s == 0 || next.v == 0 {
+			next.h = now.Peek().h
+		}
+		now.Set(next)
+	}
+	ui.Watch(col.Get, show)
+	root := ui.Box().BaseStyle(s.Size(192, 128)).Style(s.NoShrink(true), s.Radius(kit.Radius(1)), s.Cursor(s.CursorPointer)).
+		Focusable().Role(ui.RoleSlider).Label(label).Range(0, 100, func() float64 { return now.Get().s * 100 })
+	tenths := func(t tone) [2]int { return [2]int{int(t.s * 10), int(t.v * 10)} }
+	bucket := tenths(now.Peek())
+	set := func(ns, nv float64, keyed bool) {
+		was := now.Peek()
+		next := tone{was.h, max(0, min(ns, 1)), max(0, min(nv, 1))}
+		if next == was {
+			return
+		}
+		now.Set(next)
+		if c := fromHSV(next.h, next.s, next.v, made.A); c != made {
+			made = c
+			value.Set(c)
+			root.SetChanged()
+			// The caller may have refused it.
+			show(col.Peek(), c)
+		}
+		if b := tenths(next); keyed || b != bucket {
+			bucket = b
 			sound.Play(sound.Tick)
 			kit.Log("ShadePad", "moved", "s", b[0], "v", b[1])
 		}
 	}
-	switch {
-	case root.Shortcut(0, ui.KeyRight):
-		set(vals[1]+0.01, vals[2], true)
-	case root.Shortcut(0, ui.KeyLeft):
-		set(vals[1]-0.01, vals[2], true)
-	case root.Shortcut(0, ui.KeyUp):
-		set(vals[1], vals[2]+0.01, true)
-	case root.Shortcut(0, ui.KeyDown):
-		set(vals[1], vals[2]-0.01, true)
-	}
-	_, _, held := root.Dragged()
-	if x, y, _ := root.PointerPosition(); held {
-		set(float64(x/w), float64(1-y/h), false)
-	}
-	s, v := vals[1], vals[2]
-	root.Range(0, 100, s*100)
-	grip := root.AnimateTo("grip", unit(held), ui.Snappy)
-	full, white, black := fromHSV(vals[0], 1, 1, 255), fromHSV(0, 0, 1, 255), fromHSV(0, 0, 0, 255)
-	return kit.Arrive(root, ui.Pose{Scale: 0.96, Fade: 1}, 0).Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-		p.FillGradient(r, ui.LinearGradient{From: white, To: full, Angle: 90}, 0)
-		p.FillGradient(r, ui.LinearGradient{From: black.Alpha(0), To: black, Angle: 180}, 0)
-		var k ui.Path
-		p.StrokePath(k.Circle(r.X+r.W*float32(s), r.Y+r.H*float32(1-v), t.Space(2)*(1+0.2*grip)), 2, white)
-	}))
+	root.OnKey(func(k ui.KeyEvent) bool {
+		t := now.Peek()
+		switch {
+		case k.Mods != 0:
+			return false
+		case k.Key == ui.KeyRight:
+			set(t.s+0.01, t.v, true)
+		case k.Key == ui.KeyLeft:
+			set(t.s-0.01, t.v, true)
+		case k.Key == ui.KeyUp:
+			set(t.s, t.v+0.01, true)
+		case k.Key == ui.KeyDown:
+			set(t.s, t.v-0.01, true)
+		default:
+			return false
+		}
+		return true
+	})
+	held := drag(root, func(ev ui.PointerEvent) {
+		box := root.LayoutBounds()
+		set(float64(ev.X/box.W), float64(1-ev.Y/box.H), false)
+	})
+	grip := gripped(held)
+	ui.Effect(func() {
+		now.Get()
+		grip.Get()
+		root.Repaint()
+	})
+	white, black := s.RGB(255, 255, 255), s.RGB(0, 0, 0)
+	return kit.Arrive(root, kit.From{Scale: 0.96, Fade: 1}, 0).Draw(func(p *ui.Painter, r ui.Rect) {
+		t := now.Peek()
+		p.Clip(r, p.Theme().Radius, func() {
+			p.FillGradient(r, ui.LinearGradient{From: white, To: fromHSV(t.h, 1, 1, 255), Angle: 90}, 0)
+			p.FillGradient(r, ui.LinearGradient{From: black.Alpha(0), To: black, Angle: 180}, 0)
+			var k ui.Path
+			p.StrokePath(k.Circle(r.X+r.W*float32(t.s), r.Y+r.H*float32(1-t.v), r.H/16*(1+0.2*grip.Peek())), 2, white)
+		})
+	})
 }

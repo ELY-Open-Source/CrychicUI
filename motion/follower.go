@@ -4,32 +4,44 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FollowerOptions tune a Follower.
 type FollowerOptions struct {
-	// Height is the area's height; t.Space(40) when zero.
+	// Height is the area's height; 40 spaces when zero.
 	Height float32
 }
 
 var lag = ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.3}}
 
 // Follower's dot trails the pointer on a spring.
-func Follower(c *ui.Context, o FollowerOptions) ui.Element {
-	t := c.Theme()
-	root := ui.Box(c).FillWidth().Height(positive("Follower", "Height", o.Height, t.Space(40))).Radius(t.Radius).
-		Background(t.Surface).Clip()
-	size := func() []float32 { b := root.LayoutBounds(); return []float32{b.W, b.H} }
-	used := size()
-	kit.Settle(c, root, used, size)
-	x, y, over := root.PointerPosition()
-	if !over {
-		x, y = used[0]/2, used[1]/2
+func Follower(o FollowerOptions) ui.Element {
+	root := ui.Box().Style(s.Width(s.Fill), s.Height(positive("Follower", "Height", o.Height, kit.Space(40))),
+		s.Radius(kit.Radius(1)), s.Background(s.Palette.Surface), s.Overflow(s.Clip))
+	x, y, half, held := ui.NewAnimated(0, lag), ui.NewAnimated(0, lag), kit.Space(2), false
+	center := func(z ui.Size) {
+		x.Set(z.Width / 2)
+		y.Set(z.Height / 2)
 	}
-	d := t.Space(4)
+	size := root.Size()
+	ui.Watch(size.Get, func(z, _ ui.Size) {
+		if !held {
+			center(z)
+		}
+	})
+	pointing(root, func(px, py float32, over bool) {
+		held = over
+		if !over {
+			center(size.Peek())
+			return
+		}
+		x.Set(px)
+		y.Set(py)
+	})
 	return root.Children(func() {
-		dot := ui.Box(c).Absolute().Top(0).Left(0).Size(d, d).Radius(999).Background(t.Accent)
-		dot.Translate(dot.AnimateTo("x", x-d/2, lag), dot.AnimateTo("y", y-d/2, lag))
+		ui.Box().BaseStyle(s.Size(16)).Style(over, s.Top(0), s.Left(0), s.Radius(999), s.Background(s.Palette.Accent),
+			ui.LivePose(func() s.Transform { return s.Transform{X: x.Get() - half(), Y: y.Get() - half()} }))
 	})
 }

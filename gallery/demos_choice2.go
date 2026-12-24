@@ -1,12 +1,13 @@
-//go:build demos_choice
-
 package gallery
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,267 +41,183 @@ var choiceEntries2 = []Entry{
 
 func init() { register(choiceEntries2...) }
 
-func demoKnob(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := numberState(root, "v", 40)
-	root.Children(func() {
-		if choice.Knob(c, "Gain", v, 0, 100, choice.KnobOptions{Step: 5}).Changed() {
-			log(fmt.Sprintf("gain: %.0f", *v))
-		}
+func demoKnob(log func(string)) {
+	v := ui.NewSignal(40.0)
+	choice.Knob("Gain", v, 0, 100, choice.KnobOptions{Step: 5}).OnChange(func() { log(fmt.Sprintf("gain: %.0f", v.Peek())) })
+}
+
+func demoStarRating(log func(string)) {
+	v := ui.NewSignal(3)
+	choice.StarRating("Rating", v, choice.StarRatingOptions{}).OnChange(func() { log(fmt.Sprintf("stars: %d", v.Peek())) })
+}
+
+func demoEmojiRating(log func(string)) {
+	v := ui.NewSignal(0)
+	choice.EmojiRating("Mood", v, choice.EmojiRatingOptions{}).OnChange(func() { log(fmt.Sprintf("mood: %d", v.Peek())) })
+}
+
+func demoNPS(log func(string)) {
+	v := ui.NewSignal(-1)
+	choice.NPS("How likely are you to recommend us?", v, choice.NPSOptions{}).
+		OnChange(func() { log(fmt.Sprintf("score: %d", v.Peek())) })
+}
+
+func demoLikert(log func(string)) {
+	v := ui.NewSignal(-1)
+	ui.Box().Style(s.MaxWidth(560)).Children(func() {
+		choice.Likert("The setup took little time.", v, choice.LikertOptions{}).
+			OnChange(func() { log(fmt.Sprintf("answer: %d", v.Peek())) })
 	})
 }
 
-func demoStarRating(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", 3)
-	root.Children(func() {
-		if choice.StarRating(c, "Rating", v, choice.StarRatingOptions{}).Changed() {
-			log(fmt.Sprintf("stars: %d", *v))
-		}
+func demoThumbs(log func(string)) {
+	v := ui.NewSignal(0)
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Text("Was this answer useful?")
+		choice.Thumbs("Feedback", v, choice.ThumbsOptions{}).OnChange(func() { log(fmt.Sprintf("vote: %d", v.Peek())) })
 	})
 }
 
-func demoEmojiRating(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", 0)
-	root.Children(func() {
-		if choice.EmojiRating(c, "Mood", v, choice.EmojiRatingOptions{}).Changed() {
-			log(fmt.Sprintf("mood: %d", *v))
-		}
-	})
+func demoNumberStepper(log func(string)) {
+	v := ui.NewSignal(2.0)
+	choice.NumberStepper("Guests", v, 1, 12, 1, choice.NumberStepperOptions{}).
+		OnChange(func() { log(fmt.Sprintf("guests: %.0f", v.Peek())) })
 }
 
-func demoNPS(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", -1)
-	root.Children(func() {
-		if choice.NPS(c, "How likely are you to recommend us?", v, choice.NPSOptions{}).Changed() {
-			log(fmt.Sprintf("score: %d", *v))
-		}
-	})
-}
-
-func demoLikert(c *ui.Context, log func(string)) {
-	root := ui.Box(c).MaxWidth(560)
-	v := intState(root, "v", -1)
-	root.Children(func() {
-		if choice.Likert(c, "The setup took little time.", v, choice.LikertOptions{}).Changed() {
-			log(fmt.Sprintf("answer: %d", *v))
-		}
-	})
-}
-
-func demoThumbs(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(12)
-	v := intState(root, "v", 0)
-	root.Children(func() {
-		ui.Text(c, "Was this answer useful?")
-		if choice.Thumbs(c, "Feedback", v, choice.ThumbsOptions{}).Changed() {
-			log(fmt.Sprintf("vote: %d", *v))
-		}
-	})
-}
-
-func demoNumberStepper(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := numberState(root, "v", 2)
-	root.Children(func() {
-		if choice.NumberStepper(c, "Guests", v, 1, 12, 1, choice.NumberStepperOptions{}).Changed() {
-			log(fmt.Sprintf("guests: %.0f", *v))
-		}
-	})
-}
-
-func demoWheel(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", 2)
+func demoWheel(log func(string)) {
+	v := ui.NewSignal("March")
 	months := []string{"January", "February", "March", "April", "May", "June", "July", "August"}
-	root.Children(func() {
-		if choice.Wheel(c, "Month", months, v).Changed() {
-			log("month: " + months[*v])
-		}
+	choice.Wheel("Month", months, v).OnChange(func() { log("month: " + v.Peek()) })
+}
+
+func demoYesNo(log func(string)) {
+	v := ui.NewSignal(-1)
+	choice.YesNo("Attending", v, choice.YesNoOptions{}).OnChange(func() { log(fmt.Sprintf("answer: %d", v.Peek())) })
+}
+
+func demoImageChoice(log func(string)) {
+	v, p := ui.NewSignal("dunes"), photos()
+	items := []choice.ImageItem{{ID: "dunes", Label: "Dunes", Image: p[0]}, {ID: "sea", Label: "Sea", Image: p[1]}, {ID: "forest", Label: "Forest", Image: p[2]}}
+	choice.ImageChoice("Cover", items, v).OnChange(func() {
+		i := slices.IndexFunc(items, func(it choice.ImageItem) bool { return it.ID == v.Peek() })
+		log("cover: " + items[i].Label)
 	})
 }
 
-func demoYesNo(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", -1)
-	root.Children(func() {
-		if choice.YesNo(c, "Attending", v, choice.YesNoOptions{}).Changed() {
-			log(fmt.Sprintf("answer: %d", *v))
-		}
+func demoColorChoice(log func(string)) {
+	v, p := ui.NewSignal("accent"), s.Palette
+	swatches := []choice.Swatch{{ID: "accent", Name: "Accent", Color: p.Accent}, {ID: "success", Name: "Success", Color: p.Success}, {ID: "warning", Name: "Warning", Color: p.Warning}, {ID: "danger", Name: "Danger", Color: p.Danger}, {ID: "text", Name: "Text", Color: p.Text}}
+	choice.ColorChoice("Color", swatches, v).OnChange(func() {
+		i := slices.IndexFunc(swatches, func(it choice.Swatch) bool { return it.ID == v.Peek() })
+		log("color: " + swatches[i].Name)
 	})
 }
 
-func demoImageChoice(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", 0)
-	p := photos()
-	items := []choice.ImageItem{{Label: "Dunes", Image: p[0]}, {Label: "Sea", Image: p[1]}, {Label: "Forest", Image: p[2]}}
-	root.Children(func() {
-		if choice.ImageChoice(c, "Cover", items, v).Changed() {
-			log("cover: " + items[*v].Label)
-		}
-	})
+func demoSizeChoice(log func(string)) {
+	v := ui.NewSignal("M")
+	choice.SizeChoice("Size", []string{"XS", "S", "M", "L", "XL"}, []string{"XS", "XL"}, v).
+		OnChange(func() { log("size: " + v.Peek()) })
 }
 
-func demoColorChoice(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := intState(root, "v", 0)
-	t := c.Theme()
-	swatches := []choice.Swatch{{Name: "Accent", Color: t.Accent}, {Name: "Success", Color: t.Success}, {Name: "Warning", Color: t.Warning}, {Name: "Danger", Color: t.Danger}, {Name: "Text", Color: t.Text}}
-	root.Children(func() {
-		if choice.ColorChoice(c, "Color", swatches, v).Changed() {
-			log("color: " + swatches[*v].Name)
-		}
-	})
-}
-
-func demoSizeChoice(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := textState(root, "v", "M")
-	root.Children(func() {
-		if choice.SizeChoice(c, "Size", []string{"XS", "S", "M", "L", "XL"}, []string{"XS", "XL"}, v).Changed() {
-			log("size: " + *v)
-		}
-	})
-}
-
-func demoPlanChoice(c *ui.Context, log func(string)) {
-	root := ui.Box(c).MaxWidth(640)
-	v := textState(root, "v", "Pro")
+func demoPlanChoice(log func(string)) {
+	v := ui.NewSignal("pro")
 	plans := []choice.Plan{
-		{Name: "Free", Price: "$0", Period: "/month", Note: "For trying things out."},
-		{Name: "Pro", Price: "$12", Period: "/month", Note: "For one person shipping."},
-		{Name: "Team", Price: "$40", Period: "/month", Note: "For five seats or more."},
+		{ID: "free", Name: "Free", Price: "$0", Period: "/month", Note: "For trying things out."},
+		{ID: "pro", Name: "Pro", Price: "$12", Period: "/month", Note: "For one person shipping."},
+		{ID: "team", Name: "Team", Price: "$40", Period: "/month", Note: "For five seats or more."},
 	}
-	root.Children(func() {
-		if choice.PlanChoice(c, "Plan", plans, v).Changed() {
-			log("plan: " + *v)
-		}
+	ui.Box().Style(s.MaxWidth(640)).Children(func() {
+		choice.PlanChoice("Plan", plans, v).OnChange(func() {
+			i := slices.IndexFunc(plans, func(p choice.Plan) bool { return p.ID == v.Peek() })
+			log("plan: " + plans[i].Name)
+		})
 	})
 }
 
-func demoChoiceMatrix(c *ui.Context, log func(string)) {
-	root := ui.Box(c).MaxWidth(560)
-	v := ui.Local(root, "v", func() []int { return []int{-1, -1, -1} })
-	root.Children(func() {
-		if choice.ChoiceMatrix(c, []string{"Speed", "Price", "Support"}, []string{"Poor", "Fair", "Good"}, v).Changed() {
-			log(fmt.Sprintf("answers: %v", *v))
-		}
+func demoChoiceMatrix(log func(string)) {
+	rows, columns := []string{"Speed", "Price", "Support"}, []string{"Poor", "Fair", "Good"}
+	v := ui.NewSignalFunc(map[string]string{}, maps.Equal)
+	ui.Box().Style(s.MaxWidth(560)).Children(func() {
+		choice.ChoiceMatrix(rows, columns, v).OnChange(func() {
+			answers := make([]int, len(rows))
+			for i, row := range rows {
+				answers[i] = slices.Index(columns, v.Peek()[row])
+			}
+			log(fmt.Sprintf("answers: %v", answers))
+		})
 	})
 }
 
-func demoRanking(c *ui.Context, log func(string)) {
-	root := ui.Box(c).MaxWidth(360)
-	v := listState(root, "v", "Speed", "Price", "Support", "Design")
-	root.Children(func() {
-		if choice.Ranking(c, "Priorities", v).Changed() {
-			log("order: " + strings.Join(*v, ", "))
-		}
+func demoRanking(log func(string)) {
+	v := ui.NewSignalFunc([]string{"Speed", "Price", "Support", "Design"}, slices.Equal)
+	ui.Box().Style(s.MaxWidth(360)).Children(func() {
+		choice.Ranking("Priorities", v).OnChange(func() { log("order: " + strings.Join(v.Peek(), ", ")) })
 	})
 }
 
-func demoIconToggle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := boolState(root, "v", false)
-	root.Children(func() {
-		if choice.IconToggle(c, "Favorite", "heart", "heart-off", v).Changed() {
-			log(fmt.Sprintf("favorite: %v", *v))
-		}
-	})
+func demoIconToggle(log func(string)) {
+	v := ui.NewSignal(false)
+	choice.IconToggle("Favorite", "heart", "heart-off", v).OnChange(func() { log(fmt.Sprintf("favorite: %v", v.Peek())) })
 }
 
-func demoVisibilityToggle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := boolState(root, "v", false)
-	root.Children(func() {
-		if choice.VisibilityToggle(c, "Show password", v).Changed() {
-			log(fmt.Sprintf("visible: %v", *v))
-		}
-	})
+func demoVisibilityToggle(log func(string)) {
+	v := ui.NewSignal(false)
+	choice.VisibilityToggle("Show password", v).OnChange(func() { log(fmt.Sprintf("visible: %v", v.Peek())) })
 }
 
-func demoLockToggle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := boolState(root, "v", false)
-	root.Children(func() {
-		if choice.LockToggle(c, "Unlock layer", v).Changed() {
-			log(fmt.Sprintf("unlocked: %v", *v))
-		}
-	})
+func demoLockToggle(log func(string)) {
+	v := ui.NewSignal(false)
+	choice.LockToggle("Unlock layer", v).OnChange(func() { log(fmt.Sprintf("unlocked: %v", v.Peek())) })
 }
 
-func demoMuteToggle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := boolState(root, "v", false)
-	root.Children(func() {
-		if choice.MuteToggle(c, "Mute", v).Changed() {
-			log(fmt.Sprintf("muted: %v", *v))
-		}
-	})
+func demoMuteToggle(log func(string)) {
+	v := ui.NewSignal(false)
+	choice.MuteToggle("Mute", v).OnChange(func() { log(fmt.Sprintf("muted: %v", v.Peek())) })
 }
 
-func demoDayToggles(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := ui.Local(root, "v", func() [7]bool { return [7]bool{1: true, 3: true, 5: true} })
-	root.Children(func() {
-		if choice.DayToggles(c, "Repeat on", v, choice.DayTogglesOptions{}).Changed() {
-			log(fmt.Sprintf("days: %v", *v))
-		}
-	})
+func demoDayToggles(log func(string)) {
+	v := ui.NewSignal([7]bool{1: true, 3: true, 5: true})
+	choice.DayToggles("Repeat on", v, choice.DayTogglesOptions{}).OnChange(func() { log(fmt.Sprintf("days: %v", v.Peek())) })
 }
 
-func demoSlotPicker(c *ui.Context, log func(string)) {
-	root := ui.Box(c).MaxWidth(420)
-	v := textState(root, "v", "")
+func demoSlotPicker(log func(string)) {
+	v := ui.NewSignal("")
 	slots := []string{"9:00", "9:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00"}
-	root.Children(func() {
-		if choice.SlotPicker(c, "Time", slots, []string{"9:30", "11:00", "13:30"}, v).Changed() {
-			log("slot: " + *v)
-		}
+	ui.Box().Style(s.MaxWidth(420)).Children(func() {
+		choice.SlotPicker("Time", slots, []string{"9:30", "11:00", "13:30"}, v).OnChange(func() { log("slot: " + v.Peek()) })
 	})
 }
 
-func demoOptionTiles(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := listState(root, "v", "Sleep")
-	tiles := []choice.Tile{{Label: "Fitness", Icon: "dumbbell"}, {Label: "Sleep", Icon: "moon"}, {Label: "Focus", Icon: "target"}, {Label: "Food", Icon: "apple"}}
-	root.Children(func() {
-		if choice.OptionTiles(c, "Goals", tiles, v).Changed() {
-			log("goals: " + strings.Join(*v, ", "))
+func demoOptionTiles(log func(string)) {
+	v := ui.NewSignalFunc([]string{"sleep"}, slices.Equal)
+	tiles := []choice.Tile{{ID: "fitness", Label: "Fitness", Icon: "dumbbell"}, {ID: "sleep", Label: "Sleep", Icon: "moon"}, {ID: "focus", Label: "Focus", Icon: "target"}, {ID: "food", Label: "Food", Icon: "apple"}}
+	choice.OptionTiles("Goals", tiles, v).OnChange(func() {
+		var names []string
+		for _, id := range v.Peek() {
+			i := slices.IndexFunc(tiles, func(it choice.Tile) bool { return it.ID == id })
+			names = append(names, tiles[i].Label)
 		}
+		log("goals: " + strings.Join(names, ", "))
 	})
 }
 
-func demoTriCheck(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := ui.Local(root, "v", func() choice.TriState { return choice.TriMixed })
-	root.Children(func() {
-		if choice.TriCheck(c, "Select all files", v).Changed() {
-			log(fmt.Sprintf("state: %d", *v))
-		}
-	})
+func demoTriCheck(log func(string)) {
+	v := ui.NewSignal(choice.TriMixed)
+	choice.TriCheck("Select all files", v).OnChange(func() { log(fmt.Sprintf("state: %d", v.Peek())) })
 }
 
-func demoLabeledSwitch(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	v := boolState(root, "v", true)
-	root.Children(func() {
-		if choice.LabeledSwitch(c, "Autosave", v, choice.LabeledSwitchOptions{}).Changed() {
-			log(fmt.Sprintf("autosave: %v", *v))
-		}
-	})
+func demoLabeledSwitch(log func(string)) {
+	v := ui.NewSignal(true)
+	choice.LabeledSwitch("Autosave", v, choice.LabeledSwitchOptions{}).
+		OnChange(func() { log(fmt.Sprintf("autosave: %v", v.Peek())) })
 }
 
-func demoPickN(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8)
-	v := listState(root, "v", "Go")
-	root.Children(func() {
-		ui.Text(c, "Pick up to three")
+func demoPickN(log func(string)) {
+	v := ui.NewSignalFunc([]string{"Go"}, slices.Equal)
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Text("Pick up to three")
 		o := choice.PickNOptions{Refused: func() { log("refused: three at most") }}
-		if choice.PickN(c, "Languages", []string{"Go", "Rust", "Zig", "Swift", "Kotlin", "Elixir"}, 3, v, o).Changed() {
-			log("picked: " + strings.Join(*v, ", "))
-		}
+		choice.PickN("Languages", []string{"Go", "Rust", "Zig", "Swift", "Kotlin", "Elixir"}, 3, v, o).
+			OnChange(func() { log("picked: " + strings.Join(v.Peek(), ", ")) })
 	})
 }

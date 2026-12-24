@@ -1,34 +1,22 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var chipLook = s.Of(surface, s.Radius(999), s.TextColor(s.Palette.Text),
+	s.Checked(s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent)))
+
 // ChipButton is a filter chip toggling with a growing check.
-func ChipButton(c *ui.Context, label string, on *bool) ui.Element {
+func ChipButton[L ui.StringValue](label L, on *ui.Signal[bool]) ui.Element {
 	if on == nil {
 		panic("button: ChipButton needs state")
 	}
-	t := c.Theme()
-	root := textBase(c, label).Radius(999).Checked(*on).Border(1, t.Border)
-	bg, fg := t.Surface, t.Text
-	if *on {
-		bg, fg = t.Accent.Alpha(0.16), t.Accent
-	}
-	root.Background(root.AnimateColor("bg", bg, ui.Snappy)).TextColor(fg).Children(func() {
-		check := ui.Icon(c, icon.Must("check")).Size(16, 16)
-		scale := check.AnimateTo("show", unit(*on), ui.Snappy)
-		check.Scale(scale, scale).Opacity(scale)
-		ui.Text(c, label).SingleLine()
+	b := textBase("ChipButton", label).Checked(on).Style(chipLook)
+	return toggles(b, on, "ChipButton", "on").Children(func() {
+		show := ui.AnimateTo(func() float32 { return unit(on.Get()) }, ui.Snappy)
+		glyph("check").Style(ui.LivePose(ui.AnimatedPose{Scale: show}), ui.LiveOpacity(show))
+		words(label)
 	})
-	if root.Clicked() {
-		*on = !*on
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("ChipButton", "toggled", "on", *on)
-	}
-	return root
 }

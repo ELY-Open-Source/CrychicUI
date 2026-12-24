@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,43 +15,40 @@ type ConfirmButtonOptions struct {
 	Prompt string
 }
 
+var alarmed = s.Of(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText))
+
 // ConfirmButton arms once, then confirms within three seconds.
-func ConfirmButton(c *ui.Context, label string, o ConfirmButtonOptions) ui.Element {
+func ConfirmButton[L ui.StringValue](label L, onConfirm func(), o ConfirmButtonOptions) ui.Element {
+	needsLabel("ConfirmButton", label)
+	needs("ConfirmButton", label, "onConfirm", onConfirm)
 	if o.Prompt == "" {
 		o.Prompt = "Sure?"
 	}
-	t := c.Theme()
-	b := textBase(c, label).Border(1, t.Border).Transition(ui.ElementTransition{Size: true})
-	armed := ui.Local(b, "armed", func() bool { return false })
-	until := ui.Local(b, "until", func() time.Time { return time.Time{} })
-	if *armed {
-		if !c.Now().Before(*until) {
-			*armed = false
-			kit.Log("ConfirmButton", "disarmed")
-		} else {
-			c.After(until.Sub(c.Now()))
+	c, read := ui.Current(), str(label)
+	armed, stop := ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	text := func() string {
+		if armed.Get() {
+			return o.Prompt
 		}
+		return read()
 	}
-	if b.Clicked() {
-		if *armed {
-			*armed = false
+	b := textBase("ConfirmButton", text).Style(surface, s.TextColor(s.Palette.Text), s.When(armed, alarmed), relabeling)
+	return b.OnClick(func() {
+		stop()
+		if armed.Peek() {
+			armed.Set(false)
 			sound.Play(sound.Delete)
-			b.SetChanged()
 			kit.Log("ConfirmButton", "confirmed")
-		} else {
-			*armed = true
-			*until = c.Now().Add(3 * time.Second)
-			c.After(3 * time.Second)
-			sound.Play(sound.Warning)
-			kit.Log("ConfirmButton", "armed")
+			onConfirm()
+			return
 		}
-	}
-	bg, fg, text := t.Surface, t.Text, label
-	if *armed {
-		bg, fg, text = t.Danger, t.AccentText, o.Prompt
-	}
-	b.Label(text).Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(fg).Children(func() {
-		ui.Text(c, text).SingleLine().ContentTransition(ui.ContentTransition{})
-	})
-	return b
+		armed.Set(true)
+		sound.Play(sound.Warning)
+		kit.Log("ConfirmButton", "armed")
+		stop = c.After(3*time.Second, func() {
+			armed.Set(false)
+			kit.Log("ConfirmButton", "disarmed")
+		})
+	}).Children(func() { words(text).ContentTransition(ui.ContentTransition{}) })
 }

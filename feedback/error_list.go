@@ -1,61 +1,74 @@
 package feedback
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// FormError is a message and its field's handle.
+// FormError is a message and the field it is about.
 type FormError struct {
-	Message string
-	Field   *ui.Handle
+	// ID stays the same for the life of an error.
+	ID, Message string
+	Field       ui.Element
 }
 
 // ErrorListOptions tune an ErrorList.
 type ErrorListOptions struct {
-	// Title heads the list; "Fix these fields" when empty.
-	Title string
+	// Title follows; "Fix these fields" when nil or empty.
+	Title func() string
 }
 
+var (
+	errorsBase = s.Of(s.Gap(4), s.Padding(12))
+	errorsLook = s.Of(filled, s.Background(s.Palette.Danger.Alpha(0.06)), s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.3)))
+	errorBase  = s.Of(across, s.Gap(8), s.Padding(4, 8))
+	errorLook  = s.Of(s.NoShrink(true), eased, s.Hover(s.TextColor(s.Palette.Danger)))
+)
+
+func errorID(e FormError) string { return e.ID }
+
 // ErrorList lists field errors; a click focuses the field.
-func ErrorList(c *ui.Context, errors []FormError, o ErrorListOptions) ui.Element {
-	if len(errors) == 0 {
+func ErrorList[V ui.ListValue[FormError]](errors V, o ErrorListOptions) ui.Element {
+	needed("ErrorList", "", "errors", errors)
+	all := tabled(errors, "feedback: ErrorList", errorID, func(list []FormError) {
+		for _, e := range list {
+			if e.Message == "" || e.Field == (ui.Element{}) {
+				panic("feedback: ErrorList errors need a message and a field")
+			}
+		}
+	})
+	if len(all.Peek().ids) == 0 {
 		panic("feedback: ErrorList needs errors")
 	}
-	for _, e := range errors {
-		if e.Message == "" || e.Field == nil {
-			panic("feedback: ErrorList errors need a message and a field")
+	title := func() string {
+		if o.Title != nil {
+			if t := o.Title(); t != "" {
+				return t
+			}
 		}
+		return "Fix these fields"
 	}
-	if o.Title == "" {
-		o.Title = "Fix these fields"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(3)).Radius(t.Radius).
-		Background(t.Danger.Alpha(0.06)).Border(1, t.Danger.Alpha(0.3)).Role(ui.RoleStatus).Label(o.Title)
-	kit.Arrive(root, ui.Pose{Y: -t.Space(1.5), Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Row(c).Gap(t.Space(2)).Margin(0, 0, t.Space(1), 0).Children(func() {
-			ui.Icon(c, icon.Must("circle-alert")).Size(16, 16).TextColor(t.Danger)
-			ui.Text(c, o.Title).Bold()
+	root := ui.Column().BaseStyle(errorsBase).Style(errorsLook, s.Radius(kit.Radius(1))).Role(ui.RoleStatus).Label(title)
+	return kit.Arrive(root, kit.From{Y: -6, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8), s.MarginBottom(4)).Children(func() {
+			glyph("circle-alert").Style(s.TextColor(s.Palette.Danger))
+			ui.Text(title).Style(bold)
 		})
-		for i, e := range errors {
-			c.Key(i)
-			b := ui.ButtonBase(c).Label(e.Message).Justify(ui.Start).Gap(t.Space(2)).Padding(t.Space(1), t.Space(2)).Radius(t.Radius)
-			fg := t.Text.Mix(t.Danger, 0.4)
-			if b.Hovered() {
-				fg = t.Danger
-			}
-			b.TextColor(b.AnimateColor("fg", fg, quick)).Children(func() {
-				ui.Icon(c, icon.Must("arrow-right")).Size(16, 16)
-				ui.Text(c, e.Message).Underline()
+		rows(all, func(id string, now *ui.Memo[FormError]) {
+			message := func() string { return now.Get().Message }
+			b := ui.ButtonBase().BaseStyle(errorBase).
+				Style(errorLook, s.Radius(kit.Radius(1)), s.TextColor(mix(s.Palette.Text, s.Palette.Danger, 0.4))).Label(message)
+			kit.OnClick(b, sound.Tap, func() {
+				now.Peek().Field.Focus()
+				kit.Log("ErrorList", "focused", "index", slices.Index(all.Peek().ids, id))
+			}).Children(func() {
+				glyph("arrow-right")
+				ui.Text(message).Style(s.Underline(true))
 			})
-			if kit.Clicked(b, sound.Tap) {
-				e.Field.Focus(c)
-				kit.Log("ErrorList", "focused", "index", i)
-			}
-		}
+		})
 	})
 }

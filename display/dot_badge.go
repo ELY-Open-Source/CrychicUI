@@ -2,26 +2,28 @@ package display
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // DotBadgeOptions tune a DotBadge.
 type DotBadgeOptions struct {
-	// Color is the dot color; zero is Accent.
-	Color ui.Color
+	// Color is the dot color, read once; unset is Accent.
+	Color s.Color
 }
 
+var cornerDot = s.Of(s.Position(s.Absolute), s.Size(8, 8), s.Radius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Background))
+
 // DotBadge pops a dot over a child's corner.
-func DotBadge(c *ui.Context, o DotBadgeOptions, content func()) ui.Element {
-	if o.Color.A == 0 {
-		o.Color = c.Theme().Accent
+func DotBadge(o DotBadgeOptions, content func()) ui.Element {
+	need(content, "DotBadge", "content")
+	if !paints(o.Color) {
+		o.Color = s.Palette.Accent
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	return root.Children(func() {
+	return ui.Box().Style(s.AlignSelf(s.Start)).Children(func() {
 		content()
-		dot := ui.Box(c).Absolute().Top(-t.Space(0.75)).Right(-t.Space(0.75)).Size(t.Space(2), t.Space(2)).Radius(999).
-			Background(o.Color).Border(1, t.Background)
-		kit.Arrive(dot, ui.Pose{Scale: 0.5, Fade: 1}, 0)
+		out := past(0.75)
+		dot := ui.Box().BaseStyle(cornerDot).Style(s.Top(out), s.Right(out), s.Background(o.Color))
+		kit.Arrive(dot, kit.From{Scale: 0.5, Fade: 1}, 0)
 	})
 }

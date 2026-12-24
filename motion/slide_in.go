@@ -1,6 +1,10 @@
 package motion
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Side is the edge content slides in from.
 type Side int
@@ -20,28 +24,29 @@ type SlideInOptions struct {
 }
 
 // SlideIn slides content in from an edge on first build.
-func SlideIn(c *ui.Context, o SlideInOptions, content func()) ui.Element {
+func SlideIn(o SlideInOptions, content func()) ui.Element {
 	if content == nil {
 		panic("motion: SlideIn needs content")
 	}
-	d := c.Theme().Space(6)
 	var x, y float32
 	switch o.From {
 	case Bottom:
-		y = d
+		y = 1
 	case Top:
-		y = -d
+		y = -1
 	case Start:
-		x = -d
+		x = -1
 	case End:
-		x = d
+		x = 1
 	default:
 		panic("motion: SlideIn has an unknown side")
 	}
-	if c.Direction() == ui.RightToLeft {
-		x = -x
-	}
-	root := ui.Box(c)
-	k := root.Keyframes("crychic.in", arrive)
-	return root.Translate(x*(1-k), y*(1-k)).Opacity(k).Children(content)
+	c, d, k := ui.Current(), kit.Space(6), ui.Keyframes(arrive)
+	return ui.Box().Style(ui.LiveOpacity(k), ui.LivePose(func() s.Transform {
+		away := d() * (1 - k.Get())
+		if c.Direction() == ui.RightToLeft {
+			return s.Transform{X: -x * away, Y: y * away}
+		}
+		return s.Transform{X: x * away, Y: y * away}
+	})).Children(content)
 }

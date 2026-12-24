@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,8 +18,8 @@ type NumberFieldOptions struct {
 }
 
 // NumberField has arrows, keys and rolling digits.
-func NumberField(c *ui.Context, label string, value *float64, o NumberFieldOptions) ui.Element {
-	if value == nil || !finite(*value) {
+func NumberField(label string, value *ui.Signal[float64], o NumberFieldOptions) ui.Element {
+	if value == nil {
 		panic("input: NumberField needs a finite value")
 	}
 	if o.Step == 0 {
@@ -30,31 +31,40 @@ func NumberField(c *ui.Context, label string, value *float64, o NumberFieldOptio
 	if !finite(o.Min) || !finite(o.Max) || !finite(o.Step) || o.Step <= 0 || o.Min > o.Max {
 		panic("input: NumberField needs a valid range and step")
 	}
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-	root.Children(func() {
-		decrease := ui.ButtonBase(c).Label("Decrease " + label).Padding(t.Space(2)).TextColor(t.TextMuted)
-		kit.Press(decrease).Children(func() { ui.Text(c, "−") })
-		kit.Numeric(c, i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), *value, i18n.NumberOptions{MaxFractionDigits: stepDigits(o.Step)})).Padding(t.Space(1), t.Space(2))
-		increase := ui.ButtonBase(c).Label("Increase " + label).Padding(t.Space(2)).TextColor(t.TextMuted)
-		kit.Press(increase).Children(func() { ui.Text(c, "+") })
-		step := 0.0
-		if decrease.Clicked() || root.Shortcut(0, ui.KeyDown) {
-			step = -o.Step
-		} else if increase.Clicked() || root.Shortcut(0, ui.KeyUp) {
-			step = o.Step
+	c := ui.Current()
+	digits := i18n.NumberOptions{MaxFractionDigits: stepDigits(o.Step)}
+	var root ui.Element
+	root = stepper(label, func() string {
+		v := value.Get()
+		if !finite(v) {
+			panic("input: NumberField needs a finite value")
 		}
-		if step != 0 {
-			next := min(o.Max, max(o.Min, *value+step))
-			if next != *value {
-				*value = next
-				root.SetChanged()
-				sound.Play(sound.Tick)
-				kit.Log("NumberField", "changed", "value", *value)
-			}
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), v, digits)
+	}, func(way int) {
+		next := min(o.Max, max(o.Min, value.Peek()+float64(way)*o.Step))
+		if next == value.Peek() {
+			return
 		}
+		value.Set(next)
+		root.SetChanged()
+		sound.Play(sound.Tick)
+		kit.Log("NumberField", "changed", "value", next)
 	})
 	return root
+}
+
+// stepper is minus, rolling text and plus; arrows step too.
+func stepper(label string, text func() string, step func(way int)) ui.Element {
+	root := ui.Box().BaseStyle(across).Style(s.AlignSelf(s.Start), frameLook, s.Radius(kit.Radius(1)))
+	button := func(name, sign string, way int) {
+		b := ui.ButtonBase().Label(name+" "+label).BaseStyle(buttonBase, s.Padding(8)).Style(s.TextColor(s.Palette.TextMuted))
+		kit.Press(b).OnClick(func() { step(way) }).Children(func() { ui.Text(sign) })
+	}
+	return root.OnShortcut(0, ui.KeyDown, func() { step(-1) }).OnShortcut(0, ui.KeyUp, func() { step(1) }).Children(func() {
+		button("Decrease", "−", -1)
+		kit.Numeric(text).BaseStyle(s.Padding(4, 8))
+		button("Increase", "+", 1)
+	})
 }
 
 // stepDigits returns the decimals needed to show a step.

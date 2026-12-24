@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,21 +16,25 @@ type BeforeAfterOptions struct {
 }
 
 // BeforeAfter sets two swatches apart with an arrow.
-func BeforeAfter(c *ui.Context, before, after ui.Color, o BeforeAfterOptions) ui.Element {
+func BeforeAfter[B, A s.ColorValue](before B, after A, o BeforeAfterOptions) ui.Element {
+	from, to := follow(before), follow(after)
+	if from == nil || to == nil {
+		panic("color: BeforeAfter requires non-nil before or after")
+	}
 	def(&o.Before, "Before")
 	def(&o.After, "After")
-	t := c.Theme()
-	side := func(caption string, col ui.Color) {
-		ui.Column(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			swatch(c, col, t.Space(16), t.Space(16))
-			ui.Text(c, caption).FontSize(t.Rem(0.85)).Bold()
-			kit.Muted(c, hexOf(col)).FontSize(t.Rem(0.75)).ContentTransition(ui.ContentTransition{})
+	side := func(caption string, col func() s.Color) {
+		ui.Column().BaseStyle(s.Align(s.Center), s.Gap(4)).Children(func() {
+			swatch(col, s.Size(64, 64))
+			ui.Text(caption).Style(s.FontSize(kit.Rem(0.85)), bold)
+			kit.Muted(func() string { return hexOf(col()) }).Style(s.FontSize(kit.Rem(0.75))).
+				ContentTransition(ui.ContentTransition{})
 		})
 	}
-	return ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-		side(o.Before, before)
-		arrow := ui.Icon(c, icon.Must("arrow-right")).Size(16, 16).TextColor(t.TextMuted)
-		kit.Arrive(arrow, ui.Pose{X: -t.Space(2), Fade: 1}, 150*time.Millisecond)
-		side(o.After, after)
+	return ui.Row().BaseStyle(row, s.Gap(12)).Style(start).Children(func() {
+		side(o.Before, from.Get)
+		arrow := ui.Icon(icon.Must("arrow-right")).Style(s.Size(16, 16), s.TextColor(s.Palette.TextMuted))
+		kit.Arrive(arrow, kit.From{X: -8, Fade: 1}, 150*time.Millisecond)
+		side(o.After, to.Get)
 	})
 }

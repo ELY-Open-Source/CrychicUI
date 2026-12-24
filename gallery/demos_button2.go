@@ -1,9 +1,8 @@
-//go:build demos_button
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
@@ -37,233 +36,161 @@ var buttonEntries2 = []Entry{
 
 func init() { register(buttonEntries2...) }
 
-func demoDownloadButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	progress := ui.Local(root, "progress", func() float64 { return 0 })
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	if *progress > 0 && *progress < 1 {
-		if !c.Now().Before(*until) {
-			*progress = min(1, *progress+0.25)
-			*until = c.Now().Add(100 * time.Millisecond)
-			c.After(100 * time.Millisecond)
-			log(fmt.Sprintf("progress: %.0f", *progress*100))
-		} else {
-			c.After(until.Sub(c.Now()))
+func demoDownloadButton(log func(string)) {
+	c, progress, stop := ui.Current(), ui.NewSignal(0.0), func() {}
+	ui.OnCleanup(func() { stop() })
+	var step func()
+	step = func() {
+		progress.Set(min(1, progress.Peek()+0.25))
+		log(fmt.Sprintf("progress: %.0f", progress.Peek()*100))
+		if progress.Peek() < 1 {
+			stop = c.After(100*time.Millisecond, step)
 		}
 	}
-	if button.DownloadButton(c, "Download", *progress).Clicked() {
-		*progress = 0.25
-		*until = c.Now().Add(100 * time.Millisecond)
-		c.After(100 * time.Millisecond)
+	button.DownloadButton("Download", progress, func() {
+		stop()
+		progress.Set(0.25)
+		stop = c.After(100*time.Millisecond, step)
 		log("start")
-	}
+	})
 }
 
-func demoUploadButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	path := ui.Local(root, "path", func() string { return "" })
-	progress := ui.Local(root, "progress", func() float64 { return 0 })
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	if *progress > 0 && *progress < 1 {
-		if !c.Now().Before(*until) {
-			*progress = min(1, *progress+0.25)
-			*until = c.Now().Add(100 * time.Millisecond)
-			c.After(100 * time.Millisecond)
-			log(fmt.Sprintf("progress: %.0f", *progress*100))
-		} else {
-			c.After(until.Sub(c.Now()))
+func demoUploadButton(log func(string)) {
+	c, progress, stop := ui.Current(), ui.NewSignal(0.0), func() {}
+	ui.OnCleanup(func() { stop() })
+	var step func()
+	step = func() {
+		progress.Set(min(1, progress.Peek()+0.25))
+		log(fmt.Sprintf("progress: %.0f", progress.Peek()*100))
+		if progress.Peek() < 1 {
+			stop = c.After(100*time.Millisecond, step)
 		}
 	}
-	b := button.UploadButton(c, "Upload", path, *progress)
-	if b.Changed() {
-		log("files: 1")
-	}
-	if b.Clicked() {
-		*progress = 0.25
-		*until = c.Now().Add(100 * time.Millisecond)
-		c.After(100 * time.Millisecond)
+	button.UploadButton("Upload", ui.NewSignal(""), progress, func() {
+		stop()
+		progress.Set(0.25)
+		stop = c.After(100*time.Millisecond, step)
 		log("start")
-	}
+	}).OnChange(func() { log("files: 1") })
 }
 
-func demoSubmitButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	state := ui.Local(root, "state", func() button.SubmitState { return button.SubmitIdle })
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	if *state == button.SubmitLoading {
-		if !c.Now().Before(*until) {
-			*state = button.SubmitSuccess
-			log("success")
-		} else {
-			c.After(until.Sub(c.Now()))
-		}
-	}
-	if button.SubmitButton(c, "Submit", *state).Clicked() && *state != button.SubmitLoading {
-		*state = button.SubmitLoading
-		*until = c.Now().Add(500 * time.Millisecond)
-		c.After(500 * time.Millisecond)
+func demoSubmitButton(log func(string)) {
+	c, state, stop := ui.Current(), ui.NewSignal(button.SubmitIdle), func() {}
+	ui.OnCleanup(func() { stop() })
+	button.SubmitButton("Submit", state.Get, func() {
+		state.Set(button.SubmitLoading)
 		log("loading")
-	}
-}
-
-func demoRippleButton(c *ui.Context, log func(string)) {
-	if button.RippleButton(c, "Ripple").Clicked() {
-		log("ripple")
-	}
-}
-
-func demoMagneticButton(c *ui.Context, log func(string)) {
-	if button.MagneticButton(c, "Magnetic").Clicked() {
-		log("magnetic")
-	}
-}
-
-func demoShimmerButton(c *ui.Context, log func(string)) {
-	if button.ShimmerButton(c, "Shimmer").Clicked() {
-		log("shimmer")
-	}
-}
-
-func demoPulseButton(c *ui.Context, log func(string)) {
-	if button.PulseButton(c, "Pulse").Clicked() {
-		log("pulse")
-	}
-}
-
-func demoArrowButton(c *ui.Context, log func(string)) {
-	if button.ArrowButton(c, "Continue").Clicked() {
-		log("continue")
-	}
-}
-
-func demoChipButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	on := ui.Local(root, "on", func() bool { return false })
-	root.Children(func() {
-		if button.ChipButton(c, "Active", on).Changed() {
-			log(fmt.Sprintf("on: %v", *on))
-		}
+		stop = c.After(500*time.Millisecond, func() {
+			state.Set(button.SubmitSuccess)
+			log("success")
+		})
 	})
 }
 
-func demoCloseButton(c *ui.Context, log func(string)) {
-	if button.CloseButton(c, "Close").Clicked() {
-		log("close")
-	}
+func demoRippleButton(log func(string)) {
+	button.RippleButton("Ripple", func() { log("ripple") })
 }
 
-func demoMoreButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	selected := ui.Local(root, "selected", func() int { return -1 })
-	targets := []string{"Rename", "Delete"}
-	root.Children(func() {
-		if button.MoreButton(c, "More", targets, selected).Changed() {
-			log("selected: " + targets[*selected])
-		}
+func demoMagneticButton(log func(string)) {
+	button.MagneticButton("Magnetic", func() { log("magnetic") })
+}
+
+func demoShimmerButton(log func(string)) {
+	button.ShimmerButton("Shimmer", func() { log("shimmer") })
+}
+
+func demoPulseButton(log func(string)) {
+	button.PulseButton("Pulse", func() { log("pulse") })
+}
+
+func demoArrowButton(log func(string)) {
+	button.ArrowButton("Continue", func() { log("continue") })
+}
+
+func demoChipButton(log func(string)) {
+	on := ui.NewSignal(false)
+	button.ChipButton("Active", on).OnChange(func() { log(fmt.Sprintf("on: %v", on.Peek())) })
+}
+
+func demoCloseButton(log func(string)) {
+	button.CloseButton("Close", func() { log("close") })
+}
+
+func demoMoreButton(log func(string)) {
+	selected := ui.NewSignal("")
+	targets := []button.Item{{ID: "rename", Label: "Rename"}, {ID: "delete", Label: "Delete"}}
+	button.MoreButton("More", targets, selected).OnChange(func() {
+		i := slices.IndexFunc(targets, func(it button.Item) bool { return it.ID == selected.Peek() })
+		log("selected: " + targets[i].Label)
 	})
 }
 
-func demoDropdownButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	open := ui.Local(root, "open", func() bool { return false })
-	selected := ui.Local(root, "selected", func() int { return -1 })
-	root.Children(func() {
-		if button.DropdownButton(c, "Assign", []string{"Email", "Call"}, open, selected).Changed() {
-			log(fmt.Sprintf("open: %v, selected: %d", *open, *selected))
-		}
+func demoDropdownButton(log func(string)) {
+	open, selected := ui.NewSignal(false), ui.NewSignal("")
+	items := []button.Item{{ID: "email", Label: "Email"}, {ID: "call", Label: "Call"}}
+	button.DropdownButton("Assign", items, open, selected).OnChange(func() {
+		i := slices.IndexFunc(items, func(it button.Item) bool { return it.ID == selected.Peek() })
+		log(fmt.Sprintf("open: %v, selected: %d", open.Peek(), i))
 	})
 }
 
-func demoTextButton(c *ui.Context, log func(string)) {
-	if button.TextButton(c, "Learn more").Clicked() {
-		log("learn more")
-	}
+func demoTextButton(log func(string)) {
+	button.TextButton("Learn more", func() { log("learn more") })
 }
 
-func demoProviderButton(c *ui.Context, log func(string)) {
-	if button.ProviderButton(c, "Continue with Provider", "globe").Clicked() {
-		log("provider")
-	}
+func demoProviderButton(log func(string)) {
+	button.ProviderButton("Continue with Provider", "globe", func() { log("provider") })
 }
 
-func demoThemeToggle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	dark := ui.Local(root, "dark", func() bool { return false })
-	root.Children(func() {
-		if button.ThemeToggle(c, dark, button.ThemeToggleOptions{}).Changed() {
-			log(fmt.Sprintf("dark: %v", *dark))
-		}
+func demoThemeToggle(log func(string)) {
+	dark := ui.NewSignal(false)
+	button.ThemeToggle(dark, button.ThemeToggleOptions{}).OnChange(func() { log(fmt.Sprintf("dark: %v", dark.Peek())) })
+}
+
+func demoVoiceButton(log func(string)) {
+	recording := ui.NewSignal(false)
+	button.VoiceButton(recording, button.VoiceButtonOptions{}).OnChange(func() {
+		log(fmt.Sprintf("recording: %v", recording.Peek()))
 	})
 }
 
-func demoVoiceButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	recording := ui.Local(root, "recording", func() bool { return false })
-	root.Children(func() {
-		if button.VoiceButton(c, recording, button.VoiceButtonOptions{}).Changed() {
-			log(fmt.Sprintf("recording: %v", *recording))
-		}
+func demoPlayButton(log func(string)) {
+	playing := ui.NewSignal(false)
+	button.PlayButton(playing, button.PlayButtonOptions{}).OnChange(func() {
+		log(fmt.Sprintf("playing: %v", playing.Peek()))
 	})
 }
 
-func demoPlayButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	playing := ui.Local(root, "playing", func() bool { return false })
-	root.Children(func() {
-		if button.PlayButton(c, playing, button.PlayButtonOptions{}).Changed() {
-			log(fmt.Sprintf("playing: %v", *playing))
-		}
+func demoExpandButton(log func(string)) {
+	expanded := ui.NewSignal(false)
+	button.ExpandButton(expanded, button.ExpandButtonOptions{}).OnChange(func() {
+		log(fmt.Sprintf("expanded: %v", expanded.Peek()))
 	})
 }
 
-func demoExpandButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	expanded := ui.Local(root, "expanded", func() bool { return false })
-	root.Children(func() {
-		if button.ExpandButton(c, expanded, button.ExpandButtonOptions{}).Changed() {
-			log(fmt.Sprintf("expanded: %v", *expanded))
-		}
-	})
+func demoSortButton(log func(string)) {
+	direction := ui.NewSignal(button.SortNone)
+	button.SortButton("Sort", direction).OnChange(func() { log(fmt.Sprintf("direction: %d", direction.Peek())) })
 }
 
-func demoSortButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	direction := ui.Local(root, "direction", func() button.SortDirection { return button.SortNone })
-	root.Children(func() {
-		if button.SortButton(c, "Sort", direction).Changed() {
-			log(fmt.Sprintf("direction: %d", *direction))
-		}
-	})
-}
-
-func demoRefreshButton(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	refreshing := ui.Local(root, "refreshing", func() bool { return false })
-	until := ui.Local(root, "until", func() time.Time { return time.Time{} })
-	if *refreshing {
-		if !c.Now().Before(*until) {
-			*refreshing = false
-			log("ready")
-		} else {
-			c.After(until.Sub(c.Now()))
-		}
-	}
-	if button.RefreshButton(c, "Refresh", *refreshing).Clicked() {
-		*refreshing = true
-		*until = c.Now().Add(time.Second)
-		c.After(time.Second)
+func demoRefreshButton(log func(string)) {
+	c, refreshing, stop := ui.Current(), ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	button.RefreshButton("Refresh", refreshing, func() {
+		refreshing.Set(true)
 		log("refresh")
-	}
+		stop()
+		stop = c.After(time.Second, func() {
+			refreshing.Set(false)
+			log("ready")
+		})
+	})
 }
 
-func demoShortcutButton(c *ui.Context, log func(string)) {
-	if button.ShortcutButton(c, "Command", ui.Cmd, ui.KeyK, []string{"Ctrl", "K"}, button.ShortcutButtonOptions{}).Changed() {
-		log("shortcut")
-	}
+func demoShortcutButton(log func(string)) {
+	button.ShortcutButton("Command", ui.Cmd, ui.KeyK, []string{"Ctrl", "K"}, func() { log("shortcut") })
 }
 
-func demoSlideConfirm(c *ui.Context, log func(string)) {
-	if button.SlideConfirm(c, "Slide to confirm", button.SlideConfirmOptions{}).Changed() {
-		log("confirmed")
-	}
+func demoSlideConfirm(log func(string)) {
+	button.SlideConfirm("Slide to confirm", func() { log("confirmed") }, button.SlideConfirmOptions{})
 }

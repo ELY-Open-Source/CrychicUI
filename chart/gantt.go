@@ -2,7 +2,6 @@ package chart
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -24,44 +23,31 @@ type GanttOptions struct {
 }
 
 // Gantt draws task bars over time, first on top.
-func Gantt(c *ui.Context, label string, tasks []Task, at *int, o GanttOptions) ui.Element {
-	if len(tasks) == 0 {
-		panic(fmt.Sprintf("chart: Gantt %q needs tasks", label))
-	}
-	names := make([]string, len(tasks))
-	lo, hi := tasks[0].Start, tasks[0].End
-	for i, k := range tasks {
-		if !k.End.After(k.Start) {
-			panic(fmt.Sprintf("chart: Gantt %q tasks must end after they start", label))
-		}
-		names[i] = k.Name
-		lo, hi = minTime(lo, k.Start), maxTime(hi, k.End)
-	}
-	named("Gantt", label, names)
-	chosen("Gantt", label, at, len(tasks))
+func Gantt[K ui.ListValue[Task]](label string, tasks K, at *ui.Signal[int], o GanttOptions) ui.Element {
 	def(&o.Date, "Jan 2")
-	t := c.Theme()
-	x := mc.NewTime(lo, hi)
-	ticks := x.Ticks(5)
-	up := slices.Clone(names)
-	slices.Reverse(up)
-	y := mc.NewBand(up...).Padding(0.3, 0.1)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: y.Ticks(), Bottom: ticks}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			area.Draw(func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range ticks {
-					p.Line(mc.X(r, tick.At), r.Y, mc.X(r, tick.At), r.Y+r.H, 1, t.Border)
-				}
-			})
-			for i, k := range tasks {
-				c.Key(k.Name)
-				span := x.Span(k.Start, k.End)
-				span.Hi = span.Lo + (span.Hi-span.Lo)*g
-				tip := fmt.Sprintf("%s: %s – %s", k.Name, k.Start.Format(o.Date), k.End.Format(o.Date))
-				mark(c, root, at, i, span, y.Band(len(tasks)-1-i), tone(t, i), tip, "Gantt")
+	read := list[Task](tasks)
+	return marked{comp: "Gantt", h: o.Height, lines: posts, shape: flat}.show(label, at, func() board {
+		tasks := read()
+		if len(tasks) == 0 {
+			panic(fmt.Sprintf("chart: Gantt %q needs tasks", label))
+		}
+		names := make([]string, len(tasks))
+		lo, hi := tasks[0].Start, tasks[0].End
+		for i, k := range tasks {
+			if !k.End.After(k.Start) {
+				panic(fmt.Sprintf("chart: Gantt %q tasks must end after they start", label))
 			}
-		})
+			names[i] = k.Name
+			lo, hi = minTime(lo, k.Start), maxTime(hi, k.End)
+		}
+		named("Gantt", label, names)
+		b := board{n: len(tasks)}
+		x, y := mc.NewTime(lo, hi), upward(names).Padding(0.3, 0.1)
+		b.left, b.bottom = y.Ticks(), x.Ticks(5)
+		for i, k := range tasks {
+			tip := fmt.Sprintf("%s: %s – %s", k.Name, k.Start.Format(o.Date), k.End.Format(o.Date))
+			b.bar(k.Name, tip, i, i, x.Span(k.Start, k.End), y.Band(len(tasks)-1-i), x.At(k.Start))
+		}
+		return b
 	})
 }

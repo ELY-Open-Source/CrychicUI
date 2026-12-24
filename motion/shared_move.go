@@ -3,6 +3,7 @@ package motion
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,57 +15,64 @@ type SharedMoveOptions struct {
 
 // shared is one SharedMove item's flight identity.
 type shared struct {
-	root uint64
-	i    int
+	of *int
+	id string
 }
 
-// SharedMove flies a list item into its detail and back.
-func SharedMove(c *ui.Context, items []string, open *int, detail func(i int), o SharedMoveOptions) ui.Element {
-	if len(items) == 0 || open == nil || detail == nil || *open < -1 || *open >= len(items) {
-		panic("motion: SharedMove needs items, an open index from -1 and a detail")
-	}
-	for _, s := range items {
-		if s == "" {
-			panic("motion: SharedMove items need text")
-		}
+var (
+	flyBase = s.Of(s.Direction(s.Horizontal), centered, s.NoShrink(true), s.Padding(12))
+	flyLook = s.Of(chipLook, s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Scale(0.97)))
+)
+
+// SharedMove flies item open into its detail; "" lists all.
+func SharedMove[V ui.ListValue[Item]](items V, open *ui.Signal[string], detail func(id string), o SharedMoveOptions) ui.Element {
+	const want = "motion: SharedMove needs items, an open index from -1 and a detail"
+	if empty[Item](items) || open == nil || detail == nil {
+		panic(want)
 	}
 	if o.Back == "" {
 		o.Back = "Back"
 	}
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2))
-	id := root.ID()
-	fly := func(i int) ui.ElementTransition {
-		return ui.ElementTransition{Animation: &ui.Snappy, Match: shared{id, i}}
+	read := list[Item]("SharedMove", items)
+	all := follow("SharedMove", func() []Item {
+		rows := read()
+		for _, it := range rows {
+			if it.Text == "" {
+				panic("motion: SharedMove items need text")
+			}
+			identified("SharedMove", it.ID)
+		}
+		return rows
+	}, itemID)
+	root, of := ui.Column().BaseStyle(s.Gap(8)), new(int)
+	turn := func(to, event, id string) {
+		open.Set(to)
+		root.SetChanged()
+		kit.Log("SharedMove", event, "id", id)
 	}
 	return root.Children(func() {
-		if *open < 0 {
-			for i, s := range items {
-				c.Key(i)
-				row := ui.ButtonBase(c).Label(s).Padding(t.Space(3)).Radius(t.Radius).Border(1, t.Border).Transition(fly(i))
-				bg := t.Surface
-				if row.Hovered() {
-					bg = t.SurfaceHover
-				}
-				kit.Press(row.Background(bg)).Children(func() { ui.Text(c, s) })
-				if kit.Clicked(row, sound.Open) {
-					*open = i
-					root.SetChanged()
-					kit.Log("SharedMove", "opened", "index", i)
-				}
+		ui.DynamicOn(func() string {
+			id := open.Get()
+			if _, ok := all.Get().at[id]; id != "" && !ok {
+				panic(want)
 			}
-			return
-		}
-		i := *open
-		card := kit.Card(c.Key("detail")).Padding(t.Space(4)).Gap(t.Space(3)).AlignItems(ui.Start).Transition(fly(i))
-		card.Children(func() {
-			ui.Text(c, items[i]).Bold().FontSize(t.Rem(1.25))
-			detail(i)
-			if kit.Clicked(ui.Button(c, o.Back), sound.Close) {
-				*open = -1
-				root.SetChanged()
-				kit.Log("SharedMove", "closed", "index", i)
+			return id
+		}, func(id string) {
+			if id == "" {
+				each(all, func(id string, at func() spot[Item]) {
+					text := func() string { return at().item.Text }
+					row := ui.ButtonBase().BaseStyle(flyBase).Label(text).
+						Style(flyLook, moving(ui.Snappy, shared{of, id}), s.Radius(kit.Radius(1)))
+					kit.OnClick(row, sound.Open, func() { turn(id, "opened", id) }).Children(func() { ui.Text(text) })
+				})
+				return
 			}
+			at := find(all, id)
+			kit.Card().BaseStyle(s.Padding(16), s.Gap(12), s.Align(s.Start)).Style(moving(ui.Snappy, shared{of, id})).Children(func() {
+				ui.Text(func() string { return at().item.Text }).Style(bold, s.FontSize(kit.Rem(1.25)))
+				detail(id)
+				kit.OnClick(ui.Button(o.Back), sound.Close, func() { turn("", "closed", id) })
+			})
 		})
 	})
 }

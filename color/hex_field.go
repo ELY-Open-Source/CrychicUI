@@ -3,6 +3,7 @@ package color
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,32 +14,43 @@ type HexFieldOptions struct {
 }
 
 // HexField edits a color as hex beside its swatch.
-func HexField(c *ui.Context, label string, value *ui.Color, o HexFieldOptions) ui.Element {
+func HexField(label string, value *ui.Signal[s.Color], o HexFieldOptions) ui.Element {
 	if label == "" || value == nil {
 		panic("color: HexField needs a label and a color")
 	}
 	def(&o.Invalid, "Use #RGB, #RRGGBB or #RRGGBBAA")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.End)
-	text := ui.Local(root, "text", func() string { return hexOf(*value) })
-	synced := ui.Local(root, "synced", func() ui.Color { return *value })
-	if *value != *synced {
-		*text, *synced = hexOf(*value), *value
+	col := follow(value)
+	synced := col.Peek()
+	text := ui.NewSignal(hexOf(synced))
+	show := func(v, _ s.Color) {
+		if v != synced {
+			synced = v
+			text.Set(hexOf(v))
+		}
 	}
+	ui.Watch(col.Get, show)
+	root := ui.Row().BaseStyle(fieldsBase).Style(start)
 	return root.Children(func() {
-		swatch(c, *value, t.Space(9), t.Space(9))
-		bad := ""
-		ui.Field(c, label, func() {
-			in := ui.TextInput(c, text).Width(t.Space(36))
-			col, ok := parseHex(*text)
-			if !ok {
-				bad = o.Invalid
-			} else if in.Changed() && col != *value {
-				*value, *synced = col, col
+		swatch(col.Get, fieldChip)
+		ui.Field(label, func() {
+			ui.TextInput(text).OnChange(func() {
+				next, ok := parseHex(text.Peek())
+				if !ok || next == col.Peek() {
+					return
+				}
+				synced = next
+				value.Set(next)
 				root.SetChanged()
+				// The caller may have refused it.
+				show(col.Peek(), next)
 				sound.Play(sound.Tick)
 				kit.Log("HexField", "changed")
+			}).Style(s.Width(kit.Space(36)))
+		}).Error(func() string {
+			if _, ok := parseHex(text.Get()); !ok {
+				return o.Invalid
 			}
-		}).Error(bad)
+			return ""
+		})
 	})
 }

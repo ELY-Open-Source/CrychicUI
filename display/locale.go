@@ -1,13 +1,16 @@
 package display
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var localeBase = s.Of(s.Padding(2, 8), s.Radius(999), s.Background(s.Palette.Accent.Alpha(0.12)), s.TextColor(s.Palette.Accent))
+
+func filledText(v string) bool { return v != "" }
 
 // Locale is a language pill cross-fading on change.
-func Locale(c *ui.Context, label string) ui.Element {
-	if label == "" {
-		panic("display: Locale needs a label")
-	}
-	t := c.Theme()
-	return ui.Text(c, label).Padding(t.Space(0.5), t.Space(2)).Radius(999).Background(t.Accent.Alpha(0.12)).
-		TextColor(t.Accent).ContentTransition(ui.ContentTransition{})
+func Locale[V ui.StringValue](label V) ui.Element {
+	shown := checked(text(label, "Locale", "label"), filledText, "display: Locale needs a label")
+	return ui.Text(shown).BaseStyle(localeBase).ContentTransition(ui.ContentTransition{})
 }

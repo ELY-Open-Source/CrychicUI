@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,34 +16,39 @@ type QuotaBarOptions struct {
 }
 
 // QuotaBar is used of a limit; Warning past 80%.
-func QuotaBar(c *ui.Context, label string, used, limit float64, o QuotaBarOptions) ui.Element {
-	if label == "" || !(limit > 0) || math.IsInf(limit, 0) || !(used >= 0) || math.IsInf(used, 0) {
-		panic("feedback: QuotaBar needs a label, used >= 0 and a finite limit > 0")
+func QuotaBar[V ui.FloatValue](label string, used V, limit float64, o QuotaBarOptions) ui.Element {
+	const text = "feedback: QuotaBar needs a label, used >= 0 and a finite limit > 0"
+	if label == "" || !(limit > 0) || math.IsInf(limit, 0) {
+		panic(text)
 	}
-	if o.Format == "" {
-		o.Format = "%.0f of %.0f"
+	needed("QuotaBar", label, "used", used)
+	def(&o.Format, "%.0f of %.0f")
+	read := number(used)
+	v := ui.NewMemo(func() float64 {
+		x := read()
+		if !(x >= 0) || math.IsInf(x, 0) {
+			panic(text)
+		}
+		return x
+	})
+	fill := ui.AnimateTo(func() float32 { return float32(min(v.Get()/limit, 1)) }, ui.Smooth)
+	tint := func() s.Color {
+		switch x := v.Get(); {
+		case x >= limit:
+			return s.Palette.Danger
+		case x/limit > 0.8:
+			return s.Palette.Warning
+		}
+		return s.Palette.Accent
 	}
-	t := c.Theme()
-	k := min(used/limit, 1)
-	tint := t.Accent
-	switch {
-	case used >= limit:
-		tint = t.Danger
-	case k > 0.8:
-		tint = t.Warning
-	}
-	rad := t.Space(0.75)
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-	return root.Children(func() {
-		ui.Row(c).Children(func() {
-			ui.Text(c, label).Grow(1)
-			kit.Numeric(c, fmt.Sprintf(o.Format, used, limit)).TextColor(t.TextMuted).FontSize(t.Rem(0.85))
+	return ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+		ui.Row().Children(func() {
+			ui.Text(label).Style(s.Grow(1))
+			kit.Numeric(func() string { return fmt.Sprintf(o.Format, v.Get(), limit) }).
+				Style(s.TextColor(s.Palette.TextMuted), s.FontSize(kit.Rem(0.85)))
 		})
-		bar := ui.Box(c).FillWidth().Height(t.Space(1.5)).Radius(rad).Background(t.Border).Clip().
-			Role(ui.RoleMeter).Label(label).Range(0, limit, used)
-		bar.Children(func() {
-			fill := ui.Box(c).Absolute().Start(0).Top(0).Bottom(0).Radius(rad)
-			fill.Background(fill.AnimateColor("tint", tint, quick)).WidthPercent(fill.AnimateTo("w", float32(k)*100, ui.Smooth))
+		track(6, 0.75).Role(ui.RoleMeter).Label(label).Range(0, limit, v).Children(func() {
+			ui.Box().Style(lane, eased, s.Radius(kit.Space(0.75)), s.Background(tint), share(fill.Get))
 		})
 	})
 }

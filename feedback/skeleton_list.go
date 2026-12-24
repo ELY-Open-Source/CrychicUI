@@ -1,23 +1,25 @@
 package feedback
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // SkeletonList is rows of a sheen avatar and two lines.
-func SkeletonList(c *ui.Context, rows int) ui.Element {
+func SkeletonList(rows int) ui.Element {
 	if rows < 1 {
 		panic("feedback: SkeletonList needs a row")
 	}
-	t := c.Theme()
-	d := t.Space(10)
-	root := ui.Column(c).FillWidth().Gap(t.Space(4)).Role(ui.RoleNone)
-	return root.Children(func() {
-		for i := range rows {
-			c.Key(i)
-			ui.Row(c).FillWidth().Gap(t.Space(3)).Children(func() {
-				sheen(c, ui.Box(c).Size(d, d).Shrink(0), d/2)
-				ui.Column(c).Grow(1).Gap(t.Space(2)).Children(func() {
-					sheen(c, ui.Box(c).WidthPercent(40).Height(t.Space(3)), t.Space(1.5))
-					sheen(c, ui.Box(c).WidthPercent(80).Height(t.Space(3)), t.Space(1.5))
+	line := func(width float32) {
+		sheen(ui.Box().BaseStyle(s.Height(12)).Style(s.Width(s.Percent(width))), true)
+	}
+	return ui.Column().BaseStyle(s.Gap(16)).Style(filled).Role(ui.RoleNone).Children(func() {
+		for range rows {
+			ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Children(func() {
+				sheen(ui.Box().BaseStyle(s.Size(40, 40)).Style(s.NoShrink(true)), true)
+				ui.Column().BaseStyle(s.Gap(8)).Style(s.Grow(1)).Children(func() {
+					line(40)
+					line(80)
 				})
 			})
 		}

@@ -1,38 +1,21 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SplitButton pairs a main action with a chevron menu.
-func SplitButton(c *ui.Context, label string, targets []string, selected *int) (root, main ui.Element) {
-	if len(targets) == 0 || selected == nil || *selected < -1 || *selected >= len(targets) {
-		panic("button: SplitButton needs targets and valid selection")
-	}
-	t := c.Theme()
-	root = ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Stretch)
-	root.Children(func() {
-		main = Solid(c, label).Radius(t.Radius, 0, 0, t.Radius)
-		chevron := textBase(c, label+" menu").FillHeight().Radius(0, t.Radius, t.Radius, 0).
-			Background(t.Accent).TextColor(t.AccentText)
-		chevron.Children(func() { ui.Icon(c, icon.Must("chevron-down")).Size(16, 16) })
-		chevron.Menu(func(m *ui.Menu) {
-			chosen := false
-			for i, target := range targets {
-				if m.Item(target).Chosen() {
-					*selected = i
-					root.SetChanged()
-					kit.Log("SplitButton", "selected", "index", i)
-					chosen = true
-				}
-			}
-			if !chosen {
-				sound.Play(sound.Open)
-			}
-		})
+func SplitButton[L ui.StringValue](label L, targets []Item, selected *ui.Signal[string], onClick func()) ui.Element {
+	needsLabel("SplitButton", label)
+	choices(named("SplitButton", label), "button: SplitButton needs targets and valid selection", targets, selected)
+	read := str(label)
+	root := ui.Row().Style(start, s.Align(s.Stretch))
+	return root.Children(func() {
+		solid("SplitButton", label, onClick).Style(corners(1, 0, 0, 1))
+		chevron := textBase("SplitButton", func() string { return read() + " menu" }).
+			Style(s.AlignSelf(s.Stretch), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), corners(0, 1, 1, 0)).
+			Children(func() { glyph("chevron-down") })
+		menu(root, chevron, "SplitButton", targets, selected)
 	})
-	return root, main
 }

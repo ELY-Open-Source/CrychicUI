@@ -1,10 +1,11 @@
 package input
 
 import (
-	"fmt"
 	"regexp"
+	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,31 +16,35 @@ type RegexFieldOptions struct {
 }
 
 // RegexField shows a match count for a pattern and sample.
-func RegexField(c *ui.Context, pattern *string, sample string, o RegexFieldOptions) ui.Element {
+func RegexField[V ui.StringValue](pattern *ui.Signal[string], sample V, o RegexFieldOptions) ui.Element {
 	if pattern == nil {
 		panic("input: RegexField needs a pattern")
 	}
-	if o.Label == "" {
-		o.Label = "Pattern"
+	if kit.IsNil(sample) {
+		panic("input: RegexField requires non-nil sample")
 	}
-	if o.Error == "" {
-		o.Error = "Enter a valid regular expression."
-	}
-	if o.Matches == "" {
-		o.Matches = "matches"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		in := ui.TextInput(c, pattern).FillWidth().Placeholder(o.Label).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border)
-		changed(root, in)
-		re, err := regexp.Compile(*pattern)
+	def(&o.Label, "Pattern")
+	def(&o.Error, "Enter a valid regular expression.")
+	def(&o.Matches, "matches")
+	read := str(sample)
+	// matches is -1 for an invalid pattern.
+	matches := ui.NewMemo(func() int {
+		re, err := regexp.Compile(pattern.Get())
 		if err != nil {
-			kit.Arrive(ui.Text(c, o.Error).TextColor(t.Danger).FontSize(t.Rem(0.85)), ui.Pose{Fade: 1}, 0)
-			return
+			return -1
 		}
-		kit.Muted(c, fmt.Sprintf("%d %s", len(re.FindAllStringIndex(sample, -1)), o.Matches)).FontSize(t.Rem(0.85)).ContentTransition(ui.ContentTransition{})
+		return len(re.FindAllStringIndex(read(), -1))
+	})
+	root := stack(4)
+	return root.Children(func() {
+		name := caption(o.Label)
+		in := themed(pattern, o.Label)
+		in.LabelledBy(name)
+		forward(root, in.Element)
+		problem(func() bool { return matches.Get() < 0 }, o.Error)
+		ui.Show(func() bool { return matches.Get() >= 0 }, func() {
+			kit.Muted(func() string { return strconv.Itoa(max(0, matches.Get())) + " " + o.Matches }).
+				Style(s.FontSize(kit.Rem(0.85))).ContentTransition(ui.ContentTransition{})
+		})
 	})
 }

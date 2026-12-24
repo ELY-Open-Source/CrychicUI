@@ -2,366 +2,294 @@ package color
 
 import (
 	"math"
-	"slices"
 	"testing"
-	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// retype replaces the focused field's text.
-func retype(tt *ui.Tester, s string) {
-	tt.Command("selectAll")
-	tt.Type(s)
-	tt.Frame()
+func TestPickerCuesOnClose(t *testing.T) {
+	e := edit(t, s.RGB(200, 40, 40), func(v *ui.Signal[s.Color]) ui.Element { return Picker("Brand", v) })
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, "Brand")
+	uitest.Click(t, e.Tester, "Hex")
+	e.retype("00FF00")
+	e.Key(0, ui.KeyEnter)
+	e.holds(t, green, 1)
+	uitest.Cues(t, before)
+	e.Key(0, ui.KeyEscape)
+	uitest.Cues(t, before, sound.Select)
+	uitest.Click(t, e.Tester, "Brand")
+	e.Key(0, ui.KeyEscape)
+	uitest.Cues(t, before, sound.Select)
+	e.put(t, blue)
+	if !e.HasText("#0000FF") {
+		t.Errorf("after an outside change %q", e.Texts())
+	}
+	r := uitest.Find(t, e.Tester, "Brand")
+	if got := ink(e.Tester, r.X+21, r.Center().Y); got != blue {
+		t.Errorf("swatch %v, want blue", got)
+	}
 }
 
-func TestPickerCuesOnClose(t *testing.T) {
-	value, changed := ui.RGB(200, 40, 40), 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Picker(c, "Brand", &value).Changed() {
-			changed++
-		}
-	}, 500, 600)
-	before := baseline()
-	click(t, tt, "Brand")
-	click(t, tt, "Hex")
-	retype(tt, "00FF00")
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if value != ui.RGB(0, 255, 0) || changed == 0 {
-		t.Fatalf("value %v, changed %d", value, changed)
+func TestPickerAnswersThePointer(t *testing.T) {
+	e := edit(t, red, func(v *ui.Signal[s.Color]) ui.Element { return Picker("Brand", v) })
+	r, th := uitest.Find(t, e.Tester, "Brand"), ui.LightTheme()
+	edge := func() s.Color { return ink(e.Tester, r.X, r.Center().Y) }
+	if !close(edge(), th.Border) {
+		t.Errorf("edge at rest %v, want %v", edge(), th.Border)
 	}
-	cues(t, before)
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	cues(t, before, sound.Select)
-	click(t, tt, "Brand")
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	cues(t, before, sound.Select)
+	e.MoveTo(r.Center())
+	uitest.Settles(t, e.Tester, "hover")
+	if !close(edge(), th.Accent) {
+		t.Errorf("hovered edge %v, want %v", edge(), th.Accent)
+	}
+	uitest.Click(t, e.Tester, "Brand")
+	e.MoveTo(ui.Point{X: 590, Y: 590})
+	uitest.Settles(t, e.Tester, "opening")
+	if !close(edge(), th.Accent) {
+		t.Errorf("open edge %v, want %v", edge(), th.Accent)
+	}
+	if a, ok := e.AccessByRole(ui.RoleButton, "Brand"); !ok || !a.Expanded {
+		t.Errorf("open but not told: %+v", a)
+	}
 }
 
 func TestWellOpens(t *testing.T) {
-	value := ui.RGB(10, 120, 200)
-	tt := ui.NewTester(func(c *ui.Context) { Well(c, "Accent", &value) }, 500, 600)
-	before := baseline()
-	click(t, tt, "Accent")
-	find(t, tt, "Hex")
-	cues(t, before, sound.Open)
-	settles(t, tt, "Well")
+	e := edit(t, s.RGB(10, 120, 200), func(v *ui.Signal[s.Color]) ui.Element { return Well("Accent", v) })
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, "Accent")
+	uitest.Cues(t, before, sound.Open)
+	uitest.Click(t, e.Tester, "Hex")
+	e.retype("00FF00")
+	e.holds(t, green, 1)
+	uitest.Rests(t, e.Tester, "Well")
+	uitest.Click(t, e.Tester, "Accent")
+	if e.HasText("Hex") {
+		t.Error("a second click left the picker open")
+	}
+	uitest.Cues(t, before, sound.Open)
+	e.put(t, blue)
+	painted(t, e.Tester, "Accent", blue)
 }
 
 func TestHexField(t *testing.T) {
-	value := ui.RGB(255, 0, 0)
-	tt := ui.NewTester(func(c *ui.Context) { HexField(c, "Hex color", &value, HexFieldOptions{}) }, 500, 200)
-	before := baseline()
-	click(t, tt, "Hex color")
-	retype(tt, "#00ff0080")
-	if value != ui.RGBA(0, 255, 0, 128.0/255) {
-		t.Errorf("value %v", value)
+	e := edit(t, red, func(v *ui.Signal[s.Color]) ui.Element { return HexField("Hex color", v, HexFieldOptions{}) })
+	const note = "Use #RGB, #RRGGBB or #RRGGBBAA"
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, "Hex color")
+	e.retype("#00ff0080")
+	half := s.RGBA(0, 255, 0, 128.0/255)
+	e.holds(t, half, 1)
+	uitest.Cues(t, before, sound.Tick)
+	if got := e.field(t, "Hex color"); got != "#00ff0080" {
+		t.Errorf("typed text became %q", got)
 	}
-	cues(t, before, sound.Tick)
-	retype(tt, "#zz")
-	if !tt.HasText("Use #RGB, #RRGGBB or #RRGGBBAA") || value.G != 255 {
-		t.Errorf("bad hex: value %v, texts %q", value, tt.Texts())
+	e.retype("#zz")
+	e.holds(t, half, 1)
+	if !e.HasText(note) {
+		t.Errorf("bad hex: texts %q", e.Texts())
 	}
+	e.put(t, blue)
+	if got := e.field(t, "Hex color"); got != "#0000FF" || e.HasText(note) {
+		t.Errorf("after an outside change %q, texts %q", got, e.Texts())
+	}
+	painted(t, e.Tester, "#0000FF", blue)
+	e.retype("#00F")
+	e.holds(t, blue, 1)
 }
 
 func TestRGBFields(t *testing.T) {
-	value := ui.RGB(10, 20, 30)
-	tt := ui.NewTester(func(c *ui.Context) { RGBFields(c, "Color", &value, RGBFieldsOptions{}) }, 600, 200)
-	before := baseline()
-	click(t, tt, "R")
-	tt.Key(0, ui.KeyUp)
-	tt.Frame()
-	if value != ui.RGB(11, 20, 30) {
-		t.Errorf("value %v", value)
+	e := edit(t, s.RGBA(10, 20, 30, 0.5), func(v *ui.Signal[s.Color]) ui.Element { return RGBFields("Color", v, RGBFieldsOptions{}) })
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, "R")
+	e.Key(0, ui.KeyUp)
+	e.holds(t, s.RGBA(11, 20, 30, 0.5), 1)
+	uitest.Cues(t, before, sound.Tick)
+	e.put(t, s.RGB(1, 2, 250))
+	for name, want := range map[string]string{"R": "1", "G": "2", "B": "250"} {
+		if got := e.field(t, name); got != want {
+			t.Errorf("%s holds %q, want %q", name, got, want)
+		}
 	}
-	cues(t, before, sound.Tick)
+	painted(t, e.Tester, "#0102FA", s.RGB(1, 2, 250))
 }
 
 func TestHSLFieldsKeepHue(t *testing.T) {
-	value := ui.RGB(0, 128, 255)
-	tt := ui.NewTester(func(c *ui.Context) { HSLFields(c, "Color", &value, HSLFieldsOptions{}) }, 600, 200)
-	click(t, tt, "S")
-	retype(tt, "0")
-	if value.R != value.G || value.G != value.B {
-		t.Fatalf("saturation 0 is not gray: %v", value)
+	e := edit(t, s.RGB(0, 128, 255), func(v *ui.Signal[s.Color]) ui.Element { return HSLFields("Color", v, HSLFieldsOptions{}) })
+	uitest.Click(t, e.Tester, "S")
+	e.retype("0")
+	if v := e.value.Peek(); v.R != v.G || v.G != v.B || e.edits != 1 {
+		t.Fatalf("saturation 0 is not gray: %v after %d edits", v, e.edits)
 	}
-	retype(tt, "100")
-	if h, _, _ := hsl(value); math.Abs(h-210) > 2 {
-		t.Errorf("hue lost through gray: %v (hue %v)", value, h)
+	e.retype("100")
+	if h, _, _ := hsl(e.value.Peek()); math.Abs(h-210) > 2 {
+		t.Errorf("hue lost through gray: %v (hue %v)", e.value.Peek(), h)
+	}
+	e.put(t, green)
+	if h, sat, l := e.field(t, "H"), e.field(t, "S"), e.field(t, "L"); h != "120" || l != "50" {
+		t.Errorf("green reads %s %s %s", h, sat, l)
+	}
+	e.put(t, s.RGB(128, 128, 128))
+	edits := e.edits
+	uitest.Click(t, e.Tester, "H")
+	e.Key(0, ui.KeyUp)
+	e.holds(t, s.RGB(128, 128, 128), edits)
+	if got := e.field(t, "H"); got != "1" {
+		t.Errorf("the hue of gray went to %q, want 1", got)
+	}
+}
+
+func TestFieldsKeepAnOutsideColor(t *testing.T) {
+	for name, view := range map[string]func(v *ui.Signal[s.Color]) ui.Element{
+		"RGB":   func(v *ui.Signal[s.Color]) ui.Element { return RGBFields("Color", v, RGBFieldsOptions{}) },
+		"HSL":   func(v *ui.Signal[s.Color]) ui.Element { return HSLFields("Color", v, HSLFieldsOptions{}) },
+		"Oklch": func(v *ui.Signal[s.Color]) ui.Element { return OklchFields("Color", v, OklchFieldsOptions{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := uitest.Baseline()
+			first := s.RGB(13, 57, 201)
+			e := edit(t, first, view)
+			e.holds(t, first, 0)
+			for _, v := range []s.Color{s.RGB(0, 128, 255), s.RGBA(201, 33, 87, 0.4), s.RGB(7, 11, 5), s.RGB(255, 254, 1)} {
+				e.put(t, v)
+				if v.A == 255 {
+					painted(t, e.Tester, hexOf(v), v)
+				}
+			}
+			uitest.Cues(t, before)
+		})
 	}
 }
 
 func TestOklchFieldsGamut(t *testing.T) {
-	value := ui.RGB(0, 128, 255)
-	tt := ui.NewTester(func(c *ui.Context) { OklchFields(c, "Color", &value, OklchFieldsOptions{}) }, 600, 200)
+	e := edit(t, s.RGB(0, 128, 255), func(v *ui.Signal[s.Color]) ui.Element { return OklchFields("Color", v, OklchFieldsOptions{}) })
 	note := "Outside sRGB; most screens show the nearest color"
-	if tt.HasText(note) {
+	if e.HasText(note) {
 		t.Fatal("an sRGB color shows the gamut note")
 	}
-	click(t, tt, "C")
-	retype(tt, "0.37")
-	if !tt.HasText(note) {
-		t.Errorf("chroma 0.37 shows no note: %q", tt.Texts())
+	uitest.Click(t, e.Tester, "C")
+	e.retype("0.37")
+	if !e.HasText(note) || e.edits != 1 {
+		t.Errorf("chroma 0.37 shows no note after %d edits: %q", e.edits, e.Texts())
 	}
-}
-
-func TestHueRing(t *testing.T) {
-	hue, changed := 0.0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if HueRing(c, "Hue", &hue).Changed() {
-			changed++
-		}
-	}, 300, 300)
-	before := baseline()
-	tt.Key(0, ui.KeyTab)
-	for range 16 {
-		tt.Key(0, ui.KeyRight)
+	uitest.Settles(t, e.Tester, "note")
+	e.put(t, white)
+	if e.HasText(note) {
+		t.Error("white shows the gamut note")
 	}
-	tt.Frame()
-	if hue != 16 || changed == 0 {
-		t.Errorf("keys: hue %v, changed %d", hue, changed)
+	if got := e.field(t, "L"); got != "100" {
+		t.Errorf("white has lightness %q", got)
 	}
-	cues(t, before, slices.Repeat([]sound.Cue{sound.Tick}, 16)...)
-	r := find(t, tt, "Hue")
-	tt.Press(r.X+r.W-6, r.Y+r.H/2)
-	tt.Frame()
-	tt.Release(r.X+r.W-6, r.Y+r.H/2)
-	tt.Frame()
-	if math.Abs(hue-90) > 3 {
-		t.Errorf("press at the right: hue %v", hue)
-	}
-	panics(t, "hue 360", func() { render(func(c *ui.Context) { h := 360.0; HueRing(c, "x", &h) }) })
-}
-
-func TestShadePadKeepsHue(t *testing.T) {
-	value := fromHSV(200, 0.5, 0.5, 255)
-	tt := ui.NewTester(func(c *ui.Context) { ShadePad(c, "Shade", &value) }, 400, 300)
-	r := find(t, tt, "Shade")
-	at := func(fx, fy float32) {
-		tt.Press(r.X+r.W*fx, r.Y+r.H*fy)
-		tt.Frame()
-		tt.Release(r.X+r.W*fx, r.Y+r.H*fy)
-		tt.Frame()
-	}
-	baseline()
-	at(0.999, 0.001)
-	if _, s, v := hsv(value); s < 0.98 || v < 0.98 {
-		t.Errorf("top right: %v", value)
-	}
-	at(0.001, 0.999)
-	at(0.5, 0.5)
-	if h, _, _ := hsv(value); math.Abs(h-200) > 3 {
-		t.Errorf("hue after black: %v (%v)", h, value)
-	}
-	ticks := 0
-	for _, q := range sound.Recent() {
-		if q == sound.Tick {
-			ticks++
-		} else if q != sound.Swipe {
-			t.Errorf("ShadePad played %v", q)
-		}
-	}
-	if ticks < 2 {
-		t.Errorf("%d Ticks for three moves", ticks)
-	}
-}
-
-func TestAlphaSlider(t *testing.T) {
-	value := ui.RGB(20, 40, 60)
-	tt := ui.NewTester(func(c *ui.Context) { AlphaSlider(c, "Opacity", &value) }, 400, 100)
-	before := baseline()
-	tt.Key(0, ui.KeyTab)
-	for range 10 {
-		tt.Key(0, ui.KeyLeft)
-	}
-	tt.Frame()
-	if value.A < 229 || value.A > 231 || value.R != 20 {
-		t.Errorf("value %v", value)
-	}
-	cues(t, before, slices.Repeat([]sound.Cue{sound.Tick}, 10)...)
 }
 
 func TestSwatchGrid(t *testing.T) {
-	colors := []ui.Color{ui.RGB(255, 0, 0), ui.RGB(0, 255, 0), ui.RGB(0, 0, 255)}
-	value, changed := colors[0], 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SwatchGrid(c, "Swatches", colors, &value, SwatchGridOptions{}).Changed() {
-			changed++
-		}
-	}, 400, 200)
-	before := baseline()
-	click(t, tt, "#00FF00")
-	if value != colors[1] || changed != 1 {
-		t.Errorf("value %v, changed %d", value, changed)
-	}
-	cues(t, before, sound.Select)
-	panics(t, "short names", func() {
-		render(func(c *ui.Context) { SwatchGrid(c, "x", colors, &value, SwatchGridOptions{Names: []string{"a"}}) })
+	colors := []s.Color{red, green, blue, red}
+	e := edit(t, red, func(v *ui.Signal[s.Color]) ui.Element {
+		return SwatchGrid("Swatches", colors, v, SwatchGridOptions{Names: []string{"Red", "Green", "Blue", "Again"}})
 	})
-}
-
-func TestGradientEditor(t *testing.T) {
-	stops := []ui.GradientStop{{Color: ui.RGB(255, 0, 0), At: 0}, {Color: ui.RGB(0, 0, 255), At: 1}}
-	tt := ui.NewTester(func(c *ui.Context) { GradientEditor(c, "Fill", &stops, GradientEditorOptions{}) }, 500, 200)
-	before := baseline()
-	bar := find(t, tt, "Fill")
-	tt.ClickAt(bar.X+bar.W/2, bar.Y+bar.H/2)
-	tt.Frame()
-	if len(stops) != 3 || math.Abs(float64(stops[2].At-0.5)) > 0.02 {
-		t.Fatalf("stops %v", stops)
+	ring := func(name string) s.Color {
+		r := uitest.Find(t, e.Tester, name)
+		return ink(e.Tester, r.X, r.Center().Y)
 	}
-	cues(t, before, sound.Pop)
-	h := find(t, tt, "Stop at 0%")
-	tt.Press(h.X+h.W/2, h.Y+h.H/2)
-	for i := 1; i <= 8; i++ {
-		tt.Move(h.X+h.W/2+bar.W/4*float32(i)/8, h.Y+h.H/2)
-		tt.Advance(16 * time.Millisecond)
+	accent := ui.LightTheme().Accent
+	if !close(ring("Red"), accent) || close(ring("Again"), accent) {
+		t.Errorf("repeated red rings %v and %v, want the first alone", ring("Red"), ring("Again"))
 	}
-	tt.Release(h.X+h.W/2+bar.W/4, h.Y+h.H/2)
-	tt.Frame()
-	if math.Abs(float64(stops[0].At-0.25)) > 0.03 {
-		t.Errorf("dragged stop at %v", stops[0].At)
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, "Green")
+	e.holds(t, green, 1)
+	uitest.Cues(t, before, sound.Select)
+	uitest.Click(t, e.Tester, "Green")
+	e.holds(t, green, 1)
+	uitest.Cues(t, before, sound.Select)
+	e.Key(0, ui.KeyRight)
+	e.holds(t, blue, 2)
+	e.put(t, red)
+	uitest.Click(t, e.Tester, "Again")
+	uitest.Rests(t, e.Tester, "a repeated color")
+	e.holds(t, red, 2)
+	if !e.Checked("Red") || !close(ring("Red"), accent) || close(ring("Again"), accent) {
+		t.Errorf("after a click on the repeat red rings %v, the repeat %v", ring("Red"), ring("Again"))
 	}
-	cues(t, before, sound.Pop, sound.Drop)
-	panics(t, "one stop", func() {
-		render(func(c *ui.Context) { GradientEditor(c, "x", &[]ui.GradientStop{{}}, GradientEditorOptions{}) })
-	})
+	e.put(t, green)
+	if !e.Checked("Green") || !close(ring("Green"), accent) || close(ring("Blue"), accent) {
+		t.Errorf("after an outside change green rings %v, blue %v", ring("Green"), ring("Blue"))
+	}
 }
 
 func TestRecentColors(t *testing.T) {
-	a, b := ui.RGB(255, 0, 0), ui.RGB(0, 0, 255)
-	colors := []ui.Color{a, b, a}
-	value := a
-	tt := ui.NewTester(func(c *ui.Context) { RecentColors(c, "Recent", colors, &value, RecentColorsOptions{}) }, 500, 100)
-	before := baseline()
-	click(t, tt, "#0000FF")
-	if value != b {
-		t.Errorf("value %v", value)
+	colors := ui.NewSignalFunc([]s.Color{red, blue, red}, nil)
+	e := edit(t, red, func(v *ui.Signal[s.Color]) ui.Element {
+		return RecentColors("Recent", colors, v, RecentColorsOptions{Max: 4})
+	})
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, "#0000FF")
+	e.holds(t, blue, 1)
+	uitest.Cues(t, before, sound.Select)
+	first := uitest.Find(t, e.Tester, "#FF0000")
+	colors.Set(append([]s.Color{s.RGB(0, 200, 0)}, colors.Peek()...))
+	e.Frame()
+	if r := uitest.Find(t, e.Tester, "#00C800"); r.X >= first.X {
+		t.Errorf("the new color starts at %v, want left of %v", r.X, first.X)
 	}
-	cues(t, before, sound.Select)
-	colors = append([]ui.Color{ui.RGB(0, 200, 0)}, colors...)
-	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("the new color did not slide in")
+	uitest.Settles(t, e.Tester, "the new color")
+	if r := uitest.Find(t, e.Tester, "#00C800"); r.X != first.X {
+		t.Errorf("the new color rests at %v, want %v", r.X, first.X)
 	}
-	settles(t, tt, "RecentColors")
-	colors = nil
-	tt.Frame()
-	if !tt.HasText("No recent colors") {
-		t.Errorf("empty %q", tt.Texts())
+	e.put(t, s.RGB(0, 200, 0))
+	r := uitest.Find(t, e.Tester, "#00C800")
+	if got := ink(e.Tester, r.X, r.Center().Y); !close(got, ui.LightTheme().Accent) {
+		t.Errorf("the chosen color's ring %v", got)
+	}
+	colors.Set(append([]s.Color{white}, colors.Peek()...))
+	e.Frame()
+	uitest.Settles(t, e.Tester, "a fifth color")
+	buttons := 0
+	for _, a := range e.AccessAll() {
+		if a.Role == ui.RoleButton {
+			buttons++
+		}
+	}
+	if buttons != 4 {
+		t.Errorf("%d colors shown, want 4", buttons)
+	}
+	colors.Set(nil)
+	e.Frame()
+	uitest.Settles(t, e.Tester, "emptying")
+	if !e.HasText("No recent colors") {
+		t.Errorf("empty %q", e.Texts())
 	}
 }
 
 func TestHarmony(t *testing.T) {
-	base := ui.RGB(220, 40, 40)
-	value := base
-	tt := ui.NewTester(func(c *ui.Context) { Harmony(c, "Harmony", base, &value, HarmonyOptions{}) }, 500, 300)
-	l, ch, h := oklch(base)
-	comp := ui.Oklch(float32(l), float32(ch), float32(h+180)).SRGB()
-	before := baseline()
-	click(t, tt, hexOf(comp))
-	if value != comp {
-		t.Errorf("value %v, want %v", value, comp)
+	turned := func(c s.Color) s.Color {
+		l, ch, h := oklch(c)
+		return s.Oklch(float32(l), float32(ch), float32(h+180)).SRGB()
 	}
-	if ch2, h2 := func() (float64, float64) { _, c2, hh := oklch(comp); return c2, hh }(); math.Abs(math.Mod(h2-h+360, 360)-180) > 6 || ch2 < 0.05 {
+	base := ui.NewSignal(s.RGB(220, 40, 40))
+	e := edit(t, base.Peek(), func(v *ui.Signal[s.Color]) ui.Element { return Harmony("Harmony", base, v, HarmonyOptions{}) })
+	comp := turned(base.Peek())
+	before := uitest.Baseline()
+	uitest.Click(t, e.Tester, hexOf(comp))
+	e.holds(t, comp, 1)
+	uitest.Cues(t, before, sound.Select)
+	_, _, h := oklch(base.Peek())
+	if _, ch2, h2 := oklch(comp); math.Abs(math.Mod(h2-h+360, 360)-180) > 6 || ch2 < 0.05 {
 		t.Errorf("complement hue %v from %v", h2, h)
 	}
-	cues(t, before, sound.Select)
-}
-
-func TestEyedropper(t *testing.T) {
-	colors := []ui.Color{ui.RGB(255, 0, 0), ui.RGB(0, 255, 0), ui.RGB(0, 0, 255), ui.RGB(0, 0, 0)}
-	value := colors[0]
-	tt := ui.NewTester(func(c *ui.Context) { Eyedropper(c, "Strip", colors, &value) }, 600, 200)
-	r := find(t, tt, "Strip")
-	before := baseline()
-	tt.ClickAt(r.X+r.W*0.6, r.Y+r.H/2)
-	tt.Frame()
-	if value != colors[2] {
-		t.Errorf("click at 60%%: %v", value)
+	uitest.Click(t, e.Tester, hexOf(comp))
+	e.holds(t, comp, 1)
+	base.Set(s.RGB(40, 90, 200))
+	e.Frame()
+	uitest.Rests(t, e.Tester, "a new base")
+	next := turned(base.Peek())
+	painted(t, e.Tester, hexOf(next), next)
+	e.put(t, next)
+	r := uitest.Find(t, e.Tester, hexOf(next))
+	if got := ink(e.Tester, r.X, r.Center().Y); !close(got, ui.LightTheme().Accent) {
+		t.Errorf("the chosen color's ring %v", got)
 	}
-	cues(t, before, sound.Pop)
-}
-
-// outside fails when anything is painted outside s's box.
-func outside(t *testing.T, tt *ui.Tester, s string) {
-	t.Helper()
-	r := find(t, tt, s)
-	img := tt.Image()
-	bg := img.RGBAAt(0, 0)
-	for y := int(r.Y) - 3; y < int(r.Y+r.H)+3; y++ {
-		for _, x := range []int{int(r.X) - 2, int(r.X) - 1, int(r.X + r.W), int(r.X+r.W) + 1} {
-			if img.RGBAAt(x, y) != bg {
-				t.Errorf("%s paints outside its box at %d,%d", s, x, y)
-				return
-			}
-		}
-	}
-}
-
-func TestPaintStaysInside(t *testing.T) {
-	hue := 90.0
-	tt := ui.NewTester(func(c *ui.Context) { ui.Box(c).Padding(20).Children(func() { HueRing(c, "Hue", &hue) }) }, 300, 300)
-	settles(t, tt, "HueRing")
-	outside(t, tt, "Hue")
-	value := ui.RGB(20, 40, 60)
-	ta := ui.NewTester(func(c *ui.Context) { ui.Box(c).Padding(20).Children(func() { AlphaSlider(c, "Opacity", &value) }) }, 400, 100)
-	settles(t, ta, "AlphaSlider")
-	outside(t, ta, "Opacity")
-	stops := []ui.GradientStop{{Color: ui.RGB(255, 0, 0), At: 0}, {Color: ui.RGB(0, 0, 255), At: 1}}
-	tg := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Padding(20).Children(func() { GradientEditor(c, "Fill", &stops, GradientEditorOptions{}) })
-	}, 500, 200)
-	settles(t, tg, "GradientEditor")
-	root, first, last := find(t, tg, "Fill"), find(t, tg, "Stop at 0%"), find(t, tg, "Stop at 100%")
-	if first.X < root.X-1 || last.X+last.W > root.X+root.W+first.W+1 {
-		t.Errorf("handles %v and %v hang outside the bar %v", first, last, root)
-	}
-}
-
-func TestEyedropperPaletteShrinks(t *testing.T) {
-	colors := []ui.Color{ui.RGB(255, 0, 0), ui.RGB(0, 255, 0), ui.RGB(0, 0, 255), ui.RGB(0, 0, 0)}
-	value := colors[0]
-	tt := ui.NewTester(func(c *ui.Context) { Eyedropper(c, "Strip", colors, &value) }, 600, 200)
-	r := find(t, tt, "Strip")
-	tt.Move(r.X+r.W-4, r.Y+r.H/2)
-	tt.Frame()
-	tt.Move(r.X, r.Y+r.H+60)
-	tt.Frame()
-	colors = colors[:1]
-	tt.Frame()
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if value != colors[0] {
-		t.Errorf("after shrink picked %v", value)
-	}
-}
-
-func TestShadePadHueHolds(t *testing.T) {
-	value := ui.RGB(0, 170, 255)
-	tt := ui.NewTester(func(c *ui.Context) { ShadePad(c, "Shade", &value) }, 400, 300)
-	r := find(t, tt, "Shade")
-	at := func(s, v float32) {
-		tt.Press(r.X+r.W*s, r.Y+r.H*(1-v))
-		tt.Frame()
-		tt.Release(r.X+r.W*s, r.Y+r.H*(1-v))
-		tt.Frame()
-	}
-	h0, _, _ := hsv(value)
-	at(0.01, 0.5)
-	at(0.8, 0.5)
-	if h, _, _ := hsv(value); math.Abs(h-h0) > 1.5 {
-		t.Errorf("hue drifted from %v to %v", h0, h)
-	}
-	before := baseline()
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyRight)
-	tt.Frame()
-	cues(t, before, sound.Tick)
 }

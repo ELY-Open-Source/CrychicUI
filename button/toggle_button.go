@@ -1,32 +1,18 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var toggleLook = s.Of(surface, reacting, s.TextColor(s.Palette.Text),
+	s.Checked(s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent)))
+
 // ToggleButton stays pressed with an animated tint.
-func ToggleButton(c *ui.Context, label string, on *bool) ui.Element {
+func ToggleButton[L ui.StringValue](label L, on *ui.Signal[bool]) ui.Element {
 	if on == nil {
 		panic("button: ToggleButton needs state")
 	}
-	t := c.Theme()
-	b := textBase(c, label).Checked(*on).Border(1, t.Border)
-	bg, fg := t.Surface, t.Text
-	if *on {
-		bg, fg = t.Accent.Alpha(0.16), t.Accent
-	} else if b.Pressed() {
-		bg = t.SurfacePressed
-	} else if b.Hovered() {
-		bg = t.SurfaceHover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(b.AnimateColor("fg", fg, ui.Snappy)).
-		Children(func() { ui.Text(c, label).SingleLine() })
-	if kit.Clicked(b, sound.Toggle) {
-		*on = !*on
-		b.SetChanged()
-		kit.Log("ToggleButton", "toggled", "on", *on)
-	}
-	return b
+	b := textBase("ToggleButton", label).Checked(on).Style(toggleLook)
+	return toggles(b, on, "ToggleButton", "on").Children(func() { words(label) })
 }

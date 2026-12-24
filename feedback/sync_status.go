@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,36 +25,21 @@ type SyncStatusOptions struct {
 }
 
 // SyncStatus is a sync icon and text; syncing spins.
-func SyncStatus(c *ui.Context, state SyncState, o SyncStatusOptions) ui.Element {
-	if o.Synced == "" {
-		o.Synced = "Synced"
-	}
-	if o.Syncing == "" {
-		o.Syncing = "Syncing"
-	}
-	if o.Failed == "" {
-		o.Failed = "Sync failed"
-	}
-	t := c.Theme()
-	var text, glyph string
-	var tint ui.Color
-	switch state {
-	case Synced:
-		text, glyph, tint = o.Synced, "cloud-check", t.Success
-	case Syncing:
-		text, glyph, tint = o.Syncing, "refresh-cw", t.Accent
-	case SyncFailed:
-		text, glyph, tint = o.Failed, "cloud-alert", t.Danger
-	default:
-		panic("feedback: unknown SyncState")
-	}
-	root := ui.Row(c).Gap(t.Space(1.5)).AlignSelf(ui.Start).Role(ui.RoleStatus).Label(text)
+func SyncStatus(state func() SyncState, o SyncStatusOptions) ui.Element {
+	needed("SyncStatus", "", "state", state)
+	def(&o.Synced, "Synced")
+	def(&o.Syncing, "Syncing")
+	def(&o.Failed, "Sync failed")
+	now := upTo(state, SyncFailed, "feedback: unknown SyncState")
+	texts := [3]string{o.Synced, o.Syncing, o.Failed}
+	tints := [3]s.Color{s.Palette.Success, s.Palette.Accent, s.Palette.Danger}
+	marks := [3]*ui.SVG{icon.Must("cloud-check"), icon.Must("refresh-cw"), icon.Must("cloud-alert")}
+	text := func() string { return texts[now.Get()] }
+	root := ui.Box().BaseStyle(across, s.Gap(6)).Style(atStart).Role(ui.RoleStatus).Label(text)
 	return root.Children(func() {
-		i := ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-		i.TextColor(i.AnimateColor("tint", tint, quick))
-		if state == Syncing {
-			i.Rotate(i.Loop("spin", time.Second, ui.Linear) * 360)
-		}
-		ui.Text(c, text).FontSize(t.Rem(0.85)).TextColor(t.TextMuted).ContentTransition(ui.ContentTransition{})
+		turn := pulseWhile(func() bool { return now.Get() == Syncing }, moves, 0, 0, 360, time.Second, ui.Linear)
+		ui.Icon(func() *ui.SVG { return marks[now.Get()] }).ContentTransition(ui.ContentTransition{}).
+			Style(s.Size(16, 16), eased, s.TextColor(func() s.Color { return tints[now.Get()] }), ui.LivePose(ui.AnimatedPose{Rotate: turn}))
+		kit.Muted(text).ContentTransition(ui.ContentTransition{}).Style(s.FontSize(kit.Rem(0.85)))
 	})
 }

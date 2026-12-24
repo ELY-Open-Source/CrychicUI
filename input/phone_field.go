@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,24 +15,19 @@ type PhoneFieldOptions struct {
 }
 
 // PhoneField groups digits as they are typed.
-func PhoneField(c *ui.Context, label string, value *string, o PhoneFieldOptions) ui.Element {
+func PhoneField(label string, value *ui.Signal[string], o PhoneFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: PhoneField needs a value")
 	}
-	if o.CountryCode == "" {
-		o.CountryCode = "+1"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	def(&o.CountryCode, "+1")
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		row.Children(func() {
-			kit.Muted(c, o.CountryCode).Padding(t.Space(2), 0, t.Space(2), t.Space(3))
-			in := ui.TextInputBase(c, value).Grow(1).Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(1))
-			if changed(root, in) {
-				*value = groupDigits(*value, []int{3, 3, 4})
-			}
+		name := caption(label)
+		frame().Children(func() {
+			kit.Muted(o.CountryCode).BaseStyle(s.Padding(8, 0, 8, 12))
+			in := bare(value, o.Placeholder, prefixed)
+			in.LabelledBy(name)
+			forwardIf(root, in.Element, shaped(in, value, func(text string) string { return groupDigits(text, []int{3, 3, 4}) }))
 		})
 	})
 }

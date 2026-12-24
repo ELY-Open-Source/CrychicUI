@@ -5,31 +5,32 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// ShortcutButtonOptions tune a ShortcutButton.
-type ShortcutButtonOptions struct {
-	// Disabled blocks click and shortcut activation.
-	Disabled bool
-}
-
 // ShortcutButton shows keys and fires on click or shortcut.
-func ShortcutButton(c *ui.Context, label string, mods ui.Modifiers, key ui.Key, keys []string, o ShortcutButtonOptions) ui.Element {
-	if label == "" || len(keys) == 0 {
+func ShortcutButton[L ui.StringValue](label L, mods ui.Modifiers, key ui.Key, keys []string, onClick func()) ui.Element {
+	if blank(label) || len(keys) == 0 {
 		panic("button: ShortcutButton needs a label and keys")
 	}
-	t := c.Theme()
-	root := textBase(c, label).Border(1, t.Border).Background(t.Surface).Disabled(o.Disabled)
-	root.Children(func() {
-		ui.Text(c, label).SingleLine()
-		kit.Muted(c, strings.Join(keys, "+")).Padding(t.Space(0.5), t.Space(1)).Radius(999).
-			Background(t.Accent.Alpha(0.12)).TextColor(t.Accent)
-	})
-	if !o.Disabled && !root.IsDisabled() && (root.Clicked() || c.Shortcut(mods, key)) {
-		root.SetChanged()
+	needs("ShortcutButton", label, "onClick", onClick)
+	fire := func() {
 		sound.Play(sound.Tap)
 		kit.Log("ShortcutButton", "activated")
+		onClick()
 	}
-	return root
+	b := textBase("ShortcutButton", label).Style(surface).OnClick(fire)
+	// Only a Painter tells what an ancestor turned off.
+	off := false
+	b.Draw(func(p *ui.Painter, _ ui.Rect) { off = p.Disabled() })
+	ui.Shortcut(mods, key, func() {
+		if !off {
+			fire()
+		}
+	})
+	return b.Children(func() {
+		words(label)
+		kit.Muted(strings.Join(keys, "+")).BaseStyle(badgeBase).Style(badgeLook, s.TextColor(s.Palette.Accent))
+	})
 }

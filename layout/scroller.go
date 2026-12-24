@@ -4,35 +4,54 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// ScrollerOptions tune a Scroller.
+type ScrollerOptions struct {
+	// OnBack and OnForward run as an arrow pages.
+	OnBack, OnForward func()
+}
+
 // Scroller scrolls sideways; arrows move it a page.
-func Scroller(c *ui.Context, content func()) (root, back, forward ui.Element) {
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-	st := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	kit.Settle(c, root, []float32{st.X, st.MaxX}, func() []float32 { return []float32{st.X, st.MaxX} })
-	root.Children(func() {
-		arrow := func(glyph, label string, off bool) ui.Element {
-			b := ui.Button(c, "").Label(label).Disabled(off).Children(func() {
-				ui.Icon(c, icon.Must(glyph)).Size(16, 16)
-			})
-			return kit.Press(b)
-		}
-		back = arrow("chevron-left", "Scroll back", st.X <= 0)
-		view := ui.ScrollHorizontal(c).Grow(1).Basis(0).TrackScroll(st)
-		view.Children(func() { ui.Row(c).Gap(t.Space(3)).Children(content) })
-		forward = arrow("chevron-right", "Scroll forward", st.X >= st.MaxX)
-		page := view.LayoutBounds().W
-		if kit.Clicked(back, sound.Tap) {
-			st.ScrollTo(max(0, st.X-page), 0, ui.Smooth)
-			kit.Log("Scroller", "back", "x", st.X)
-		}
-		if kit.Clicked(forward, sound.Tap) {
-			st.ScrollTo(min(st.MaxX, st.X+page), 0, ui.Smooth)
-			kit.Log("Scroller", "forward", "x", st.X)
-		}
+func Scroller(o ScrollerOptions, content func()) ui.Element {
+	need("Scroller", "content", content)
+	c, st := ui.Current(), ui.NewScrollState()
+	atStart, atEnd := func() bool { return st.X() <= 0 }, func() bool { return st.X() >= st.MaxX() }
+	var back, view, forward ui.Element
+	// hand passes the focus on before its arrow turns off.
+	hand := func(off func() bool, from, to *ui.Element) {
+		ui.Watch(off, func(now, _ bool) {
+			if now && from.Focused() {
+				c.Post(func() { to.Focus() })
+			}
+		})
+	}
+	hand(atStart, &back, &forward)
+	hand(atEnd, &forward, &back)
+	arrow := func(glyph, label string, off func() bool, page func()) ui.Element {
+		b := ui.Button("").Label(label).Disabled(off).Children(func() { ui.Icon(icon.Must(glyph)).Style(iconSize) })
+		return kit.OnClick(kit.Press(b), sound.Tap, page)
+	}
+	return ui.Box().BaseStyle(rowed, s.Gap(8)).Style(s.Width(s.Fill)).Children(func() {
+		back = arrow("chevron-left", "Scroll back", atStart, func() {
+			st.ScrollTo(max(0, st.X()-view.LayoutBounds().W), 0, ui.Smooth)
+			kit.Log("Scroller", "back", "x", st.X())
+			if o.OnBack != nil {
+				o.OnBack()
+			}
+		})
+		view = ui.ScrollView().Style(sideways, equal).TrackScroll(st).Focusable().
+			Label("Scrollable row").Children(func() {
+			ui.Box().BaseStyle(rowed, s.Gap(12)).Children(content)
+		})
+		forward = arrow("chevron-right", "Scroll forward", atEnd, func() {
+			st.ScrollTo(min(st.MaxX(), st.X()+view.LayoutBounds().W), 0, ui.Smooth)
+			kit.Log("Scroller", "forward", "x", st.X())
+			if o.OnForward != nil {
+				o.OnForward()
+			}
+		})
 	})
-	return root, back, forward
 }

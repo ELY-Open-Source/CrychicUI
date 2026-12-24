@@ -1,6 +1,10 @@
 package input
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // FilledFieldOptions tune a FilledField.
 type FilledFieldOptions struct {
@@ -9,20 +13,16 @@ type FilledFieldOptions struct {
 }
 
 // FilledField is a filled field whose color animates.
-func FilledField(c *ui.Context, label string, value *string, o FilledFieldOptions) ui.Element {
+func FilledField(label string, value *ui.Signal[string], o FilledFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: FilledField needs a value")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		in := ui.TextInputBase(c, value).FillWidth().Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).Radius(t.Radius)
-		bg := t.Surface
-		if in.Focused() {
-			bg = t.SurfaceHover
-		}
-		in.Background(in.AnimateColor("fill", bg, ui.Snappy))
-		changed(root, in)
+		name := caption(label)
+		in := bare(value, o.Placeholder, fieldPad)
+		in.LabelledBy(name).Style(s.Grow(0), filled, s.Radius(kit.Radius(1)), easing,
+			s.Background(s.Palette.Surface), s.Focused(s.Background(s.Palette.SurfaceHover)))
+		forward(root, in.Element)
 	})
 }

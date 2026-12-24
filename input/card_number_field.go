@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,25 +16,20 @@ type CardNumberFieldOptions struct {
 }
 
 // CardNumberField groups card digits and swaps its brand icon.
-func CardNumberField(c *ui.Context, value *string, o CardNumberFieldOptions) ui.Element {
+func CardNumberField(value *ui.Signal[string], o CardNumberFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: CardNumberField needs a value")
 	}
-	if o.Label == "" {
-		o.Label = "Card number"
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	def(&o.Label, "Card number")
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		row.Children(func() {
-			in := ui.TextInputBase(c, value).Grow(1).Placeholder(o.Label).Padding(t.Space(2), t.Space(3))
-			if changed(root, in) {
-				*value = groupCardDigits(*value)
-			}
-			ui.Icon(c, icon.Must(cardBrandIcon(*value))).Size(16, 16).TextColor(t.TextMuted).
-				ContentTransition(ui.ContentTransition{})
+		name := caption(o.Label)
+		frame().Children(func() {
+			in := bare(value, o.Label, fieldPad)
+			in.LabelledBy(name)
+			forwardIf(root, in.Element, shaped(in, value, groupCardDigits))
+			glyph(func() *ui.SVG { return icon.Must(cardBrandIcon(value.Get())) }).
+				Style(s.TextColor(s.Palette.TextMuted)).ContentTransition(ui.ContentTransition{})
 		})
 	})
 }

@@ -5,21 +5,18 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // Beam runs light between two box-fraction anchors behind content.
-func Beam(c *ui.Context, from, to ui.Point, content func()) ui.Element {
+func Beam(from, to ui.Point, content func()) ui.Element {
 	for _, a := range []ui.Point{from, to} {
 		if !(a.X >= 0 && a.X <= 1 && a.Y >= 0 && a.Y <= 1) {
 			panic(fmt.Sprintf("fx: Beam anchor %v outside 0 to 1", a))
 		}
 	}
-	root := scene(c, content)
-	t := c.Theme()
-	head := 1.2 * phase(c, root, 2500*time.Millisecond)
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+	return backdrop(content, 2500*time.Millisecond, func(p *ui.Painter, r ui.Rect, k float32) {
+		t, head := p.Theme(), 1.2*k
 		ax, ay, bx, by := r.X+from.X*r.W, r.Y+from.Y*r.H, r.X+to.X*r.W, r.Y+to.Y*r.H
 		lift := float32(math.Hypot(float64(bx-ax), float64(by-ay))) * 0.25
 		curve := func() *ui.Path {
@@ -34,5 +31,5 @@ func Beam(c *ui.Context, from, to ui.Point, content func()) ui.Element {
 			p.FillPath(&dot, t.Surface)
 			p.StrokePath(&dot, 1, t.Border)
 		}
-	})).Children(content)
+	})
 }

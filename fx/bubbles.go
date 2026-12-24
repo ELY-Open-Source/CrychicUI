@@ -4,17 +4,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // Bubbles rises circles behind content, fading near the top.
-func Bubbles(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	k := phase(c, root, 10*time.Second)
+func Bubbles(content func()) ui.Element {
 	const n = 24
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+	return backdrop(content, 10*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
 		for i := range n {
 			rise := float32(1 + int(rnd(i, 1)*2))
 			f := fract(rnd(i, 2) + rise*k)
@@ -23,5 +20,5 @@ func Bubbles(c *ui.Context, content func()) ui.Element {
 			p.StrokePath(b.Circle(r.X+rnd(i, 4)*r.W+wobble, r.Y+r.H*(1-f), t.Space(1)+t.Space(2)*rnd(i, 5)), 1,
 				t.Accent.Alpha(0.5*(1-f)))
 		}
-	})).Children(content)
+	})
 }

@@ -1,5 +1,3 @@
-//go:build demos_motion
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,238 +42,254 @@ var motionEntries = []Entry{
 
 func init() { register(motionEntries...) }
 
-// replay builds a Replay button and the arrival it keys.
-func replay(c *ui.Context, log func(string), arrive func(c *ui.Context)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	n := intState(root, "n", 0)
-	root.Children(func() {
-		if ui.Button(c, "Replay").Clicked() {
-			*n++
-			log(fmt.Sprintf("replay %d", *n))
-		}
-		arrive(c.Key(*n))
+// numbers lists 1 through n.
+func numbers(n int) []int {
+	all := make([]int, n)
+	for i := range all {
+		all[i] = i + 1
+	}
+	return all
+}
+
+// itself keys an item by its own value.
+func itself[K comparable](k K) K { return k }
+
+// replay builds a Replay button that makes the arrival anew.
+func replay(log func(string), arrive func()) {
+	n := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Replay").OnClick(func() {
+			n.Set(n.Peek() + 1)
+			log(fmt.Sprintf("replay %d", n.Peek()))
+		})
+		ui.DynamicOn(n.Get, func(int) { arrive() })
 	})
 }
 
-func demoFadeIn(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	run := ui.Local(root, "run", func() uint64 { return 0 })
-	root.Children(func() {
-		if ui.Button(c, "Fade again").Clicked() {
-			*run++
-			log(fmt.Sprintf("run %d", *run))
-		}
-		motion.FadeIn(c, *run, func() { tile(c, "Hello again", 44) })
+func demoFadeIn(log func(string)) {
+	run := ui.NewSignal(uint64(0))
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Fade again").OnClick(func() {
+			run.Set(run.Peek() + 1)
+			log(fmt.Sprintf("run %d", run.Peek()))
+		})
+		motion.FadeIn(run.Get, func() { tile("Hello again", 44) })
 	})
 }
 
-func demoSlideIn(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	side := intState(root, "side", 0)
-	names := []string{"bottom", "top", "start", "end"}
-	root.Children(func() {
-		if ui.Button(c, "Next edge").Clicked() {
-			*side = (*side + 1) % 4
-			log("from " + names[*side])
-		}
-		motion.SlideIn(c.Key(*side), motion.SlideInOptions{From: motion.Side(*side)}, func() { tile(c, "From the "+names[*side], 44) })
+func demoSlideIn(log func(string)) {
+	side, names := ui.NewSignal(0), []string{"bottom", "top", "start", "end"}
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Next edge").OnClick(func() {
+			side.Set((side.Peek() + 1) % 4)
+			log("from " + names[side.Peek()])
+		})
+		ui.DynamicOn(side.Get, func(i int) {
+			motion.SlideIn(motion.SlideInOptions{From: motion.Side(i)}, func() { tile("From the "+names[i], 44) })
+		})
 	})
 }
 
-func demoScaleIn(c *ui.Context, log func(string)) {
-	replay(c, log, func(c *ui.Context) { motion.ScaleIn(c, func() { tile(c, "Scaled in", 44) }) })
+func demoScaleIn(log func(string)) {
+	replay(log, func() { motion.ScaleIn(func() { tile("Scaled in", 44) }) })
 }
 
-func demoBlurIn(c *ui.Context, log func(string)) {
-	replay(c, log, func(c *ui.Context) { motion.BlurIn(c, func() { tile(c, "In focus", 44) }) })
+func demoBlurIn(log func(string)) {
+	replay(log, func() { motion.BlurIn(func() { tile("In focus", 44) }) })
 }
 
-func demoFlipIn(c *ui.Context, log func(string)) {
-	replay(c, log, func(c *ui.Context) { motion.FlipIn(c, func() { tile(c, "Turned in", 44) }) })
+func demoFlipIn(log func(string)) {
+	replay(log, func() { motion.FlipIn(func() { tile("Turned in", 44) }) })
 }
 
-func demoStagger(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	n := intState(root, "n", 4)
-	root.Children(func() {
-		if ui.Button(c, "Add row").Clicked() {
-			*n++
-			log(fmt.Sprintf("rows %d", *n))
-		}
-		motion.Stagger(c, *n, func(i int) { tile(c, fmt.Sprintf("Row %d", i+1), 44) }, motion.StaggerOptions{})
+func demoStagger(log func(string)) {
+	n := ui.NewSignal(4)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Add row").OnClick(func() {
+			n.Set(n.Peek() + 1)
+			log(fmt.Sprintf("rows %d", n.Peek()))
+		})
+		motion.Stagger(func() []int { return numbers(n.Get()) }, itself[int],
+			func(row int) { tile(fmt.Sprintf("Row %d", row), 44) }, motion.StaggerOptions{})
 	})
 }
 
-func demoTypewriter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	i := intState(root, "i", 0)
-	lines := []string{"Small parts, put together well.", "Every part moves.", "Sound on every action."}
-	root.Children(func() {
-		if ui.Button(c, "Next line").Clicked() {
-			*i = (*i + 1) % len(lines)
-			log(fmt.Sprintf("line %d", *i+1))
-		}
-		motion.Typewriter(c, lines[*i], motion.TypewriterOptions{})
+func demoTypewriter(log func(string)) {
+	i, lines := ui.NewSignal(0), []string{"Small parts, put together well.", "Every part moves.", "Sound on every action."}
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Next line").OnClick(func() {
+			i.Set((i.Peek() + 1) % len(lines))
+			log(fmt.Sprintf("line %d", i.Peek()+1))
+		})
+		motion.Typewriter(func() string { return lines[i.Get()] }, motion.TypewriterOptions{})
 	})
 }
 
-func demoScramble(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	i := intState(root, "i", 0)
-	words := []string{"CRYCHIC", "MOTION", "SIGNAL"}
-	root.Children(func() {
-		if ui.Button(c, "Next word").Clicked() {
-			*i = (*i + 1) % len(words)
-			log("word " + words[*i])
-		}
-		motion.Scramble(c, words[*i], motion.ScrambleOptions{}).FontSize(24).Bold()
+func demoScramble(log func(string)) {
+	i, words := ui.NewSignal(0), []string{"CRYCHIC", "MOTION", "SIGNAL"}
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Button("Next word").OnClick(func() {
+			i.Set((i.Peek() + 1) % len(words))
+			log("word " + words[i.Peek()])
+		})
+		motion.Scramble(func() string { return words[i.Get()] }, motion.ScrambleOptions{}).Style(s.FontSize(24), bold)
 	})
 }
 
-func demoWordRotate(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(6).Children(func() {
-		ui.Text(c, "Build")
-		if motion.WordRotate(c, []string{"fast", "calm", "clear"}, motion.WordRotateOptions{}).Changed() {
-			log("rotated")
-		}
+func demoWordRotate(log func(string)) {
+	ui.Row().Style(s.Gap(6)).Children(func() {
+		ui.Text("Build")
+		motion.WordRotate([]string{"fast", "calm", "clear"}, motion.WordRotateOptions{}).OnChange(func() { log("rotated") })
 	})
 }
 
-func demoWordFade(c *ui.Context, log func(string)) {
-	replay(c, log, func(c *ui.Context) { motion.WordFade(c, "Each word arrives on its own beat.").Width(320) })
+func demoWordFade(log func(string)) {
+	replay(log, func() { motion.WordFade("Each word arrives on its own beat.").Style(s.Width(320)) })
 }
 
-func demoLetterPull(c *ui.Context, log func(string)) {
-	replay(c, log, func(c *ui.Context) { motion.LetterPull(c, "Crychic") })
+func demoLetterPull(log func(string)) {
+	replay(log, func() { motion.LetterPull("Crychic") })
 }
 
-func demoWaveText(c *ui.Context, log func(string)) { motion.WaveText(c, "Hello, wave") }
+func demoWaveText(log func(string)) { motion.WaveText("Hello, wave") }
 
-func demoNumberTicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).AlignItems(ui.Start)
-	v := numberState(root, "v", 1280)
-	root.Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "Add 250").Clicked() {
-				*v += 250
-				log(fmt.Sprintf("value %.0f", *v))
-			}
-			if ui.Button(c, "Reset").Clicked() {
-				*v = 0
+func demoNumberTicker(log func(string)) {
+	v := ui.NewSignal(1280.0)
+	ui.Column().Style(s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button("Add 250").OnClick(func() {
+				v.Set(v.Peek() + 250)
+				log(fmt.Sprintf("value %.0f", v.Peek()))
+			})
+			ui.Button("Reset").OnClick(func() {
+				v.Set(0)
 				log("value 0")
-			}
+			})
 		})
-		motion.NumberTicker(c, *v, motion.NumberTickerOptions{}).FontSize(32).Bold()
+		motion.NumberTicker(v, motion.NumberTickerOptions{}).Style(s.FontSize(32), bold)
 	})
 }
 
-func demoRollingDigits(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(12).AlignItems(ui.Center)
-	v := intState(root, "v", 128)
-	root.Children(func() {
-		if ui.Button(c, "−1").Clicked() {
-			*v--
-			log(fmt.Sprintf("value %d", *v))
+func demoRollingDigits(log func(string)) {
+	v := ui.NewSignal(int64(128))
+	step := func(by int64) func() {
+		return func() {
+			v.Set(v.Peek() + by)
+			log(fmt.Sprintf("value %d", v.Peek()))
 		}
-		motion.RollingDigits(c, int64(*v))
-		if ui.Button(c, "+1").Clicked() {
-			*v++
-			log(fmt.Sprintf("value %d", *v))
-		}
+	}
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Button("−1").OnClick(step(-1))
+		motion.RollingDigits(v.Get)
+		ui.Button("+1").OnClick(step(1))
 	})
 }
 
-func demoMarquee(c *ui.Context, log func(string)) {
-	m := motion.Marquee(c, motion.MarqueeOptions{}, func() {
-		ui.Row(c).Gap(24).Children(func() {
-			for _, s := range []string{"Free shipping", "New colors", "Members save ten percent"} {
-				ui.Text(c, s)
-			}
+func demoMarquee(log func(string)) {
+	hover(log, "paused", "resumed", func() {
+		motion.Marquee(motion.MarqueeOptions{}, func() {
+			ui.Row().Style(s.Gap(24)).Children(func() {
+				for _, text := range []string{"Free shipping", "New colors", "Members save ten percent"} {
+					ui.Text(text)
+				}
+			})
 		})
-	}).Width(360)
-	hover(m, log, "paused", "resumed")
+	}).Style(s.Width(360))
 }
 
-func demoVerticalMarquee(c *ui.Context, log func(string)) {
-	m := motion.VerticalMarquee(c, motion.VerticalMarqueeOptions{Height: 120}, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			for _, s := range []string{"Ada joined", "Build 42 passed", "Lin left a review", "Deploy finished"} {
-				ui.Text(c, s)
-			}
+func demoVerticalMarquee(log func(string)) {
+	hover(log, "paused", "resumed", func() {
+		motion.VerticalMarquee(motion.VerticalMarqueeOptions{Height: 120}, func() {
+			ui.Column().Style(s.Gap(10)).Children(func() {
+				for _, text := range []string{"Ada joined", "Build 42 passed", "Lin left a review", "Deploy finished"} {
+					ui.Text(text)
+				}
+			})
 		})
-	}).Width(240)
-	hover(m, log, "paused", "resumed")
+	}).Style(s.Width(240))
 }
 
-func demoFlipCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(240)
-	flipped := boolState(root, "flipped", false)
-	root.Children(func() {
-		if motion.FlipCard(c, "Flip card", flipped, func() { ui.Text(c, "Question: what moves?") }, func() {
-			ui.Text(c, "Answer: every part.")
-		}).Changed() {
-			log(fmt.Sprintf("flipped: %v", *flipped))
-		}
+func demoFlipCard(log func(string)) {
+	flipped := ui.NewSignal(false)
+	ui.Column().Style(s.Width(240)).Children(func() {
+		motion.FlipCard("Flip card", flipped, func() { ui.Text("Question: what moves?") }, func() { ui.Text("Answer: every part.") }).
+			OnChange(func() { log(fmt.Sprintf("flipped: %v", flipped.Peek())) })
 	})
 }
 
-func demoTiltCard(c *ui.Context, log func(string)) {
-	card := motion.TiltCard(c, func() {
-		ui.Text(c, "Tilt me").Bold()
-		ui.Text(c, "The card turns toward the pointer.")
-	}).Width(260)
-	hover(card, log, "tilting", "springs flat")
+func demoTiltCard(log func(string)) {
+	hover(log, "tilting", "springs flat", func() {
+		motion.TiltCard(func() {
+			ui.Text("Tilt me").Style(bold)
+			ui.Text("The card turns toward the pointer.")
+		})
+	}).Style(s.Width(260))
 }
 
-func demoHoverZoom(c *ui.Context, log func(string)) {
-	t := c.Theme()
-	z := motion.HoverZoom(c, func() {
-		ui.Box(c).Size(260, 140).Background(t.Accent.Mix(t.Background, 0.6)).Center().Children(func() {
-			ui.Icon(c, icon.Must("mountain")).Size(48, 48).TextColor(t.Accent)
+func demoHoverZoom(log func(string)) {
+	hover(log, "zoom in", "zoom out", func() {
+		motion.HoverZoom(func() {
+			ui.Box().Style(s.Size(260, 140), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.4))).Children(func() {
+				ui.Icon(icon.Must("mountain")).Style(s.Size(48, 48), s.TextColor(s.Palette.Accent))
+			})
 		})
 	})
-	hover(z, log, "zoom in", "zoom out")
 }
 
-func demoParallax(c *ui.Context, log func(string)) {
-	t := c.Theme()
-	shades := []ui.Color{t.Accent.Mix(t.Background, 0.85), t.Accent.Mix(t.Background, 0.55), t.Accent}
-	sizes := []float32{220, 120, 48}
-	p := motion.Parallax(c, []float32{0.2, 0.6, 1.4}, func(i int) {
-		ui.Box(c).Fill().Center().Children(func() { ui.Box(c).Size(sizes[i], sizes[i]).Radius(999).Background(shades[i]) })
-	}, motion.ParallaxOptions{Height: 180}).Width(320)
-	hover(p, log, "pointer in", "pointer out")
+func demoParallax(log func(string)) {
+	layers := []motion.ParallaxLayer{{ID: "far", Depth: 0.2}, {ID: "middle", Depth: 0.6}, {ID: "near", Depth: 1.4}}
+	discs := map[string]struct {
+		size s.Length
+		tint float32
+	}{"far": {220, 0.15}, "middle": {120, 0.45}, "near": {48, 1}}
+	hover(log, "pointer in", "pointer out", func() {
+		motion.Parallax(layers, func(id string) {
+			disc := discs[id]
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				// The solid disc hides the layers behind the tint.
+				ui.Box().Style(s.Size(disc.size), s.Radius(999), s.Background(s.Palette.Background)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(999), s.Background(s.Palette.Accent.Alpha(disc.tint)))
+				})
+			})
+		}, motion.ParallaxOptions{Height: 180})
+	}).Style(s.Width(320))
 }
 
-func demoBob(c *ui.Context, log func(string)) {
-	motion.Bob(c, func() { ui.Icon(c, icon.Must("rocket")).Size(32, 32) })
+func demoBob(log func(string)) {
+	motion.Bob(func() { ui.Icon(icon.Must("rocket")).Style(s.Size(32, 32), s.AlignSelf(s.Start)) })
 }
 
-func demoShake(c *ui.Context, log func(string)) {
-	trigger(c, log, "Wrong code", func(run uint64) { motion.Shake(c, run, func() { tile(c, "PIN", 44) }) })
+func demoShake(log func(string)) {
+	trigger(log, "Wrong code", func(run *ui.Signal[uint64]) { motion.Shake(run.Get, func() { tile("PIN", 44) }) })
 }
 
-func demoWiggle(c *ui.Context, log func(string)) {
-	trigger(c, log, "Ring", func(run uint64) { motion.Wiggle(c, run, func() { ui.Icon(c, icon.Must("bell")).Size(24, 24) }) })
+func demoWiggle(log func(string)) {
+	trigger(log, "Ring", func(run *ui.Signal[uint64]) {
+		motion.Wiggle(run.Get, func() { ui.Icon(icon.Must("bell")).Style(s.Size(24, 24)) })
+	})
 }
 
-func demoJump(c *ui.Context, log func(string)) {
-	trigger(c, log, "New message", func(run uint64) { motion.Jump(c, run, func() { ui.Icon(c, icon.Must("mail")).Size(24, 24) }) })
+func demoJump(log func(string)) {
+	trigger(log, "New message", func(run *ui.Signal[uint64]) {
+		motion.Jump(run.Get, func() { ui.Icon(icon.Must("mail")).Style(s.Size(24, 24)) })
+	})
 }
 
-func demoBreathe(c *ui.Context, log func(string)) {
-	motion.Breathe(c, func() { tile(c, "Listening…", 44) })
+func demoBreathe(log func(string)) {
+	motion.Breathe(func() { tile("Listening…", 44) })
 }
 
-func demoBeat(c *ui.Context, log func(string)) {
-	motion.Beat(c, func() { ui.Icon(c, icon.Must("heart")).Size(32, 32).TextColor(c.Theme().Danger) })
+func demoBeat(log func(string)) {
+	motion.Beat(func() {
+		ui.Icon(icon.Must("heart")).Style(s.Size(32, 32), s.AlignSelf(s.Start), s.TextColor(s.Palette.Danger))
+	})
 }
 
-func demoSpinning(c *ui.Context, log func(string)) {
-	motion.Spinning(c, func() { ui.Icon(c, icon.Must("settings")).Size(32, 32) })
+func demoSpinning(log func(string)) {
+	motion.Spinning(func() { ui.Icon(icon.Must("settings")).Style(s.Size(32, 32), s.AlignSelf(s.Start)) })
 }
 
-func demoOrbit(c *ui.Context, log func(string)) {
-	glyphs := []string{"star", "moon", "sun", "cloud"}
-	motion.Orbit(c, len(glyphs), func(i int) { ui.Icon(c, icon.Must(glyphs[i])).Size(16, 16) }, motion.OrbitOptions{})
+func demoOrbit(log func(string)) {
+	motion.Orbit([]string{"star", "moon", "sun", "cloud"}, itself[string],
+		func(glyph string) { ui.Icon(icon.Must(glyph)).Style(s.Size(16, 16)) }, motion.OrbitOptions{})
 }

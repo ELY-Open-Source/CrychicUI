@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,27 +15,35 @@ type ColorBlindOptions struct {
 }
 
 // ColorBlind shows colors as color-blind eyes see them.
-func ColorBlind(c *ui.Context, colors []ui.Color, o ColorBlindOptions) ui.Element {
-	if len(colors) == 0 {
-		panic("color: ColorBlind needs colors")
+func ColorBlind[V ui.ListValue[s.Color]](colors V, o ColorBlindOptions) ui.Element {
+	const need = "color: ColorBlind needs colors"
+	list := followAll(colors)
+	if list == nil || len(list.Peek()) == 0 {
+		panic(need)
 	}
 	if o.Names == ([4]string{}) {
 		o.Names = [4]string{"Normal", "Protan", "Deutan", "Tritan"}
 	}
-	t := c.Theme()
-	return ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).Children(func() {
+	return ui.Column().BaseStyle(s.Gap(6)).Style(start).Children(func() {
 		for k, name := range o.Names {
-			c.Key(k)
-			row := ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(name)
-			kit.Arrive(row, ui.Pose{X: -t.Space(2), Fade: 1}, time.Duration(k)*60*time.Millisecond).Children(func() {
-				kit.Muted(c, name).Width(t.Space(18))
-				for i, col := range colors {
-					if k > 0 {
-						col = seen(col, k-1)
+			line := ui.Row().BaseStyle(row, s.Gap(4)).Role(ui.RoleGroup).Label(name)
+			kit.Arrive(line, kit.From{X: -8, Fade: 1}, time.Duration(k)*60*time.Millisecond).Children(func() {
+				kit.Muted(name).BaseStyle(s.Width(72))
+				ui.For(func() []int {
+					n := len(list.Get())
+					if n == 0 {
+						panic(need)
 					}
-					c.Key(i)
-					swatch(c, col, t.Space(8), t.Space(8))
-				}
+					return places(n)
+				}, func(i int) int { return i }, func(i int) {
+					swatch(func() s.Color {
+						col := nth(list.Get(), i)
+						if k > 0 {
+							col = seen(col, k-1)
+						}
+						return col
+					}, s.Size(32, 32))
+				})
 			})
 		}
 	})

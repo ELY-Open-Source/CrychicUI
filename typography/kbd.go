@@ -1,43 +1,61 @@
 package typography
 
 import (
+	"reflect"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var keyPressFrames = []ui.Keyframe{
-	{Value: 0},
-	{At: 60 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
-	{At: 160 * time.Millisecond, Value: 0, Ease: ui.EaseOut},
-}
-
-// keyCap draws one cap and replays its press.
-func keyCap(c *ui.Context, label string, run uint64, delay time.Duration) ui.Element {
-	t := c.Theme()
-	cap := ui.Row(c).AlignSelf(ui.Start).Padding(t.Space(1), t.Space(2)).Radius(t.Radius).Background(t.Surface).
-		BorderWidth(1, 1, 2, 1).BorderColor(t.Border).Font("monospace").FontSize(t.Rem(0.85))
-	if run > 0 {
-		p := cap.Keyframes("press", keyPressFrames, ui.KeyframeOptions{Run: run, Delay: delay})
-		cap.Translate(0, 2*p)
+var (
+	// pressFrames are how far down a cap goes, in DIP.
+	pressFrames = []ui.Keyframe{
+		{},
+		{At: 60 * time.Millisecond, Value: 2, Ease: ui.EaseOut},
+		{At: 160 * time.Millisecond, Ease: ui.EaseOut},
 	}
-	return cap.Children(func() { ui.Text(c, label) })
-}
-
-// pressRun advances when pressed rises.
-func pressRun(e ui.Element, pressed bool) uint64 {
-	run := ui.Local(e, "run", func() uint64 { return 0 })
-	was := ui.Local(e, "pressed", func() bool { return false })
-	if pressed && !*was {
-		(*run)++
-	}
-	*was = pressed
-	return *run
-}
+	capBase = s.Of(row, s.Padding(4, 8))
+	capLook = s.Of(hugged, s.Background(s.Palette.Surface), s.BorderWidth(1, 1, 2, 1), s.BorderColor(s.Palette.Border),
+		s.Font("monospace"))
+)
 
 // Kbd is a key cap pressing on caller matches.
-func Kbd(c *ui.Context, label string, pressed bool) ui.Element {
-	root := ui.Box(c)
-	run := pressRun(root, pressed)
-	return root.Children(func() { keyCap(c, label, run, 0) })
+func Kbd[L ui.StringValue, P ui.BoolValue](label L, pressed P) ui.Element {
+	need("Kbd", "", "label", label)
+	need("Kbd", label, "pressed", pressed)
+	return ui.Box().Children(func() {
+		press := keyCap(label, 0)
+		onRise(pressed, press)
+	})
+}
+
+// keyCap draws one cap; press plays its press after delay.
+func keyCap[L ui.StringValue](label L, delay time.Duration) (press func()) {
+	y := ui.NewAnimated(0, ui.Animation{})
+	ui.Row().BaseStyle(capBase).Style(capLook, s.Radius(kit.Radius(1)), s.FontSize(kit.Rem(0.85)),
+		ui.LivePose(ui.AnimatedPose{Y: y})).Children(func() { ui.Text(label) })
+	return func() { y.Play(pressFrames, ui.KeyframeOptions{Delay: delay}) }
+}
+
+// onRise runs fn each time v turns true.
+func onRise[V ui.BoolValue](v V, fn func()) {
+	var read func() bool
+	switch x := any(v).(type) {
+	case func() bool:
+		read = x
+	case ui.Reader[bool]:
+		read = x.Get
+	default:
+		if reflect.ValueOf(v).Bool() {
+			fn()
+		}
+		return
+	}
+	ui.Watch(read, func(on, _ bool) {
+		if on {
+			fn()
+		}
+	})
 }

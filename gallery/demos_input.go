@@ -1,9 +1,8 @@
-//go:build demos_input
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/input"
 	"github.com/egoist/mygo/ui"
@@ -42,329 +41,164 @@ var inputEntries = []Entry{
 
 func init() { register(inputEntries...) }
 
-func changeCount(root ui.Element) *int {
-	return ui.Local(root, "changes", func() int { return 0 })
+// changeCount logs how many edits a field has had.
+func changeCount(log func(string)) func() {
+	n := 0
+	return func() {
+		n++
+		log(fmt.Sprintf("changes: %d", n))
+	}
 }
 
-func demoTextField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.TextField(c, "Email", value, input.TextFieldOptions{Placeholder: "name@example.com", Help: "We never share it."}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoTextField(log func(string)) {
+	value := ui.NewSignal("")
+	input.TextField("Email", value, input.TextFieldOptions{Placeholder: "name@example.com", Help: "We never share it."}).
+		OnChange(changeCount(log))
 }
 
-func demoAutoTextArea(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.AutoTextArea(c, value, input.AutoTextAreaOptions{Placeholder: "Write a note"}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoAutoTextArea(log func(string)) {
+	value := ui.NewSignal("")
+	input.AutoTextArea(value, input.AutoTextAreaOptions{Placeholder: "Write a note"}).OnChange(changeCount(log))
 }
 
-func demoPasswordField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.PasswordField(c, "Password", value, input.PasswordFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoPasswordField(log func(string)) {
+	value := ui.NewSignal("")
+	input.PasswordField("Password", value, input.PasswordFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoSearchInput(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.SearchInput(c, value, input.SearchInputOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoSearchInput(log func(string)) {
+	value := ui.NewSignal("")
+	input.SearchInput(value, input.SearchInputOptions{}).OnChange(changeCount(log))
 }
 
-func demoEmailField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.EmailField(c, "Email", value, input.EmailFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoEmailField(log func(string)) {
+	value := ui.NewSignal("")
+	input.EmailField("Email", value, input.EmailFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoURLField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.URLField(c, "Site", value, input.URLFieldOptions{Placeholder: "example.com"}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoURLField(log func(string)) {
+	value := ui.NewSignal("")
+	input.URLField("Site", value, input.URLFieldOptions{Placeholder: "example.com"}).OnChange(changeCount(log))
 }
 
-func demoPhoneField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.PhoneField(c, "Phone", value, input.PhoneFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoPhoneField(log func(string)) {
+	value := ui.NewSignal("")
+	input.PhoneField("Phone", value, input.PhoneFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoNumberField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := numberState(root, "value", 4)
-	root.Children(func() {
-		if input.NumberField(c, "Copies", value, input.NumberFieldOptions{}).Changed() {
-			log(fmt.Sprintf("copies: %.0f", *value))
-		}
-	})
+func demoNumberField(log func(string)) {
+	value := ui.NewSignal(4.0)
+	input.NumberField("Copies", value, input.NumberFieldOptions{}).
+		OnChange(func() { log(fmt.Sprintf("copies: %.0f", value.Peek())) })
 }
 
-func demoCurrencyField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := numberState(root, "value", 12.34)
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.CurrencyField(c, "Price", value, input.CurrencyFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoCurrencyField(log func(string)) {
+	value := ui.NewSignal(12.34)
+	input.CurrencyField("Price", value, input.CurrencyFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoPercentField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := numberState(root, "value", 42)
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.PercentField(c, "Progress", value).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoPercentField(log func(string)) {
+	value := ui.NewSignal(42.0)
+	input.PercentField("Progress", value).OnChange(changeCount(log))
 }
 
-func demoUnitField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := numberState(root, "value", 2)
-	unit := textState(root, "unit", "kg")
-	root.Children(func() {
-		if input.UnitField(c, "Weight", value, unit, []string{"g", "kg"}, input.UnitFieldOptions{}).Changed() {
-			log(fmt.Sprintf("value: %.0f", *value))
-		}
-	})
+func demoUnitField(log func(string)) {
+	value := ui.NewSignal(2.0)
+	unit := ui.NewSignal("kg")
+	input.UnitField("Weight", value, unit, []string{"g", "kg"}, input.UnitFieldOptions{}).
+		OnChange(func() { log(fmt.Sprintf("value: %.0f", value.Peek())) })
 }
 
-func demoOTPInput(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.OTPInput(c, value, 4, input.OTPInputOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("digits: %d", len(*value)))
-		}
-	})
+func demoOTPInput(log func(string)) {
+	value := ui.NewSignal("")
+	input.OTPInput(value, 4, input.OTPInputOptions{}).
+		OnChange(func() { log(fmt.Sprintf("digits: %d", len(value.Peek()))) })
 }
 
-func demoPinInput(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.PinInput(c, value, 4, input.PinInputOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("digits: %d", len(*value)))
-		}
-	})
+func demoPinInput(log func(string)) {
+	value := ui.NewSignal("")
+	input.PinInput(value, 4, input.PinInputOptions{}).
+		OnChange(func() { log(fmt.Sprintf("digits: %d", len(value.Peek()))) })
 }
 
-func demoTagInput(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	tags := ui.Local(root, "tags", func() []string { return []string{"ui"} })
-	draft := textState(root, "draft", "")
-	root.Children(func() {
-		if input.TagInput(c, tags, draft, input.TagInputOptions{}).Changed() {
-			log(fmt.Sprintf("tags: %d", len(*tags)))
-		}
-	})
+func demoTagInput(log func(string)) {
+	tags := ui.NewSignalFunc([]string{"ui"}, slices.Equal)
+	draft := ui.NewSignal("")
+	input.TagInput(tags, draft, input.TagInputOptions{}).
+		OnChange(func() { log(fmt.Sprintf("tags: %d", len(tags.Peek()))) })
 }
 
-func demoMentionInput(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.MentionInput(c, "Comment", value, []string{"Ada", "Grace"}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoMentionInput(log func(string)) {
+	value := ui.NewSignal("")
+	input.MentionInput("Comment", value, []string{"Ada", "Grace"}).OnChange(changeCount(log))
 }
 
-func demoCommandInput(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.CommandInput(c, "Command", value, []string{"delete", "duplicate"}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoCommandInput(log func(string)) {
+	value := ui.NewSignal("")
+	input.CommandInput("Command", value, []string{"delete", "duplicate"}).OnChange(changeCount(log))
 }
 
-func demoInlineEdit(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "Draft title")
-	root.Children(func() {
-		if input.InlineEdit(c, value, input.InlineEditOptions{}).Changed() {
-			log("saved")
-		}
-	})
+func demoInlineEdit(log func(string)) {
+	value := ui.NewSignal("Draft title")
+	input.InlineEdit(value, input.InlineEditOptions{}).OnChange(func() { log("saved") })
 }
 
-func demoEditableTitle(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "Quarterly plan")
-	root.Children(func() {
-		if input.EditableTitle(c, value, input.EditableTitleOptions{}).Changed() {
-			log("saved")
-		}
-	})
+func demoEditableTitle(log func(string)) {
+	value := ui.NewSignal("Quarterly plan")
+	input.EditableTitle(value, input.EditableTitleOptions{}).OnChange(func() { log("saved") })
 }
 
-func demoSuggest(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	root.Children(func() {
-		if input.Suggest(c, "Fruit", value, []string{"Apple", "Pear"}).Changed() {
-			log("changed")
-		}
-	})
+func demoSuggest(log func(string)) {
+	value := ui.NewSignal("")
+	input.Suggest("Fruit", value, []string{"Apple", "Pear"}).OnChange(func() { log("changed") })
 }
 
-func demoComboField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	selected := textState(root, "selected", "One")
-	root.Children(func() {
-		if input.ComboField(c, "Choice", selected, []string{"One", "Two"}).Changed() {
-			log("selected")
-		}
-	})
+func demoComboField(log func(string)) {
+	selected := ui.NewSignal("One")
+	input.ComboField("Choice", selected, []string{"One", "Two"}).OnChange(func() { log("selected") })
 }
 
-func demoMultiCombo(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	chosen := ui.Local(root, "chosen", func() []string { return nil })
-	root.Children(func() {
-		if input.MultiCombo(c, "Choose", chosen, []string{"One", "Two"}).Changed() {
-			log(fmt.Sprintf("items: %d", len(*chosen)))
-		}
-	})
+func demoMultiCombo(log func(string)) {
+	chosen := ui.NewSignalFunc([]string(nil), slices.Equal)
+	input.MultiCombo("Choose", chosen, []string{"One", "Two"}).
+		OnChange(func() { log(fmt.Sprintf("items: %d", len(chosen.Peek()))) })
 }
 
-func demoAddressField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := ui.Local(root, "value", func() input.Address { return input.Address{} })
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.AddressField(c, value, input.AddressFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoAddressField(log func(string)) {
+	value := ui.NewSignal(input.Address{})
+	input.AddressField(value, input.AddressFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoNameField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	given := textState(root, "given", "")
-	family := textState(root, "family", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.NameField(c, given, family, input.NameFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoNameField(log func(string)) {
+	given := ui.NewSignal("")
+	family := ui.NewSignal("")
+	input.NameField(given, family, input.NameFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoCardNumberField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.CardNumberField(c, value, input.CardNumberFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoCardNumberField(log func(string)) {
+	value := ui.NewSignal("")
+	input.CardNumberField(value, input.CardNumberFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoExpiryField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.ExpiryField(c, value, input.ExpiryFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoExpiryField(log func(string)) {
+	value := ui.NewSignal("")
+	input.ExpiryField(value, input.ExpiryFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoCVCField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.CVCField(c, value, input.CVCFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoCVCField(log func(string)) {
+	value := ui.NewSignal("")
+	input.CVCField(value, input.CVCFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoIBANField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
-	value := textState(root, "value", "")
-	changes := changeCount(root)
-	root.Children(func() {
-		if input.IBANField(c, value, input.IBANFieldOptions{}).Changed() {
-			(*changes)++
-			log(fmt.Sprintf("changes: %d", *changes))
-		}
-	})
+func demoIBANField(log func(string)) {
+	value := ui.NewSignal("")
+	input.IBANField(value, input.IBANFieldOptions{}).OnChange(changeCount(log))
 }
 
-func demoSlugField(c *ui.Context, log func(string)) {
-	root := ui.Box(c)
+func demoSlugField(log func(string)) {
 	title := "My First Post"
-	slug := textState(root, "slug", "")
-	locked := ui.Local(root, "locked", func() bool { return false })
-	root.Children(func() {
-		if input.SlugField(c, title, slug, locked, input.SlugFieldOptions{}).Changed() {
-			log(fmt.Sprintf("locked: %v", *locked))
-		}
-	})
+	slug := ui.NewSignal("")
+	locked := ui.NewSignal(false)
+	input.SlugField(title, slug, locked, input.SlugFieldOptions{}).
+		OnChange(func() { log(fmt.Sprintf("locked: %v", locked.Peek())) })
 }

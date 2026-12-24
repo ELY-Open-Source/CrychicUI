@@ -23,11 +23,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 // Vignette darkens content's edges toward the corners, breathing.
-func Vignette(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	k := phase(c, root, 6*time.Second)
-	strength := 0.7 + 0.3*float32(math.Cos(2*math.Pi*float64(k)))
-	o := shader.Options{Radius: t.Radius, Uniforms: map[string]any{"Edge": kit.Shade(0.4), "Strength": strength}}
-	return root.Children(content).DrawOver(func(p *ui.Painter, r ui.Rect) { shade.Draw(p, r, o) })
+func Vignette(content func()) ui.Element {
+	return scene(content).Children(content).DrawOver(loops(6*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		strength := 0.7 + 0.3*float32(math.Cos(2*math.Pi*float64(k)))
+		shade.Draw(p, r, shader.Options{Radius: p.Theme().Radius,
+			Uniforms: map[string]any{"Edge": kit.Shade(0.4), "Strength": strength}})
+	}))
 }

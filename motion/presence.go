@@ -1,18 +1,19 @@
 package motion
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var popping = s.Of(moving(ui.Snappy, nil), s.Enter(s.Scale(0.95), s.Y(8), s.Opacity(0)), s.Exit(s.Scale(0.95), s.Y(8), s.Opacity(0)))
 
 // Presence scales and fades content in and out.
-func Presence(c *ui.Context, shown bool, content func()) ui.Element {
+func Presence[V ui.BoolValue](shown V, content func()) ui.Element {
 	if content == nil {
 		panic("motion: Presence needs content")
 	}
-	t := c.Theme()
-	pop := ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.95, Y: t.Space(2)},
-		Exit: &ui.Motion{Scale: 0.95, Y: t.Space(2)}}
-	return ui.Box(c).Children(func() {
-		if shown {
-			ui.Box(c).Transition(pop).Children(content)
-		}
+	need(shown, "Presence", "shown")
+	return ui.Box().Children(func() {
+		ui.Show(shown, func() { ui.Box().Style(popping).Children(content) })
 	})
 }

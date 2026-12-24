@@ -2,6 +2,7 @@ package display
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,12 +13,14 @@ type IconViewOptions struct {
 }
 
 // IconView shows a Lucide icon with swapping content.
-func IconView(c *ui.Context, name string, o IconViewOptions) ui.Element {
-	if o.Size == 0 {
-		o.Size = c.Theme().Space(4)
-	}
-	if !finite(float64(o.Size)) || o.Size <= 0 {
+func IconView[N ui.StringValue](name N, o IconViewOptions) ui.Element {
+	read := text(name, "IconView", "name")
+	if !finite(float64(o.Size)) || o.Size < 0 {
 		panic("display: IconView size must be finite and positive")
 	}
-	return ui.Icon(c, icon.Must(name)).Size(o.Size, o.Size).ContentTransition(ui.ContentTransition{})
+	el := ui.Icon(func() *ui.SVG { return icon.Must(read()) }).ContentTransition(ui.ContentTransition{})
+	if o.Size == 0 {
+		return el.BaseStyle(s.Size(16, 16))
+	}
+	return el.BaseStyle().Style(s.Size(o.Size, s.Length(o.Size)))
 }

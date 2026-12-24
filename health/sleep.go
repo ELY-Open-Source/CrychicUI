@@ -2,10 +2,10 @@ package health
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,24 +29,37 @@ type SleepSpan struct {
 type SleepOptions struct {
 	Title, Asleep, Span, Short, Clock string
 	Names                             [4]string
-	Start                             time.Time
+	// Start follows; nil or a zero time shows no axis.
+	Start func() time.Time
+}
+
+// night is its spans and minutes, whole and by stage.
+type night struct {
+	spans []SleepSpan
+	each  [4]int
+	total int
 }
 
 // Sleep draws the night's stages as stepped bars.
-func Sleep(c *ui.Context, spans []SleepSpan, o SleepOptions) ui.Element {
+func Sleep[V ui.ListValue[SleepSpan]](spans V, o SleepOptions) ui.Element {
 	def(&o.Title, "Sleep")
-	if len(spans) == 0 {
-		panic(fmt.Sprintf("health: Sleep %q needs spans", o.Title))
-	}
-	var each [4]int
-	total := 0
-	for i, s := range spans {
-		if s.Stage < Awake || s.Stage > Deep || s.Minutes < 1 || s.Minutes > 24*60-total {
-			panic(fmt.Sprintf("health: Sleep %q span %d needs a stage and 1 or more minutes within a day", o.Title, i))
+	read := kit.List[SleepSpan](spans)
+	now := ui.NewMemoFunc(func() (n night) {
+		if read != nil {
+			n.spans = read()
 		}
-		each[s.Stage] += s.Minutes
-		total += s.Minutes
-	}
+		if len(n.spans) == 0 {
+			panic(fmt.Sprintf("health: Sleep %q needs spans", o.Title))
+		}
+		for i, v := range n.spans {
+			if v.Stage < Awake || v.Stage > Deep || v.Minutes < 1 || v.Minutes > 24*60-n.total {
+				panic(fmt.Sprintf("health: Sleep %q span %d needs a stage and 1 or more minutes within a day", o.Title, i))
+			}
+			n.each[v.Stage] += v.Minutes
+			n.total += v.Minutes
+		}
+		return n
+	}, nil)
 	def(&o.Asleep, "%s asleep")
 	def(&o.Span, "%dh %02dm")
 	def(&o.Short, "%dm")
@@ -54,57 +67,75 @@ func Sleep(c *ui.Context, spans []SleepSpan, o SleepOptions) ui.Element {
 	for i, n := range [...]string{"Awake", "REM", "Light", "Deep"} {
 		def(&o.Names[i], n)
 	}
-	t := c.Theme()
-	inks := [4]ui.Color{t.Warning, t.Accent.Mix(t.Danger, 0.35), t.Accent.Alpha(0.55), t.Accent.Mix(t.Text, 0.35)}
+	inks := [4]func() s.Color{always(s.Palette.Warning), blend(s.Palette.Accent, s.Palette.Danger, 0.35),
+		always(s.Palette.Accent.Alpha(0.55)), blend(s.Palette.Accent, s.Palette.Text, 0.35)}
 	span := func(m int) string {
 		if m < 60 {
 			return fmt.Sprintf(o.Short, m)
 		}
 		return fmt.Sprintf(o.Span, m/60, m%60)
 	}
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			kit.Arrive(tile(c, "moon", t.Accent, t.Space(11)), ui.Pose{Scale: 0.6, Rotate: -20, Fade: 1}, 0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				kit.Muted(c, o.Title).FontSize(t.Rem(0.72)).FillWidth().MinWidth(0).SingleLine()
-				kit.Numeric(c, fmt.Sprintf(o.Asleep, span(total-each[Awake]))).FontSize(t.Rem(1.2)).Bold().FillWidth().MinWidth(0).SingleLine()
+	asleep := func() string { return fmt.Sprintf(o.Asleep, span(now.Get().total-now.Get().each[Awake])) }
+	start := func() (at time.Time) {
+		if o.Start != nil {
+			at = o.Start()
+		}
+		return at
+	}
+	return card(stackBase).Role(ui.RoleGroup).Children(func() {
+		ui.Box().BaseStyle(headBase).Style(filled).Children(func() {
+			kit.Arrive(tile("moon", always(s.Palette.Accent), 11), kit.From{Scale: 0.6, Fade: 1}, 0)
+			ui.Column().BaseStyle(wordsBase).Style(flexible).Children(func() {
+				kit.Muted(o.Title).Style(rem(0.72), fullLine)
+				kit.Numeric(asleep).Style(rem(1.2), bold, fullLine)
 			})
 		})
-		chart := ui.Box(c).FillWidth().Height(t.Space(28))
-		k := chart.Keyframes("draw", []ui.Keyframe{{Value: 0}, {At: 900 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-		chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			lane := r.H / 4
-			for i := range 4 {
-				p.Line(r.X, r.Y+lane*float32(i+1), r.X+r.W, r.Y+lane*float32(i+1), 1, t.Border.Alpha(0.6))
-			}
-			p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W * k, H: r.H}, 0, func() {
-				at := 0
-				for _, s := range spans {
-					x := r.X + r.W*float32(at)/float32(total)
-					w := float32(math.Max(1, float64(r.W*float32(s.Minutes)/float32(total))))
-					p.Fill(ui.Rect{X: x, Y: r.Y + lane*float32(s.Stage) + lane*0.15, W: w, H: lane * 0.7}, inks[s.Stage], t.Space(0.75))
-					at += s.Minutes
-				}
+		sleepChart(now).Label(o.Title).Value(asleep)
+		ui.Show(func() bool { return !start().IsZero() }, func() {
+			ui.Box().BaseStyle(across, s.Justify(s.SpaceBetween)).Style(filled).Children(func() {
+				kit.Muted(func() string { return start().Format(o.Clock) }).Style(rem(0.66), kept)
+				kit.Muted(func() string {
+					return start().Add(time.Duration(now.Get().total) * time.Minute).Format(o.Clock)
+				}).Style(rem(0.66), kept)
 			})
-		}))
-		if !o.Start.IsZero() {
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-				kit.Muted(c, o.Start.Format(o.Clock)).FontSize(t.Rem(0.66)).Shrink(0)
-				kit.Muted(c, o.Start.Add(time.Duration(total)*time.Minute).Format(o.Clock)).FontSize(t.Rem(0.66)).Shrink(0)
-			})
-		}
-		legend := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2))
-		legend.Children(func() {
+		})
+		ui.Box().BaseStyle(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
 			for i, name := range o.Names {
-				cell := ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).MinWidth(0)
-				kit.Stagger(c, legend, cell, i).Children(func() {
-					ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Shrink(0).Radius(t.Space(0.75)).Background(inks[i])
-					kit.Muted(c, name).FontSize(t.Rem(0.72)).Grow(1).MinWidth(0).SingleLine()
-					ui.Text(c, span(each[i])).FontSize(t.Rem(0.76)).Bold().Shrink(0)
+				arrive(ui.Box().BaseStyle(across, s.Gap(8)).Style(s.MinWidth(0))).Children(func() {
+					ui.Box().BaseStyle(dotBase).Style(kept, s.Radius(kit.Space(0.75)), s.Background(inks[i]))
+					kit.Muted(name).Style(rem(0.72), restLine)
+					ui.Text(func() string { return span(now.Get().each[i]) }).Style(rem(0.76), bold, kept)
 				})
 			}
 		})
 	})
-	return root
+}
+
+// sleepChart draws a lane per stage.
+func sleepChart(now *ui.Memo[night]) ui.Element {
+	const units = 28
+	chart, grow := ui.Box().BaseStyle(s.Height(4*units)).Style(filled).Role(ui.RoleImage), drawIn(900*time.Millisecond, 0)
+	ui.Effect(func() {
+		now.Get()
+		grow.Get()
+		chart.Repaint()
+	})
+	return chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		t, n, lane, u := p.Theme(), now.Peek(), r.H/4, r.H/units
+		inks := [4]s.Color{s.Palette.Warning, mixed(t, s.Palette.Accent, s.Palette.Danger, 0.35),
+			s.Palette.Accent.Alpha(0.55), mixed(t, s.Palette.Accent, s.Palette.Text, 0.35)}
+		for i := range 4 {
+			p.Line(r.X, r.Y+lane*float32(i+1), r.X+r.W, r.Y+lane*float32(i+1), 1, s.Palette.Border.Alpha(0.6))
+		}
+		p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W * grow.Peek(), H: r.H}, 0, func() {
+			at := 0
+			for _, v := range n.spans {
+				x := r.X + r.W*float32(at)/float32(n.total)
+				w := max(1, r.W*float32(v.Minutes)/float32(n.total))
+				p.Fill(ui.Rect{X: x, Y: r.Y + lane*float32(v.Stage) + lane*0.15, W: w, H: lane * 0.7}, inks[v.Stage], u*0.75)
+				at += v.Minutes
+			}
+		})
+	}))
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,9 +22,10 @@ const (
 
 // Service is a name, state and uptime, 0 to 1.
 type Service struct {
-	Name   string
-	State  ServiceState
-	Uptime float64
+	// ID stays the same for the life of a service.
+	ID, Name string
+	State    ServiceState
+	Uptime   float64
 }
 
 // ServiceStatusOptions tune a ServiceStatus.
@@ -34,39 +36,48 @@ type ServiceStatusOptions struct {
 	Uptime string
 }
 
+var (
+	serviceBase  = s.Of(across, s.Gap(12), s.Padding(10, 12))
+	serviceTints = [3]s.Color{s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+)
+
+func serviceID(v Service) string { return v.ID }
+
 // ServiceStatus is service rows with status dots and uptime.
-func ServiceStatus(c *ui.Context, services []Service, o ServiceStatusOptions) ui.Element {
-	names := make([]string, len(services))
-	for i, s := range services {
-		fraction("ServiceStatus", s.Uptime)
-		if s.Name == "" || slices.Contains(names[:i], s.Name) || s.State > Down {
-			panic("feedback: ServiceStatus needs distinct names and known states")
+func ServiceStatus[V ui.ListValue[Service]](services V, o ServiceStatusOptions) ui.Element {
+	needed("ServiceStatus", "", "services", services)
+	all := tabled(services, "feedback: ServiceStatus", serviceID, func(list []Service) {
+		names := make([]string, len(list))
+		for i, v := range list {
+			inUnit("ServiceStatus", v.Uptime)
+			if v.Name == "" || slices.Contains(names[:i], v.Name) || v.State > Down {
+				panic("feedback: ServiceStatus needs distinct names and known states")
+			}
+			names[i] = v.Name
 		}
-		names[i] = s.Name
-	}
-	if len(services) == 0 {
+	})
+	if len(all.Peek().ids) == 0 {
 		panic("feedback: ServiceStatus needs services")
 	}
 	if o.States == ([3]string{}) {
 		o.States = [3]string{"Operational", "Degraded", "Down"}
 	}
-	if o.Uptime == "" {
-		o.Uptime = "%.2f%%"
-	}
-	t := c.Theme()
-	tints := [3]ui.Color{t.Success, t.Warning, t.Danger}
-	root := kit.Card(c).FillWidth().Dividers(1, t.Border).Gap(1)
+	def(&o.Uptime, "%.2f%%")
+	root := kit.Card().Style(filled, s.Gap(1)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
 	return root.Children(func() {
-		for i, s := range services {
-			c.Key(s.Name)
-			row := ui.Row(c).Gap(t.Space(3)).Padding(t.Space(2.5), t.Space(3)).Role(ui.RoleStatus).Label(s.Name)
-			kit.Arrive(row, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				dot := ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999)
-				dot.Background(dot.AnimateColor("tint", tints[s.State], quick))
-				ui.Text(c, s.Name).Grow(1)
-				kit.Muted(c, o.States[s.State]).FontSize(t.Rem(0.85)).ContentTransition(ui.ContentTransition{})
-				kit.Numeric(c, fmt.Sprintf(o.Uptime, s.Uptime*100)).FontSize(t.Rem(0.85)).MinWidth(t.Space(16)).TextAlign(ui.End)
+		rows(all, func(id string, now *ui.Memo[Service]) {
+			name := func() string { return now.Get().Name }
+			small := s.FontSize(kit.Rem(0.85))
+			row := ui.Box().BaseStyle(serviceBase).Role(ui.RoleStatus).Label(name)
+			delay := time.Duration(slices.Index(all.Peek().ids, id)) * 40 * time.Millisecond
+			kit.Arrive(row, kit.From{Y: 8, Fade: 1}, delay).Children(func() {
+				ui.Box().BaseStyle(s.Size(8, 8)).
+					Style(s.Radius(999), eased, s.Background(func() s.Color { return serviceTints[now.Get().State] }))
+				ui.Text(name).Style(s.Grow(1))
+				kit.Muted(func() string { return o.States[now.Get().State] }).ContentTransition(ui.ContentTransition{}).Style(small)
+				kit.Numeric(func() string { return fmt.Sprintf(o.Uptime, now.Get().Uptime*100) }).
+					BaseStyle(s.MinWidth(64)).Style(small, s.TextAlign(s.End))
 			})
-		}
+		})
 	})
 }

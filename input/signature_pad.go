@@ -3,9 +3,9 @@ package input
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,90 +16,68 @@ type SignaturePadOptions struct {
 	Clear         string
 }
 
-type signatureStroke struct {
-	path ui.Path
-	at   time.Time
-}
+var strokeFrames = []ui.Keyframe{{Value: 0}, {At: 200 * time.Millisecond, Value: 1}}
 
 // SignaturePad draws pointer strokes and clears them.
-func SignaturePad(c *ui.Context, o SignaturePadOptions) ui.Element {
-	if o.Width == 0 {
-		o.Width = c.Theme().Rem(20)
+func SignaturePad(o SignaturePadOptions) ui.Element {
+	def(&o.Clear, "Clear signature")
+	sized := func(size func() float32) func() float32 {
+		return func() float32 {
+			if !positive(size()) {
+				panic("input: SignaturePad needs a positive size")
+			}
+			return size()
+		}
 	}
-	if o.Height == 0 {
-		o.Height = c.Theme().Rem(12)
+	c := ui.Current()
+	strokes := ui.NewSignalFunc[[]*ui.Path](nil, nil)
+	var current *ui.Path
+	ink := func(p *ui.Painter, r ui.Rect, path *ui.Path) {
+		kit.Inside(c.Theme().Radius, func(p *ui.Painter, r ui.Rect) {
+			p.Transform(ui.Translation(r.X, r.Y), func() { p.StrokePath(path, c.Theme().Space(0.5), s.Palette.Text) })
+		})(p, r)
 	}
-	if o.Clear == "" {
-		o.Clear = "Clear signature"
-	}
-	if !finite(float64(o.Width)) || !finite(float64(o.Height)) || o.Width <= 0 || o.Height <= 0 {
-		panic("input: SignaturePad needs a positive size")
-	}
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(2))
-	strokes := ui.Local(root, "strokes", func() []signatureStroke { return nil })
-	current := ui.Local(root, "current", func() *ui.Path { return nil })
-	drawing := ui.Local(root, "drawing", func() bool { return false })
-	completed := ui.Local(root, "completed", func() bool { return false })
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(s.AlignSelf(s.Start))
 	return root.Children(func() {
-		pad := ui.Box(c).Size(o.Width, o.Height).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Clip()
-		pad.HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				if ev.Button != 0 {
-					return false
-				}
-				path := (&ui.Path{}).MoveTo(ev.X, ev.Y)
-				*current = path
-				*drawing = true
-				return true
-			case ui.InputPointerMove:
-				if *drawing && *current != nil {
-					(*current).LineTo(ev.X, ev.Y)
-				}
-				return *drawing
-			case ui.InputPointerUp:
-				if *drawing && *current != nil {
-					*strokes = append(*strokes, signatureStroke{path: **current, at: ev.Time})
-					*current = nil
-					*drawing = false
-					*completed = true
-				}
-				return true
-			default:
-				return false
+		pad := ui.Box().Label("Signature pad").Role(ui.RoleImage).
+			Style(s.Width(sized(orRem(o.Width, 20))), s.Height(sized(orRem(o.Height, 12))), s.Radius(kit.Radius(1)),
+				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip))
+		pad.Draw(func(p *ui.Painter, r ui.Rect) {
+			if current != nil {
+				ink(p, r, current)
 			}
 		})
-		pad.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-			p.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
-				for _, stroke := range *strokes {
-					age := c.Now().Sub(stroke.at)
-					alpha := float32(age) / float32(200*time.Millisecond)
-					if age < 200*time.Millisecond {
-						c.AnimationFrame()
-					}
-					p.StrokePath(&stroke.path, t.Space(0.5), t.Text.Alpha(min(1, alpha)))
-				}
-				if *current != nil {
-					p.StrokePath(*current, t.Space(0.5), t.Text)
-				}
-			})
-		}))
-		if *completed {
-			*completed = false
-			root.SetChanged()
-			sound.Play(sound.Tick)
-			kit.Log("SignaturePad", "stroke", "count", len(*strokes))
-		}
-		clear := ui.ButtonBase(c).Label(o.Clear).Gap(t.Space(1)).Padding(t.Space(1), t.Space(2)).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
-		kit.Press(clear).Children(func() {
-			ui.Icon(c, icon.Must("x")).Size(16, 16)
-			ui.Text(c, o.Clear)
+		pad.OnPointer(func(ev ui.PointerEvent) {
+			switch {
+			case ev.Kind == ui.PointerPress && ev.Button == 0:
+				current = (&ui.Path{}).MoveTo(ev.X, ev.Y)
+			case current == nil:
+				return
+			case ev.Kind == ui.PointerMove:
+				current.LineTo(ev.X, ev.Y)
+			case ev.Kind == ui.PointerRelease, ev.Kind == ui.PointerCancel:
+				push(strokes, current)
+				current = nil
+				root.SetChanged()
+				sound.Play(sound.Tick)
+				kit.Log("SignaturePad", "stroke", "count", len(strokes.Peek()))
+			}
+			pad.Repaint()
 		})
-		if kit.Clicked(clear, sound.Close) {
-			*strokes = nil
-			root.SetChanged()
+		pad.Children(func() {
+			ui.For(strokes, func(path *ui.Path) *ui.Path { return path }, func(path *ui.Path) {
+				fade := ui.Keyframes(strokeFrames, ui.KeyframeOptions{NonMotion: true})
+				// Its box is the pad's, border included.
+				ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Insets(-1), ui.LiveOpacity(fade)).
+					Draw(func(p *ui.Painter, r ui.Rect) { ink(p, r, path) })
+			})
+		})
+		cardButton("x", o.Clear, s.Padding(4, 8), sound.Close, func() {
+			if len(strokes.Peek()) > 0 {
+				strokes.Set(nil)
+				root.SetChanged()
+			}
 			kit.Log("SignaturePad", "cleared")
-		}
+		})
 	})
 }

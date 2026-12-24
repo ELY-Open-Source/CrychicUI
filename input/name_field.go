@@ -1,6 +1,9 @@
 package input
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // NameFieldOptions tune a NameField.
 type NameFieldOptions struct {
@@ -9,24 +12,20 @@ type NameFieldOptions struct {
 }
 
 // NameField edits given and family names in one row.
-func NameField(c *ui.Context, given, family *string, o NameFieldOptions) ui.Element {
+func NameField(given, family *ui.Signal[string], o NameFieldOptions) ui.Element {
 	if given == nil || family == nil {
 		panic("input: NameField needs both values")
 	}
-	if o.Given == "" {
-		o.Given = "Given name"
-	}
-	if o.Family == "" {
-		o.Family = "Family name"
-	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2))
+	def(&o.Given, "Given name")
+	def(&o.Family, "Family name")
+	root := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8)).Style(filled)
 	return root.Children(func() {
-		first := ui.TextInput(c, given).Grow(1).Basis(0).Placeholder(o.Given).Padding(t.Space(2), t.Space(3)).
-			Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		changed(root, first)
-		last := ui.TextInput(c, family).Grow(1).Basis(0).Placeholder(o.Family).Padding(t.Space(2), t.Space(3)).
-			Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		changed(root, last)
+		half := func(value *ui.Signal[string], label string) {
+			in := themed(value, label)
+			in.Label(label).Style(s.Grow(1), s.Basis(0))
+			forward(root, in.Element)
+		}
+		half(given, o.Given)
+		half(family, o.Family)
 	})
 }

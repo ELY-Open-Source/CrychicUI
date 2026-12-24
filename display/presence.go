@@ -1,25 +1,23 @@
 package display
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var (
+	presenceBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.AlignSelf(s.Start), s.Gap(6))
+	smallDot     = s.Of(s.Size(8, 8), s.Radius(999))
+)
 
 // Presence is a status dot and caller's label.
-func Presence(c *ui.Context, status PresenceStatus, label string) ui.Element {
-	if status < PresenceOffline || status > PresenceBusy || label == "" {
-		panic("display: Presence needs a status and label")
-	}
-	t := c.Theme()
-	color := t.TextMuted
-	switch status {
-	case PresenceOnline:
-		color = t.Success
-	case PresenceAway:
-		color = t.Warning
-	case PresenceBusy:
-		color = t.Danger
-	}
-	return ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-		dot := ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999)
-		dot.Background(dot.AnimateColor("color", color, ui.Snappy))
-		ui.Text(c, label).ContentTransition(ui.ContentTransition{})
+func Presence[L ui.StringValue](status func() PresenceStatus, label L) ui.Element {
+	read := text(label, "Presence", "label")
+	need(status, named("Presence", ui.Untrack(read)), "status")
+	const bad = "display: Presence needs a status and label"
+	now, shown := checked(status, PresenceStatus.known, bad), checked(read, filledText, bad)
+	return ui.Box().BaseStyle(presenceBase).Children(func() {
+		ui.Box().BaseStyle(smallDot, recolor).Style(s.Background(func() s.Color { return now.Get().color() }))
+		ui.Text(shown).ContentTransition(ui.ContentTransition{})
 	})
 }

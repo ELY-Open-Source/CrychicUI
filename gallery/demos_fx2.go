@@ -1,9 +1,8 @@
-//go:build demos_fx
-
 package gallery
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/fx"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,87 +33,79 @@ var fxEntries2 = []Entry{
 
 func init() { register(fxEntries2...) }
 
-func demoWaves(c *ui.Context, log func(string)) { fx.Waves(c, stage(c)).Width(360) }
+func demoWaves(log func(string)) { fx.Waves(stage).Style(s.Width(360)) }
 
-func demoBlob(c *ui.Context, log func(string)) { fx.Blob(c, stage(c)).Width(360) }
+func demoBlob(log func(string)) { fx.Blob(stage).Style(s.Width(360)) }
 
-func demoOrbitRings(c *ui.Context, log func(string)) { fx.OrbitRings(c, stage(c)).Width(360) }
+func demoOrbitRings(log func(string)) { fx.OrbitRings(stage).Style(s.Width(360)) }
 
-func demoDotGlobe(c *ui.Context, log func(string)) { fx.DotGlobe(c, stage(c)).Width(360) }
+func demoDotGlobe(log func(string)) { fx.DotGlobe(stage).Style(s.Width(360)) }
 
-func demoBeam(c *ui.Context, log func(string)) {
-	fx.Beam(c, ui.Point{X: 0.1, Y: 0.8}, ui.Point{X: 0.9, Y: 0.8}, stage(c)).Width(360)
+func demoBeam(log func(string)) {
+	fx.Beam(ui.Point{X: 0.1, Y: 0.8}, ui.Point{X: 0.9, Y: 0.8}, stage).Style(s.Width(360))
 }
 
-func demoShimmerSurface(c *ui.Context, log func(string)) { fx.ShimmerSurface(c, stage(c)).Width(360) }
+func demoShimmerSurface(log func(string)) { fx.ShimmerSurface(stage).Style(s.Width(360)) }
 
-func demoGrain(c *ui.Context, log func(string)) { fx.Grain(c, stage(c)).Width(360) }
+func demoGrain(log func(string)) { fx.Grain(stage).Style(s.Width(360)) }
 
-func demoVignette(c *ui.Context, log func(string)) { fx.Vignette(c, stage(c)).Width(360) }
+func demoVignette(log func(string)) { fx.Vignette(stage).Style(s.Width(360)) }
 
-func demoFrosted(c *ui.Context, log func(string)) {
-	fx.Aurora(c, func() {
-		ui.Column(c).Fill().Center().Padding(24).Children(func() {
-			fx.Frosted(c, func() { ui.Text(c, "Frosted glass").Bold() }).AlignSelf(ui.Center)
-		})
-	}).Width(360)
+func demoFrosted(log func(string)) {
+	fx.Aurora(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).
+			Children(func() {
+				fx.Frosted(func() { ui.Text("Frosted glass").Style(bold) }).Style(s.AlignSelf(s.Center))
+			})
+	}).Style(s.Width(360))
 }
 
-func demoScanlines(c *ui.Context, log func(string)) { fx.Scanlines(c, stage(c)).Width(360) }
+func demoScanlines(log func(string)) { fx.Scanlines(stage).Style(s.Width(360)) }
 
-func demoHalftone(c *ui.Context, log func(string)) { fx.Halftone(c, stage(c)).Width(360) }
+func demoHalftone(log func(string)) { fx.Halftone(stage).Style(s.Width(360)) }
 
-func demoPattern(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	checks := ui.Local(root, "checks", func() bool { return false })
-	root.Children(func() {
-		switched := ui.Button(c, "Switch pattern").AlignSelf(ui.Start).Clicked()
-		if switched {
-			*checks = !*checks
-		}
-		kind, name := fx.Stripes, "stripes"
-		if *checks {
-			kind, name = fx.Checks, "checks"
-		}
-		if switched {
+func demoPattern(log func(string)) {
+	kind := ui.NewSignal(fx.Stripes)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Button("Switch pattern").Style(s.AlignSelf(s.Start)).OnClick(func() {
+			next, name := fx.Checks, "checks"
+			if kind.Peek() == fx.Checks {
+				next, name = fx.Stripes, "stripes"
+			}
+			kind.Set(next)
 			log(name)
-		}
-		fx.Pattern(c, fx.PatternOptions{Kind: kind}, stage(c)).Width(360)
+		})
+		fx.Pattern(fx.PatternOptions{Kind: kind.Get}, stage).Style(s.Width(360))
 	})
 }
 
-func demoMatrixRain(c *ui.Context, log func(string)) { fx.MatrixRain(c, stage(c)).Width(360) }
+func demoMatrixRain(log func(string)) { fx.MatrixRain(stage).Style(s.Width(360)) }
 
-func demoCaret(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Search")
-		fx.Caret(c)
+func demoCaret(log func(string)) {
+	ui.Row().Style(s.Gap(2)).Children(func() {
+		ui.Text("Search")
+		fx.Caret()
 	})
 }
 
-func demoTrail(c *ui.Context, log func(string)) {
-	s := fx.Trail(c, stage(c)).Width(360)
-	hover(s, log, "trail on", "trail off")
+func demoTrail(log func(string)) {
+	hover(log, "trail on", "trail off", func() { fx.Trail(stage) }).Style(s.Width(360))
 }
 
-func demoClickBurst(c *ui.Context, log func(string)) {
-	if fx.ClickBurst(c, stage(c)).Width(360).Clicked() {
-		log("burst")
-	}
+func demoClickBurst(log func(string)) {
+	fx.ClickBurst(fx.ClickBurstOptions{OnClick: func() { log("burst") }}, stage).Style(s.Width(360))
 }
 
-func demoLightRays(c *ui.Context, log func(string)) { fx.LightRays(c, stage(c)).Width(360) }
+func demoLightRays(log func(string)) { fx.LightRays(stage).Style(s.Width(360)) }
 
-func demoConicSpin(c *ui.Context, log func(string)) { fx.ConicSpin(c, stage(c)).Width(360) }
+func demoConicSpin(log func(string)) { fx.ConicSpin(stage).Style(s.Width(360)) }
 
-func demoPlasma(c *ui.Context, log func(string)) { fx.Plasma(c, stage(c)).Width(360) }
+func demoPlasma(log func(string)) { fx.Plasma(stage).Style(s.Width(360)) }
 
-func demoWaterRipple(c *ui.Context, log func(string)) {
-	if fx.WaterRipple(c, stage(c)).Width(360).Clicked() {
-		log("ripple")
-	}
+func demoWaterRipple(log func(string)) {
+	fx.WaterRipple(fx.WaterRippleOptions{OnClick: func() { log("ripple") }}, stage).Style(s.Width(360))
 }
 
-func demoFlicker(c *ui.Context, log func(string)) { fx.Flicker(c, "OPEN LATE") }
+func demoFlicker(log func(string)) { fx.Flicker("OPEN LATE") }
 
-func demoMesh(c *ui.Context, log func(string)) { fx.Mesh(c, stage(c)).Width(360) }
+func demoMesh(log func(string)) { fx.Mesh(stage).Style(s.Width(360)) }

@@ -4,10 +4,85 @@ package color
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// BaseStyle scales with the theme's spacing; Style stays fixed.
+var (
+	start  = s.AlignSelf(s.Start)
+	bold   = s.FontWeight(s.Bold)
+	filled = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	row    = s.Of(s.Direction(s.Horizontal), s.Align(s.Center))
+	snappy = ui.Animate(&ui.Transition{Animation: ui.Snappy})
+
+	// ringBase and ringLook are a button around a swatch.
+	ringBase = s.Of(row, s.Justify(s.Center), s.Padding(2))
+	ringLook = s.Of(s.NoShrink(true), s.BorderWidth(2), s.BorderColor(s.Palette.Accent.Alpha(0)))
+	ringed   = s.BorderColor(s.Palette.Accent)
+)
+
+// follow reads any color as the theme shows it.
+func follow[C s.ColorValue](v C) *ui.Memo[s.Color] {
+	if kit.IsNil(v) {
+		return nil
+	}
+	var read func() s.Color
+	switch x := any(v).(type) {
+	case s.Color:
+		read = func() s.Color { return x }
+	case func() s.Color:
+		read = x
+	case ui.Reader[s.Color]:
+		read = x.Get
+	}
+	c := ui.Current()
+	return ui.NewMemo(func() s.Color { return c.Theme().Resolve(read()) })
+}
+
+// followAll reads any list of colors as follow does.
+func followAll[V ui.ListValue[s.Color]](v V) *ui.Memo[[]s.Color] {
+	read := kit.List[s.Color](v)
+	if read == nil {
+		return nil
+	}
+	c := ui.Current()
+	return ui.NewMemoFunc(func() []s.Color {
+		all := slices.Clone(read())
+		for i := range all {
+			all[i] = c.Theme().Resolve(all[i])
+		}
+		return all
+	}, slices.Equal[[]s.Color])
+}
+
+// places keys n items without an ID by place.
+func places(n int) []int {
+	at := make([]int, n)
+	for i := range at {
+		at[i] = i
+	}
+	return at
+}
+
+// nth is item i, zero once the list is shorter.
+func nth[T any](list []T, i int) (item T) {
+	if i < len(list) {
+		item = list[i]
+	}
+	return item
+}
+
+// rgba is a color of these very bytes.
+func rgba(r, g, b, a uint8) s.Color {
+	c := s.RGB(r, g, b)
+	c.A = a
+	return c
+}
 
 // lin turns an sRGB byte into linear light.
 func lin(v uint8) float64 {
@@ -30,7 +105,7 @@ func enc(v float64) uint8 {
 }
 
 // hsv splits c into hue degrees, saturation and value.
-func hsv(c ui.Color) (h, s, v float64) {
+func hsv(c s.Color) (h, s, v float64) {
 	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
 	hi, lo := max(r, g, b), min(r, g, b)
 	if hi > 0 {
@@ -54,16 +129,16 @@ func hue(r, g, b, hi, lo float64) float64 {
 }
 
 // fromHSV builds a color from hue, saturation, value and alpha.
-func fromHSV(h, s, v float64, a uint8) ui.Color {
+func fromHSV(h, s, v float64, a uint8) s.Color {
 	f := func(n float64) uint8 {
 		k := math.Mod(n+h/60, 6)
 		return uint8((v-v*s*max(0, min(k, 4-k, 1)))*255 + 0.5)
 	}
-	return ui.Color{R: f(5), G: f(3), B: f(1), A: a}
+	return rgba(f(5), f(3), f(1), a)
 }
 
 // hsl splits c into hue degrees, saturation and lightness.
-func hsl(c ui.Color) (h, s, l float64) {
+func hsl(c s.Color) (h, s, l float64) {
 	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
 	hi, lo := max(r, g, b), min(r, g, b)
 	l = (hi + lo) / 2
@@ -74,17 +149,17 @@ func hsl(c ui.Color) (h, s, l float64) {
 }
 
 // fromHSL builds a color from hue, saturation, lightness and alpha.
-func fromHSL(h, s, l float64, a uint8) ui.Color {
+func fromHSL(h, s, l float64, a uint8) s.Color {
 	k := s * min(l, 1-l)
 	f := func(n float64) uint8 {
 		m := math.Mod(n+h/30, 12)
 		return uint8((l-k*max(-1, min(m-3, 9-m, 1)))*255 + 0.5)
 	}
-	return ui.Color{R: f(0), G: f(8), B: f(4), A: a}
+	return rgba(f(0), f(8), f(4), a)
 }
 
 // oklab turns c into Oklab lightness, a and b.
-func oklab(c ui.Color) (l, a, b float64) {
+func oklab(c s.Color) (l, a, b float64) {
 	r, g, bl := lin(c.R), lin(c.G), lin(c.B)
 	x := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*bl)
 	y := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*bl)
@@ -95,7 +170,7 @@ func oklab(c ui.Color) (l, a, b float64) {
 }
 
 // oklch turns c into Oklch lightness, chroma and hue degrees.
-func oklch(c ui.Color) (l, ch, h float64) {
+func oklch(c s.Color) (l, ch, h float64) {
 	l, a, b := oklab(c)
 	return l, math.Hypot(a, b), math.Mod(math.Atan2(b, a)*180/math.Pi+360, 360)
 }
@@ -117,16 +192,16 @@ func inSRGB(l, ch, h float64) bool {
 }
 
 // luminance is c's WCAG relative luminance.
-func luminance(c ui.Color) float64 { return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B) }
+func luminance(c s.Color) float64 { return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B) }
 
 // ratio is the WCAG contrast ratio of a and b.
-func ratio(a, b ui.Color) float64 {
+func ratio(a, b s.Color) float64 {
 	x, y := luminance(a), luminance(b)
 	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
 }
 
 // hexOf writes c as #RRGGBB, or #RRGGBBAA when translucent.
-func hexOf(c ui.Color) string {
+func hexOf(c s.Color) string {
 	if c.A == 255 {
 		return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B)
 	}
@@ -134,12 +209,12 @@ func hexOf(c ui.Color) string {
 }
 
 // parseHex reads #rgb, #rgba, #rrggbb or #rrggbbaa.
-func parseHex(s string) (ui.Color, bool) {
-	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
+func parseHex(text string) (s.Color, bool) {
+	h := strings.TrimPrefix(strings.TrimSpace(text), "#")
 	if n := len(h); n != 3 && n != 4 && n != 6 && n != 8 || strings.Trim(h, "0123456789abcdefABCDEF") != "" {
-		return ui.Color{}, false
+		return s.Color{}, false
 	}
-	return ui.Hex("#" + h), true
+	return s.Hex("#" + h), true
 }
 
 // sim are Machado's full-severity matrices: protan, deutan, tritan.
@@ -150,36 +225,65 @@ var sim = [3][9]float64{
 }
 
 // seen is c as eyes of kind k see it.
-func seen(c ui.Color, k int) ui.Color {
+func seen(c s.Color, k int) s.Color {
 	m := sim[k]
 	r, g, b := lin(c.R), lin(c.G), lin(c.B)
-	return ui.Color{R: enc(m[0]*r + m[1]*g + m[2]*b), G: enc(m[3]*r + m[4]*g + m[5]*b), B: enc(m[6]*r + m[7]*g + m[8]*b), A: c.A}
+	return rgba(enc(m[0]*r+m[1]*g+m[2]*b), enc(m[3]*r+m[4]*g+m[5]*b), enc(m[6]*r+m[7]*g+m[8]*b), c.A)
 }
 
 // checker paints a two-tone check under translucent colors.
-func checker(p *ui.Painter, r ui.Rect, t *ui.Theme) {
-	s := t.Space(1.5)
-	p.Fill(r, t.Background, 0)
-	for y, row := r.Y, 0; y < r.Y+r.H; y, row = y+s, row+1 {
-		for x, col := r.X, 0; x < r.X+r.W; x, col = x+s, col+1 {
+func checker(p *ui.Painter, r ui.Rect) {
+	side := p.Theme().Space(1.5)
+	p.Fill(r, s.Palette.Background, 0)
+	for y, row := r.Y, 0; y < r.Y+r.H; y, row = y+side, row+1 {
+		for x, col := r.X, 0; x < r.X+r.W; x, col = x+side, col+1 {
 			if (row+col)%2 == 1 {
-				p.Fill(ui.Rect{X: x, Y: y, W: min(s, r.X+r.W-x), H: min(s, r.Y+r.H-y)}, t.Border, 0)
+				p.Fill(ui.Rect{X: x, Y: y, W: min(side, r.X+r.W-x), H: min(side, r.Y+r.H-y)}, s.Palette.Border, 0)
 			}
 		}
 	}
 }
 
 // swatch is a chip of col over a check.
-func swatch(c *ui.Context, col ui.Color, w, h float32) ui.Element {
-	t := c.Theme()
-	b := ui.Box(c).Size(w, h).Shrink(0).Radius(t.Radius).Border(1, t.Border).Role(ui.RoleImage).Label(hexOf(col))
-	shown := b.AnimateColor("col", col, ui.Snappy)
+func swatch(col func() s.Color, size s.Attr) ui.Element {
+	b := ui.Box().BaseStyle(size).Role(ui.RoleImage).Label(func() string { return hexOf(col()) }).
+		Style(s.NoShrink(true), s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	shown := ui.AnimateColorTo(col, ui.Snappy)
+	ui.Effect(func() {
+		shown.Get()
+		b.Repaint()
+	})
 	return b.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Clip(r, t.Radius, func() {
-			checker(p, r, t)
-			p.Fill(r, shown, 0)
+		p.Clip(r, p.Theme().Radius, func() {
+			checker(p, r)
+			p.Fill(r, shown.Peek(), 0)
 		})
 	})
+}
+
+// drag runs fn while the primary button holds e.
+func drag(e ui.Element, fn func(ev ui.PointerEvent)) *ui.Signal[bool] {
+	held := ui.NewSignal(false)
+	e.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+			return
+		}
+		held.Set(ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove)
+		if held.Peek() {
+			fn(ev)
+		}
+	})
+	return held
+}
+
+// gripped eases from 0 to 1 while held.
+func gripped(held *ui.Signal[bool]) *ui.Animated {
+	return ui.AnimateTo(func() float32 {
+		if held.Get() {
+			return 1
+		}
+		return 0
+	}, ui.Snappy)
 }
 
 // def sets an empty copy field to its English default.
@@ -187,11 +291,4 @@ func def(field *string, english string) {
 	if *field == "" {
 		*field = english
 	}
-}
-
-func unit(on bool) float32 {
-	if on {
-		return 1
-	}
-	return 0
 }

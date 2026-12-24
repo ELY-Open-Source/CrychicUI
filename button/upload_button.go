@@ -7,16 +7,20 @@ import (
 )
 
 // UploadButton accepts a dropped path and shows progress.
-func UploadButton(c *ui.Context, label string, path *string, progress float64) ui.Element {
+func UploadButton[L ui.StringValue, F ui.FloatValue](label L, path *ui.Signal[string], progress F, onClick func()) ui.Element {
 	if path == nil {
 		panic("button: UploadButton needs a path")
 	}
-	root := progressButton(c, label, progress)
-	if files := root.DroppedFiles(); len(files) > 0 {
-		*path = files[0]
-		root.SetChanged()
+	root := progressButton("UploadButton", label, progress, onClick)
+	return root.OnFileDrop(func(files []string) {
+		if len(files) == 0 {
+			return
+		}
 		sound.Play(sound.Drop)
 		kit.Log("UploadButton", "dropped", "count", len(files))
-	}
-	return root
+		if path.Peek() != files[0] {
+			path.Set(files[0])
+			root.SetChanged()
+		}
+	})
 }

@@ -1,9 +1,9 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,68 +13,57 @@ type SlideConfirmOptions struct {
 	Width float32
 }
 
+var (
+	trackBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Height(40), s.Padding(4), s.Gap(4))
+	trackLook = s.Of(start, surface, s.Radius(999), s.Overflow(s.Clip))
+	thumbBase = s.Of(centered, s.Size(32, 32))
+	thumbLook = s.Of(s.Radius(999), s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Accent),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true}))
+)
+
 // SlideConfirm confirms only when its thumb reaches the end.
-func SlideConfirm(c *ui.Context, label string, o SlideConfirmOptions) ui.Element {
+func SlideConfirm[L ui.StringValue](label L, onConfirm func(), o SlideConfirmOptions) ui.Element {
+	needsLabel("SlideConfirm", label)
+	needs("SlideConfirm", label, "onConfirm", onConfirm)
 	if o.Width == 0 {
 		o.Width = 256
 	}
-	t := c.Theme()
-	thumbSize, inset := t.Space(8), t.Space(1)
-	limit := o.Width - 2*inset - thumbSize
-	if limit <= 0 {
-		panic("button: SlideConfirm width is too small")
-	}
-	root := ui.Row(c).AlignSelf(ui.Start).Width(o.Width).Height(t.Space(10)).Padding(inset).Gap(t.Space(1)).
-		AlignItems(ui.Center).Radius(999).Background(t.Surface).Border(1, t.Border).Clip()
-	offset := ui.Local(root, "offset", func() float32 { return 0 })
-	target := ui.Local(root, "target", func() float32 { return 0 })
-	dragging := ui.Local(root, "dragging", func() bool { return false })
-	confirmed := ui.Local(root, "confirmed", func() bool { return false })
-	root.Children(func() {
-		thumb := ui.Column(c).Size(thumbSize, thumbSize).Center().Radius(999).TextColor(t.AccentText)
-		thumb.Disabled(*confirmed)
-		if !*confirmed {
-			if dx, _, ok := thumb.Dragged(); ok {
-				if !*dragging {
-					*target = *offset
-				}
-				*dragging = true
-				*target = max(0, min(limit, *target+dx))
-				*offset = thumb.Jump("slide", *target)
-			} else {
-				animation := ui.Snappy
-				if vx, _, ok := thumb.DragEnded(); ok {
-					*dragging = false
-					*target = 0
-					if *offset >= limit*0.8 {
-						*target = limit
-					}
-					animation.Spring.Velocity = vx
-				}
-				*offset = thumb.AnimateTo("slide", *target, animation)
-			}
-		} else {
-			*offset = limit
+	inset, size := kit.Space(1), kit.Space(8)
+	limit := func() float32 { return o.Width - 2*inset() - size() }
+	bounds := &ui.Rect{}
+	// shown is where the thumb is, rest where it goes.
+	rest, shown := ui.NewSignal(ui.Point{}), ui.NewSignal(ui.Point{})
+	dragging, confirmed := ui.NewSignal(false), ui.NewSignal(false)
+	ui.Watch(limit, func(end, _ float32) {
+		if !(end > 0) {
+			panic("button: SlideConfirm width is too small")
 		}
-		thumb.Translate(*offset, 0)
-		bg := t.Accent
-		if *confirmed {
-			bg = t.Success
+		bounds.W = end
+		if confirmed.Peek() {
+			rest.Set(ui.Point{X: end})
 		}
-		thumb.Background(thumb.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-			name := "chevron-right"
-			if *confirmed {
-				name = "check"
-			}
-			ui.Icon(c, icon.Must(name)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-		})
-		ui.Text(c, label).Grow(1).TextAlign(ui.Center)
 	})
-	if !*confirmed && !*dragging && *target == limit && *offset >= limit-0.5 {
-		*confirmed = true
-		root.SetChanged()
+	ui.Watch(func() bool { return !dragging.Get() && min(rest.Get().X, shown.Get().X) >= limit()-0.5 }, func(there, _ bool) {
+		if !there || confirmed.Peek() {
+			return
+		}
+		confirmed.Set(true)
 		sound.Play(sound.Success)
 		kit.Log("SlideConfirm", "confirmed")
-	}
-	return root
+		onConfirm()
+	})
+	return ui.Box().BaseStyle(trackBase).Style(trackLook, s.Width(o.Width)).Children(func() {
+		ui.Box().BaseStyle(thumbBase).Style(thumbLook, s.When(confirmed, s.Background(s.Palette.Success))).
+			Disabled(confirmed).
+			Draggable(rest, ui.DraggableOptions{Axis: s.Horizontal, Bounds: bounds, Rigid: true, Animation: ui.Snappy,
+				Dragging: dragging, Shown: shown, Snap: func(ui.Point) ui.Point {
+					// Snap's own point counts the throw, which must not confirm.
+					if shown.Peek().X >= bounds.W*0.8 {
+						return ui.Point{X: bounds.W}
+					}
+					return ui.Point{}
+				}}).
+			Children(func() { swapping(pick(confirmed, "check", "chevron-right")) })
+		ui.Text(label).Style(s.Grow(1), s.TextAlign(s.Center))
+	})
 }

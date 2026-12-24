@@ -3,36 +3,132 @@ package motion
 
 import (
 	"math"
+	"reflect"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var arrive = []ui.Keyframe{{Value: 0}, {At: 200 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}
+var (
+	centered = s.Of(s.Align(s.Center), s.Justify(s.Center))
+	// over lays an element on its parent, taking no room.
+	over = s.Position(s.Absolute)
+	// piled is a grid whose children in cell overlap.
+	piled = s.Columns(s.Tracks(s.Fr(1)))
+	cell  = s.Of(s.ColumnStart(1), s.RowStart(1))
+	bold  = s.FontWeight(s.Bold)
+
+	fade = s.Of(moving(ui.Animation{Duration: 200 * time.Millisecond}, nil),
+		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+
+	arrive = []ui.Keyframe{{Value: 0}, {At: 200 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}
+	// forever repeats a sequence while built.
+	forever = ui.KeyframeOptions{Repeat: ui.RepeatForever}
+)
+
+// moving animates looks, place and size; match may be nil.
+func moving(a ui.Animation, match any) s.Attr {
+	return ui.Animate(&ui.Transition{Animation: a, Match: match, Colors: true, Opacity: true, Shadow: true, Pose: true, Position: true, Size: true})
+}
 
 // replay drops first: a replay starts from the shown value.
 func replay(d time.Duration, ease ui.Easing) []ui.Keyframe {
 	return []ui.Keyframe{{Value: 0}, {At: time.Millisecond, Value: 0}, {At: d, Value: 1, Ease: ease}}
 }
 
-// forever repeats a sequence while built.
-var forever = ui.KeyframeOptions{Repeat: ui.RepeatForever}
+// replays plays frames now and each time run changes.
+func replays(component string, run func() uint64, frames []ui.Keyframe) *ui.Animated {
+	need(run, component, "run")
+	x := ui.NewAnimated(frames[0].Value, ui.Animation{})
+	ui.Watch(run, func(_, _ uint64) { x.Play(frames) })
+	return x
+}
 
-// still reports that the desktop asks for less motion.
-func still(c *ui.Context) bool { return c.Preferences().ReduceMotion }
+// onChange calls fn each time run changes, not at first.
+func onChange(component string, run func() uint64, fn func(run uint64)) {
+	need(run, component, "run")
+	first := true
+	ui.Watch(run, func(n, _ uint64) {
+		if first {
+			first = false
+			return
+		}
+		fn(n)
+	})
+}
 
-// onChange plays frames whenever run leaves its first value.
-func onChange(e ui.Element, run uint64, frames []ui.Keyframe) float32 {
-	first := ui.Local(e, "crychic.first", func() uint64 { return run })
-	moved := ui.Local(e, "crychic.moved", func() bool { return false })
-	if run != *first {
-		*moved = true
+// changing rests until run changes, then plays frames.
+func changing(component string, run func() uint64, frames []ui.Keyframe) *ui.Animated {
+	x := ui.NewAnimated(frames[0].Value, ui.Animation{})
+	onChange(component, run, func(uint64) { x.Play(frames) })
+	return x
+}
+
+// rising fades in from by DIP below.
+func rising(k, by func() float32) s.Attr {
+	return s.Of(ui.LiveOpacity(k), ui.LivePose(func() s.Transform { return s.Transform{Y: (1 - k()) * by()} }))
+}
+
+// pointing tells fn of pointer moves and leaving.
+func pointing(root ui.Element, fn func(x, y float32, over bool)) {
+	root.OnPointerMove(func(x, y float32) { fn(x, y, true) }).OnHover(func(in bool) {
+		if !in {
+			fn(0, 0, false)
+		}
+	})
+}
+
+// need panics when v is a nil func or signal.
+func need(v any, component, what string) {
+	if kit.IsNil(v) {
+		panic("motion: " + component + " requires non-nil " + what)
 	}
-	if !*moved {
-		return frames[0].Value
+}
+
+// words reads text; empty at first panics with want.
+func words[V ui.StringValue](text V, want string) func() string {
+	if kit.IsNil(text) {
+		panic(want)
 	}
-	return e.Keyframes("crychic.change", frames, ui.KeyframeOptions{Run: run})
+	read := reader(text)
+	if ui.Untrack(read) == "" {
+		panic(want)
+	}
+	return read
+}
+
+// reader reads any text value, tracked.
+func reader[V ui.StringValue](text V) func() string {
+	switch x := any(text).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
+	}
+	fixed := reflect.ValueOf(text).String()
+	return func() string { return fixed }
+}
+
+// number follows v, which must stay finite.
+func number[V ui.FloatValue](component string, v V) func() float64 {
+	need(v, component, "value")
+	var read func() float64
+	switch x := any(v).(type) {
+	case func() float64:
+		read = x
+	case ui.Reader[float64]:
+		read = x.Get
+	default:
+		fixed := reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float()
+		read = func() float64 { return fixed }
+	}
+	return func() float64 {
+		n := read()
+		finite(component, n)
+		return n
+	}
 }
 
 // finite panics on NaN or infinite v.
@@ -42,23 +138,16 @@ func finite(component string, v float64) {
 	}
 }
 
-// unique panics unless items are non-empty, distinct texts.
-func unique(component string, items []string) {
-	if len(items) == 0 {
-		panic("motion: " + component + " needs items")
+// positive checks a size knob; zero means fallback.
+func positive(component, field string, v float32, fallback func() float32) func() float32 {
+	finite(component, float64(v))
+	if v < 0 {
+		panic("motion: " + component + " needs a positive " + field)
 	}
-	if len(set(items)) != len(items) || set(items)[""] {
-		panic("motion: " + component + " items need distinct text")
+	if v == 0 {
+		return fallback
 	}
-}
-
-// set holds each item once.
-func set(items []string) map[string]bool {
-	m := make(map[string]bool, len(items))
-	for _, s := range items {
-		m[s] = true
-	}
-	return m
+	return func() float32 { return v }
 }
 
 // unit converts on to an animation target.
@@ -85,102 +174,29 @@ func identity(n int) []int {
 	return out
 }
 
-// positive checks a size knob; zero means fallback.
-func positive(component, field string, v, fallback float32) float32 {
-	finite(component, float64(v))
-	if v < 0 {
-		panic("motion: " + component + " needs a positive " + field)
-	}
-	if v == 0 {
-		return fallback
-	}
-	return v
-}
-
 // glyph is one drawn letter and its x offset.
 type glyph struct {
-	span ui.Span
-	x    float32
+	shape *ui.TextLayout
+	x     float32
+}
+
+// headline is a laid out line and its letters.
+type headline struct {
+	letters []glyph
+	w, h    float32
 }
 
 // letters lays out bold headline text letter by letter.
-func letters(c *ui.Context, text string) (gs []glyph, w, h float32) {
-	t := c.Theme()
-	runes := []rune(text)
-	for i, r := range runes {
-		x, _ := c.MeasureText(0, ui.Span{Text: string(runes[:i]), Size: t.Rem(1.5), Weight: 700})
-		gs = append(gs, glyph{ui.Span{Text: string(r), Size: t.Rem(1.5), Weight: 700, Color: t.Text}, x})
-	}
-	w, h = c.MeasureText(0, ui.Span{Text: text, Size: t.Rem(1.5), Weight: 700})
-	return gs, w, h
-}
-
-// along is a box's extent on the marquee's axis.
-func along(b ui.Rect, vertical bool) float32 {
-	if vertical {
-		return b.H
-	}
-	return b.W
-}
-
-// marquee loops copies of content enough to fill the view.
-func marquee(c *ui.Context, vertical bool, v float32, content func()) ui.Element {
-	t := c.Theme()
-	gap := t.Space(8)
-	root := ui.Box(c)
-	if vertical {
-		root.ClipY()
-	} else {
-		root.ClipX()
-	}
-	offset := ui.Local(root, "offset", func() float32 { return 0 })
-	last := ui.Local(root, "last", func() time.Time { return time.Time{} })
-	cycle := ui.Local(root, "cycle", func() float32 { return 0 })
-	paused := root.Hovered() || still(c)
-	return root.Children(func() {
-		track := ui.Row(c)
-		if vertical {
-			track = ui.Column(c)
+func letters(text func() string) *ui.Memo[headline] {
+	c := ui.Current()
+	return ui.NewMemoFunc(func() headline {
+		look := s.Of(s.FontSize(c.Theme().Rem(1.5)), bold)
+		whole := c.ShapeText(text(), look, 0)
+		line := headline{w: whole.Width, h: whole.Height}
+		runes := []rune(text())
+		for i, r := range runes {
+			line.letters = append(line.letters, glyph{c.ShapeText(string(r), look, 0), c.ShapeText(string(runes[:i]), look, 0).Width})
 		}
-		used := []float32{*cycle, along(root.LayoutBounds(), vertical)}
-		n := 2
-		if used[0] > gap && used[1] > 0 {
-			n = max(2, int(math.Ceil(float64(used[1]/used[0])))+1)
-		}
-		var one ui.Element
-		track.Gap(gap).AlignSelf(ui.Start).Shrink(0).Children(func() {
-			for i := range n {
-				b := ui.Box(c.Key(i)).Children(content)
-				if i == 0 {
-					one = b
-				}
-			}
-		})
-		read := func() []float32 {
-			return []float32{along(one.LayoutBounds(), vertical) + gap, along(root.LayoutBounds(), vertical)}
-		}
-		*cycle = read()[0]
-		kit.Settle(c, track, used, read)
-		now := c.Now()
-		if used[0] > gap {
-			if !paused && !last.IsZero() {
-				*offset += v * float32(now.Sub(*last).Seconds())
-			}
-			*offset = float32(math.Mod(float64(*offset), float64(used[0])))
-		}
-		if paused {
-			*last = time.Time{}
-		} else {
-			*last = now
-			c.AnimationFrame()
-		}
-		switch {
-		case vertical:
-			track.Translate(0, -*offset)
-		case c.Direction() == ui.RightToLeft:
-			track.Translate(*offset, 0)
-		default:
-			track.Translate(-*offset, 0)
-		}
-	})
+		return line
+	}, nil)
 }

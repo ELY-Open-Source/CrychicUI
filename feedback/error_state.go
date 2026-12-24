@@ -1,11 +1,9 @@
 package feedback
 
 import (
-	"time"
-
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,28 +15,15 @@ type ErrorStateOptions struct {
 	Retry string
 }
 
-var shake = []ui.Keyframe{
-	{Value: 0}, {At: 70 * time.Millisecond, Value: -6}, {At: 140 * time.Millisecond, Value: 6},
-	{At: 210 * time.Millisecond, Value: -4}, {At: 280 * time.Millisecond, Value: 4}, {At: 350 * time.Millisecond, Value: 0},
-}
-
 // ErrorState is a shaking error icon, message and Retry.
-func ErrorState(c *ui.Context, message string, o ErrorStateOptions) (root, retry ui.Element) {
-	if o.Title == "" {
-		o.Title = "Something went wrong"
-	}
-	if o.Retry == "" {
-		o.Retry = "Retry"
-	}
-	root, retry = state(c, icon.Must("circle-alert"), c.Theme().Danger, o.Title, message, o.Retry, false, func(i ui.Element) {
-		i.Translate(i.Keyframes("shake", shake), 0)
+func ErrorState(message string, onRetry func(), o ErrorStateOptions) ui.Element {
+	def(&o.Title, "Something went wrong")
+	def(&o.Retry, "Retry")
+	needed("ErrorState", o.Title, "onRetry", onRetry)
+	root := state("circle-alert", s.Palette.Danger, o.Title, message, action("ErrorState", "retry", o.Retry, false, onRetry), func(i ui.Element) {
+		i.Style(ui.LivePose(ui.AnimatedPose{X: ui.Keyframes(shake)}))
 	})
-	if once(root) {
-		sound.Play(sound.Error)
-		kit.Log("ErrorState", "shown")
-	}
-	if kit.Clicked(retry, sound.Tap) {
-		kit.Log("ErrorState", "retry")
-	}
-	return root, retry
+	sound.Play(sound.Error)
+	kit.Log("ErrorState", "shown")
+	return root
 }

@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,28 +14,19 @@ type ExpiryFieldOptions struct {
 }
 
 // ExpiryField formats MM/YY and validates its month.
-func ExpiryField(c *ui.Context, value *string, o ExpiryFieldOptions) ui.Element {
+func ExpiryField(value *ui.Signal[string], o ExpiryFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: ExpiryField needs a value")
 	}
-	if o.Label == "" {
-		o.Label = "Expiry"
-	}
-	if o.Error == "" {
-		o.Error = "Use a month from 01 to 12."
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	def(&o.Label, "Expiry")
+	def(&o.Error, "Use a month from 01 to 12.")
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder("MM/YY").Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border)
-		if changed(root, in) {
-			*value = formatExpiry(*value)
-		}
-		if len(*value) == 5 && !validExpiry(*value) {
-			kit.Arrive(ui.Text(c, o.Error).TextColor(t.Danger).FontSize(t.Rem(0.85)), ui.Pose{Fade: 1}, 0)
-		}
+		name := caption(o.Label)
+		in := themed(value, "MM/YY")
+		in.LabelledBy(name)
+		forwardIf(root, in.Element, shaped(in, value, formatExpiry))
+		problem(func() bool { return len(value.Get()) == 5 && !validExpiry(value.Get()) }, o.Error)
 	})
 }
 

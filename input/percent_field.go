@@ -6,62 +6,63 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PercentField is a percent suffix clamped from zero to 100.
-func PercentField(c *ui.Context, label string, value *float64) ui.Element {
-	if value == nil || !finite(*value) {
+func PercentField(label string, value *ui.Signal[float64]) ui.Element {
+	if value == nil {
 		panic("input: PercentField needs a finite value")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
-	text := ui.Local(root, "text", func() string { return strconv.FormatFloat(*value, 'f', -1, 64) })
-	step := ui.Local(root, "step", func() int { return 0 })
+	needFinite(value, "input: PercentField needs a finite value")
+	root := stack(4)
+	// change reports whether the clamped number was new.
+	change := func(v float64) bool {
+		v = min(100, max(0, v))
+		if v == value.Peek() {
+			return false
+		}
+		value.Set(v)
+		root.SetChanged()
+		sound.Play(sound.Tick)
+		return true
+	}
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		row.Children(func() {
-			in := ui.TextInputBase(c, text).Grow(1).Label(label).Padding(t.Space(2), 0, t.Space(2), t.Space(3))
+		name := caption(label)
+		frame().Children(func() {
+			text := ui.NewSignal("")
+			show := func() { text.Set(strconv.FormatFloat(value.Peek(), 'f', -1, 64)) }
+			in := bare(text, "", s.Padding(8, 0, 8, 12))
+			in.LabelledBy(name)
 			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyUp {
-					*step = 1
-					return true
+				way := map[ui.Key]float64{ui.KeyUp: 1, ui.KeyDown: -1}[k.Key]
+				if way != 0 && change(value.Peek()+way) {
+					show()
 				}
-				if k.Key == ui.KeyDown {
-					*step = -1
-					return true
-				}
-				return false
+				return way != 0
 			})
-			if in.Changed() {
-				parsed, err := strconv.ParseFloat(strings.TrimSpace(*text), 64)
-				if err == nil && finite(parsed) {
-					next := min(100, max(0, parsed))
-					if next != *value {
-						*value = next
-						root.SetChanged()
-						sound.Play(sound.Tick)
-					}
+			in.OnChange(func() {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(text.Peek()), 64); err == nil && finite(v) {
+					change(v)
 				}
-			}
-			if *step != 0 {
-				next := min(100, max(0, *value+float64(*step)))
-				*step = 0
-				if next != *value {
-					*value = next
-					*text = strconv.FormatFloat(*value, 'f', -1, 64)
-					root.SetChanged()
-					sound.Play(sound.Tick)
-				}
-			}
-			if !in.Focused() {
-				formatted := strconv.FormatFloat(*value, 'f', -1, 64)
-				if *text != formatted {
-					*text = formatted
-				}
-			}
-			kit.Muted(c, "%").Padding(t.Space(2), t.Space(3), t.Space(2), t.Space(1))
+			})
+			mirror(in.Element, value, show)
+			kit.Muted("%").BaseStyle(s.Padding(8, 12, 8, 4))
 		})
+	})
+}
+
+// mirror runs show on blur and on changes while unfocused.
+func mirror[T comparable](in ui.Element, value *ui.Signal[T], show func()) {
+	ui.Watch(value.Get, func(_, _ T) {
+		if !in.Focused() {
+			show()
+		}
+	})
+	in.OnFocus(func(on bool) {
+		if !on {
+			show()
+		}
 	})
 }

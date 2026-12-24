@@ -1,5 +1,3 @@
-//go:build demos_chart
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/chart"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -45,127 +44,134 @@ var chartEntries2 = []Entry{
 
 func init() { register(chartEntries2...) }
 
-func demoSpline(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Spline(c, "Visits", chartMonths, chartTwo(s), at, chart.SplineOptions{})
+func demoSpline(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Spline("Visits", chartMonths, chartTwo(shift), at, chart.SplineOptions{})
 	})
 }
 
-func demoCombo(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		margin := chart.Series{Name: "Margin %", Values: rotated([]float64{22, 25, 21, 30, 33, 29}, s)}
-		return chart.Combo(c, "Sales and margin", chartMonths, chart.Series{Name: "Sales", Values: rotated(chartWeb, s)}, margin, at, chart.ComboOptions{})
+func demoCombo(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		sales, margin := chartRow("Sales", chartWeb, shift), chartRow("Margin %", []float64{22, 25, 21, 30, 33, 29}, shift)
+		return chart.Combo("Sales and margin", chartMonths, sales, margin, at, chart.ComboOptions{})
 	})
 }
 
-func demoRangeBand(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		mid := rotated(chartWeb, s)
-		lo, hi := make([]float64, len(mid)), make([]float64, len(mid))
-		for i, v := range mid {
-			lo[i], hi[i] = v-3, v+4
+func demoRangeBand(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		mid := turned(chartWeb, shift)
+		off := func(by float64) func() []float64 {
+			return func() []float64 {
+				vs := mid()
+				for i := range vs {
+					vs[i] += by
+				}
+				return vs
+			}
 		}
-		return chart.RangeBand(c, "Forecast", chartMonths, mid, lo, hi, at, chart.RangeBandOptions{})
+		return chart.RangeBand("Forecast", chartMonths, mid, off(-3), off(4), at, chart.RangeBandOptions{})
 	})
 }
 
-func demoErrorBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.ErrorBars(c, "Load time", chartMonths, rotated(chartWeb, s), []float64{2, 3, 1.5, 4, 2, 3}, at, chart.ErrorBarsOptions{})
+func demoErrorBars(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.ErrorBars("Load time", chartMonths, turned(chartWeb, shift), []float64{2, 3, 1.5, 4, 2, 3}, at, chart.ErrorBarsOptions{})
 	})
 }
 
-func demoDotPlot(c *ui.Context, log func(string)) {
-	chartBox(c, log, 520, func(s int, at *int) ui.Element {
-		return chart.DotPlot(c, "Users", chartShares, rotated(chartUsers, s), at, chart.DotPlotOptions{})
+func demoDotPlot(log func(string)) {
+	chartBox(log, 520, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.DotPlot("Users", chartShares, turned(chartUsers, shift), at, chart.DotPlotOptions{})
 	})
 }
 
-func demoLollipop(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Lollipop(c, "Signups", chartMonths, rotated(chartApp, s), at, chart.LollipopOptions{})
+func demoLollipop(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Lollipop("Signups", chartMonths, turned(chartApp, shift), at, chart.LollipopOptions{})
 	})
 }
 
-func demoDumbbell(c *ui.Context, log func(string)) {
-	chartBox(c, log, 520, func(s int, at *int) ui.Element {
-		before := chart.Series{Name: "2025", Values: rotated(chartUsers, s)}
-		after := chart.Series{Name: "2026", Values: rotated([]float64{48, 26, 25, 12}, s)}
-		return chart.Dumbbell(c, "Users", chartShares, before, after, at, chart.DumbbellOptions{})
+func demoDumbbell(log func(string)) {
+	chartBox(log, 520, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		before, after := chartRow("2025", chartUsers, shift), chartRow("2026", []float64{48, 26, 25, 12}, shift)
+		return chart.Dumbbell("Users", chartShares, before, after, at, chart.DumbbellOptions{})
 	})
 }
 
-func demoSlope(c *ui.Context, log func(string)) {
-	chartBox(c, log, 480, func(s int, at *int) ui.Element {
-		before := chart.Series{Name: "2025", Values: rotated(chartUsers, s)}
-		after := chart.Series{Name: "2026", Values: rotated([]float64{48, 33, 21, 12}, s)}
-		return chart.Slope(c, "Share by platform", chartShares, before, after, at, chart.SlopeOptions{})
+func demoSlope(log func(string)) {
+	chartBox(log, 480, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		before, after := chartRow("2025", chartUsers, shift), chartRow("2026", []float64{48, 33, 21, 12}, shift)
+		return chart.Slope("Share by platform", chartShares, before, after, at, chart.SlopeOptions{})
 	})
 }
 
-func demoBump(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		third := chart.Series{Name: "Mac", Values: rotated([]float64{14, 12, 20, 18, 22, 25}, s)}
-		return chart.Bump(c, "Rank by visits", chartMonths, append(chartTwo(s), third), at, chart.BumpOptions{})
+func demoBump(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		two, third := chartTwo(shift), chartRow("Mac", []float64{14, 12, 20, 18, 22, 25}, shift)
+		return chart.Bump("Rank by visits", chartMonths, func() []chart.Series { return append(two(), third()) }, at, chart.BumpOptions{})
 	})
 }
 
-func demoStream(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		third := chart.Series{Name: "Mac", Values: rotated([]float64{4, 8, 6, 9, 7, 10}, s)}
-		return chart.Stream(c, "Listening", chartMonths, append(chartTwo(s), third), at, chart.StreamOptions{})
+func demoStream(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		two, third := chartTwo(shift), chartRow("Mac", []float64{4, 8, 6, 9, 7, 10}, shift)
+		return chart.Stream("Listening", chartMonths, func() []chart.Series { return append(two(), third()) }, at, chart.StreamOptions{})
 	})
 }
 
-func demoWaffle(c *ui.Context, log func(string)) {
-	chartBox(c, log, 320, func(s int, at *int) ui.Element {
-		return chart.Waffle(c, "Users", chartShares, rotated(chartUsers, s), at, chart.WaffleOptions{Size: 240})
+func demoWaffle(log func(string)) {
+	chartBox(log, 320, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Waffle("Users", chartShares, turned(chartUsers, shift), at, chart.WaffleOptions{Size: 240})
 	})
 }
 
-func demoPictogram(c *ui.Context, log func(string)) {
-	chartBox(c, log, 520, func(s int, at *int) ui.Element {
-		return chart.Pictogram(c, "Team size", chartShares, rotated([]float64{8, 5, 3, 2}, s), "user", at, chart.PictogramOptions{})
+func demoPictogram(log func(string)) {
+	chartBox(log, 520, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Pictogram("Team size", chartShares, turned([]float64{8, 5, 3, 2}, shift), "user", at, chart.PictogramOptions{})
 	})
 }
 
-func demoYearHeat(c *ui.Context, log func(string)) {
-	chartBox(c, log, 600, func(s int, at *int) ui.Element {
-		counts := make([]float64, 140)
-		for i := range counts {
-			counts[i] = float64((i*7 + s*13) % 11)
+func demoYearHeat(log func(string)) {
+	chartBox(log, 600, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		counts := func() []float64 {
+			out := make([]float64, 140)
+			for i := range out {
+				out[i] = float64((i*7 + shift()*13) % 11)
+			}
+			return out
 		}
 		start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-		return chart.YearHeat(c, "Commits", start, counts, at, chart.YearHeatOptions{})
+		return chart.YearHeat("Commits", start, counts, at, chart.YearHeatOptions{})
 	})
 }
 
-func demoGantt(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
+func demoGantt(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
 		day := time.Date(2026, 4, 6, 0, 0, 0, 0, time.UTC)
-		stretch := s % 3
-		return chart.Gantt(c, "Launch plan", []chart.Task{
-			{Name: "Design", Start: day, End: day.AddDate(0, 0, 5)},
-			{Name: "Build", Start: day.AddDate(0, 0, 4), End: day.AddDate(0, 0, 14+stretch)},
-			{Name: "Test", Start: day.AddDate(0, 0, 12), End: day.AddDate(0, 0, 18+stretch)},
-			{Name: "Ship", Start: day.AddDate(0, 0, 18+stretch), End: day.AddDate(0, 0, 20+stretch)},
+		return chart.Gantt("Launch plan", func() []chart.Task {
+			stretch := shift() % 3
+			return []chart.Task{
+				{Name: "Design", Start: day, End: day.AddDate(0, 0, 5)},
+				{Name: "Build", Start: day.AddDate(0, 0, 4), End: day.AddDate(0, 0, 14+stretch)},
+				{Name: "Test", Start: day.AddDate(0, 0, 12), End: day.AddDate(0, 0, 18+stretch)},
+				{Name: "Ship", Start: day.AddDate(0, 0, 18+stretch), End: day.AddDate(0, 0, 20+stretch)},
+			}
 		}, at, chart.GanttOptions{})
 	})
 }
 
-func demoNetworkGraph(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	at := intState(root, "at", -1)
-	root.Children(func() {
-		names := []string{"Ada", "Bo", "Cy", "Di", "Ed", "Flo"}
-		edges := []chart.Edge{{From: 0, To: 1}, {From: 1, To: 2}, {From: 2, To: 0}, {From: 2, To: 3}, {From: 3, To: 4}, {From: 4, To: 5}}
-		was := *at
-		if chart.NetworkGraph(c, "Friends", names, edges, at, chart.NetworkGraphOptions{}).Changed() {
-			if *at != was {
-				log(fmt.Sprintf("chose %d", *at))
+func demoNetworkGraph(log func(string)) {
+	at, was := ui.NewSignal(-1), -1
+	names := []string{"Ada", "Bo", "Cy", "Di", "Ed", "Flo"}
+	edges := []chart.Edge{{From: 0, To: 1}, {From: 1, To: 2}, {From: 2, To: 0}, {From: 2, To: 3}, {From: 3, To: 4}, {From: 4, To: 5}}
+	ui.Column().Style(s.Width(520)).Children(func() {
+		chart.NetworkGraph("Friends", names, edges, at, chart.NetworkGraphOptions{}).OnChange(func() {
+			if at.Peek() != was {
+				was = at.Peek()
+				log(fmt.Sprintf("chose %d", was))
 			} else {
 				log("moved a node")
 			}
-		}
+		})
 	})
 }

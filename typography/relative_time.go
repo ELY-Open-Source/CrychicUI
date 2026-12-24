@@ -1,74 +1,65 @@
 package typography
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// RelativeTimeOptions override the English relative-time copy.
+// RelativeTimeOptions override the English relative-time copy, read once.
 type RelativeTimeOptions struct {
 	Now, Minute, Hour, Day string
 	AgoSuffix, InPrefix    string
 }
 
 // RelativeTime is relative text updating with the clock.
-func RelativeTime(c *ui.Context, when time.Time, o RelativeTimeOptions) ui.Element {
-	if o.Now == "" {
-		o.Now = "now"
+func RelativeTime(when func() time.Time, o RelativeTimeOptions) ui.Element {
+	need("RelativeTime", "", "when", when)
+	o = RelativeTimeOptions{
+		Now: cmp.Or(o.Now, "now"), Minute: cmp.Or(o.Minute, "min"), Hour: cmp.Or(o.Hour, "hr"), Day: cmp.Or(o.Day, "d"),
+		AgoSuffix: cmp.Or(o.AgoSuffix, " ago"), InPrefix: cmp.Or(o.InPrefix, "in "),
 	}
-	if o.Minute == "" {
-		o.Minute = "min"
-	}
-	if o.Hour == "" {
-		o.Hour = "hr"
-	}
-	if o.Day == "" {
-		o.Day = "d"
-	}
-	if o.AgoSuffix == "" {
-		o.AgoSuffix = " ago"
-	}
-	if o.InPrefix == "" {
-		o.InPrefix = "in "
-	}
-	now := c.Now()
-	future := when.After(now)
-	d := now.Sub(when)
-	if d < 0 {
-		d = -d
-	}
-	text := o.Now
-	var unit time.Duration
-	if d >= 24*time.Hour {
-		unit = 24 * time.Hour
-		text = fmt.Sprintf("%d %s", d/unit, o.Day)
-	} else if d >= time.Hour {
-		unit = time.Hour
-		text = fmt.Sprintf("%d %s", int(d.Hours()), o.Hour)
-	} else if d >= time.Minute {
-		unit = time.Minute
-		text = fmt.Sprintf("%d %s", int(d.Minutes()), o.Minute)
-	}
-	var next time.Duration
+	c, tick := ui.Current(), ui.NewSignal(0)
+	// Text and timer share one look at the clock.
+	now := ui.NewMemoFunc(func() wording {
+		tick.Get()
+		return relative(c.Now().Sub(when()), o)
+	}, nil)
+	cancel := func() {}
+	ui.OnCleanup(func() { cancel() })
+	ui.Effect(func() {
+		next := now.Get().next
+		cancel()
+		cancel = c.After(next, func() { tick.Set(tick.Peek() + 1) })
+	})
+	return crossFade(ui.Text(func() string { return now.Get().text }))
+}
+
+// wording is a text and how long it holds.
+type wording struct {
+	text string
+	next time.Duration
+}
+
+// relative words an age and tells when that changes.
+func relative(age time.Duration, o RelativeTimeOptions) wording {
+	d, future := age.Abs(), age < 0
+	unit, name := time.Minute, o.Minute
 	switch {
 	case d < time.Minute && future:
-		next = d + time.Minute
+		return wording{o.Now, d + time.Minute}
 	case d < time.Minute:
-		next = time.Minute - d
-	case future:
-		next = d%unit + time.Millisecond
-	default:
-		next = unit - d%unit
+		return wording{o.Now, time.Minute - d}
+	case d >= 24*time.Hour:
+		unit, name = 24*time.Hour, o.Day
+	case d >= time.Hour:
+		unit, name = time.Hour, o.Hour
 	}
-	if d >= time.Minute {
-		if future {
-			text = o.InPrefix + text
-		} else {
-			text += o.AgoSuffix
-		}
+	text := fmt.Sprintf("%d %s", d/unit, name)
+	if future {
+		return wording{o.InPrefix + text, d%unit + time.Millisecond}
 	}
-	c.After(next)
-	return ui.Text(c, text).ContentTransition(ui.ContentTransition{})
+	return wording{text + o.AgoSuffix, unit - d%unit}
 }

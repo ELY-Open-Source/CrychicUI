@@ -1,22 +1,19 @@
 package button
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var solidLook = s.Of(s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Accent),
+	s.Hover(s.Background(s.Palette.AccentHover)), s.Pressed(s.Background(s.Palette.AccentPressed)))
+
 // Solid is an accent button with animated hover and press.
-func Solid(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := textBase(c, label).TextColor(t.AccentText)
-	bg := t.Accent
-	if b.Pressed() {
-		bg = t.AccentPressed
-	} else if b.Hovered() {
-		bg = t.AccentHover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() { ui.Text(c, label).SingleLine() })
-	kit.Clicked(b, sound.Tap)
-	return b
+func Solid[L ui.StringValue](label L, onClick func()) ui.Element {
+	return solid("Solid", label, onClick)
+}
+
+func solid[L ui.StringValue](name string, label L, onClick func()) ui.Element {
+	return textButton(name, label, sound.Tap, onClick).Style(solidLook).Children(func() { words(label) })
 }

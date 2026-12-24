@@ -1,19 +1,29 @@
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Grouped joins rows with separators; row changes spring.
-func Grouped(c *ui.Context, rows []func()) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).FillWidth().Border(1, t.Border).Radius(t.Radius).Clip().Background(t.Background).
-		Children(func() {
-			for i, row := range rows {
-				ui.Column(c).Key(i).FillWidth().Transition(collapseMotion).Children(func() {
-					if i > 0 {
-						ui.Box(c).FillWidth().Height(1).Background(t.Border)
-					}
-					ui.Column(c).Padding(t.Space(2), t.Space(3)).Children(row)
-				})
-			}
+func Grouped[T any, K comparable, V ui.ListValue[T]](rows V, key func(T) K, row func(T)) ui.Element {
+	need("Grouped", "rows", rows)
+	need("Grouped", "row", row)
+	read := kit.List[T](rows)
+	first := func(k K) func() bool {
+		return func() bool {
+			all := read()
+			return len(all) == 0 || key(all[0]) == k
+		}
+	}
+	return ui.Column().Style(s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(kit.Radius(1)), s.Overflow(s.Clip),
+		s.Background(s.Palette.Background)).Children(func() {
+		each("Grouped", rows, key, func(it T) {
+			ui.Column().Style(ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true, Size: true}), folds, s.Width(s.Fill)).Children(func() {
+				ui.Box().Style(hairs, s.NoShrink(true)).Hidden(first(key(it)))
+				ui.Column().BaseStyle(s.Padding(8, 12)).Children(func() { row(it) })
+			})
 		})
+	})
 }

@@ -3,17 +3,16 @@ package fx
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
 
 // FlowingText fills text with gradient stops that keep moving.
-func FlowingText(c *ui.Context, text string) ui.Element {
-	s := headline(c, text)
-	t := c.Theme()
-	e := filled(c, s)
-	o := shader.Options{Uniforms: map[string]any{"A": t.Accent, "B": t.Success, "Shift": phase(c, e, 4*time.Second), "Flow": 1}}
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		paint.Fill(p, r, o, func() { p.RichText(r.X, r.Y, 0, s) })
+func FlowingText[V ui.StringValue](text V) ui.Element {
+	return shining(text, 4*time.Second, func(p *ui.Painter, r ui.Rect, k float32, words func(col s.Color)) {
+		t := p.Theme()
+		o := shader.Options{Uniforms: map[string]any{"A": t.Accent, "B": t.Success, "Shift": k, "Flow": 1}}
+		paint.Fill(p, r, o, func() { words(t.Text) })
 	})
 }

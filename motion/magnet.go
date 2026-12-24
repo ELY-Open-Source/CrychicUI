@@ -1,27 +1,28 @@
 package motion
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Magnet pulls content toward the pointer while it is near.
-func Magnet(c *ui.Context, content func()) ui.Element {
+func Magnet(content func()) ui.Element {
 	if content == nil {
 		panic("motion: Magnet needs content")
 	}
-	root := ui.Box(c).Padding(c.Theme().Space(6))
-	size := func() []float32 { b := root.LayoutBounds(); return []float32{b.W, b.H} }
-	used := size()
-	kit.Settle(c, root, used, size)
-	x, y, over := root.PointerPosition()
-	var dx, dy float32
-	a := ui.Bouncy
-	if over {
-		dx, dy, a = (x-used[0]/2)*0.25, (y-used[1]/2)*0.25, ui.Snappy
-	}
+	root := ui.Box().BaseStyle(s.Padding(24))
+	dx, dy := ui.NewAnimated(0, ui.Snappy), ui.NewAnimated(0, ui.Snappy)
+	pointing(root, func(x, y float32, over bool) {
+		if !over {
+			dx.Animate(0, ui.Bouncy)
+			dy.Animate(0, ui.Bouncy)
+			return
+		}
+		b := root.LayoutBounds()
+		dx.Set((x - b.W/2) * 0.25)
+		dy.Set((y - b.H/2) * 0.25)
+	})
 	return root.Children(func() {
-		in := ui.Box(c)
-		in.Translate(in.AnimateTo("x", dx, a), in.AnimateTo("y", dy, a)).Children(content)
+		ui.Box().Style(ui.LivePose(ui.AnimatedPose{X: dx, Y: dy})).Children(content)
 	})
 }

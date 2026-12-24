@@ -3,60 +3,52 @@ package input
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // inlineEdit is the shared click-to-edit behavior.
-func inlineEdit(c *ui.Context, value *string, size float32, bold bool, placeholder string) ui.Element {
+func inlineEdit(value *ui.Signal[string], size float32, weight s.Attr, placeholder string) ui.Element {
 	if value == nil {
 		panic("input: inline edit needs a value")
 	}
-	t := c.Theme()
-	root := ui.Box(c).FillWidth()
-	editing := ui.Local(root, "editing", func() bool { return false })
-	draft := ui.Local(root, "draft", func() string { return *value })
-	saved := ui.Local(root, "saved", func() bool { return false })
+	editing, draft := ui.NewSignal(false), ui.NewSignal("")
+	root := ui.Box().Style(filled)
 	return root.Children(func() {
-		if *saved {
-			*saved = false
-			root.SetChanged()
-			sound.Play(sound.Success)
-			kit.Log("InlineEdit", "saved", "count", len([]rune(*value)))
-		}
-		if !*editing {
-			text := *value
-			if text == "" {
-				text = placeholder
-			}
-			button := ui.ButtonBase(c).Label("Edit text").FillWidth().Justify(ui.Start).Padding(t.Space(1), 0).TextColor(t.Text)
-			kit.Press(button).Children(func() {
-				e := ui.Text(c, text).FontSize(size)
-				if bold {
-					e.Bold()
+		ui.Show(editing, func() {
+			in := themed(draft, placeholder)
+			in.AutoFocus().Label("Edit text").BaseStyle(s.Cursor(s.CursorText), s.Padding(4, 0)).Style(s.Background(s.Palette.Surface))
+			in.OnTextKey(func(k ui.TextKey) bool {
+				switch k.Key {
+				case ui.KeyEnter:
+					text := k.Text()
+					editing.Set(false)
+					if text != value.Peek() {
+						value.Set(text)
+						root.SetChanged()
+					}
+					sound.Play(sound.Success)
+					kit.Log("InlineEdit", "saved", "count", len([]rune(text)))
+					return true
+				case ui.KeyEscape:
+					editing.Set(false)
+					return true
 				}
-			})
-			if button.Clicked() {
-				*draft = *value
-				*editing = true
-			}
-			return
-		}
-		in := ui.TextInput(c, draft).FillWidth().AutoFocus().Placeholder(placeholder).Padding(t.Space(1), 0)
-		in.OnTextKey(func(k ui.TextKey) bool {
-			switch k.Key {
-			case ui.KeyEnter:
-				*draft = k.Text()
-				*value = *draft
-				*editing = false
-				*saved = true
-				return true
-			case ui.KeyEscape:
-				*draft = *value
-				*editing = false
-				return true
-			default:
 				return false
-			}
+			})
+		}, func() {
+			b := ui.ButtonBase().Label("Edit text").BaseStyle(across, s.Padding(4, 0)).Style(filled, s.TextColor(s.Palette.Text))
+			kit.Press(b).OnClick(func() {
+				draft.Set(value.Peek())
+				editing.Set(true)
+			}).Children(func() {
+				ui.Text(func() string {
+					if value.Get() == "" {
+						return placeholder
+					}
+					return value.Get()
+				}).Style(s.FontSize(kit.Rem(size)), weight)
+			})
 		})
 	})
 }
@@ -68,9 +60,7 @@ type InlineEditOptions struct {
 }
 
 // InlineEdit turns text into an input and saves with Enter.
-func InlineEdit(c *ui.Context, value *string, o InlineEditOptions) ui.Element {
-	if o.Placeholder == "" {
-		o.Placeholder = "Empty text"
-	}
-	return inlineEdit(c, value, c.Theme().FontSize, false, o.Placeholder)
+func InlineEdit(value *ui.Signal[string], o InlineEditOptions) ui.Element {
+	def(&o.Placeholder, "Empty text")
+	return inlineEdit(value, 1, s.Of(), o.Placeholder)
 }

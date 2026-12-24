@@ -4,20 +4,13 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Delta is a signed change colored up or down.
-func Delta(c *ui.Context, value float64) ui.Element {
-	if !finite(value) {
-		panic("display: Delta value must be finite")
-	}
-	t := c.Theme()
-	color := t.TextMuted
-	if value > 0 {
-		color = t.Success
-	} else if value < 0 {
-		color = t.Danger
-	}
-	return kit.Numeric(c, fmt.Sprintf("%+.1f", value)).TextColor(color)
+func Delta[V ui.FloatValue](value V) ui.Element {
+	at := checked(number(value, "Delta", "value"), finite, "display: Delta value must be finite")
+	return kit.Numeric(func() string { return fmt.Sprintf("%+.1f", at.Get()) }).
+		Style(s.TextColor(func() s.Color { return trend(at.Get()) }))
 }

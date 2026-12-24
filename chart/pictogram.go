@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,60 +19,64 @@ type PictogramOptions struct {
 	Format string
 }
 
+var (
+	pictRow   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Padding(4, 8))
+	pictName  = s.Of(s.Width(80), s.NoShrink(true))
+	pictIcons = s.Of(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(2))
+	pictIcon  = s.Of(s.Width(16), s.Height(16), s.NoShrink(true))
+)
+
 // Pictogram fills a row of icons per name.
-func Pictogram(c *ui.Context, label string, names []string, vs []float64, glyph string, at *int, o PictogramOptions) ui.Element {
-	values("Pictogram", label, names, vs)
-	finite("Pictogram", label, o.Per)
-	if o.Per < 0 {
-		panic(fmt.Sprintf("chart: Pictogram %q per must not be negative", label))
-	}
-	if o.Per == 0 {
-		o.Per = 1
-	}
-	most := 0
-	for _, v := range vs {
-		if v < 0 {
-			panic(fmt.Sprintf("chart: Pictogram %q values must not be negative", label))
-		}
-		most = max(most, int(math.Ceil(v/o.Per)))
-	}
-	if most > 100 {
-		panic(fmt.Sprintf("chart: Pictogram %q needs 100 icons a row at most; raise Per", label))
-	}
-	chosen("Pictogram", label, at, len(names))
+func Pictogram[N ui.ListValue[string], V ui.ListValue[float64]](label string, names N, vs V, glyph string, at *ui.Signal[int], o PictogramOptions) ui.Element {
 	def(&o.Format, "%g")
-	svg := icon.Must(glyph)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Role(ui.RoleList).Label(label)
+	readNames, nums := list[string](names), list[float64](vs)
+	per := o.Per
+	if per == 0 {
+		per = 1
+	}
+	most := func(d amounts) int { return int(math.Ceil(d.top / per)) }
+	data := laid("Pictogram", label, at, amounts.count, func() amounts {
+		names, vs := readNames(), nums()
+		values("Pictogram", label, names, vs)
+		finite("Pictogram", label, o.Per)
+		if o.Per < 0 {
+			panic(fmt.Sprintf("chart: Pictogram %q per must not be negative", label))
+		}
+		d := tally("Pictogram", label, names, vs)
+		if most(d) > 100 {
+			panic(fmt.Sprintf("chart: Pictogram %q needs 100 icons a row at most; raise Per", label))
+		}
+		return d
+	})
+	svg, c := icon.Must(glyph), ui.Current()
+	root := ui.Column().BaseStyle(funnelBase).Style(wide).Role(ui.RoleList).Label(label)
 	return root.Children(func() {
-		for i, v := range vs {
-			c.Key(names[i])
-			full := int(math.Round(v / o.Per))
-			tip := names[i] + ": " + fmt.Sprintf(o.Format, v)
-			row := kit.Press(ui.ButtonBase(c).Label(tip).Tooltip(tip).Checked(*at == i).FillWidth().Justify(ui.Start).Gap(t.Space(3)).
-				AlignItems(ui.Center).Padding(t.Space(1), t.Space(2)).Radius(t.Radius))
-			hover := t.SurfaceHover.Alpha(unit(row.Hovered() || *at == i))
-			row.Background(row.AnimateColor("bg", hover, ui.Snappy)).Children(func() {
-				kit.Muted(c, names[i]).Width(t.Space(20)).Shrink(0).NoWrap()
-				ui.Row(c).Wrap().Gap(t.Space(0.5)).Children(func() {
-					for k := range most {
-						c.Key(k)
-						ink := t.Border
-						if k < full {
-							ink = tone(t, i)
-						}
-						if *at >= 0 && *at != i && k < full {
-							ink = ink.Alpha(0.4)
-						}
-						glyphBox := ui.Icon(c, svg).Size(t.Space(4), t.Space(4))
-						glyphBox.TextColor(glyphBox.AnimateColor("ink", ink, ui.Snappy))
-						kit.Arrive(glyphBox, ui.Pose{Scale: 0.4, Fade: 1}, time.Duration(k)*20*time.Millisecond)
-					}
+		eachName(func() []string { return data.Get().names }, func(name string, i func() int) {
+			picked := func() bool { return at.Get() == i() }
+			row := kit.Press(ui.ButtonBase().BaseStyle(pictRow).Checked(picked)).
+				Style(wide, s.Justify(s.Start), s.Radius(kit.Radius(1)), s.Background(func() s.Color {
+					return s.Palette.SurfaceHover.Alpha(unit(picked()))
+				}), s.Hover(s.Background(s.Palette.SurfaceHover)))
+			part{root, at, "Pictogram"}.picks(row, i, func() string {
+				return name + ": " + fmt.Sprintf(o.Format, nth(data.Get().vs, i()))
+			}).Children(func() {
+				kit.Muted(name).BaseStyle(pictName).Style(s.NoWrap(true))
+				ui.Box().BaseStyle(pictIcons).Children(func() {
+					each(func() int { return most(data.Get()) }, func(k int) {
+						shape := ui.Icon(svg).BaseStyle(pictIcon).Style(recolor, s.TextColor(func() s.Color {
+							t := c.Theme()
+							if k >= int(math.Round(nth(data.Get().vs, i())/per)) {
+								return t.Border
+							}
+							if at.Get() >= 0 && !picked() {
+								return tone(t, max(i(), 0)).Alpha(0.4)
+							}
+							return tone(t, max(i(), 0))
+						}))
+						kit.Arrive(shape, kit.From{Scale: 0.4, Fade: 1}, time.Duration(k)*20*time.Millisecond)
+					})
 				})
 			})
-			if row.Clicked() {
-				pick(root, at, i, "Pictogram")
-			}
-		}
+		})
 	})
 }

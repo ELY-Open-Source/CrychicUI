@@ -4,17 +4,19 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Figure is an image with a caption fading in.
-func Figure(c *ui.Context, image *ui.Bitmap, caption string) ui.Element {
+func Figure(image func() *ui.Bitmap, caption string) ui.Element {
+	const bad = "display: Figure needs an image"
 	if image == nil {
-		panic("display: Figure needs an image")
+		panic(bad)
 	}
-	t := c.Theme()
-	return ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(2)).Children(func() {
-		Picture(c, image, PictureOptions{})
-		kit.Arrive(kit.Muted(c, caption).FontSize(t.Rem(0.85)), ui.Pose{Fade: 1}, 60*time.Millisecond)
+	photo := checked(image, func(b *ui.Bitmap) bool { return b != nil }, bad)
+	return ui.Column().BaseStyle(stackBase, s.MaxWidth(s.Percent(100))).Children(func() {
+		Picture(photo.Get, PictureOptions{})
+		kit.Arrive(kit.Muted(caption).Style(s.FontSize(kit.Rem(0.85))), kit.From{Fade: 1}, 60*time.Millisecond)
 	})
 }

@@ -3,31 +3,31 @@ package motion
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FlipCard shows front or back; a click turns it over.
-func FlipCard(c *ui.Context, label string, flipped *bool, front, back func()) ui.Element {
+func FlipCard(label string, flipped *ui.Signal[bool], front, back func()) ui.Element {
 	if label == "" || flipped == nil || front == nil || back == nil {
 		panic("motion: FlipCard needs a label, a flipped pointer and two faces")
 	}
-	t := c.Theme()
-	root := ui.ButtonBase(c).Label(label)
-	if kit.Clicked(root, sound.Swipe) {
-		*flipped = !*flipped
+	root := ui.ButtonBase().Label(label).Checked(flipped)
+	kit.OnClick(root, sound.Swipe, func() {
+		flipped.Set(!flipped.Peek())
 		root.SetChanged()
-		kit.Log("FlipCard", "flipped", "back", *flipped)
+		kit.Log("FlipCard", "flipped", "back", flipped.Peek())
+	})
+	turn, depth := ui.AnimateTo(func() float32 { return 180 * unit(flipped.Get()) }, ui.Snappy), kit.Space(200)
+	face := func(from float32, content func()) {
+		kit.Card().BaseStyle(s.Padding(16)).Style(cell, s.BackfaceHidden(true), ui.LivePose(func() s.Transform {
+			return s.Transform{RotateY: turn.Get() + from, Perspective: depth()}
+		})).Children(content)
 	}
-	var target float32
-	if *flipped {
-		target = 180
-	}
-	turn := root.AnimateTo("turn", target, ui.Snappy)
-	depth := t.Space(200)
-	return kit.Press(root.Checked(*flipped)).Children(func() {
-		ui.Grid(c).Columns(1).Children(func() {
-			kit.Card(c).Padding(t.Space(4)).ColumnStart(1).RowStart(1).RotateY(turn).Perspective(depth).BackfaceHidden().Children(front)
-			kit.Card(c).Padding(t.Space(4)).ColumnStart(1).RowStart(1).RotateY(turn + 180).Perspective(depth).BackfaceHidden().Children(back)
+	return kit.Press(root).Children(func() {
+		ui.Box().Style(piled).Children(func() {
+			face(0, front)
+			face(180, back)
 		})
 	})
 }

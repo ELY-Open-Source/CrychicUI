@@ -3,27 +3,29 @@ package display
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // KPI pairs a big number with a sliding trend arrow.
-func KPI(c *ui.Context, label string, value, delta float64) ui.Element {
-	if !finite(delta) {
-		panic("display: KPI delta must be finite")
-	}
-	t := c.Theme()
-	name, color := "minus", t.TextMuted
-	if delta > 0 {
-		name, color = "trending-up", t.Success
-	} else if delta < 0 {
-		name, color = "trending-down", t.Danger
-	}
-	return ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1)).Children(func() {
-		kit.Muted(c, label).FontSize(t.Rem(0.85))
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			kit.Numeric(c, formatNumber(c, value)).Bold().FontSize(t.Rem(2))
-			arrow := ui.Icon(c, icon.Must(name)).Size(16, 16).TextColor(color)
-			kit.Arrive(arrow, ui.Pose{X: -4, Fade: 1}, 0)
+func KPI[V, D ui.FloatValue](label string, value V, delta D) ui.Element {
+	who := named("KPI", label)
+	at := number(value, who, "value")
+	change := checked(number(delta, who, "delta"), finite, "display: KPI delta must be finite")
+	return ui.Column().BaseStyle(s.AlignSelf(s.Start), s.Gap(4)).Children(func() {
+		kit.Muted(label).Style(s.FontSize(kit.Rem(0.85)))
+		ui.Box().BaseStyle(valueBase).Children(func() {
+			kit.Numeric(formatNumber(at)).Style(s.FontWeight(s.Bold), s.FontSize(kit.Rem(2)))
+			arrow := ui.Icon(func() *ui.SVG {
+				switch d := change.Get(); {
+				case d > 0:
+					return icon.Must("trending-up")
+				case d < 0:
+					return icon.Must("trending-down")
+				}
+				return icon.Must("minus")
+			}).Style(s.Size(16, 16), s.TextColor(func() s.Color { return trend(change.Get()) }))
+			kit.Arrive(arrow, kit.From{X: -4, Fade: 1}, 0)
 		})
 	})
 }

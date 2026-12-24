@@ -7,10 +7,10 @@ import (
 )
 
 // GradientBackdrop fills behind content from accent to surface, turning slowly.
-func GradientBackdrop(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	turn := 360 * phase(c, root, 20*time.Second)
-	return root.LinearGradient(ui.LinearGradient{From: t.Accent.Mix(t.Surface, 0.7), To: t.Surface, Angle: 135 + turn,
-		Oklab: true}).Children(content)
+func GradientBackdrop(content func()) ui.Element {
+	return scene(content).Draw(loops(20*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
+		p.FillGradient(r, ui.LinearGradient{From: mix(t, t.Accent, t.Surface, 0.7), To: t.Surface, Angle: 135 + 360*k,
+			Oklab: true}, t.Radius)
+	})).Children(content)
 }

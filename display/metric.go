@@ -6,9 +6,10 @@ import (
 )
 
 // Metric is a rolling value with a caller's unit.
-func Metric(c *ui.Context, value float64, unit string) ui.Element {
+func Metric[V ui.FloatValue](value V, unit string) ui.Element {
 	if unit == "" {
 		panic("display: Metric needs a unit")
 	}
-	return kit.Numeric(c, formatNumber(c, value)+" "+unit)
+	shown := formatNumber(number(value, named("Metric", unit), "value"))
+	return kit.Numeric(func() string { return shown() + " " + unit })
 }

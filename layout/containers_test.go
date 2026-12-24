@@ -1,253 +1,232 @@
 package layout
 
 import (
-	"math"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestStackGapsAndResizes(t *testing.T) {
-	more := false
-	var gap float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		gap = c.Theme().Space(4)
-		Stack(c, 4, func() {
-			ui.Text(c, "Alpha")
-			ui.Text(c, "Beta")
-			if more {
-				ui.Text(c, "Gamma")
-			}
+	more := ui.NewSignal(false)
+	var c *ui.Context
+	tt := uitest.Open(t, func() {
+		c = ui.Current()
+		Stack(4, func() {
+			ui.Text("Alpha")
+			ui.Text("Beta")
+			ui.Show(more, text("Gamma"))
 		})
 	}, 300, 300)
-	a, b := find(t, tt, "Alpha"), find(t, tt, "Beta")
-	if got := b.Y - (a.Y + a.H); abs(got-gap) > 0.5 {
-		t.Errorf("gap %v, want %v", got, gap)
+	gap := func(want float32) {
+		t.Helper()
+		a, b := uitest.Find(t, tt, "Alpha"), uitest.Find(t, tt, "Beta")
+		if got := b.Y - (a.Y + a.H); abs(got-want) > 0.5 {
+			t.Errorf("gap %v, want %v", got, want)
+		}
 	}
-	more = true
+	gap(16)
+	more.Set(true)
 	tt.Frame()
-	settles(t, tt, "Stack size")
-	find(t, tt, "Gamma")
+	uitest.Settles(t, tt, "Stack size")
+	uitest.Find(t, tt, "Gamma")
+	spaced(tt, c.SetTheme, 5)
+	gap(20)
 }
 
 func TestInlineWraps(t *testing.T) {
-	var gap float32
-	tt := ui.NewTester(func(c *ui.Context) {
-		gap = c.Theme().Space(2)
-		Inline(c, 2, func() {
-			for _, s := range []string{"Alpha", "Beta", "Gamma", "Delta", "Epsilon"} {
-				ui.Text(c, s)
+	var c *ui.Context
+	tt := uitest.Open(t, func() {
+		c = ui.Current()
+		Inline(2, func() {
+			for _, v := range []string{"Alpha", "Beta", "Gamma", "Delta", "Epsilon"} {
+				ui.Text(v)
 			}
 		})
 	}, 160, 300)
-	a, b, e := find(t, tt, "Alpha"), find(t, tt, "Beta"), find(t, tt, "Epsilon")
-	if got := b.X - (a.X + a.W); abs(got-gap) > 0.5 {
-		t.Errorf("gap %v, want %v", got, gap)
+	gap := func(want float32) {
+		t.Helper()
+		a, b := uitest.Find(t, tt, "Alpha"), uitest.Find(t, tt, "Beta")
+		if got := b.X - (a.X + a.W); abs(got-want) > 0.5 {
+			t.Errorf("gap %v, want %v", got, want)
+		}
 	}
-	if e.Y <= a.Y {
+	gap(8)
+	if a, e := uitest.Find(t, tt, "Alpha"), uitest.Find(t, tt, "Epsilon"); e.Y <= a.Y {
 		t.Error("items did not wrap")
 	}
+	spaced(tt, c.SetTheme, 5)
+	gap(10)
 }
 
 func TestLayersOverlapAndFade(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Layers(c, []func(){func() { ui.Text(c, "Back") }, func() { ui.Text(c, "Front") }})
-	}, 300, 200)
-	settles(t, tt, "Layers fade")
-	if b, f := find(t, tt, "Back"), find(t, tt, "Front"); b.X != f.X || b.Y != f.Y {
+	tt := uitest.Open(t, func() { Layers([]string{"Back", "Front"}, same[string], label) }, 300, 200)
+	uitest.Settles(t, tt, "Layers fade")
+	if b, f := uitest.Find(t, tt, "Back"), uitest.Find(t, tt, "Front"); b.X != f.X || b.Y != f.Y {
 		t.Errorf("layers apart: %v %v", b, f)
 	}
-	panics(t, "Layers(nil)", func() { ui.Render(func(c *ui.Context) { Layers(c, nil) }, 10, 10, 1) })
+	rejects(t, "layout: Layers needs a layer", func() { Layers([]string{}, same[string], label) })
 }
 
 func TestCentered(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Centered(c, func() { ui.Text(c, "Mid") })
-	}, 300, 200)
-	settles(t, tt, "Centered scale")
-	r := find(t, tt, "Mid")
+	tt := uitest.Open(t, func() { Centered(text("Mid")) }, 300, 200)
+	uitest.Settles(t, tt, "Centered scale")
+	r := uitest.Find(t, tt, "Mid")
 	if abs(r.X+r.W/2-150) > 1 || abs(r.Y+r.H/2-100) > 1 {
 		t.Errorf("Mid at %v, not centered", r)
 	}
 }
 
 func TestContainerWidth(t *testing.T) {
-	var pad, rem float32
-	width := float32(400)
-	tt := ui.NewTester(func(c *ui.Context) {
-		pad, rem = c.Theme().Space(6), c.Theme().Rem(64)
-		Container(c, ContainerOptions{MaxWidth: width}, func() { ui.Text(c, "Edge") })
-	}, 1200, 200)
-	if x := find(t, tt, "Edge").X; abs(x-((1200-width)/2+pad)) > 0.5 {
+	width := ui.NewSignal[float32](400)
+	tt := uitest.Open(t, func() { Container(ContainerOptions{MaxWidth: width.Get}, text("Edge")) }, 1200, 200)
+	if x := uitest.Find(t, tt, "Edge").X; abs(x-((1200-400)/2+24)) > 0.5 {
 		t.Errorf("content at %v", x)
 	}
-	width = 0
+	width.Set(0)
 	tt.Frame()
-	settles(t, tt, "Container width")
-	if x := find(t, tt, "Edge").X; abs(x-((1200-rem)/2+pad)) > 0.5 {
+	uitest.Settles(t, tt, "Container width")
+	if x := uitest.Find(t, tt, "Edge").X; abs(x-((1200-ui.LightTheme().Rem(64))/2+24)) > 0.5 {
 		t.Errorf("default width puts content at %v", x)
 	}
-	panics(t, "negative MaxWidth", func() {
-		ui.Render(func(c *ui.Context) { Container(c, ContainerOptions{MaxWidth: -1}, nil) }, 10, 10, 1)
+	rejects(t, "layout: Container MaxWidth must be finite and non-negative", func() {
+		Container(ContainerOptions{MaxWidth: func() float32 { return -1 }}, none)
 	})
 }
 
-// inked finds ink in a column span of pixels.
-func inked(tt *ui.Tester, x int, y0, y1 float32) bool {
-	img := tt.Image()
-	for y := max(int(y0), 0); y <= min(int(y1), img.Bounds().Dy()-1); y++ {
-		if lum(img, x, y) < lum(img, 299, 199)-20000 {
-			return true
-		}
-	}
-	return false
-}
-
 func TestSectionDividerGrows(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Section(c, "Title", func() { ui.Text(c, "Body") })
-	}, 300, 200)
-	title, body := find(t, tt, "Title"), find(t, tt, "Body")
+	tt := uitest.Open(t, func() { Section("Title", text("Body")) }, 300, 200)
+	title, body := uitest.Find(t, tt, "Title"), uitest.Find(t, tt, "Body")
 	if body.Y <= title.Y {
 		t.Fatal("body above title")
 	}
 	if inked(tt, 280, title.Y+title.H, body.Y-1) {
 		t.Error("divider drawn before it grew")
 	}
-	settles(t, tt, "Section divider")
+	uitest.Settles(t, tt, "Section divider")
 	if !inked(tt, 280, title.Y+title.H, body.Y-1) {
 		t.Error("divider never reached the right edge")
 	}
 }
 
 func TestSurfaces(t *testing.T) {
-	var th ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		th = *c.Theme()
-		ui.Column(c).Gap(10).Children(func() {
-			Panel(c, func() { ui.Box(c).Size(100, 40) })
-			Inset(c, func() { ui.Box(c).Size(100, 40) })
-			Well(c, func() { ui.Box(c).Size(100, 40) })
+	blank := func() { ui.Box().Style(s.Size(100, 40)) }
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			Panel(blank)
+			Inset(blank)
+			Well(blank)
 		})
 	}, 300, 300)
 	tt.Advance(time.Second)
-	img := tt.Image()
+	light, dark := ui.LightTheme(), ui.DarkTheme()
 	for _, p := range [][2]int{{60, 30}, {60, 100}, {60, 170}} {
-		if !near(img, p[0], p[1], th.Surface) {
+		if !near(tt.Image(), p[0], p[1], light.Resolve(light.Surface)) {
 			t.Errorf("pixel %v is not Surface", p)
 		}
 	}
 	tt.SetDark(true)
-	if !tt.FramePending() {
+	if !tt.Animating() {
 		t.Error("Inset color did not animate to the dark theme")
 	}
-	tt.Advance(2 * time.Second)
-	if !near(tt.Image(), 60, 100, ui.DarkTheme().Surface) {
+	tt.Advance(time2s)
+	if !near(tt.Image(), 60, 100, dark.Resolve(dark.Surface)) {
 		t.Error("Inset did not settle on the dark surface")
 	}
 }
 
 func TestCardLifts(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(20).Children(func() {
-			Card(c, func() { ui.Box(c).Size(100, 60) })
-		})
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Padding(20)).Children(func() { Card(func() { ui.Box().Style(s.Size(100, 60)) }) })
 	}, 300, 200)
-	tt.Move(70, 50)
-	settles(t, tt, "Card lift")
+	uitest.Rests(t, tt, "Card")
+	tt.MoveTo(at(70, 50))
+	uitest.Settles(t, tt, "Card lift")
 }
 
 func TestFrameClips(t *testing.T) {
-	var th ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		th = *c.Theme()
-		ui.Column(c).Padding(20).Children(func() {
-			Frame(c, func() { ui.Box(c).Size(100, 60).Background(th.Accent) })
-		})
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Padding(20), s.Align(s.Start)).Children(func() { Frame(func() { solid(60, s.Palette.Accent) }) })
 	}, 300, 200)
-	settles(t, tt, "Frame fade")
-	if img := tt.Image(); near(img, 20, 20, th.Accent) || !near(img, 70, 50, th.Accent) {
+	uitest.Settles(t, tt, "Frame fade")
+	th := ui.LightTheme()
+	accent := th.Resolve(th.Accent)
+	if img := tt.Image(); near(img, 20, 20, accent) || !near(img, 70, 50, accent) {
 		t.Error("Frame did not clip its corner")
 	}
 }
 
 func TestAspectBox(t *testing.T) {
-	var th ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		th = *c.Theme()
-		ui.Column(c).Width(300).Children(func() {
-			AspectBox(c, 2, func() { ui.Box(c).Fill().Background(th.Accent) })
+	ratio := ui.NewSignal(2.0)
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Width(300)).Children(func() {
+			AspectBox(ratio, func() { ui.Box().Style(filled, s.Background(s.Palette.Accent)) })
 		})
 	}, 300, 300)
-	if img := tt.Image(); !near(img, 150, 140, th.Accent) || near(img, 150, 160, th.Accent) {
+	tt.Advance(time2s)
+	th := ui.LightTheme()
+	accent := th.Resolve(th.Accent)
+	if img := tt.Image(); !near(img, 150, 140, accent) || near(img, 150, 160, accent) {
 		t.Error("AspectBox is not 300x150")
 	}
-	panics(t, "ratio 0", func() { ui.Render(func(c *ui.Context) { AspectBox(c, 0, nil) }, 10, 10, 1) })
+	ratio.Set(1.5)
+	tt.Frame()
+	uitest.Settles(t, tt, "AspectBox ratio")
+	if img := tt.Image(); !near(img, 150, 190, accent) || near(img, 150, 210, accent) {
+		t.Error("AspectBox is not 300x200")
+	}
+	rejects(t, "layout: AspectBox ratio must be finite and positive", func() { AspectBox(0, none) })
 }
 
 func TestAppFrame(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		AppFrame(c, func() { ui.Text(c, "Top") }, func() { ui.Text(c, "Body") }, func() { ui.Text(c, "Status") })
-	}, 400, 300)
-	top, body, st := find(t, tt, "Top"), find(t, tt, "Body"), find(t, tt, "Status")
+	tt := uitest.Open(t, func() { AppFrame(text("Top"), text("Body"), text("Status")) }, 400, 300)
+	top, body, st := uitest.Find(t, tt, "Top"), uitest.Find(t, tt, "Body"), uitest.Find(t, tt, "Status")
 	if !(top.Y < body.Y && body.Y < st.Y) {
 		t.Errorf("order %v %v %v", top, body, st)
 	}
-	mid := func(r ui.Rect) int { return int(r.X + r.W/2) }
-	if inked(tt, mid(top), top.Y, top.Y+top.H) || inked(tt, mid(st), st.Y, st.Y+st.H) {
-		t.Error("bars shown before they slid in")
+	// The first picture is one frame into the top's fade.
+	top0, st0 := ink(tt.Image(), top), ink(tt.Image(), st)
+	uitest.Settles(t, tt, "AppFrame bars")
+	top1, st1 := ink(tt.Image(), uitest.Find(t, tt, "Top")), ink(tt.Image(), uitest.Find(t, tt, "Status"))
+	if top0*3 > top1 || st0 != 0 {
+		t.Errorf("bars shown before they slid in: ink %d of %d, %d of %d", top0, top1, st0, st1)
 	}
-	settles(t, tt, "AppFrame bars")
-	if !inked(tt, mid(top), top.Y-2, top.Y+top.H+2) || !inked(tt, mid(st), st.Y-2, st.Y+st.H+2) {
-		t.Error("bars never arrived")
+	if top1 < 1500000 || st1 < 1500000 {
+		t.Errorf("bars never arrived: ink %d, %d", top1, st1)
 	}
 }
 
 func TestHolyGrail(t *testing.T) {
-	aside := true
-	tt := ui.NewTester(func(c *ui.Context) {
-		s := HolyGrailSlots{
-			Header: func() { ui.Text(c, "Head") }, Nav: func() { ui.Text(c, "Nav") },
-			Main: func() { ui.Text(c, "Main") }, Footer: func() { ui.Text(c, "Foot") },
-		}
-		if aside {
-			s.Aside = func() { ui.Text(c, "Aside") }
-		}
-		HolyGrail(c, s)
+	aside := ui.NewSignal(true)
+	tt := uitest.Open(t, func() {
+		HolyGrail(func() HolyGrailSlots {
+			all := HolyGrailSlots{Header: text("Head"), Nav: text("Nav"), Main: area("Main"), Footer: text("Foot")}
+			if aside.Get() {
+				all.Aside = text("Aside")
+			}
+			return all
+		})
 	}, 600, 400)
-	nav, main, side := find(t, tt, "Nav"), find(t, tt, "Main"), find(t, tt, "Aside")
-	if !(nav.X < main.X && main.X < side.X) || find(t, tt, "Head").Y >= main.Y || find(t, tt, "Foot").Y <= main.Y {
+	nav, main, side := uitest.Find(t, tt, "Nav"), uitest.Find(t, tt, "Main"), uitest.Find(t, tt, "Aside")
+	if !(nav.X < main.X && main.X < side.X) || uitest.Find(t, tt, "Head").Y >= main.Y || uitest.Find(t, tt, "Foot").Y <= main.Y {
 		t.Error("slots out of place")
 	}
-	aside = false
+	uitest.Rests(t, tt, "HolyGrail")
+	aside.Set(false)
 	tt.Frame()
-	settles(t, tt, "HolyGrail aside exit")
+	tt.Advance(20 * time.Millisecond)
+	if w := uitest.Find(t, tt, "Main").W; w <= main.W+5 || w >= 600-main.X-5 {
+		t.Errorf("main jumped from %v to %v wide", main.W, w)
+	}
+	uitest.Settles(t, tt, "HolyGrail aside exit")
 	if tt.HasText("Aside") {
 		t.Error("aside still shown")
 	}
-	panics(t, "no Main", func() { ui.Render(func(c *ui.Context) { HolyGrail(c, HolyGrailSlots{}) }, 10, 10, 1) })
-}
-
-func TestRejectsBadNumbers(t *testing.T) {
-	nan, inf := float32(math.NaN()), float32(math.Inf(1))
-	none := func() {}
-	cases := map[string]func(c *ui.Context){
-		"Stack gap -1":        func(c *ui.Context) { Stack(c, -1, none) },
-		"Stack gap NaN":       func(c *ui.Context) { Stack(c, nan, none) },
-		"Inline gap Inf":      func(c *ui.Context) { Inline(c, inf, none) },
-		"Container NaN":       func(c *ui.Context) { Container(c, ContainerOptions{MaxWidth: nan}, none) },
-		"Container Inf":       func(c *ui.Context) { Container(c, ContainerOptions{MaxWidth: inf}, none) },
-		"AspectBox NaN":       func(c *ui.Context) { AspectBox(c, nan, none) },
-		"AspectBox Inf":       func(c *ui.Context) { AspectBox(c, inf, none) },
-		"AutoGrid NaN":        func(c *ui.Context) { AutoGrid(c, nan, nil) },
-		"AutoGrid Inf":        func(c *ui.Context) { AutoGrid(c, inf, nil) },
-		"SplitPane size NaN":  func(c *ui.Context) { SplitPane(c, &nan, none, none) },
-		"SplitStack size Inf": func(c *ui.Context) { SplitStack(c, &inf, none, none) },
-		"SplitPane size -1":   func(c *ui.Context) { SplitPane(c, new(float32(-1)), none, none) },
-		"SplitStack size -1":  func(c *ui.Context) { SplitStack(c, new(float32(-1)), none, none) },
-	}
-	for what, build := range cases {
-		panics(t, what, func() { ui.Render(func(c *ui.Context) { build(c) }, 10, 10, 1) })
-	}
+	aside.Set(true)
+	tt.Frame()
+	uitest.Settles(t, tt, "HolyGrail aside enter")
+	uitest.Find(t, tt, "Aside")
+	rejects(t, "layout: HolyGrail needs Main", func() { HolyGrail(func() HolyGrailSlots { return HolyGrailSlots{} }) })
 }

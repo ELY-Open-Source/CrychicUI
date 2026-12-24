@@ -1,8 +1,12 @@
 package typography
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Truncate is one ellipsized line with a tooltip.
-func Truncate(c *ui.Context, text string) ui.Element {
-	return ui.Text(c, text).SingleLine().Tooltip(text).ContentTransition(ui.ContentTransition{})
+func Truncate[V ui.StringValue](text V) ui.Element {
+	need("Truncate", "", "text", text)
+	return crossFade(ui.Text(text)).Style(s.SingleLine(true)).Tooltip(text)
 }

@@ -4,29 +4,33 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PageHeaderOptions tune a PageHeader.
 type PageHeaderOptions struct {
-	// Subtitle shows under the title when set.
-	Subtitle string
+	// Subtitle follows; nil or empty shows none.
+	Subtitle func() string
 	// Actions fill the header's end when set.
 	Actions func()
 }
 
 // PageHeader shows a title, subtitle and actions; title slides in.
-func PageHeader(c *ui.Context, title string, o PageHeaderOptions) ui.Element {
-	t := c.Theme()
-	return ui.Row(c).FillWidth().Gap(t.Space(4)).Padding(t.Space(4), 0).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).Gap(t.Space(1)).Children(func() {
-			kit.Arrive(ui.Text(c, title).Bold().FontSize(t.Rem(1.6)), ui.Pose{X: -8, Fade: 1}, 0)
-			if o.Subtitle != "" {
-				kit.Arrive(kit.Muted(c, o.Subtitle), ui.Pose{X: -8, Fade: 1}, 60*time.Millisecond)
+func PageHeader[V ui.StringValue](title V, o PageHeaderOptions) ui.Element {
+	need("PageHeader", "title", title)
+	return ui.Box().BaseStyle(rowed, s.Gap(16), s.Padding(16, 0)).Style(s.Width(s.Fill)).Children(func() {
+		ui.Column().BaseStyle(s.Gap(4)).Style(equal).Children(func() {
+			head := ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(kit.Rem(1.6)))
+			kit.Arrive(head, kit.From{X: -8, Fade: 1}, 0)
+			if o.Subtitle != nil {
+				ui.Show(func() bool { return o.Subtitle() != "" }, func() {
+					kit.Arrive(kit.Muted(o.Subtitle), kit.From{X: -8, Fade: 1}, 60*time.Millisecond)
+				})
 			}
 		})
 		if o.Actions != nil {
-			ui.Row(c).Gap(t.Space(2)).Children(o.Actions)
+			ui.Box().BaseStyle(rowed, s.Gap(8)).Children(o.Actions)
 		}
 	})
 }

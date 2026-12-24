@@ -2,24 +2,31 @@ package display
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // IconBoxOptions tune an IconBox.
 type IconBoxOptions struct {
-	// Color tints the box and icon; zero is Accent.
-	Color ui.Color
+	// Color tints both and is followed; unset is Accent.
+	Color func() s.Color
 }
 
+var iconBoxBase = s.Of(s.AlignSelf(s.Start), s.Size(40, 40), s.Align(s.Center), s.Justify(s.Center), recolor)
+
 // IconBox is an icon in a tinted rounded square.
-func IconBox(c *ui.Context, name string, o IconBoxOptions) ui.Element {
-	if o.Color.A == 0 {
-		o.Color = c.Theme().Accent
+func IconBox(name string, o IconBoxOptions) ui.Element {
+	color := func() s.Color {
+		if o.Color != nil {
+			if c := o.Color(); paints(c) {
+				return c
+			}
+		}
+		return s.Palette.Accent
 	}
-	t := c.Theme()
-	box := ui.Column(c).AlignSelf(ui.Start).Size(t.Space(10), t.Space(10)).Center().Radius(t.Radius)
-	box.Background(box.AnimateColor("tint", o.Color.Alpha(0.14), ui.Snappy)).Children(func() {
-		ui.Icon(c, icon.Must(name)).Size(16, 16).TextColor(box.AnimateColor("icon", o.Color, ui.Snappy))
+	return ui.Column().BaseStyle(iconBoxBase).Style(s.Radius(kit.Radius(1)), s.TextColor(color),
+		s.Background(func() s.Color { return color().Alpha(0.14) })).Children(func() {
+		ui.Icon(icon.Must(name)).Style(s.Size(16, 16))
 	})
-	return box
 }

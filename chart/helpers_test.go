@@ -1,79 +1,35 @@
 package chart
 
 import (
-	"slices"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
+func pt(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
+
+func none() *ui.Signal[int] { return ui.NewSignal(-1) }
+
+func followed[T any](v T) *ui.Signal[T] { return ui.NewSignalFunc(v, nil) }
+
+// panics checks the whole panic text of a first render.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
+	uitest.Panics(t, want, func() { ui.Render(view, 500, 400, 1) })
 }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
-	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
-	}
-	tt.Frame()
-}
-
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
-}
-
-func render(view func(c *ui.Context)) { ui.Render(view, 500, 400, 1) }
-
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
-}
-
-// baseline fills Recent with Error, which chart never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Error)
-	}
-	return sound.Recent()
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Error {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+// themed sets *to from the theme inside a view.
+func themed[T any](to *T, read func(t *ui.Theme) T) {
+	c := ui.Current()
+	*to = ui.Untrack(func() T { return read(c.Theme()) })
 }
 
 func near(a, b uint8) bool { return a-b < 24 || b-a < 24 }
 
-// inked counts pixels near k inside r.
-func inked(tt *ui.Tester, r ui.Rect, k ui.Color) int {
+// inkedIn counts pixels near k inside r.
+func inkedIn(tt *ui.Tester, r ui.Rect, k s.Color) int {
 	img := tt.Image()
 	n := 0
 	for y := int(r.Y); y < int(r.Y+r.H); y++ {
@@ -85,3 +41,28 @@ func inked(tt *ui.Tester, r ui.Rect, k ui.Color) int {
 	}
 	return n
 }
+
+// chartCase is a chart, a tip and the tip's choice.
+type chartCase struct {
+	name string
+	view func(at *ui.Signal[int]) ui.Element
+	tip  string
+	want int
+}
+
+// runAll runs each case and fails when none ran.
+func runAll[C any](t *testing.T, cases []C, name func(k C) string, fn func(t *testing.T, k C)) {
+	t.Helper()
+	ran := 0
+	for _, k := range cases {
+		t.Run(name(k), func(t *testing.T) {
+			ran++
+			fn(t, k)
+		})
+	}
+	if ran == 0 {
+		t.Error("no case ran")
+	}
+}
+
+func (k chartCase) title() string { return k.name }

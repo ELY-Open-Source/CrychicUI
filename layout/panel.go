@@ -1,10 +1,15 @@
 package layout
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Panel is a bordered surface box; its size animates.
-func Panel(c *ui.Context, content func()) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).Gap(t.Space(2)).Padding(t.Space(4)).Background(t.Surface).Border(1, t.Border).
-		Radius(t.Radius).Transition(ui.ElementTransition{Size: true}).Children(content)
+func Panel(content func()) ui.Element {
+	need("Panel", "content", content)
+	return ui.Column().BaseStyle(s.Gap(8), s.Padding(16)).
+		Style(sized, s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(kit.Radius(1))).
+		Children(content)
 }

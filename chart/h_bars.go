@@ -2,9 +2,7 @@ package chart
 
 import (
 	"fmt"
-	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -13,29 +11,22 @@ import (
 type HBarsOptions = LineOptions
 
 // HBars draws horizontal bars, the first on top.
-func HBars(c *ui.Context, label string, labels []string, vs []float64, at *int, o HBarsOptions) ui.Element {
-	values("HBars", label, labels, vs)
-	chosen("HBars", label, at, len(labels))
+func HBars[L ui.ListValue[string], V ui.ListValue[float64]](label string, labels L, vs V, at *ui.Signal[int], o HBarsOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	up := slices.Clone(labels)
-	slices.Reverse(up)
-	y := mc.NewBand(up...).Padding(0.3, 0.15)
-	x := mc.NewLinear(extent(vs...)).Nice(4)
-	ticks := x.Ticks(4)
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: y.Ticks(), Bottom: ticks}, o.Height, func(area ui.Element) {
-			g := float64(grow(area))
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range ticks {
-					p.Line(mc.X(r, tick.At), r.Y, mc.X(r, tick.At), r.Y+r.H, 1, t.Border)
-				}
-			}))
-			for i, v := range vs {
-				c.Key(i)
-				mark(c, root, at, i, x.Span(0, v*g), y.Band(len(vs)-1-i), t.Accent, labels[i]+": "+fmt.Sprintf(o.Format, v), "HBars")
-			}
-		})
+	names, nums := list[string](labels), list[float64](vs)
+	return marked{comp: "HBars", h: o.Height, under: postsOnly, shape: flat}.show(label, at, func() board {
+		labels, vs := names(), nums()
+		values("HBars", label, labels, vs)
+		b := board{n: len(labels)}
+		y := upward(labels).Padding(0.3, 0.15)
+		x := mc.NewLinear(extent(vs...)).Nice(4)
+		b.left, b.bottom = y.Ticks(), x.Ticks(4)
+		for i, v := range vs {
+			b.bar(fmt.Sprint(i), labels[i]+": "+fmt.Sprintf(o.Format, v), i, 0, x.Span(0, v), y.Band(len(vs)-1-i), x.At(0))
+		}
+		return b
 	})
 }
+
+// postsOnly draws just the upright tick lines, clipped.
+func postsOnly(p *ui.Painter, r ui.Rect, b board, _ scene) { posts(p, r, b.axes) }

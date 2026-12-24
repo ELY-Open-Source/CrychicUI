@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -12,64 +13,64 @@ import (
 // SlopeOptions tune a Slope.
 type SlopeOptions = LineOptions
 
+var slopeName = s.Of(s.Margin(0, 0, 0, 10))
+
 // Slope joins each name's values across two columns.
-func Slope(c *ui.Context, label string, names []string, from, to Series, at *int, o SlopeOptions) ui.Element {
-	vals, cols := table("Slope", label, names, []Series{from, to})
-	chosen("Slope", label, at, len(names))
+func Slope[N ui.ListValue[string]](label string, names N, from, to func() Series, at *ui.Signal[int], o SlopeOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	lo, hi := mc.Extent(append(slices.Clone(vals[0]), vals[1]...)...)
-	if hi == lo {
-		hi = lo + 1
-	}
-	y := mc.NewLinear(lo, hi).Nice(4)
-	ticks := y.Ticks(4)
-	xs := [2]float32{0.15, 0.85}
-	bottom := []mc.Tick{{At: xs[0], Label: cols[0]}, {At: xs[1], Label: cols[1]}}
 	f := func(v float64) string { return fmt.Sprintf(o.Format, v) }
-	root := ui.Column(c).FillWidth()
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: ticks, Bottom: bottom}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			aims := [2][]float32{}
-			for s := range aims {
-				for _, v := range vals[s] {
-					aims[s] = append(aims[s], y.At(v))
+	read := list[string](names)
+	return marked{comp: "Slope", h: o.Height, dim: 0.35, still: true,
+		under: func(p *ui.Painter, r ui.Rect, b board, now scene) {
+			grid(p, r, b.axes)
+			posts(p, r, b.axes)
+			for i, tag := range b.tags {
+				ink := now.t.TextMuted
+				if tag > 0 {
+					ink = tone(now.t, tag)
 				}
+				a, z := now.rows[2*i], now.rows[2*i+1]
+				var line ui.Path
+				line.MoveTo(mc.X(r, float32(a[0])), mc.Y(r, float32(a[1]))).LineTo(mc.X(r, float32(z[0])), mc.Y(r, float32(z[1])))
+				p.StrokePath(line.Trim(0, now.g), 2, now.faded(ink, i, 0.3))
 			}
-			a, b := eased(area, "a", aims[0]), eased(area, "b", aims[1])
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				grid(t, ticks)(p, r)
-				for _, x := range xs {
-					p.Line(mc.X(r, x), r.Y, mc.X(r, x), r.Y+r.H, 1, t.Border)
-				}
-				for i := range a {
-					ink := t.TextMuted
-					switch {
-					case vals[1][i] > vals[0][i]:
-						ink = t.Success
-					case vals[1][i] < vals[0][i]:
-						ink = t.Danger
-					}
-					if *at >= 0 && *at != i {
-						ink = ink.Alpha(0.3)
-					}
-					var line ui.Path
-					line.MoveTo(mc.X(r, xs[0]), mc.Y(r, a[i])).LineTo(mc.X(r, xs[1]), mc.Y(r, b[i]))
-					p.StrokePath(line.Trim(0, g), 2, ink)
-				}
-			}))
-			for i, n := range names {
-				tip := fmt.Sprintf("%s: %s %s, %s %s", n, cols[0], f(vals[0][i]), cols[1], f(vals[1][i]))
-				for s := range 2 {
-					c.Key(fmt.Sprint(s, ".", i))
-					dot(c, root, at, i, xs[s], aims[s][i], t.Space(3), tone(t, 0), tip, "Slope")
-				}
-				c.Key(fmt.Sprint("name.", i))
-				mc.Anchor(c, xs[1], aims[1][i], ui.Start, ui.Center, func() {
-					kit.Muted(c, n).NoWrap().FontSize(t.Rem(0.75)).Margin(0, 0, 0, t.Space(2.5)).Opacity(g)
-				}).Transition(spring)
+		},
+		over: func(_ ui.Element, st stage[board]) {
+			small := kit.Rem(0.75)
+			each(func() int { return st.data.Get().n }, func(i int) {
+				anchor(func() (float32, float32) {
+					v := st.shown.row(2*i+1, 2)
+					return float32(v[0]), float32(v[1])
+				}, s.Start, s.Center, func() {
+					kit.Muted(func() string { return nth(st.data.Get().notes, i) }).BaseStyle(slopeName).
+						Style(s.NoWrap(true), s.FontSize(small), ui.LiveOpacity(st.g))
+				})
+			})
+		},
+	}.show(label, at, func() board {
+		names := read()
+		vals, cols := table("Slope", label, names, []Series{one(from), one(to)})
+		lo, hi := mc.Extent(append(slices.Clone(vals[0]), vals[1]...)...)
+		if hi == lo {
+			hi = lo + 1
+		}
+		b := board{n: len(names), notes: names}
+		y, xs := mc.NewLinear(lo, hi).Nice(4), [2]float32{0.15, 0.85}
+		b.left, b.bottom = y.Ticks(4), []mc.Tick{{At: xs[0], Label: cols[0]}, {At: xs[1], Label: cols[1]}}
+		for i, n := range names {
+			tag := 0
+			switch {
+			case vals[1][i] > vals[0][i]:
+				tag = rise
+			case vals[1][i] < vals[0][i]:
+				tag = fall
 			}
-		})
+			b.tags = append(b.tags, tag)
+			tip := fmt.Sprintf("%s: %s %s, %s %s", n, cols[0], f(vals[0][i]), cols[1], f(vals[1][i]))
+			for k := range 2 {
+				b.dot(fmt.Sprint(k, ".", i), tip, i, 0, xs[k], y.At(vals[k][i]), 3)
+			}
+		}
+		return b
 	})
 }

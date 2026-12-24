@@ -13,24 +13,18 @@ type MaskedFieldOptions struct {
 }
 
 // MaskedField fills a mask such as ###-##-####.
-func MaskedField(c *ui.Context, label string, value *string, mask string, o MaskedFieldOptions) ui.Element {
+func MaskedField(label string, value *ui.Signal[string], mask string, o MaskedFieldOptions) ui.Element {
 	if value == nil || !strings.Contains(mask, "#") {
 		panic("input: MaskedField needs a value and digit slots")
 	}
-	if o.Label == "" {
-		o.Label = label
-	}
-	if o.Placeholder == "" {
-		o.Placeholder = mask
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	def(&o.Label, label)
+	def(&o.Placeholder, mask)
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
-		if changed(root, in) {
-			*value = applyDigitMask(*value, mask)
-		}
+		name := caption(o.Label)
+		in := themed(value, o.Placeholder)
+		in.LabelledBy(name)
+		forwardIf(root, in.Element, shaped(in, value, func(text string) string { return applyDigitMask(text, mask) }))
 	})
 }
 

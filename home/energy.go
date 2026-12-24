@@ -7,87 +7,150 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// EnergyOptions word the chart; Labels name each bar.
-type EnergyOptions struct {
-	Title, Unit, Peak string
-	Labels            []string
+// EnergyUse is the use of one period, a bar.
+type EnergyUse struct {
+	ID, Label string
+	Value     float64
+}
+
+// EnergyOptions word the chart.
+type EnergyOptions struct{ Title, Unit, Peak string }
+
+var (
+	chartBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(3), s.Height(104))
+	peakBase  = s.Of(row, s.Padding(1, 8), s.MaxWidth(160))
+)
+
+// energyTotals sums a list; peak is its highest use.
+type energyTotals struct {
+	peak EnergyUse
+	sum  float64
 }
 
 // Energy charts energy use per period; hover reads a bar.
-func Energy(c *ui.Context, use []float64, o EnergyOptions) ui.Element {
+func Energy[V ui.ListValue[EnergyUse]](use V, o EnergyOptions) ui.Element {
 	def(&o.Title, "Energy today")
 	def(&o.Unit, "kWh")
 	def(&o.Peak, "Peak %s")
-	if len(use) < 2 || len(use) > 48 || len(o.Labels) != len(use) {
-		panic(fmt.Sprintf("home: Energy %q needs 2 to 48 values, each with a label", o.Title))
+	short := fmt.Sprintf("home: Energy %q needs 2 to 48 values, each with a label", o.Title)
+	read := kit.List[EnergyUse](use)
+	if read == nil {
+		panic(short)
 	}
-	unique("Energy", o.Labels)
-	peak, total := 0, 0.0
-	for i, v := range use {
-		if !(v >= 0 && v <= 1e6) {
-			panic(fmt.Sprintf("home: Energy %q value %q must be 0 to 1e6", o.Title, o.Labels[i]))
+	label := func(u EnergyUse) string { return u.Label }
+	list := listed(read, func(u EnergyUse) string { return u.ID }, fmt.Sprintf("home: Energy %q", o.Title), func(all []EnergyUse) {
+		if len(all) < 2 || len(all) > 48 {
+			panic(short)
 		}
-		if v > use[peak] {
-			peak = i
+		unique("Energy", column(all, label))
+		for _, u := range all {
+			if !(u.Value >= 0 && u.Value <= 1e6) {
+				panic(fmt.Sprintf("home: Energy %q value %q must be 0 to 1e6", o.Title, u.Label))
+			}
 		}
-		total += v
-	}
-	top := math.Max(use[peak], 1e-9)
-	t := c.Theme()
-	kwh := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.CardHead(c, "zap", o.Title, func() {
+	})
+	totals := ui.NewMemo(func() energyTotals {
+		all := list.all.Get()
+		t := energyTotals{peak: all[0]}
+		for _, u := range all {
+			if u.Value > t.peak.Value {
+				t.peak = u
+			}
+			t.sum += u.Value
+		}
+		return t
+	})
+	return card().Role(ui.RoleGroup).Children(func() {
+		kit.CardHead("zap", o.Title, func() {
 			// A bounded chip: long labels truncate, the title keeps room.
-			ui.Row(c).MinWidth(0).MaxWidth(t.Space(40)).Padding(t.Space(0.25), t.Space(2)).Radius(999).Background(t.Warning.Alpha(0.12)).
-				Children(func() {
-					ui.Text(c, fmt.Sprintf(o.Peak, o.Labels[peak])).FontSize(t.Rem(0.7)).Bold().TextColor(t.Warning).MinWidth(0).SingleLine()
-				})
+			ui.Row().BaseStyle(peakBase).Style(s.MinWidth(0), pill, s.Background(s.Palette.Warning.Alpha(0.12))).Children(func() {
+				line(func() string { return fmt.Sprintf(o.Peak, totals.Get().peak.Label) }, 0.7).
+					Style(bold, s.TextColor(s.Palette.Warning))
+			})
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(3)).Children(func() {
-			hover := -1
-			chart := ui.Row(c).FillWidth().Height(t.Space(26)).Gap(t.Space(0.75)).AlignItems(ui.Stretch)
-			grow := chart.Keyframes("grow", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			chart.Children(func() {
-				for i, v := range use {
-					c.Key(i)
-					col := ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight()
-					on := col.Hovered()
-					if on {
-						hover = i
-					}
-					h := col.AnimateTo("h", float32(v/top), ui.Smooth)
-					base := t.Accent
-					if i == peak {
-						base = t.Warning
-					}
-					ink := col.AnimateColor("ink", base.Alpha(0.5+0.5*unit(on)), ui.Snappy)
-					col.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-						bh := max(t.Space(0.5), r.H*h*grow)
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - bh, W: r.W, H: bh}, ink, t.Space(0.5))
-					}))
-				}
-			})
-			ui.Row(c).FillWidth().Gap(t.Space(1)).Children(func() {
-				for i, at := range [3]int{0, len(use) / 2, len(use) - 1} {
-					align := [3]ui.Align{ui.Start, ui.Center, ui.End}[i]
-					kit.Muted(c, o.Labels[at]).FontSize(t.Rem(0.62)).Grow(1).Basis(0).MinWidth(0).TextAlign(align).SingleLine()
-				}
-			})
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.End).Padding(t.Space(2), 0, 0, 0).Children(func() {
-				value, note := total, o.Title
-				if hover >= 0 {
-					value, note = use[hover], o.Labels[hover]
-				}
-				kit.Numeric(c, kwh(value)).FontSize(t.Rem(1.4)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
-				kit.Muted(c, o.Unit).FontSize(t.Rem(0.74)).Shrink(0)
-				ui.Spacer(c)
-				kit.Muted(c, note).FontSize(t.Rem(0.74)).MinWidth(0).SingleLine().ContentTransition(ui.ContentTransition{})
-			})
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(12)).Style(filled).Children(func() {
+			over := ui.NewSignal(hovered{})
+			energyBars(o.Title, list, totals, over)
+			energyAxis(list)
+			energyReading(list, totals, over, o)
 		})
 	})
-	return root
+}
+
+// hovered is the bar under the pointer, if any.
+type hovered struct {
+	id string
+	on bool
+}
+
+func energyBars(title string, list rows[EnergyUse], totals *ui.Memo[energyTotals], over *ui.Signal[hovered]) {
+	rise := ui.Keyframes([]ui.Keyframe{{}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+	ui.Row().BaseStyle(chartBase).Style(filled).Role(ui.RoleImage).Label(title).Children(func() {
+		list.each(func(id string, item func() EnergyUse) {
+			h := ui.AnimateTo(func() float32 { return float32(item().Value / math.Max(totals.Get().peak.Value, 1e-9)) }, ui.Smooth)
+			ink := ui.AnimateColorTo(func() s.Color {
+				base := s.Palette.Accent
+				if totals.Get().peak.ID == id {
+					base = s.Palette.Warning
+				}
+				return base.Alpha(0.5 + 0.5*unit(over.Get() == hovered{id, true}))
+			}, ui.Snappy)
+			leave := func() {
+				if over.Peek().id == id {
+					over.Set(hovered{})
+				}
+			}
+			ui.OnCleanup(leave) // a removed bar hears no OnHover(false)
+			bar := ui.Box().Style(share, s.Height(s.Fill)).OnHover(func(in bool) {
+				if in {
+					over.Set(hovered{id, true})
+				} else {
+					leave()
+				}
+			})
+			bar.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+				least := r.H / 52
+				bh := max(least, r.H*h.Peek()*rise.Peek())
+				p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - bh, W: r.W, H: bh}, ink.Peek(), least)
+			}))
+			repaint(bar, h.Get)
+			repaint(bar, rise.Get)
+			repaint(bar, ink.Get)
+		})
+	})
+}
+
+// energyAxis names the first, middle and last bar.
+func energyAxis(list rows[EnergyUse]) {
+	ui.Row().BaseStyle(row, s.Gap(4)).Style(filled).Children(func() {
+		for i, align := range [...]s.Alignment{s.Start, s.Center, s.End} {
+			line(func() string {
+				all := list.all.Get()
+				return all[[...]int{0, len(all) / 2, len(all) - 1}[i]].Label
+			}, 0.62).Style(muted, share, s.TextAlign(align))
+		}
+	})
+}
+
+// energyReading is the hovered bar's use, else the total.
+func energyReading(list rows[EnergyUse], totals *ui.Memo[energyTotals], over *ui.Signal[hovered], o EnergyOptions) {
+	reading := ui.NewMemo(func() EnergyUse {
+		if at := over.Get(); at.on {
+			if u, ok := list.find(at.id); ok {
+				return u
+			}
+		}
+		return EnergyUse{Label: o.Title, Value: totals.Get().sum}
+	})
+	ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(6), s.PaddingTop(8)).Style(filled).Children(func() {
+		kit.Numeric(func() string { return strconv.FormatFloat(reading.Get().Value, 'f', 1, 64) }).
+			Style(s.FontSize(kit.Rem(1.4)), bold, kept)
+		word(o.Unit, 0.74).Style(muted)
+		ui.Spacer()
+		line(func() string { return reading.Get().Label }, 0.74).Style(muted).ContentTransition(ui.ContentTransition{})
+	})
 }

@@ -1,23 +1,30 @@
 package layout
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // Reveal rises and fades content in once it shows.
-func Reveal(c *ui.Context, content func()) ui.Element {
-	root := ui.Box(c)
-	shown := ui.Local(root, "shown", func() bool { return false })
-	if root.InView() {
-		*shown = true
+func Reveal(content func()) ui.Element {
+	need("Reveal", "content", content)
+	root, hidden := ui.Box(), ui.NewSignal(true)
+	ui.Watch(root.InView(ui.InViewOptions{}).Get, func(in, _ bool) {
+		if in {
+			hidden.Set(false)
+		}
+	})
+	toward := func(away, rest float32) func() float32 {
+		return func() float32 {
+			if hidden.Get() {
+				return away
+			}
+			return rest
+		}
 	}
-	if !*shown {
-		kit.Settle(c, root, []float32{0}, func() []float32 { return []float32{unit(root.InView())} })
-	}
+	clear := ui.Smooth
+	clear.NonMotion = true
 	return root.Children(func() {
-		b := ui.Box(c)
-		p := b.AnimateTo("hidden", unit(!*shown), ui.Smooth)
-		b.Translate(0, 12*p).Opacity(1 - p).Children(content)
+		ui.Box().Style(ui.LivePose(ui.AnimatedPose{Y: ui.AnimateTo(toward(12, 0), ui.Smooth)}),
+			ui.LiveOpacity(ui.AnimateTo(toward(0, 1), clear))).Children(content)
 	})
 }

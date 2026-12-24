@@ -1,9 +1,14 @@
 package display
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var indicatorBase = s.Of(s.AlignSelf(s.Start), s.Size(10, 10), s.Radius(999), recolor)
 
 // Indicator is a colored dot animating to new states.
-func Indicator(c *ui.Context, color ui.Color) ui.Element {
-	dot := ui.Box(c).AlignSelf(ui.Start).Size(c.Theme().Space(2.5), c.Theme().Space(2.5)).Radius(999)
-	return dot.Background(dot.AnimateColor("color", color, ui.Snappy))
+func Indicator[C s.ColorValue](color C) ui.Element {
+	need(color, "Indicator", "color")
+	return ui.Box().BaseStyle(indicatorBase).Style(s.Background(color))
 }

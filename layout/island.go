@@ -2,15 +2,14 @@ package layout
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var islandSpring = ui.Snappy
-
 // Island is an inverted pill; its size springs.
-func Island(c *ui.Context, content func()) ui.Element {
-	t := c.Theme()
-	return ui.Row(c).Gap(t.Space(2)).Padding(t.Space(2), t.Space(4)).Radius(999).ClipX().
-		Background(t.Text).TextColor(t.Background).Shadow(0, 1, 3, 0, kit.Shade(0.06)).
-		Transition(ui.ElementTransition{Size: true, Animation: &islandSpring}).Children(content)
+func Island(content func()) ui.Element {
+	need("Island", "content", content)
+	return ui.Box().BaseStyle(rowed, s.Gap(8), s.Padding(8, 16)).
+		Style(springy, s.Radius(999), s.Overflow(s.ClipX), s.Background(s.Palette.Text), s.TextColor(s.Palette.Background),
+			s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)})).Children(content)
 }

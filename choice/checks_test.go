@@ -4,189 +4,141 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCheck(t *testing.T) {
-	on, changes := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Check(c, "Sync", &on).Changed() {
-			changes++
-		}
-	}, 200, 80)
-	before := baseline()
-	click(t, tt, "Sync")
-	if !on || changes != 1 {
-		t.Fatalf("on %v changes %d", on, changes)
+	on := ui.NewSignal(false)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Check("Sync", on).OnChange(changed) }, 200, 80)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Sync")
+	if !on.Peek() || *changes != 1 {
+		t.Fatalf("on %v changes %d", on.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle)
-	settles(t, tt, "Check mark")
-	panics(t, "nil state", func() { ui.Render(func(c *ui.Context) { Check(c, "x", nil) }, 50, 50, 1) })
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Settles(t, tt, "Check mark")
+	rejects(t, `choice: Check "x" needs a label and state`, func() { Check("x", nil) })
 }
 
 func TestCheckCard(t *testing.T) {
-	on := false
-	tt := ui.NewTester(func(c *ui.Context) { CheckCard(c, "Backups", "Nightly copies.", &on) }, 320, 120)
-	find(t, tt, "Nightly copies.")
-	before := baseline()
-	click(t, tt, "Backups")
-	if !on {
-		t.Fatal("card did not check")
+	on := ui.NewSignal(false)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { CheckCard("Backups", "Nightly copies.", on).OnChange(changed) }, 320, 120)
+	uitest.Find(t, tt, "Nightly copies.")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Backups")
+	if !on.Peek() || *changes != 1 {
+		t.Fatalf("card on %v changes %d", on.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle)
-	settles(t, tt, "CheckCard border")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Settles(t, tt, "CheckCard border")
+	rejects(t, `choice: CheckCard "x" needs a title and state`, func() { CheckCard("x", "", nil) })
 }
 
 func TestCheckGroup(t *testing.T) {
-	sel := []string{"Mail"}
-	changes := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if CheckGroup(c, []string{"Mail", "Calendar", "Messages"}, &sel, CheckGroupOptions{AllLabel: "Everything"}).Changed() {
-			changes++
-		}
+	sel := texts("Mail")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		CheckGroup([]string{"Mail", "Calendar", "Messages"}, sel, CheckGroupOptions{AllLabel: "Everything"}).OnChange(changed)
 	}, 300, 200)
-	before := baseline()
-	click(t, tt, "Everything")
-	if len(sel) != 3 || changes != 1 {
-		t.Fatalf("selection %v changes %d", sel, changes)
+	mixed := func() bool {
+		a, ok := tt.AccessByRole(ui.RoleCheckBox, "Everything")
+		return ok && a.Mixed
 	}
-	click(t, tt, "Calendar")
-	if slices.Contains(sel, "Calendar") || changes != 2 {
-		t.Fatalf("selection %v changes %d", sel, changes)
+	if !mixed() {
+		t.Error("parent of one check in three is not mixed")
 	}
-	click(t, tt, "Everything")
-	if len(sel) != 3 {
-		t.Errorf("mixed parent did not select all: %v", sel)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Everything")
+	if len(sel.Peek()) != 3 || *changes != 1 || mixed() {
+		t.Fatalf("selection %v changes %d", sel.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
-	settles(t, tt, "CheckGroup marks")
-	panics(t, "unknown selection", func() {
-		bad := []string{"Nope"}
-		ui.Render(func(c *ui.Context) { CheckGroup(c, []string{"A"}, &bad, CheckGroupOptions{}) }, 50, 50, 1)
-	})
-	panics(t, "duplicate labels", func() {
-		ui.Render(func(c *ui.Context) { CheckGroup(c, []string{"A", "A"}, &sel, CheckGroupOptions{}) }, 50, 50, 1)
-	})
+	uitest.Click(t, tt, "Calendar")
+	if slices.Contains(sel.Peek(), "Calendar") || *changes != 2 {
+		t.Fatalf("selection %v changes %d", sel.Peek(), *changes)
+	}
+	uitest.Click(t, tt, "Everything")
+	if len(sel.Peek()) != 3 {
+		t.Errorf("mixed parent did not select all: %v", sel.Peek())
+	}
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
+	uitest.Settles(t, tt, "CheckGroup marks")
+	uitest.Click(t, tt, "Everything")
+	if len(sel.Peek()) != 0 {
+		t.Errorf("full parent did not clear: %v", sel.Peek())
+	}
+	const unknown = "choice: CheckGroup selection holds an unknown or repeated item"
+	rejects(t, unknown, func() { CheckGroup([]string{"A"}, texts("Nope"), CheckGroupOptions{}) })
+	rejects(t, "choice: CheckGroup needs distinct, non-empty items", func() { CheckGroup([]string{"A", "A"}, texts(), CheckGroupOptions{}) })
+	rejects(t, "choice: CheckGroup needs a selection", func() { CheckGroup([]string{"A"}, nil, CheckGroupOptions{}) })
+	bad := texts()
+	later(t, unknown, func() { CheckGroup([]string{"A"}, bad, CheckGroupOptions{}) }, func() { bad.Set([]string{"Nope"}) })
+	list := texts("A", "B")
+	later(t, "choice: CheckGroup needs distinct, non-empty items",
+		func() { CheckGroup(list, texts(), CheckGroupOptions{}) }, func() { list.Set([]string{"A", "A"}) })
 }
 
 func TestToggle(t *testing.T) {
-	on := false
-	tt := ui.NewTester(func(c *ui.Context) { Toggle(c, "Wi-Fi", &on) }, 200, 80)
-	before := baseline()
-	click(t, tt, "Wi-Fi")
-	if !on {
-		t.Fatal("switch did not turn on")
+	on := ui.NewSignal(false)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Toggle("Wi-Fi", on).OnChange(changed) }, 200, 80)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Wi-Fi")
+	if !on.Peek() || *changes != 1 {
+		t.Fatalf("switch on %v changes %d", on.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle)
-	settles(t, tt, "Toggle knob")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Settles(t, tt, "Toggle knob")
+	rejects(t, `choice: Toggle "x" needs a label and state`, func() { Toggle("x", nil) })
 }
 
 func TestToggleRow(t *testing.T) {
-	on, changes := true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if ToggleRow(c, "Sounds", "Play cues on actions.", &on).Changed() {
-			changes++
-		}
-	}, 360, 100)
-	before := baseline()
-	click(t, tt, "Play cues on actions.")
-	if on || changes != 1 {
-		t.Fatalf("on %v changes %d", on, changes)
+	on := ui.NewSignal(true)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { ToggleRow("Sounds", "Play cues on actions.", on).OnChange(changed) }, 360, 100)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Play cues on actions.")
+	if on.Peek() || *changes != 1 {
+		t.Fatalf("on %v changes %d", on.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle)
-	settles(t, tt, "ToggleRow knob")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Settles(t, tt, "ToggleRow knob")
+	rejects(t, `choice: ToggleRow "x" needs a title and state`, func() { ToggleRow("x", "", nil) })
 }
 
 func TestOptions(t *testing.T) {
-	plan, seats, changes := "Free", "One", 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Gap(8).Children(func() {
-			if OptionGroup(c, "Plan", []string{"Free", "Pro"}, &plan, OptionGroupOptions{Row: true}).Changed() {
-				changes++
-			}
-			OptionCard(c, "Team", "For five or more.", "Team", &seats)
+	plan, seats := ui.NewSignal("Free"), ui.NewSignal("One")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			OptionGroup("Plan", []string{"Free", "Pro"}, plan, OptionGroupOptions{Row: true}).OnChange(changed)
+			OptionCard("Team", "For five or more.", "Team", seats).OnChange(changed)
 		})
 	}, 400, 200)
-	before := baseline()
-	click(t, tt, "Pro")
-	if plan != "Pro" || changes != 1 {
-		t.Fatalf("plan %q changes %d", plan, changes)
+	if a, b := uitest.Find(t, tt, "Free"), uitest.Find(t, tt, "Pro"); a.Y != b.Y || a.X >= b.X {
+		t.Errorf("Row options at %v and %v", a, b)
+	}
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Pro")
+	if plan.Peek() != "Pro" || *changes != 1 {
+		t.Fatalf("plan %q changes %d", plan.Peek(), *changes)
 	}
 	tt.Key(0, ui.KeyLeft)
-	if plan != "Free" || changes != 2 {
-		t.Fatalf("arrow left gave %q, changes %d", plan, changes)
+	if plan.Peek() != "Free" || *changes != 2 {
+		t.Fatalf("arrow left gave %q, changes %d", plan.Peek(), *changes)
 	}
-	click(t, tt, "Team")
-	if seats != "Team" {
-		t.Fatalf("card gave %q", seats)
+	uitest.Click(t, tt, "Team")
+	if seats.Peek() != "Team" || *changes != 3 {
+		t.Fatalf("card gave %q, changes %d", seats.Peek(), *changes)
 	}
-	cues(t, before, sound.Select, sound.Select, sound.Select)
-	settles(t, tt, "Option dots")
-}
-
-func TestSegments(t *testing.T) {
-	view, icons := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Gap(8).Children(func() {
-			Segments(c, "View", []string{"Day", "Week", "Month"}, &view)
-			IconSegments(c, "Layout", []SegmentItem{{"List", "list"}, {"Grid", "layout-grid"}}, &icons)
-		})
-	}, 400, 160)
-	before := baseline()
-	click(t, tt, "Month")
-	if view != 2 {
-		t.Fatalf("view %d", view)
-	}
-	settles(t, tt, "Segments thumb")
-	click(t, tt, "Grid")
-	if icons != 1 {
-		t.Fatalf("icons %d", icons)
-	}
-	cues(t, before, sound.Select, sound.Select)
-	settles(t, tt, "IconSegments thumb")
-}
-
-func TestChips(t *testing.T) {
-	size := "M"
-	filters := []string{}
-	toggled := []string{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Gap(8).Children(func() {
-			ChipChoice(c, "Size", []string{"S", "M", "L"}, &size)
-			FilterChips(c, "Filters", []string{"Open", "Mine"}, &filters)
-			ToggleSet(c, "Style", []string{"Bold", "Italic"}, &toggled)
-		})
-	}, 400, 200)
-	before := baseline()
-	click(t, tt, "L")
-	click(t, tt, "Mine")
-	click(t, tt, "Italic")
-	click(t, tt, "Bold")
-	if size != "L" || !slices.Equal(filters, []string{"Mine"}) || !slices.Equal(toggled, []string{"Italic", "Bold"}) {
-		t.Fatalf("size %q filters %v toggled %v", size, filters, toggled)
-	}
-	cues(t, before, sound.Select, sound.Toggle, sound.Toggle, sound.Toggle)
-	settles(t, tt, "chips")
-	if !tt.HasText("1") {
-		t.Errorf("filter count missing: %q", tt.Texts())
-	}
-}
-
-func TestSegmentsLabelOverThumb(t *testing.T) {
-	view := 0
-	tt := ui.NewTester(func(c *ui.Context) { Segments(c, "View", []string{"Day", "Week", "Month"}, &view) }, 400, 80)
-	click(t, tt, "Week")
-	settles(t, tt, "Segments thumb")
-	r, img, dark := find(t, tt, "Week"), tt.Image(), 0
-	for y := int(r.Y); y < int(r.Y+r.H); y++ {
-		for x := int(r.X); x < int(r.X+r.W); x++ {
-			if p := img.RGBAAt(x, y); int(p.R)+int(p.G)+int(p.B) < 300 {
-				dark++
-			}
-		}
-	}
-	if dark < 10 {
-		t.Errorf("the chosen label is hidden: %d text pixels", dark)
-	}
+	uitest.Cues(t, before, sound.Select, sound.Select, sound.Select)
+	uitest.Settles(t, tt, "Option dots")
+	const invalid = `choice: OptionGroup "Plan" needs a label and a valid selection`
+	later(t, invalid, func() { OptionGroup("Plan", []string{"Free", "Pro"}, plan, OptionGroupOptions{}) }, func() { plan.Set("Nope") })
+	rejects(t, invalid, func() { OptionGroup("Plan", []string{"Free"}, nil, OptionGroupOptions{}) })
+	rejects(t, `choice: OptionCard "x" needs a title and selection`, func() { OptionCard("x", "", "x", nil) })
 }

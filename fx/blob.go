@@ -4,17 +4,14 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // Blob morphs a soft shape behind content.
-func Blob(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	k := 2 * math.Pi * float64(phase(c, root, 10*time.Second))
+func Blob(content func()) ui.Element {
 	const n = 48
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+	return backdrop(content, 10*time.Second, func(p *ui.Painter, r ui.Rect, phase float32) {
+		t, k := p.Theme(), 2*math.Pi*float64(phase)
 		cx, cy, base := r.X+r.W/2, r.Y+r.H/2, min(r.W, r.H)*0.32
 		var blob ui.Path
 		for j := range n {
@@ -27,5 +24,5 @@ func Blob(c *ui.Context, content func()) ui.Element {
 			}
 		}
 		p.FillPathGradient(blob.Close(), ui.LinearGradient{From: t.Accent.Alpha(0.35), To: t.Success.Alpha(0.25), Angle: 135})
-	})).Children(content)
+	})
 }

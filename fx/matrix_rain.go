@@ -3,21 +3,19 @@ package fx
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const glyphs = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 // MatrixRain drops columns of changing glyphs behind content.
-func MatrixRain(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	k := phase(c, root, 6*time.Second)
-	tick := uint32(60 * k)
-	col, size := t.Space(4), t.Rem(0.75)
+func MatrixRain(content func()) ui.Element {
 	const trail = 8
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+	return backdrop(content, 6*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t, tick := p.Theme(), uint32(60*k)
+		col, size := t.Space(4), t.Rem(0.75)
+		small := s.FontSize(size)
 		span := r.H + trail*size
 		for i := range int(r.W / col) {
 			head := r.Y + fract(rnd(i, 1)+k*float32(1+int(rnd(i, 2)*2)))*span
@@ -27,8 +25,8 @@ func MatrixRain(c *ui.Context, content func()) ui.Element {
 					continue
 				}
 				ch := glyphs[int(rnd(i*trail+g, tick)*float32(len(glyphs)))]
-				p.Text(r.X+float32(i)*col+col/4, y, string(ch), size, t.Success.Alpha(1-float32(g)/trail))
+				p.Text(p.ShapeText(string(ch), small, 0), r.X+float32(i)*col+col/4, y, t.Success.Alpha(1-float32(g)/trail))
 			}
 		}
-	})).Children(content)
+	})
 }

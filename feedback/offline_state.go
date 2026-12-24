@@ -3,9 +3,7 @@ package feedback
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,22 +13,12 @@ type OfflineStateOptions struct {
 }
 
 // OfflineState is a pulsing offline icon, message and Retry.
-func OfflineState(c *ui.Context, o OfflineStateOptions) (root, retry ui.Element) {
-	if o.Title == "" {
-		o.Title = "You are offline"
-	}
-	if o.Text == "" {
-		o.Text = "Check your connection, then try again."
-	}
-	if o.Retry == "" {
-		o.Retry = "Retry"
-	}
-	root, retry = state(c, icon.Must("wifi-off"), c.Theme().TextMuted, o.Title, o.Text, o.Retry, true, func(i ui.Element) {
-		k := i.Loop("pulse", 1600*time.Millisecond, ui.Bounce(ui.EaseInOut))
-		i.Opacity(0.45 + 0.55*k)
+func OfflineState(onRetry func(), o OfflineStateOptions) ui.Element {
+	def(&o.Title, "You are offline")
+	def(&o.Text, "Check your connection, then try again.")
+	def(&o.Retry, "Retry")
+	needed("OfflineState", o.Title, "onRetry", onRetry)
+	return state("wifi-off", s.Palette.TextMuted, o.Title, o.Text, action("OfflineState", "retry", o.Retry, true, onRetry), func(i ui.Element) {
+		i.Style(ui.LiveOpacity(glow(0.45, 1, 1600*time.Millisecond, ui.Bounce(ui.EaseInOut))))
 	})
-	if kit.Clicked(retry, sound.Tap) {
-		kit.Log("OfflineState", "retry")
-	}
-	return root, retry
 }

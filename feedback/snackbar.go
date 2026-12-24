@@ -3,53 +3,45 @@ package feedback
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	snackBase = s.Of(across, s.Gap(16), s.Padding(8, 8, 8, 16))
+	snackLook = s.Of(s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText),
+		s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: kit.Shade(0.2)}), leaving(gone, s.Y(24), s.Opacity(0)))
+)
+
 // Snackbar is a dark action bar that slides up.
-func Snackbar(c *ui.Context, message, action string, open *bool) (root, act ui.Element) {
+func Snackbar(message, action string, onAction func(), open *ui.Signal[bool]) ui.Element {
 	if message == "" || open == nil {
 		panic("feedback: Snackbar needs a message and open state")
 	}
-	t := c.Theme()
-	fill, ink := t.Inverse, t.InverseText
-	if fill.A == 0 {
-		fill = t.Text
+	if action != "" {
+		needed("Snackbar", message, "onAction", onAction)
 	}
-	if ink.A == 0 {
-		ink = t.Background
-	}
-	root = ui.Column(c).AlignItems(ui.Center).FillWidth()
-	root.Children(func() {
-		if !*open {
-			return
-		}
-		c.Key("bar")
-		bar := ui.Row(c).Gap(t.Space(4)).Padding(t.Space(2), t.Space(2), t.Space(2), t.Space(4)).Radius(t.Radius).
-			Background(fill).TextColor(ink).Shadow(0, 6, 20, 0, kit.Shade(0.2)).Role(ui.RoleStatus).Label(message)
-		if once(bar) {
+	root := ui.Column().Style(filled, s.Align(s.Center))
+	return root.Children(func() {
+		ui.Show(open, func() {
 			sound.Play(sound.Notify)
 			kit.Log("Snackbar", "shown")
-		}
-		kit.Arrive(bar, ui.Pose{Y: t.Space(6), Fade: 1}, 0).Transition(ui.ElementTransition{Exit: &ui.Motion{Y: t.Space(6)}})
-		bar.Children(func() {
-			ui.Text(c, message)
-			if action == "" {
-				return
-			}
-			act = ui.ButtonBase(c).Label(action).Padding(t.Space(1), t.Space(2)).Radius(t.Radius)
-			bg := ui.Color{}
-			if act.Hovered() {
-				bg = ink.Alpha(0.12)
-			}
-			act.Background(act.AnimateColor("bg", bg, quick)).TextColor(t.Accent.Mix(ink, 0.35))
-			kit.Press(act).Children(func() { ui.Text(c, action).Bold() })
-			if kit.Clicked(act, sound.Tap) {
-				*open = false
-				root.SetChanged()
-				kit.Log("Snackbar", "action")
-			}
+			bar := ui.Box().BaseStyle(snackBase).Style(snackLook, s.Radius(kit.Radius(1))).Role(ui.RoleStatus).Label(message)
+			kit.Arrive(bar, kit.From{Y: 24, Fade: 1}, 0).Children(func() {
+				ui.Text(message)
+				if action == "" {
+					return
+				}
+				b := ui.ButtonBase().BaseStyle(across, s.Justify(s.Center), s.Padding(4, 8)).
+					Style(s.NoShrink(true), s.Radius(kit.Radius(1)), s.TextColor(mix(s.Palette.Accent, s.Palette.InverseText, 0.35)),
+						s.Hover(s.Background(s.Palette.InverseText.Alpha(0.12)))).Label(action)
+				kit.OnClick(kit.Press(b), sound.Tap, func() {
+					open.Set(false)
+					kit.Log("Snackbar", "action")
+					root.SetChanged()
+					onAction()
+				}).Children(func() { ui.Text(action).Style(bold) })
+			})
 		})
 	})
-	return root, act
 }

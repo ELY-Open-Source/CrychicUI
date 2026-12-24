@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,26 +17,26 @@ type CountedFieldOptions struct {
 }
 
 // CountedField counts characters and warns near the limit.
-func CountedField(c *ui.Context, label string, value *string, o CountedFieldOptions) ui.Element {
+func CountedField(label string, value *ui.Signal[string], o CountedFieldOptions) ui.Element {
 	if o.Max == 0 {
 		o.Max = 280
 	}
 	if value == nil || o.Max < 0 {
 		panic("input: CountedField needs a value and positive limit")
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	count := func() int { return utf8.RuneCountInString(value.Get()) }
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder(o.Placeholder).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border)
-		changed(root, in)
-		n := utf8.RuneCountInString(*value)
-		color := t.TextMuted
-		if n >= int(float64(o.Max)*0.9) {
-			color = t.Warning
-		}
-		counter := kit.Muted(c, strconv.Itoa(n)+"/"+strconv.Itoa(o.Max)).AlignSelf(ui.End).FontSize(t.Rem(0.85))
-		counter.TextColor(counter.AnimateColor("count", color, ui.Snappy))
+		name := caption(label)
+		in := themed(value, o.Placeholder)
+		in.LabelledBy(name)
+		forward(root, in.Element)
+		kit.Muted(func() string { return strconv.Itoa(count()) + "/" + strconv.Itoa(o.Max) }).
+			Style(s.AlignSelf(s.End), s.FontSize(kit.Rem(0.85)), easing, s.TextColor(func() s.Color {
+				if count() >= int(float64(o.Max)*0.9) {
+					return s.Palette.Warning
+				}
+				return s.Palette.TextMuted
+			}))
 	})
 }

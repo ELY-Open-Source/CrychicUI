@@ -1,17 +1,12 @@
 package motion
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
-
-// padded builds content inside room to move.
-func padded(content func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(40).Children(func() { content(c) }) }
-}
 
 // moves checks measure changes within 600 ms, then loops.
 func moves(t *testing.T, tt *ui.Tester, what string, measure func() float32) {
@@ -34,54 +29,82 @@ func stillUnderReduceMotion(t *testing.T, tt *ui.Tester, what string) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if inMotion(tt) {
 		t.Errorf("%s: loops under reduced motion", what)
 	}
 }
 
 func TestBob(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Bob(c, func() { dot(c) }) }), 200, 200)
-	moves(t, tt, "bob", func() float32 { return find(t, tt, "dot").Y })
+	tt := uitest.Open(t, padded(func() { Bob(dot) }), 200, 200)
+	moves(t, tt, "bob", func() float32 { return uitest.Find(t, tt, "dot").Y })
 	stillUnderReduceMotion(t, tt, "bob")
+	panics(t, "motion: Bob needs content", func() { Bob(nil) })
+}
+
+func TestBobFollowsSpacing(t *testing.T) {
+	for _, spacing := range []float32{4, 8} {
+		tt := uitest.Open(t, spaced(ui.NewSignal(spacing), func() { Bob(dot) }), 200, 200)
+		y := uitest.Find(t, tt, "dot").Y
+		tt.Advance(1200 * time.Millisecond)
+		if up := y - uitest.Find(t, tt, "dot").Y; abs(up-1.5*spacing) > 0.5 {
+			t.Errorf("spacing %v: rose %v, want %v", spacing, up, 1.5*spacing)
+		}
+	}
 }
 
 func TestBreathe(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Breathe(c, func() { dot(c) }) }), 200, 200)
-	r := find(t, tt, "dot")
+	tt := uitest.Open(t, padded(func() { Breathe(dot) }), 200, 200)
+	r := uitest.Find(t, tt, "dot")
 	moves(t, tt, "breathe", func() float32 { return float32(tt.Image().RGBAAt(int(r.X+20), int(r.Y+20)).G) })
 	stillUnderReduceMotion(t, tt, "breathe")
+	panics(t, "motion: Breathe needs content", func() { Breathe(nil) })
 }
 
 func TestBeat(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Beat(c, func() { dot(c) }) }), 200, 200)
-	moves(t, tt, "beat", func() float32 { return find(t, tt, "dot").W })
+	tt := uitest.Open(t, padded(func() { Beat(dot) }), 200, 200)
+	moves(t, tt, "beat", func() float32 { return uitest.Find(t, tt, "dot").W })
 	stillUnderReduceMotion(t, tt, "beat")
+	panics(t, "motion: Beat needs content", func() { Beat(nil) })
 }
 
 func TestSpinning(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Spinning(c, func() { dot(c) }) }), 200, 200)
-	moves(t, tt, "spin", func() float32 { return find(t, tt, "dot").W })
+	tt := uitest.Open(t, padded(func() { Spinning(dot) }), 200, 200)
+	moves(t, tt, "spin", func() float32 { return uitest.Find(t, tt, "dot").W })
+	stillUnderReduceMotion(t, tt, "spin")
+	panics(t, "motion: Spinning needs content", func() { Spinning(nil) })
 }
 
 func TestOrbit(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		Orbit(c, 3, func(i int) { ui.Text(c, fmt.Sprint("p", i)) }, OrbitOptions{})
-	}, 200, 200)
-	moves(t, tt, "orbit", func() float32 { return find(t, tt, "p0").X })
-	panics(t, "no items", func() { render(func(c *ui.Context) { Orbit(c, 0, func(int) {}, OrbitOptions{}) }) })
-	panics(t, "NaN radius", func() {
-		render(func(c *ui.Context) { Orbit(c, 1, func(int) {}, OrbitOptions{Radius: float32(nan())}) })
+	names := ui.NewSignalFunc([]string{"p0", "p1", "p2"}, nil)
+	text := func(name string) { ui.Text(name) }
+	tt := uitest.Open(t, func() { Orbit(names, same[string], text, OrbitOptions{}) }, 200, 200)
+	moves(t, tt, "orbit", func() float32 { return uitest.Find(t, tt, "p0").X })
+	names.Set([]string{"p1", "p3"})
+	tt.Frame()
+	if a, b := uitest.Find(t, tt, "p1").Center(), uitest.Find(t, tt, "p3").Center(); abs(a.X+b.X-128) > 1 || abs(a.Y+b.Y-128) > 1 {
+		t.Errorf("two items at %v and %v, want opposite each other around 64,64", a, b)
+	}
+	const want = "motion: Orbit needs n ≥ 1 and an item"
+	panics(t, want, func() { Orbit([]string{}, same[string], text, OrbitOptions{}) })
+	panics(t, want, func() { Orbit([]string{"a"}, same[string], nil, OrbitOptions{}) })
+	panics(t, "motion: Orbit needs finite numbers", func() {
+		Orbit([]string{"a"}, same[string], text, OrbitOptions{Radius: float32(nan())})
 	})
+	panics(t, "motion: Orbit duplicate key a (keys must be unique)", func() {
+		Orbit([]string{"a", "a"}, same[string], text, OrbitOptions{})
+	})
+	var none func() []string
+	panics(t, "motion: Orbit requires non-nil items", func() { Orbit(none, same[string], text, OrbitOptions{}) })
 }
 
 // kicks checks run changes start motion; first builds rest.
-func kicks(t *testing.T, run *uint64, tt *ui.Tester, what string, measure func() float32) {
+func kicks(t *testing.T, run *ui.Signal[uint64], tt *ui.Tester, what string, measure func() float32) {
 	t.Helper()
-	if tt.FramePending() {
+	if inMotion(tt) {
 		t.Errorf("%s: moves on first build", what)
 	}
 	a := measure()
-	*run = 1
+	run.Set(1)
 	tt.Frame()
 	changed := false
 	for range 8 {
@@ -92,25 +115,31 @@ func kicks(t *testing.T, run *uint64, tt *ui.Tester, what string, measure func()
 		t.Errorf("%s: run change did not move it", what)
 	}
 	tt.Advance(time.Second)
-	if tt.FramePending() || measure() != a {
+	if inMotion(tt) || measure() != a {
 		t.Errorf("%s: did not come to rest where it started", what)
 	}
 }
 
 func TestShake(t *testing.T) {
-	var run uint64
-	tt := ui.NewTester(padded(func(c *ui.Context) { Shake(c, run, func() { dot(c) }) }), 200, 200)
-	kicks(t, &run, tt, "shake", func() float32 { return find(t, tt, "dot").X })
+	run := ui.NewSignal[uint64](0)
+	tt := uitest.Open(t, padded(func() { Shake(run.Get, dot) }), 200, 200)
+	kicks(t, run, tt, "shake", func() float32 { return uitest.Find(t, tt, "dot").X })
+	panics(t, "motion: Shake needs content", func() { Shake(never, nil) })
+	panics(t, "motion: Shake requires non-nil run", func() { Shake(nil, dot) })
 }
 
 func TestWiggle(t *testing.T) {
-	var run uint64
-	tt := ui.NewTester(padded(func(c *ui.Context) { Wiggle(c, run, func() { dot(c) }) }), 200, 200)
-	kicks(t, &run, tt, "wiggle", func() float32 { return find(t, tt, "dot").W })
+	run := ui.NewSignal[uint64](0)
+	tt := uitest.Open(t, padded(func() { Wiggle(run.Get, dot) }), 200, 200)
+	kicks(t, run, tt, "wiggle", func() float32 { return uitest.Find(t, tt, "dot").W })
+	panics(t, "motion: Wiggle needs content", func() { Wiggle(never, nil) })
+	panics(t, "motion: Wiggle requires non-nil run", func() { Wiggle(nil, dot) })
 }
 
 func TestJump(t *testing.T) {
-	var run uint64
-	tt := ui.NewTester(padded(func(c *ui.Context) { Jump(c, run, func() { dot(c) }) }), 200, 200)
-	kicks(t, &run, tt, "jump", func() float32 { return find(t, tt, "dot").Y })
+	run := ui.NewSignal[uint64](0)
+	tt := uitest.Open(t, padded(func() { Jump(run.Get, dot) }), 200, 200)
+	kicks(t, run, tt, "jump", func() float32 { return uitest.Find(t, tt, "dot").Y })
+	panics(t, "motion: Jump needs content", func() { Jump(never, nil) })
+	panics(t, "motion: Jump requires non-nil run", func() { Jump(nil, dot) })
 }

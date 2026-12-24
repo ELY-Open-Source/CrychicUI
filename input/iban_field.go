@@ -3,7 +3,6 @@ package input
 import (
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,28 +13,19 @@ type IBANFieldOptions struct {
 }
 
 // IBANField groups by four and validates the checksum.
-func IBANField(c *ui.Context, value *string, o IBANFieldOptions) ui.Element {
+func IBANField(value *ui.Signal[string], o IBANFieldOptions) ui.Element {
 	if value == nil {
 		panic("input: IBANField needs a value")
 	}
-	if o.Label == "" {
-		o.Label = "IBAN"
-	}
-	if o.Error == "" {
-		o.Error = "Check the IBAN checksum."
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1))
+	def(&o.Label, "IBAN")
+	def(&o.Error, "Check the IBAN checksum.")
+	root := stack(4)
 	return root.Children(func() {
-		ui.Text(c, o.Label).FontWeight(500)
-		in := ui.TextInput(c, value).FillWidth().Placeholder(o.Label).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border)
-		if changed(root, in) {
-			*value = formatIBAN(*value)
-		}
-		if ibanComplete(*value) && !ibanValid(*value) {
-			kit.Arrive(ui.Text(c, o.Error).TextColor(t.Danger).FontSize(t.Rem(0.85)), ui.Pose{Fade: 1}, 0)
-		}
+		name := caption(o.Label)
+		in := themed(value, o.Label)
+		in.LabelledBy(name)
+		forwardIf(root, in.Element, shaped(in, value, formatIBAN))
+		problem(func() bool { return ibanComplete(value.Get()) && !ibanValid(value.Get()) }, o.Error)
 	})
 }
 

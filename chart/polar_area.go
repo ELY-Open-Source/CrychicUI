@@ -12,55 +12,32 @@ import (
 type PolarAreaOptions = PieOptions
 
 // PolarArea sizes equal wedges by value.
-func PolarArea(c *ui.Context, label string, names []string, vs []float64, at *int, o PolarAreaOptions) ui.Element {
-	values("PolarArea", label, names, vs)
-	top := 0.0
-	for _, v := range vs {
-		if v < 0 {
-			panic(fmt.Sprintf("chart: PolarArea %q values must not be negative", label))
-		}
-		top = max(top, v)
-	}
-	chosen("PolarArea", label, at, len(names))
+func PolarArea[N ui.ListValue[string], V ui.ListValue[float64]](label string, names N, vs V, at *ui.Signal[int], o PolarAreaOptions) ui.Element {
 	def(&o.Format, "%g")
-	t := c.Theme()
-	size := side("PolarArea", label, o.Size, t.Space(56))
-	n := len(vs)
-	step := 2 * math.Pi / float64(n)
-	outer := size/2 - t.Space(1)
-	root := ui.Column(c).Gap(t.Space(3)).AlignItems(ui.Center)
-	return root.Children(func() {
-		shown := springs(root, "v", vs)
-		reach := func(i int) float32 {
-			if top == 0 {
-				return 0
-			}
-			return outer * float32(math.Sqrt(max(shown[i], 0)/top))
+	readNames, nums := list[string](names), list[float64](vs)
+	data := laid("PolarArea", label, at, amounts.count, func() amounts { return tally("PolarArea", label, readNames(), nums()) })
+	reach := func(d amounts, now scene, i int) float32 {
+		if d.top == 0 {
+			return 0
 		}
-		wheel{label: label, comp: "PolarArea", n: n, size: size,
-			hit: func(x, y, g float32) int {
-				i := int(turn(x, y) / step)
-				if i < n && radius(x, y) <= reach(i)*g {
-					return i
-				}
-				return -1
-			},
-			describe: func(i int) string { return fmt.Sprintf("%s: "+o.Format, names[i], vs[i]) },
-			draw: func(p *ui.Painter, r ui.Rect, hot int, g float32) {
-				cx, cy := r.X+r.W/2, r.Y+r.H/2
-				for i := range vs {
-					ink := tone(t, i).Alpha(0.85)
-					if *at >= 0 && *at != i {
-						ink = ink.Alpha(0.4)
-					}
-					if i == hot {
-						ink = ink.Mix(t.Text, 0.15)
-					}
-					s := mc.Slice{Start: float64(i) * step, End: float64(i+1) * step, Pad: 0.02}
-					p.FillPath(mc.Sector(cx, cy, 0, reach(i)*g, s), ink)
-				}
-			},
-		}.build(c, root, at, nil)
-		legend(c, names)
-	})
+		return (now.w/2 - now.t.Space(1)) * float32(math.Sqrt(max(nth(now.rows[0], i), 0)/d.top)) * now.g
+	}
+	step := func(d amounts) float64 { return 2 * math.Pi / float64(len(d.vs)) }
+	return wheel[amounts]{label: label, comp: "PolarArea", st: newStage(data, at, amounts.sheet), n: amounts.count,
+		w: side("PolarArea", label, o.Size, 56),
+		hit: func(d amounts, now scene, x, y float32) int {
+			i := int(turn(x, y) / step(d))
+			if i < len(d.vs) && radius(x, y) <= reach(d, now, i) {
+				return i
+			}
+			return -1
+		},
+		describe: func(d amounts, i int) string { return fmt.Sprintf("%s: "+o.Format, d.names[i], d.vs[i]) },
+		draw: func(p *ui.Painter, r ui.Rect, d amounts, now scene) {
+			for i := range d.vs {
+				part := mc.Slice{Start: float64(i) * step(d), End: float64(i+1) * step(d), Pad: 0.02}
+				p.FillPath(mc.Sector(r.X+r.W/2, r.Y+r.H/2, 0, reach(d, now, i), part), now.lit(now.faded(tone(now.t, i).Alpha(0.85), i, 0.4), i))
+			}
+		},
+	}.chart(func(d amounts) []string { return d.names })
 }

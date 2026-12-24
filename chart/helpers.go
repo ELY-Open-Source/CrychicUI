@@ -4,44 +4,25 @@ package chart
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	mc "github.com/egoist/mygo/ui/chart"
 )
 
 // tone is series i's color: theme hues, lighter each lap.
-func tone(t *ui.Theme, i int) ui.Color {
-	base := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger}
+func tone(t *ui.Theme, i int) s.Color {
+	base := []s.Color{t.Accent, t.Success, t.Warning, t.Danger}
 	return base[i%len(base)].Mix(t.Background, 0.35*float32(i/len(base)%3))
 }
 
-// grow rises 0 to 1 once, as marks first show.
-func grow(e ui.Element) float32 {
-	return e.Keyframes("crychic.grow", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-}
-
-// spring moves marks to new values.
-var spring = ui.ElementTransition{Animation: &ui.Snappy}
-
-// springs eases each value to its target on e.
-func springs(e ui.Element, key string, vs []float64) []float64 {
-	out := make([]float64, len(vs))
-	for i, v := range vs {
-		out[i] = float64(e.AnimateTo(fmt.Sprintf("%s.%d", key, i), float32(v), ui.Snappy))
-	}
-	return out
-}
-
-// eased springs plotted fractions as marks' layout springs.
-func eased(e ui.Element, key string, fs []float32) []float32 {
-	out := make([]float32, len(fs))
-	for i, f := range fs {
-		out[i] = e.AnimateTo(fmt.Sprintf("%s.%d", key, i), f, ui.Snappy)
-	}
-	return out
+// toned follows series i's color in the theme.
+func toned(i int) func() s.Color {
+	c := ui.Current()
+	return func() s.Color { return tone(c.Theme(), i) }
 }
 
 // finite panics on NaN or infinite values.
@@ -53,18 +34,37 @@ func finite(component, label string, vs ...float64) {
 	}
 }
 
-// chosen checks a selection is -1 or below n.
-func chosen(component, label string, at *int, n int) {
-	if at == nil || *at < -1 || *at >= n {
-		panic(fmt.Sprintf("chart: %s %q needs a choice from -1 to %d", component, label, n-1))
+// chosen keeps a selection at -1 or below n.
+func chosen(component, label string, at *ui.Signal[int], n func() int) {
+	bad := func() string {
+		return fmt.Sprintf("chart: %s %q needs a choice from -1 to %d", component, label, n()-1)
 	}
+	if at == nil {
+		panic(ui.Untrack(bad))
+	}
+	ui.Effect(func() {
+		if i := at.Get(); i < -1 || i >= n() {
+			panic(bad())
+		}
+	})
+}
+
+// laid is a chart's data; bad first data panics here.
+func laid[D any](comp, label string, at *ui.Signal[int], n func(d D) int, lay func() D) *ui.Memo[D] {
+	data := ui.NewMemoFunc(lay, nil)
+	data.Peek()
+	chosen(comp, label, at, func() int { return n(data.Get()) })
+	return data
 }
 
 // pick selects i on a click.
-func pick(root ui.Element, at *int, i int, component string) {
-	*at = i
-	root.SetChanged()
+func pick(root ui.Element, at *ui.Signal[int], i int, component string) {
 	sound.Play(sound.Select)
+	if at.Peek() == i {
+		return
+	}
+	at.Set(i)
+	root.SetChanged()
 	kit.Log(component, "chose", "index", i)
 }
 
@@ -76,75 +76,65 @@ func def(field *string, english string) {
 }
 
 // height is h, or the default for zero.
-func height(c *ui.Context, h float32) float32 {
+func height(h float32) s.Attr {
 	if h < 0 || math.IsNaN(float64(h)) || math.IsInf(float64(h), 0) {
 		panic("chart: Height must be finite and not negative")
 	}
 	if h == 0 {
-		return c.Theme().Space(56)
+		return s.Height(kit.Space(56))
 	}
-	return h
+	return s.Height(h)
 }
 
-// side is a size v, or fallback for zero.
-func side(comp, label string, v, fallback float32) float32 {
+// side is size v, or units of spacing for zero.
+func side(comp, label string, v, units float32) func() float32 {
 	if v < 0 || math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
 		panic(fmt.Sprintf("chart: %s %q sizes must be finite and not negative", comp, label))
 	}
 	if v == 0 {
-		return fallback
+		return kit.Space(units)
 	}
-	return v
+	return func() float32 { return v }
 }
 
-// plot is a labeled plot with muted axis labels.
-func plot(c *ui.Context, label string, axes mc.Axes, h float32, build func(area ui.Element)) ui.Element {
-	t := c.Theme()
-	axes.Label = func(_ mc.Side, tick mc.Tick) {
-		ui.Text(c, tick.Label).NoWrap().FontSize(t.Rem(0.7)).TextColor(t.TextMuted)
+// list reads any list value; a nil one is empty.
+func list[T any, V ui.ListValue[T]](v V) func() []T {
+	if read := kit.List[T](v); read != nil {
+		return read
 	}
-	return mc.Plot(c, axes, build).Label(label).FillWidth().Height(height(c, h)).Gap(t.Space(1.5))
+	return func() []T { return nil }
 }
 
-// grid draws a hairline at each tick.
-func grid(t *ui.Theme, ticks []mc.Tick) func(p *ui.Painter, r ui.Rect) {
-	return func(p *ui.Painter, r ui.Rect) {
-		for _, tick := range ticks {
-			y := mc.Y(r, tick.At)
-			p.Line(r.X, y, r.X+r.W, y, 1, t.Border)
-		}
+// number reads any float value; a nil one is NaN.
+func number[V ui.FloatValue](v V) func() float64 {
+	if kit.IsNil(v) {
+		return math.NaN
 	}
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
+	}
+	n := reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float()
+	return func() float64 { return n }
 }
 
-// follow tips the hovered point; a click picks it.
-func follow(c *ui.Context, root, area ui.Element, at, hover *int, xs []float32, top float32, describe func(i int) string, component string) {
-	t := c.Theme()
-	mc.Select(c, area, hover, xs, describe)
-	if area.Clicked() && *hover >= 0 {
-		pick(root, at, *hover, component)
+// one reads a series, empty for a nil func.
+func one(read func() Series) Series {
+	if read == nil {
+		return Series{}
 	}
-	if i := *hover; i >= 0 {
-		mc.RuleX(c, xs[i], 1).Background(t.TextMuted.Alpha(0.5))
-		mc.Anchor(c, xs[i], top, ui.Center, ui.End, func() {
-			tip := ui.Text(c, describe(i)).NoWrap().FontSize(t.Rem(0.75)).Padding(t.Space(0.5), t.Space(2)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Margin(0, 0, t.Space(1), 0)
-			kit.Arrive(tip, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-		})
-	}
+	return read()
 }
 
-// legend lists series names by their colors.
-func legend(c *ui.Context, names []string) {
-	t := c.Theme()
-	ui.Row(c).Wrap().Gap(t.Space(3)).Children(func() {
-		for i, n := range names {
-			c.Key(i)
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Radius(999).Background(tone(t, i))
-				kit.Muted(c, n).NoWrap().FontSize(t.Rem(0.8))
-			})
-		}
-	})
+// nth is vs[i], or zero for a leaving row.
+func nth[T any](vs []T, i int) T {
+	if i < 0 || i >= len(vs) {
+		var zero T
+		return zero
+	}
+	return vs[i]
 }
 
 // named checks names are non-empty and distinct.
@@ -159,6 +149,14 @@ func named(component, label string, names []string) {
 		}
 		seen[n] = true
 	}
+}
+
+// unit is 1 for true.
+func unit(on bool) float32 {
+	if on {
+		return 1
+	}
+	return 0
 }
 
 // minTime is the earlier of a and b.

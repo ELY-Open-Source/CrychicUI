@@ -2,28 +2,25 @@ package motion
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ScrollReveal raises each row in as it first shows.
-func ScrollReveal(c *ui.Context, n int, row func(i int)) ui.Element {
-	if n < 0 || row == nil {
+func ScrollReveal[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, row func(T)) ui.Element {
+	if row == nil {
 		panic("motion: ScrollReveal needs n ≥ 0 and a row")
 	}
-	t := c.Theme()
-	return ui.Column(c).Gap(t.Space(2)).Children(func() {
-		for i := range n {
-			c.Key(i)
-			w := ui.Box(c)
-			seen := ui.Local(w, "seen", func() bool { return false })
-			if w.InView() {
-				*seen = true
-			}
-			if !*seen {
-				kit.Settle(c, w, []float32{0}, func() []float32 { return []float32{unit(w.InView())} })
-			}
-			k := w.AnimateTo("in", unit(*seen), ui.Smooth)
-			w.Children(func() { ui.Box(c).Opacity(k).Translate(0, (1-k)*t.Space(4)).Children(func() { row(i) }) })
-		}
+	all, rise := follow("ScrollReveal", list[T]("ScrollReveal", items), key), kit.Space(4)
+	return ui.Column().BaseStyle(s.Gap(8)).Children(func() {
+		each(all, func(_ K, at func() spot[T]) {
+			w, k := ui.Box(), ui.NewAnimated(0, ui.Smooth)
+			ui.Watch(w.InView(ui.InViewOptions{}).Get, func(in, _ bool) {
+				if in {
+					k.Set(1)
+				}
+			})
+			w.Children(func() { ui.Box().Style(rising(k.Get, rise)).Children(inner(at, key, row)) })
+		})
 	})
 }

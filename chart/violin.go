@@ -3,7 +3,7 @@ package chart
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	mc "github.com/egoist/mygo/ui/chart"
 )
@@ -18,85 +18,69 @@ type ViolinOptions struct {
 	Tip string
 }
 
+// steps is how many heights a violin samples.
+const steps = 32
+
 // Violin mirrors each group's density.
-func Violin(c *ui.Context, label string, groups []Group, at *int, o ViolinOptions) ui.Element {
-	names, all := sample("Violin", label, groups)
-	chosen("Violin", label, at, len(groups))
+func Violin[G ui.ListValue[Group]](label string, groups G, at *ui.Signal[int], o ViolinOptions) ui.Element {
 	def(&o.Format, "%g")
 	def(&o.Tip, "%s: median %s, %d values")
-	t := c.Theme()
-	lo, hi := mc.Extent(all...)
-	if hi == lo {
-		lo, hi = lo-1, hi+1
-	}
-	const steps = 32
-	grid32 := make([]float64, steps)
-	for i := range grid32 {
-		grid32[i] = lo + (hi-lo)*float64(i)/(steps-1)
-	}
-	dens := make([][]float64, len(groups))
-	meds := make([]float64, len(groups))
-	top := 0.0
-	for i, g := range groups {
-		dens[i] = density(g.Values, grid32)
-		meds[i] = quartiles(g.Values)[2]
-		for _, d := range dens[i] {
-			top = max(top, d)
+	read := list[Group](groups)
+	data := laid("Violin", label, at, func(b board) int { return b.n }, func() board {
+		groups := read()
+		names, all := sample("Violin", label, groups)
+		lo, hi := mc.Extent(all...)
+		if hi == lo {
+			lo, hi = lo-1, hi+1
 		}
-	}
-	for _, ds := range dens {
-		for k := range ds {
-			ds[k] /= top
+		levels := make([]float64, steps)
+		for i := range levels {
+			levels[i] = lo + (hi-lo)*float64(i)/(steps-1)
 		}
-	}
-	x := mc.NewBand(names...).Padding(0.2, 0.1)
-	y := mc.NewLinear(lo, hi).Nice(4)
-	ticks := y.Ticks(4)
-	xs := make([]float32, len(groups))
-	for i := range groups {
-		xs[i] = x.At(i)
-	}
-	describe := func(i int) string {
-		return fmt.Sprintf(o.Tip, names[i], fmt.Sprintf(o.Format, meds[i]), len(groups[i].Values))
-	}
-	root := ui.Column(c).FillWidth()
-	hover := ui.Local(root, "hover", func() int { return -1 })
-	return root.Children(func() {
-		plot(c, label, mc.Axes{Left: ticks, Bottom: x.Ticks()}, o.Height, func(area ui.Element) {
-			g := grow(area)
-			shown := make([][]float64, len(dens))
-			for i, ds := range dens {
-				shown[i] = springs(area, fmt.Sprint("d", i), ds)
+		dens := make([][]float64, len(groups))
+		top := 0.0
+		for i, g := range groups {
+			dens[i] = density(g.Values, levels)
+			for _, d := range dens[i] {
+				top = max(top, d)
 			}
-			mids := springs(area, "m", meds)
-			area.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				grid(t, ticks)(p, r)
-				for i, ds := range shown {
-					mid := mc.X(r, x.At(i))
-					half := (mc.X(r, x.Band(i).Hi) - mc.X(r, x.Band(i).Lo)) / 2 * g
-					var path ui.Path
-					for k, d := range ds {
-						px, py := mid+half*float32(d), mc.Y(r, y.At(grid32[k]))
-						if k == 0 {
-							path.MoveTo(px, py)
-						} else {
-							path.LineTo(px, py)
-						}
-					}
-					for k := len(ds) - 1; k >= 0; k-- {
-						path.LineTo(mid-half*float32(ds[k]), mc.Y(r, y.At(grid32[k])))
-					}
-					path.Close()
-					ink := tone(t, i)
-					if *at >= 0 && *at != i {
-						ink = ink.Alpha(0.4)
-					}
-					p.FillPath(&path, ink.Alpha(0.7))
-					med := mc.Y(r, y.At(mids[i]))
-					p.Line(mid-half/3, med, mid+half/3, med, 2, t.Background)
-				}
-			}))
-			follow(c, root, area, at, hover, xs, 1, describe, "Violin")
-		})
+		}
+		b := board{n: len(groups)}
+		x, y := mc.NewBand(names...).Padding(0.2, 0.1), mc.NewLinear(lo, hi).Nice(4)
+		b.left, b.bottom = y.Ticks(4), x.Ticks()
+		// A row: x, half width, median, ends, densities.
+		for i, g := range groups {
+			med := quartiles(g.Values)[2]
+			b.notes = append(b.notes, fmt.Sprintf(o.Tip, names[i], fmt.Sprintf(o.Format, med), len(g.Values)))
+			row := []float64{float64(x.At(i)), float64(x.Width() / 2), float64(y.At(med)), float64(y.At(lo)), float64(y.At(hi))}
+			for _, d := range dens[i] {
+				row = append(row, d/top)
+			}
+			b.put(fmt.Sprint(i), row...)
+		}
+		return b
 	})
+	st := newStage(data, at, func(b board) sheet { return b.places })
+	return traced(label, "Violin", o.Height, st, func(b board) []float32 { return b.places.column(0) },
+		func(b board, i int) string { return nth(b.notes, i) }, drawViolins, nil)
+}
+
+func drawViolins(p *ui.Painter, r ui.Rect, b board, now scene) {
+	grid(p, r, b.axes)
+	for i, v := range now.rows {
+		mid, half := mc.X(r, float32(v[0])), float32(v[1])*r.W*now.g
+		y := func(k int) float32 { return mc.Y(r, float32(v[3]+(v[4]-v[3])*float64(k)/(steps-1))) }
+		var path ui.Path
+		path.MoveTo(mid+half*float32(v[5]), y(0))
+		for k := 1; k < steps; k++ {
+			path.LineTo(mid+half*float32(v[5+k]), y(k))
+		}
+		for k := steps - 1; k >= 0; k-- {
+			path.LineTo(mid-half*float32(v[5+k]), y(k))
+		}
+		path.Close()
+		p.FillPath(&path, now.faded(tone(now.t, i), i, 0.4).Alpha(0.7))
+		med := mc.Y(r, float32(v[2]))
+		p.Line(mid-half/3, med, mid+half/3, med, 2, s.Palette.Background)
+	}
 }

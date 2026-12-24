@@ -3,6 +3,8 @@ package feedback
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,21 +15,18 @@ type LiveDotOptions struct {
 }
 
 // LiveDot is a pulsing red dot beside "LIVE".
-func LiveDot(c *ui.Context, o LiveDotOptions) ui.Element {
-	if o.Text == "" {
-		o.Text = "LIVE"
-	}
-	t := c.Theme()
-	root := ui.Row(c).Gap(t.Space(1.5)).AlignSelf(ui.Start).Padding(t.Space(0.5), t.Space(2)).Radius(999).
-		Background(t.Danger.Alpha(0.12)).Role(ui.RoleStatus).Label(o.Text)
+func LiveDot(o LiveDotOptions) ui.Element {
+	def(&o.Text, "LIVE")
+	red := s.Palette.Danger
+	root := ui.Box().BaseStyle(across, s.Gap(6), s.Padding(2, 8)).Style(atStart, s.Radius(999), s.Background(red.Alpha(0.12))).
+		Role(ui.RoleStatus).Label(o.Text)
 	return root.Children(func() {
-		d := t.Space(2)
-		ui.Box(c).Size(d, d).Children(func() {
-			halo := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(999)
-			k := halo.Loop("pulse", 1200*time.Millisecond, ui.EaseOut)
-			halo.Background(t.Danger.Alpha(0.5*(1-k))).Scale(1+1.2*k, 1+1.2*k)
-			ui.Box(c).Fill().Radius(999).Background(t.Danger)
+		const beat = 1200 * time.Millisecond
+		ui.Box().BaseStyle(s.Size(8, 8)).Children(func() {
+			ui.Box().Style(over, s.Radius(999), s.Background(red.Alpha(0.5)),
+				ui.LivePose(ui.AnimatedPose{Scale: pulse(1, 2.2, beat, ui.EaseOut)}), ui.LiveOpacity(glow(1, 0, beat, ui.EaseOut)))
+			ui.Box().Style(over, s.Radius(999), s.Background(red))
 		})
-		ui.Text(c, o.Text).Bold().FontSize(t.Rem(0.75)).LetterSpacing(t.Rem(0.04)).TextColor(t.Danger)
+		ui.Text(o.Text).Style(bold, s.FontSize(kit.Rem(0.75)), s.LetterSpacing(kit.Rem(0.04)), s.TextColor(red))
 	})
 }

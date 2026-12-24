@@ -4,18 +4,15 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // Halftone sizes grid dots by a turning gradient behind content.
-func Halftone(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	turn := 2 * math.Pi * float64(phase(c, root, 16*time.Second))
-	dx, dy := float32(math.Cos(turn)), float32(math.Sin(turn))
-	step := t.Space(3)
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+func Halftone(content func()) ui.Element {
+	return backdrop(content, 16*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t, turn := p.Theme(), 2*math.Pi*float64(k)
+		dx, dy := float32(math.Cos(turn)), float32(math.Sin(turn))
+		step := t.Space(3)
 		for y := r.Y + step/2; y < r.Y+r.H; y += step {
 			for x := r.X + step/2; x < r.X+r.W; x += step {
 				f := 0.5 + 0.7*((x-r.X)/r.W-0.5)*dx + 0.7*((y-r.Y)/r.H-0.5)*dy
@@ -25,5 +22,5 @@ func Halftone(c *ui.Context, content func()) ui.Element {
 				}
 			}
 		}
-	})).Children(content)
+	})
 }

@@ -3,50 +3,56 @@ package choice
 import (
 	"image"
 	"image/color"
+	"maps"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestYesNo(t *testing.T) {
-	v := -1
-	tt := ui.NewTester(func(c *ui.Context) { YesNo(c, "Attending", &v, YesNoOptions{No: "Nope"}) }, 240, 80)
-	before := baseline()
-	click(t, tt, "Nope")
-	if v != 0 {
-		t.Fatalf("value %d", v)
+	v := ui.NewSignal(-1)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { YesNo("Attending", v, YesNoOptions{No: "Nope"}).OnChange(changed) }, 240, 80)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Nope")
+	if v.Peek() != 0 {
+		t.Fatalf("value %d", v.Peek())
 	}
-	click(t, tt, "Yes")
-	if v != 1 {
-		t.Fatalf("value %d", v)
+	uitest.Click(t, tt, "Yes")
+	if v.Peek() != 1 || *changes != 2 {
+		t.Fatalf("value %d changes %d", v.Peek(), *changes)
 	}
-	cues(t, before, sound.Select, sound.Select)
-	settles(t, tt, "YesNo tint")
+	uitest.Cues(t, before, sound.Select, sound.Select)
+	uitest.Settles(t, tt, "YesNo tint")
+	const bad = "choice: YesNo needs a label and a value from -1 to 1"
+	rejects(t, bad, func() { YesNo("x", nil, YesNoOptions{}) })
+	later(t, bad, func() { YesNo("x", v, YesNoOptions{}) }, func() { v.Set(2) })
 }
 
 func TestImageAndColorChoice(t *testing.T) {
 	img := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4)))
-	pic, col := 0, 0
-	var th ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		th = *c.Theme()
-		ui.Column(c).Gap(8).Children(func() {
-			ImageChoice(c, "Cover", []ImageItem{{"Dunes", img}, {"Sea", img}}, &pic)
-			ColorChoice(c, "Color", []Swatch{{"Paper", th.Background}, {"Red", th.Danger}}, &col)
+	pic, col, th := ui.NewSignal("dunes"), ui.NewSignal("paper"), ui.LightTheme()
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			ImageChoice("Cover", []ImageItem{{"dunes", "Dunes", img}, {"sea", "Sea", img}}, pic).OnChange(changed)
+			ColorChoice("Color", []Swatch{{"paper", "Paper", th.Background}, {"red", "Red", th.Danger}}, col).OnChange(changed)
 		})
 	}, 500, 300)
-	before := baseline()
-	click(t, tt, "Sea")
-	click(t, tt, "Red")
-	if pic != 1 || col != 1 {
-		t.Fatalf("pic %d col %d", pic, col)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Sea")
+	uitest.Click(t, tt, "Red")
+	if pic.Peek() != "sea" || col.Peek() != "red" || *changes != 2 {
+		t.Fatalf("pic %q col %q changes %d", pic.Peek(), col.Peek(), *changes)
 	}
-	cues(t, before, sound.Select, sound.Select)
-	settles(t, tt, "rings")
-	red := find(t, tt, "Red")
+	uitest.Cues(t, before, sound.Select, sound.Select)
+	uitest.Settles(t, tt, "rings")
+	red := uitest.Find(t, tt, "Red")
 	shot := tt.Image()
 	if p := shot.RGBAAt(int(red.X+red.W/2), int(red.Y+red.H/2)); !nearColor(p, th.Danger) {
 		t.Errorf("swatch center %v, want %v", p, th.Danger)
@@ -54,16 +60,17 @@ func TestImageAndColorChoice(t *testing.T) {
 	if p := shot.RGBAAt(int(red.X+red.W/2), int(red.Y)+1); !nearColor(p, th.Accent) {
 		t.Errorf("ring %v, want accent %v", p, th.Accent)
 	}
-	panics(t, "nil image", func() {
-		ui.Render(func(c *ui.Context) { ImageChoice(c, "x", []ImageItem{{"A", nil}}, &pic) }, 50, 50, 1)
+	rejects(t, "choice: ImageChoice items need images", func() { ImageChoice("x", []ImageItem{{"a", "A", nil}}, ui.NewSignal("a")) })
+	rejects(t, "choice: ImageChoice needs a label and a valid selection", func() { ImageChoice("x", []ImageItem{{"a", "A", img}}, ui.NewSignal("b")) })
+	rejects(t, "choice: ColorChoice needs a label and a valid selection", func() { ColorChoice("x", []Swatch{{"a", "A", th.Danger}}, nil) })
+	rejects(t, "choice: ColorChoice duplicate key a (keys must be unique)", func() {
+		ColorChoice("x", []Swatch{{"a", "A", th.Danger}, {"a", "B", th.Danger}}, ui.NewSignal("a"))
 	})
 }
 
 func TestSizeChoiceStrikesCornerToCorner(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		SizeChoice(c, "Size", []string{"S", "L"}, []string{"L"}, new(string))
-	}, 400, 80)
-	r := find(t, tt, "L")
+	tt := uitest.Open(t, func() { SizeChoice("Size", []string{"S", "L"}, []string{"L"}, ui.NewSignal("")) }, 400, 80)
+	r := uitest.Find(t, tt, "L")
 	x := int(r.X + 0.15*r.W)
 	if a, b := tt.Image().RGBAAt(x, int(r.Y+0.85*r.H)), tt.Image().RGBAAt(x, int(r.Y+0.5*r.H)); a == b {
 		t.Errorf("no diagonal strike at %d: %v matches the box %v", x, a, b)
@@ -71,144 +78,158 @@ func TestSizeChoiceStrikesCornerToCorner(t *testing.T) {
 }
 
 func TestSizeChoice(t *testing.T) {
-	size := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		SizeChoice(c, "Size", []string{"S", "M", "L", "XL"}, []string{"L"}, &size)
-	}, 400, 80)
-	before := baseline()
-	click(t, tt, "L")
-	if size != "" {
-		t.Fatalf("unavailable size chosen: %q", size)
+	size, out := ui.NewSignal(""), texts("L")
+	changes, changed := count()
+	tt := uitest.Open(t, func() { SizeChoice("Size", []string{"S", "M", "L", "XL"}, out, size).OnChange(changed) }, 400, 80)
+	before := uitest.Baseline()
+	// The tester refuses to click what is disabled.
+	tt.ClickAt(uitest.Find(t, tt, "L").Center())
+	if size.Peek() != "" {
+		t.Fatalf("unavailable size chosen: %q", size.Peek())
 	}
-	click(t, tt, "XL")
-	if size != "XL" {
-		t.Fatalf("size %q", size)
+	uitest.Click(t, tt, "XL")
+	if size.Peek() != "XL" || *changes != 1 {
+		t.Fatalf("size %q changes %d", size.Peek(), *changes)
 	}
-	cues(t, before, sound.Select)
-	settles(t, tt, "SizeChoice box")
-	panics(t, "unavailable selection", func() {
-		bad := "L"
-		ui.Render(func(c *ui.Context) { SizeChoice(c, "x", []string{"L"}, []string{"L"}, &bad) }, 50, 50, 1)
-	})
+	uitest.Cues(t, before, sound.Select)
+	uitest.Settles(t, tt, "SizeChoice box")
+	struck := tt.Image()
+	out.Set(nil)
+	uitest.Rests(t, tt, "SizeChoice strike")
+	if differ(struck, tt.Image()) == 0 {
+		t.Error("a size back in stock looks struck")
+	}
+	uitest.Click(t, tt, "L")
+	if size.Peek() != "L" {
+		t.Errorf("a size back in stock gave %q", size.Peek())
+	}
+	const taken = "choice: SizeChoice needs a label and an empty or available selection"
+	rejects(t, taken, func() { SizeChoice("x", []string{"L"}, []string{"L"}, ui.NewSignal("L")) })
+	rejects(t, "choice: SizeChoice unavailable size is unknown", func() { SizeChoice("x", []string{"L"}, []string{"M"}, ui.NewSignal("")) })
+	later(t, taken, func() { SizeChoice("x", []string{"L"}, out, size) }, func() { out.Set([]string{"L"}) })
 }
 
 func TestPlanChoice(t *testing.T) {
-	plan := "Free"
-	plans := []Plan{{"Free", "$0", "/mo", "For one."}, {"Pro", "$12", "/mo", "For teams."}}
-	tt := ui.NewTester(func(c *ui.Context) { PlanChoice(c, "Plan", plans, &plan) }, 600, 200)
-	find(t, tt, "$12")
-	before := baseline()
-	click(t, tt, "Pro")
-	if plan != "Pro" {
-		t.Fatalf("plan %q", plan)
+	plan := ui.NewSignal("free")
+	plans := []Plan{{"free", "Free", "$0", "/mo", "For one."}, {"pro", "Pro", "$12", "/mo", "For teams."}}
+	changes, changed := count()
+	tt := uitest.Open(t, func() { PlanChoice("Plan", plans, plan).OnChange(changed) }, 600, 200)
+	uitest.Find(t, tt, "$12")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Pro")
+	if plan.Peek() != "pro" || *changes != 1 {
+		t.Fatalf("plan %q changes %d", plan.Peek(), *changes)
 	}
-	cues(t, before, sound.Select)
-	settles(t, tt, "PlanChoice border")
+	uitest.Cues(t, before, sound.Select)
+	uitest.Settles(t, tt, "PlanChoice border")
+	rejects(t, "choice: PlanChoice plans need a price", func() { PlanChoice("x", []Plan{{ID: "a", Name: "A"}}, plan) })
+	rejects(t, "choice: PlanChoice needs a label and a valid selection", func() { PlanChoice("x", plans, nil) })
 }
 
 func TestChoiceMatrix(t *testing.T) {
-	sel := []int{-1, -1}
-	var cells []ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		ChoiceMatrix(c, []string{"Speed", "Price"}, []string{"Bad", "Good"}, &sel)
-	}, 500, 200)
-	good := find(t, tt, "Good")
-	speed, price := find(t, tt, "Speed"), find(t, tt, "Price")
-	cells = append(cells, ui.Rect{X: good.X + good.W/2, Y: speed.Y + speed.H/2}, ui.Rect{X: good.X + good.W/2, Y: price.Y + price.H/2})
-	before := baseline()
-	tt.ClickAt(cells[1].X, cells[1].Y)
-	if !slices.Equal(sel, []int{-1, 1}) {
-		t.Fatalf("selection %v", sel)
+	sel := ui.NewSignalFunc(map[string]string{}, nil)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { ChoiceMatrix([]string{"Speed", "Price"}, []string{"Bad", "Good"}, sel).OnChange(changed) }, 500, 200)
+	good, price := uitest.Find(t, tt, "Good"), uitest.Find(t, tt, "Price")
+	before := uitest.Baseline()
+	tt.ClickAt(ui.Point{X: good.X + good.W/2, Y: price.Y + price.H/2})
+	if !maps.Equal(sel.Peek(), map[string]string{"Price": "Good"}) {
+		t.Fatalf("selection %v", sel.Peek())
 	}
 	tt.Key(0, ui.KeyLeft)
-	if !slices.Equal(sel, []int{-1, 0}) {
-		t.Errorf("arrow gave %v", sel)
+	if !maps.Equal(sel.Peek(), map[string]string{"Price": "Bad"}) || *changes != 2 {
+		t.Errorf("arrow gave %v, changes %d", sel.Peek(), *changes)
 	}
-	cues(t, before, sound.Select, sound.Select)
-	settles(t, tt, "ChoiceMatrix dot")
-	panics(t, "short answers", func() {
-		short := []int{0}
-		ui.Render(func(c *ui.Context) { ChoiceMatrix(c, []string{"A", "B"}, []string{"X"}, &short) }, 50, 50, 1)
-	})
+	uitest.Cues(t, before, sound.Select, sound.Select)
+	uitest.Settles(t, tt, "ChoiceMatrix dot")
+	const bad = "choice: ChoiceMatrix answer out of range"
+	rejects(t, "choice: ChoiceMatrix needs one answer per row", func() { ChoiceMatrix([]string{"A"}, []string{"X"}, nil) })
+	rejects(t, bad, func() { ChoiceMatrix([]string{"A"}, []string{"X"}, ui.NewSignalFunc(map[string]string{"A": "Y"}, nil)) })
+	rejects(t, bad, func() { ChoiceMatrix([]string{"A"}, []string{"X"}, ui.NewSignalFunc(map[string]string{"B": "X"}, nil)) })
 }
 
-func TestRanking(t *testing.T) {
-	items := []string{"Speed", "Price", "Support"}
-	tt := ui.NewTester(func(c *ui.Context) { Ranking(c, "Priorities", &items) }, 300, 200)
-	before := baseline()
-	a, b := find(t, tt, "Speed"), find(t, tt, "Support")
-	tt.Press(a.X+a.W/2, a.Y+a.H/2)
-	for i := 1; i <= 8; i++ {
-		tt.Move(a.X+a.W/2, a.Y+a.H/2+(b.Y-a.Y)*float32(i)/8)
+// A refused answer leaves its radio.
+func TestChoiceMatrixTakesARefusal(t *testing.T) {
+	sel, changes := ui.NewSignalFunc(map[string]string{"Speed": "Bad"}, nil), 0
+	tt := uitest.Open(t, func() {
+		ChoiceMatrix([]string{"Speed"}, []string{"Bad", "Good"}, sel).OnChange(func() {
+			changes++
+			sel.Set(map[string]string{"Speed": "Bad"})
+		})
+	}, 500, 200)
+	good, row := uitest.Find(t, tt, "Good"), uitest.Find(t, tt, "Speed")
+	away, old := ui.Point{X: 5, Y: 190}, tt.Image()
+	for range 2 {
+		tt.ClickAt(ui.Point{X: good.X + good.W/2, Y: row.Y + row.H/2})
+		tt.MoveTo(away)
+		uitest.Rests(t, tt, "ChoiceMatrix")
 	}
-	tt.Release(b.X+b.W/2, b.Y+b.H/2)
-	if !slices.Equal(items, []string{"Price", "Support", "Speed"}) {
-		t.Fatalf("drag gave %v", items)
+	if n := differ(old, tt.Image()); n != 0 || changes != 2 {
+		t.Errorf("two refusals change %d pixels, changes %d, want 0 and 2", n, changes)
 	}
-	settles(t, tt, "Ranking slide")
-	click(t, tt, "Support")
-	tt.Key(ui.Alt, ui.KeyUp)
-	if !slices.Equal(items, []string{"Support", "Price", "Speed"}) {
-		t.Fatalf("Alt+Up gave %v", items)
-	}
-	cues(t, before, sound.Drop, sound.Drop)
 }
 
 func TestSlotPicker(t *testing.T) {
-	slot := ""
-	tt := ui.NewTester(func(c *ui.Context) {
-		SlotPicker(c, "Time", []string{"9:00", "9:30", "10:00"}, []string{"9:30"}, &slot)
+	slot := ui.NewSignal("")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		SlotPicker("Time", []string{"9:00", "9:30", "10:00"}, []string{"9:30"}, slot).OnChange(changed)
 	}, 400, 80)
-	before := baseline()
-	click(t, tt, "9:30")
-	click(t, tt, "10:00")
-	if slot != "10:00" {
-		t.Fatalf("slot %q", slot)
+	before := uitest.Baseline()
+	tt.ClickAt(uitest.Find(t, tt, "9:30").Center())
+	uitest.Click(t, tt, "10:00")
+	if slot.Peek() != "10:00" || *changes != 1 {
+		t.Fatalf("slot %q changes %d", slot.Peek(), *changes)
 	}
-	cues(t, before, sound.Select)
-	settles(t, tt, "SlotPicker chip")
+	uitest.Cues(t, before, sound.Select)
+	uitest.Settles(t, tt, "SlotPicker chip")
+	rejects(t, "choice: SlotPicker taken slot is unknown", func() { SlotPicker("x", []string{"A"}, []string{"B"}, slot) })
+	rejects(t, "choice: SlotPicker needs a label and an empty or free selection", func() { SlotPicker("x", []string{"A"}, []string{"A"}, ui.NewSignal("A")) })
 }
 
 func TestOptionTiles(t *testing.T) {
-	var sel []string
-	tt := ui.NewTester(func(c *ui.Context) {
-		OptionTiles(c, "Goals", []Tile{{"Fitness", "dumbbell"}, {"Sleep", "moon"}}, &sel)
+	sel := texts()
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		OptionTiles("Goals", []Tile{{"fit", "Fitness", "dumbbell"}, {"rest", "Sleep", "moon"}}, sel).OnChange(changed)
 	}, 400, 160)
-	before := baseline()
-	click(t, tt, "Sleep")
-	click(t, tt, "Fitness")
-	click(t, tt, "Sleep")
-	if !slices.Equal(sel, []string{"Fitness"}) {
-		t.Fatalf("selection %v", sel)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Sleep")
+	uitest.Click(t, tt, "Fitness")
+	uitest.Click(t, tt, "Sleep")
+	if !slices.Equal(sel.Peek(), []string{"fit"}) || *changes != 3 {
+		t.Fatalf("selection %v changes %d", sel.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
-	settles(t, tt, "OptionTiles badge")
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
+	uitest.Settles(t, tt, "OptionTiles badge")
+	rejects(t, "choice: OptionTiles needs a label", func() { OptionTiles("", []Tile{{"a", "A", "moon"}}, texts()) })
+	rejects(t, "choice: OptionTiles selection holds an unknown or repeated item", func() { OptionTiles("x", []Tile{{"a", "A", "moon"}}, texts("A")) })
 }
 
 func TestPickN(t *testing.T) {
-	sel := []string{"Go"}
-	refused := 0
+	sel, refused := texts("Go"), 0
+	changes, changed := count()
 	o := PickNOptions{Refused: func() { refused++ }}
-	tt := ui.NewTester(func(c *ui.Context) { PickN(c, "Languages", []string{"Go", "Rust", "Zig"}, 2, &sel, o) }, 400, 80)
-	before := baseline()
-	click(t, tt, "Rust")
-	click(t, tt, "Zig")
-	if !slices.Equal(sel, []string{"Go", "Rust"}) || refused != 1 {
-		t.Fatalf("selection %v refused %d", sel, refused)
+	tt := uitest.Open(t, func() { PickN("Languages", []string{"Go", "Rust", "Zig"}, 2, sel, o).OnChange(changed) }, 400, 80)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Rust")
+	uitest.Click(t, tt, "Zig")
+	if !slices.Equal(sel.Peek(), []string{"Go", "Rust"}) || refused != 1 || *changes != 1 {
+		t.Fatalf("selection %v refused %d changes %d", sel.Peek(), refused, *changes)
 	}
-	z := find(t, tt, "Zig")
+	z := uitest.Find(t, tt, "Zig")
 	tt.Advance(100 * time.Millisecond)
-	if moved := find(t, tt, "Zig"); moved.X == z.X {
+	if moved := uitest.Find(t, tt, "Zig"); moved.X == z.X {
 		t.Error("refused chip did not shake")
 	}
-	cues(t, before, sound.Toggle, sound.Error)
-	settles(t, tt, "PickN shake")
-	panics(t, "n too large", func() {
-		ui.Render(func(c *ui.Context) { PickN(c, "x", []string{"A"}, 2, &sel, PickNOptions{}) }, 50, 50, 1)
-	})
+	uitest.Cues(t, before, sound.Toggle, sound.Error)
+	uitest.Settles(t, tt, "PickN shake")
+	const bad = "choice: PickN needs a label and 1 <= n <= options, selection within n"
+	rejects(t, bad, func() { PickN("x", []string{"A"}, 2, texts(), PickNOptions{}) })
+	rejects(t, bad, func() { PickN("x", []string{"A", "B"}, 1, texts("A", "B"), PickNOptions{}) })
 }
 
-func nearColor(p color.RGBA, want ui.Color) bool {
+func nearColor(p color.RGBA, want s.Color) bool {
 	d := func(a, b uint8) bool { return a-b < 8 || b-a < 8 }
 	return d(p.R, want.R) && d(p.G, want.G) && d(p.B, want.B)
 }

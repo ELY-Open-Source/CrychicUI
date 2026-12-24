@@ -3,6 +3,7 @@ package fx
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -22,13 +23,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 // ShinyText passes a sheen over muted text in a loop.
-func ShinyText(c *ui.Context, text string) ui.Element {
-	s := headline(c, text)
-	t := c.Theme()
-	e := filled(c, s)
-	at := -0.2 + 1.4*phase(c, e, 2500*time.Millisecond)
-	o := shader.Options{Uniforms: map[string]any{"Base": t.TextMuted, "Glint": t.Text, "At": at}}
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		shine.Fill(p, r, o, func() { p.RichText(r.X, r.Y, 0, s) })
+func ShinyText[V ui.StringValue](text V) ui.Element {
+	return shining(text, 2500*time.Millisecond, func(p *ui.Painter, r ui.Rect, k float32, words func(col s.Color)) {
+		t := p.Theme()
+		o := shader.Options{Uniforms: map[string]any{"Base": t.TextMuted, "Glint": t.Text, "At": -0.2 + 1.4*k}}
+		shine.Fill(p, r, o, func() { words(t.Text) })
 	})
 }

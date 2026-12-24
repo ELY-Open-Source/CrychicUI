@@ -3,38 +3,39 @@ package motion
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // LetterPull drops the letters of text in from above, staggered.
-func LetterPull(c *ui.Context, text string) ui.Element {
-	if text == "" {
-		panic("motion: LetterPull needs text")
-	}
-	gs, w, h := letters(c, text)
-	drop, rm := c.Theme().Space(4), still(c)
-	root := ui.Box(c)
-	return root.Children(func() {
-		e := ui.Box(c.Key(text)).Size(w, h).Role(ui.RoleText).Label(text)
-		start := ui.Local(e, "start", func() time.Time { return c.Now() })
-		e.Draw(func(p *ui.Painter, r ui.Rect) {
-			moving := false
-			for i, g := range gs {
-				k := float32(1)
-				if !rm {
-					el := p.Now().Sub(*start) - time.Duration(i)*30*time.Millisecond
-					k = ui.EaseOut(min(max(float32(el)/float32(250*time.Millisecond), 0), 1))
+func LetterPull[V ui.StringValue](text V) ui.Element {
+	read, c := words(text, "motion: LetterPull needs text"), ui.Current()
+	return ui.Box().Children(func() {
+		ui.DynamicOn(read, func(text string) {
+			line, start := letters(func() string { return text }), c.Now()
+			e := ui.Box().Role(ui.RoleText).Label(text).
+				Style(s.Width(func() float32 { return line.Get().w }), s.Height(func() float32 { return line.Get().h }))
+			ui.Effect(func() {
+				line.Get()
+				e.Repaint()
+			})
+			e.Draw(func(p *ui.Painter, r ui.Rect) {
+				moving, drop := false, p.Theme().Space(4)
+				for i, g := range line.Peek().letters {
+					k := float32(1)
+					if !p.ReduceMotion() {
+						el := p.Now().Sub(start) - time.Duration(i)*30*time.Millisecond
+						k = ui.EaseOut(min(max(float32(el)/float32(250*time.Millisecond), 0), 1))
+					}
+					moving = moving || k < 1
+					if k > 0 {
+						p.Text(g.shape, r.X+g.x, r.Y-(1-k)*drop, s.Palette.Text.Alpha(k))
+					}
 				}
-				moving = moving || k < 1
-				if k == 0 {
-					continue
+				if moving {
+					p.AnimationFrame()
 				}
-				g.span.Color = g.span.Color.Alpha(k)
-				p.RichText(r.X+g.x, r.Y-(1-k)*drop, 0, g.span)
-			}
-			if moving {
-				p.AnimationFrame()
-			}
+			})
 		})
 	})
 }

@@ -1,27 +1,34 @@
 package typography
 
 import (
+	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var comboBase = s.Of(row, s.Gap(4))
+
 // KeyCombo presses its caps in sequence on a match.
-func KeyCombo(c *ui.Context, labels []string, matched bool) ui.Element {
+func KeyCombo[M ui.BoolValue](labels []string, matched M) ui.Element {
 	if len(labels) == 0 {
 		panic("typography: KeyCombo needs labels")
 	}
-	t := c.Theme()
-	root := ui.Row(c).Gap(t.Space(1))
-	run := pressRun(root, matched)
-	return root.Children(func() {
+	need("KeyCombo", strings.Join(labels, "+"), "matched", matched)
+	return ui.Row().BaseStyle(comboBase).Children(func() {
+		var presses []func()
 		for i, label := range labels {
 			if i > 0 {
-				kit.Muted(c, "+")
+				kit.Muted("+")
 			}
-			c.Key(i)
-			keyCap(c, label, run, time.Duration(i)*60*time.Millisecond)
+			presses = append(presses, keyCap(label, time.Duration(i)*60*time.Millisecond))
 		}
+		onRise(matched, func() {
+			for _, press := range presses {
+				press()
+			}
+		})
 	})
 }

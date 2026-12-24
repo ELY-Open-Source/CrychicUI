@@ -2,6 +2,7 @@ package feedback
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,27 +12,19 @@ type LoadingVeilOptions struct {
 	Label string
 }
 
-var fade = ui.ElementTransition{Exit: &ui.Motion{}}
-
 // LoadingVeil dims its content under a spinner while loading.
-func LoadingVeil(c *ui.Context, loading bool, o LoadingVeilOptions, content func()) ui.Element {
+func LoadingVeil[V ui.BoolValue](loading V, o LoadingVeilOptions, content func()) ui.Element {
 	if content == nil {
 		panic("feedback: LoadingVeil needs content")
 	}
-	if o.Label == "" {
-		o.Label = "Loading"
-	}
-	t := c.Theme()
-	root := ui.Box(c).Radius(t.Radius).Clip()
-	return root.Children(func() {
+	def(&o.Label, "Loading")
+	needed("LoadingVeil", o.Label, "loading", loading)
+	return ui.Box().Style(s.Radius(kit.Radius(1)), s.Overflow(s.Clip)).Children(func() {
 		content()
-		if !loading {
-			return
-		}
-		c.Key("veil")
-		veil := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Background(t.Background.Alpha(0.7))
-		kit.Arrive(veil, ui.Pose{Fade: 1}, 0).Transition(fade).Children(func() {
-			Spin(c, o.Label, SpinOptions{})
+		ui.Show(loading, func() {
+			// It takes the pointer, which keeps clicks off the content.
+			veil := ui.Box().BaseStyle(centered).Style(over, fade, s.Background(s.Palette.Background.Alpha(0.7))).OnHover(func(bool) {})
+			kit.Arrive(veil, kit.From{Fade: 1}, 0).Children(func() { Spin(o.Label, SpinOptions{}) })
 		})
 	})
 }

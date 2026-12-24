@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,40 +16,37 @@ type HoldButtonOptions struct {
 }
 
 // HoldButton fills while held and fires when full.
-func HoldButton(c *ui.Context, label string, o HoldButtonOptions) ui.Element {
+func HoldButton[L ui.StringValue](label L, onComplete func(), o HoldButtonOptions) ui.Element {
 	if o.Duration < 0 {
 		panic("button: HoldButton duration must be positive")
 	}
 	if o.Duration == 0 {
 		o.Duration = time.Second
 	}
-	t := c.Theme()
-	b := textBase(c, label).Border(1, t.Border).Background(t.Surface).Clip()
-	fired := ui.Local(b, "fired", func() bool { return false })
-	wasPressed := ui.Local(b, "wasPressed", func() bool { return false })
-	started := ui.Local(b, "started", func() time.Time { return time.Time{} })
-	pressed := b.Pressed()
-	if pressed && !*wasPressed {
-		*started = c.Now()
-		*fired = false
-	}
-	*wasPressed = pressed
-	p := b.AnimateTo("hold", unit(pressed), ui.Animation{Duration: o.Duration, Ease: ui.Linear})
-	if pressed && !*fired {
-		elapsed := c.Now().Sub(*started)
-		if elapsed >= o.Duration {
-			*fired = true
-			sound.Play(sound.Success)
-			b.SetChanged()
-			kit.Log("HoldButton", "completed")
-		} else {
-			c.After(o.Duration - elapsed)
+	b := textBase("HoldButton", label).Style(surface, s.Overflow(s.Clip))
+	needs("HoldButton", label, "onComplete", onComplete)
+	c := ui.Current()
+	held, stop := ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	hold := func(on bool) {
+		if on == held.Peek() {
+			return
+		}
+		held.Set(on)
+		stop()
+		if on {
+			stop = c.After(o.Duration, func() {
+				sound.Play(sound.Success)
+				kit.Log("HoldButton", "completed")
+				onComplete()
+			})
 		}
 	}
-	b.Draw(kit.Inside(t.Radius, func(painter *ui.Painter, r ui.Rect) {
-		if p > 0 {
-			painter.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * p, H: r.H}, t.Accent.Alpha(0.25), 0)
+	shown := ui.AnimateTo(func() float32 { return unit(held.Get()) }, ui.Animation{Duration: o.Duration, Ease: ui.Linear})
+	fills(b, shown, 0.25)
+	return b.OnPress(hold).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerMove && ev.Button == 0 {
+			hold(over(b, ev.X, ev.Y))
 		}
-	}))
-	return b.Children(func() { ui.Text(c, label).SingleLine() })
+	}).Children(func() { words(label) })
 }

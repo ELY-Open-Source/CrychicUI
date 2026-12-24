@@ -3,18 +3,15 @@ package fx
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/ui"
 )
 
 // Meteors crosses streaks diagonally behind content.
-func Meteors(c *ui.Context, content func()) ui.Element {
-	root := scene(c, content)
-	t := c.Theme()
-	k := phase(c, root, 4*time.Second)
-	tail := t.Space(16)
+func Meteors(content func()) ui.Element {
 	const n, parts = 5, 6
-	return root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
+	return backdrop(content, 4*time.Second, func(p *ui.Painter, r ui.Rect, k float32) {
+		t := p.Theme()
+		tail := t.Space(16)
 		run := r.W + r.H + tail
 		for i := range n {
 			d := fract(rnd(i, 1)+k) * run
@@ -24,5 +21,5 @@ func Meteors(c *ui.Context, content func()) ui.Element {
 				segment(p, x+a*0.7, y-a*0.7, x+b*0.7, y-b*0.7, t.Space(0.375), t.Text.Alpha(0.6*(1-float32(j)/parts)))
 			}
 		}
-	})).Children(content)
+	})
 }

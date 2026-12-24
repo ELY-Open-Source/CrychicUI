@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,7 +19,7 @@ type KnobOptions struct {
 }
 
 // Knob is a dial dragged or keyed; its arc fills.
-func Knob(c *ui.Context, label string, value *float64, lo, hi float64, o KnobOptions) ui.Element {
+func Knob(label string, value *ui.Signal[float64], lo, hi float64, o KnobOptions) ui.Element {
 	sliderArgs("Knob", label, value, lo, hi, o.Step)
 	if o.Step == 0 {
 		o.Step = (hi - lo) / 100
@@ -26,63 +27,81 @@ func Knob(c *ui.Context, label string, value *float64, lo, hi float64, o KnobOpt
 	if o.Format == "" {
 		o.Format = "%.0f"
 	}
-	t := c.Theme()
-	size := t.Space(16)
-	root := ui.Box(c).Size(size, size).Center().Focusable().Label(label).Role(ui.RoleSlider).Cursor(ui.CursorResizeNS)
-	drag := ui.Local(root, "drag", func() float64 { return *value })
+	var start ui.Element
+	root := ui.Box().Focusable().Label(label).Role(ui.RoleSlider).BaseStyle(s.Size(64, 64), s.Align(s.Center), s.Justify(s.Center)).
+		Style(s.Cursor(s.CursorResizeNS)).Range(lo, hi, value).Step(o.Step)
 	set := func(v float64) {
-		v = snap(min(hi, max(lo, v)), lo, o.Step)
-		if v > hi {
-			v -= o.Step
+		if v = stepped(v, lo, hi, o.Step); v == value.Peek() {
+			return
 		}
-		if v != *value {
-			*value = v
-			root.SetChanged()
-			sound.Play(sound.Tick)
-			kit.Log("Knob", "changed", "value", v)
+		value.Set(v)
+		root.SetChanged()
+		sound.Play(sound.Tick)
+		kit.Log("Knob", "changed", "value", v)
+	}
+	var drag float64
+	var y float32
+	held := false
+	root.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Button != 0:
+		case ev.Kind == ui.PointerPress:
+			held, y, drag = true, ev.Y, value.Peek()
+		case ev.Kind == ui.PointerMove && held:
+			drag -= float64(ev.Y-y) / float64(2*root.LayoutBounds().H) * (hi - lo)
+			drag, y = min(hi, max(lo, drag)), ev.Y
+			set(drag)
+		case ev.Kind == ui.PointerRelease, ev.Kind == ui.PointerCancel:
+			held = false
 		}
-	}
-	if _, dy, held := root.Dragged(); held {
-		if dy != 0 {
-			*drag -= float64(dy) / float64(2*size) * (hi - lo)
-			*drag = min(hi, max(lo, *drag))
-			set(*drag)
+	})
+	root.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
 		}
-	} else {
-		*drag = *value
-	}
-	up, down := ui.KeyRight, ui.KeyLeft
-	if c.Direction() == ui.RightToLeft {
-		up, down = down, up
-	}
-	switch {
-	case root.Shortcut(0, up), root.Shortcut(0, ui.KeyUp):
-		set(*value + o.Step)
-	case root.Shortcut(0, down), root.Shortcut(0, ui.KeyDown):
-		set(*value - o.Step)
-	case root.Shortcut(0, ui.KeyHome):
-		set(lo)
-	case root.Shortcut(0, ui.KeyEnd):
-		set(hi)
-	}
-	root.Range(lo, reach(lo, hi, o.Step), *value).Step(o.Step)
-	frac := root.AnimateTo("frac", fraction(*value, lo, hi), ui.Snappy)
-	w := t.Space(1.5)
+		switch lineKey(root, start, k.Key) {
+		case ui.KeyRight, ui.KeyUp:
+			set(value.Peek() + o.Step)
+		case ui.KeyLeft, ui.KeyDown:
+			set(value.Peek() - o.Step)
+		case ui.KeyHome:
+			set(lo)
+		case ui.KeyEnd:
+			set(hi)
+		default:
+			return false
+		}
+		return true
+	})
+	dial(root, ui.AnimateTo(fraction(value, lo, hi), ui.Snappy))
+	return root.Children(func() {
+		start = startMark()
+		kit.Numeric(func() string { return fmt.Sprintf(o.Format, value.Get()) }).Style(bold)
+	})
+}
+
+// dial draws the arc and its thumb on root.
+func dial(root ui.Element, filled *ui.Animated) {
+	width := kit.Space(1.5)
 	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		frac, w := filled.Peek(), ui.Untrack(width)
 		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-w
-		p.Transform(ui.Rotation(135), cx, cy, func() {
+		p.Transform(ui.Rotation(135).Around(cx, cy), func() {
 			var track, fill ui.Path
-			p.StrokePath(track.Circle(cx, cy, rad).Trim(0, 0.75), w, t.Border)
+			p.StrokePath(track.Circle(cx, cy, rad).Trim(0, 0.75), w, s.Palette.Border)
 			if frac > 0 {
-				p.StrokePath(fill.Circle(cx, cy, rad).Trim(0, 0.75*frac), w, t.Accent)
+				p.StrokePath(fill.Circle(cx, cy, rad).Trim(0, 0.75*frac), w, s.Palette.Accent)
 			}
 		})
 		a := (135 + 270*float64(frac)) * math.Pi / 180
-		x, y, d := cx+rad*float32(math.Cos(a)), cy+rad*float32(math.Sin(a)), w*2.4
-		p.Fill(ui.Rect{X: x - d/2, Y: y - d/2, W: d, H: d}, t.AccentText, d/2)
-		p.Stroke(ui.Rect{X: x - d/2, Y: y - d/2, W: d, H: d}, t.Accent, d/2, 1)
+		d := w * 2.4
+		thumb := ui.Rect{X: cx + rad*float32(math.Cos(a)) - d/2, Y: cy + rad*float32(math.Sin(a)) - d/2, W: d, H: d}
+		p.Fill(thumb, s.Palette.AccentText, d/2)
+		p.Border(thumb, s.Palette.Accent, 1, d/2)
 	})
-	return root.Children(func() {
-		kit.Numeric(c, fmt.Sprintf(o.Format, *value)).Bold()
+	ui.Effect(func() {
+		filled.Get()
+		width()
+		root.Repaint()
 	})
 }

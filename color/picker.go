@@ -4,41 +4,39 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	pickerBase = s.Of(row, s.Justify(s.Center), s.Gap(8), s.Padding(6, 10))
+	// openerLook lights the edge of a hovered button.
+	openerLook = s.Of(s.NoShrink(true), s.Background(s.Palette.Background), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border), s.Hover(ringed))
+)
+
 // Picker is a color field opening MyGo's picker.
-func Picker(c *ui.Context, label string, value *ui.Color) ui.Element {
+func Picker(label string, value *ui.Signal[s.Color]) ui.Element {
 	if label == "" || value == nil {
 		panic("color: Picker needs a label and a color")
 	}
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).AlignSelf(ui.Start).Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2.5)).
-		Radius(t.Radius).Background(t.Background))
-	open := ui.Local(b, "open", func() bool { return false })
-	from := ui.Local(b, "from", func() ui.Color { return *value })
-	opened := *open
-	edge := t.Border
-	if *open || b.Hovered() {
-		edge = t.Accent
-	}
-	b.Border(1, b.AnimateColor("edge", edge, ui.Snappy)).Expanded(*open).Children(func() {
-		swatch(c, *value, t.Space(5), t.Space(5))
-		kit.Numeric(c, hexOf(*value)).ContentTransition(ui.ContentTransition{})
-		chev := ui.Icon(c, icon.Must("chevron-down")).Size(16, 16)
-		chev.Rotate(chev.AnimateTo("turn", 180*unit(*open), ui.Snappy))
+	col, open := follow(value), ui.NewSignal(false)
+	b := kit.Press(ui.ButtonBase().BaseStyle(pickerBase).Label(label)).
+		Style(start, openerLook, s.Radius(kit.Radius(1)), s.When(open, ringed))
+	b.OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
+		swatch(col.Get, s.Size(20, 20))
+		ui.Text(func() string { return hexOf(col.Get()) }).ContentTransition(ui.ContentTransition{})
+		ui.Icon(icon.Must("chevron-down")).Style(s.Size(16, 16), s.When(open, s.Rotate(180)), snappy)
 	})
-	if b.Clicked() {
-		if *open = !*open; *open {
-			*from = *value
+	popover(b, open, value)
+	from := value.Peek()
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on {
+			from = value.Peek()
+		} else if value.Peek() != from {
+			sound.Play(sound.Select)
+			kit.Log("Picker", "picked")
 		}
-	}
-	if popover(c, b, open, value) {
-		b.SetChanged()
-	}
-	if opened && !*open && *value != *from {
-		sound.Play(sound.Select)
-		kit.Log("Picker", "picked")
-	}
+	})
 	return b
 }

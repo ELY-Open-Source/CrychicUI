@@ -1,47 +1,57 @@
 package input
 
 import (
+	"math"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPercentFieldClampsTypedText(t *testing.T) {
-	value := 42.0
-	tt := ui.NewTester(func(c *ui.Context) { PercentField(c, "Progress", &value) }, 300, 200)
+	value := ui.NewSignal(42.0)
+	tt, _ := show(t, 300, 200, func() ui.Element { return PercentField("Progress", value) })
 	tt.Key(0, ui.KeyTab)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("150")
-	if value != 100 {
-		t.Errorf("value %v", value)
+	if value.Peek() != 100 {
+		t.Errorf("value %v", value.Peek())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("NaN")
-	if value != 100 || !appended(before) {
-		t.Errorf("value %v, cues %v", value, sound.Recent())
+	if value.Peek() != 100 {
+		t.Errorf("value %v", value.Peek())
 	}
+	uitest.Cues(t, before)
 }
 
 func TestSuggestStaysDismissed(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { Suggest(c, "Fruit", &value, []string{"Apple", "Pear"}) }, 400, 240)
+	value := text("")
+	tt, _ := show(t, 400, 240, func() ui.Element { return Suggest("Fruit", value, []string{"Apple", "Pear"}) })
 	tt.Key(0, ui.KeyTab)
+	if tt.HasText("Apple") {
+		t.Error("focus alone opened the suggestions")
+	}
 	tt.Type("ap")
-	if !tt.HasText("Apple") {
-		t.Fatal("suggestion missing")
+	if !tt.HasText("Apple") || tt.HasText("Pear") {
+		t.Fatalf("texts %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if tt.HasText("Apple") {
 		t.Error("dismissed suggestion reopened")
 	}
+	tt.Type("p")
+	if !tt.HasText("Apple") {
+		t.Error("new text did not reopen the suggestions")
+	}
 }
 
 func TestMentionStaysDismissed(t *testing.T) {
-	value := ""
-	tt := ui.NewTester(func(c *ui.Context) { MentionInput(c, "Comment", &value, []string{"Ada", "Grace"}) }, 400, 240)
+	value := text("")
+	tt, _ := show(t, 400, 240, func() ui.Element { return MentionInput("Comment", value, []string{"Ada", "Grace"}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Type("@a")
 	if !tt.HasText("Ada") {
@@ -51,6 +61,14 @@ func TestMentionStaysDismissed(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("Ada") {
 		t.Error("dismissed mention reopened")
+	}
+	typeEach(tt, " @a")
+	if !tt.HasText("Ada") {
+		t.Error("a second mention did not open")
+	}
+	tt.Type(" b")
+	if tt.HasText("Ada") {
+		t.Error("mentions stay after the word ended")
 	}
 }
 
@@ -70,104 +88,184 @@ func TestASCIIFormatters(t *testing.T) {
 }
 
 func TestNumberFieldPrecision(t *testing.T) {
+	ran := 0
 	for _, tc := range []struct {
 		step float64
 		want string
 	}{{0.0001, "0.0001"}, {0.25, "0.25"}, {0.125, "0.125"}} {
 		t.Run(tc.want, func(t *testing.T) {
-			value := 0.0
-			tt := ui.NewTester(func(c *ui.Context) {
-				NumberField(c, "Precision", &value, NumberFieldOptions{Max: 10, Step: tc.step})
-			}, 400, 200)
-			if err := tt.Click("Increase Precision"); err != nil {
-				t.Fatal(err)
-			}
-			if value != tc.step || !tt.HasText(tc.want) {
-				t.Errorf("value %v, texts %q", value, tt.Texts())
+			ran++
+			value := ui.NewSignal(0.0)
+			tt, _ := show(t, 400, 200, func() ui.Element {
+				return NumberField("Precision", value, NumberFieldOptions{Max: 10, Step: tc.step})
+			})
+			uitest.Click(t, tt, "Increase Precision")
+			if value.Peek() != tc.step || !tt.HasText(tc.want) {
+				t.Errorf("value %v, texts %q", value.Peek(), tt.Texts())
 			}
 		})
+	}
+	if ran == 0 {
+		t.Fatal("no case ran")
 	}
 }
 
 func TestNumberFieldNoChangeAtLimit(t *testing.T) {
-	value, changed := 0.9999, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if NumberField(c, "Precision", &value, NumberFieldOptions{Max: 1, Step: 0.0001}).Changed() {
-			changed++
-		}
-	}, 400, 200)
-	if err := tt.Click("Increase Precision"); err != nil {
-		t.Fatal(err)
+	value := ui.NewSignal(0.9999)
+	tt, heard := show(t, 400, 200, func() ui.Element {
+		return NumberField("Precision", value, NumberFieldOptions{Max: 1, Step: 0.0001})
+	})
+	uitest.Click(t, tt, "Increase Precision")
+	if value.Peek() != 1 || *heard != 1 {
+		t.Fatalf("value %v, heard %d", value.Peek(), *heard)
 	}
-	if value != 1 || changed != 1 {
-		t.Fatalf("value %v, changed %d", value, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Increase Precision")
+	if *heard != 1 {
+		t.Errorf("heard %d", *heard)
 	}
-	before := baseline()
-	if err := tt.Click("Increase Precision"); err != nil {
-		t.Fatal(err)
-	}
-	if changed != 1 || !appended(before) {
-		t.Errorf("changed %d, cues %v", changed, sound.Recent())
-	}
+	uitest.Cues(t, before)
 }
 
 func TestOTPInitialCompletePlaysNoCue(t *testing.T) {
-	value := "1234"
-	before := baseline()
-	ui.NewTester(func(c *ui.Context) { OTPInput(c, &value, 4, OTPInputOptions{}) }, 400, 200)
-	if !appended(before) {
-		t.Error("initial complete OTP played a cue")
-	}
+	before := uitest.Baseline()
+	show(t, 400, 200, func() ui.Element { return OTPInput(text("1234"), 4, OTPInputOptions{}) })
+	uitest.Cues(t, before)
 }
 
 func TestOTPProgrammaticFillPlaysNoCue(t *testing.T) {
-	value := "12"
-	tt := ui.NewTester(func(c *ui.Context) { OTPInput(c, &value, 4, OTPInputOptions{}) }, 400, 200)
-	before := baseline()
-	value = "1234"
+	value := text("12")
+	tt, _ := show(t, 400, 200, func() ui.Element { return OTPInput(value, 4, OTPInputOptions{}) })
+	before := uitest.Baseline()
+	value.Set("1234")
 	tt.Frame()
-	if !appended(before) {
-		t.Error("programmatic OTP completion played a cue")
-	}
+	uitest.Cues(t, before)
+	// Completed once more by hand, it sounds.
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Type("9")
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Success)
 }
 
 func TestInputValidation(t *testing.T) {
-	panics(t, "TextField value", func() { ui.Render(func(c *ui.Context) { TextField(c, "Email", nil, TextFieldOptions{}) }, 10, 10, 1) })
-	panics(t, "AutoTextArea value", func() { ui.Render(func(c *ui.Context) { AutoTextArea(c, nil, AutoTextAreaOptions{}) }, 10, 10, 1) })
-	panics(t, "PasswordField value", func() {
-		ui.Render(func(c *ui.Context) { PasswordField(c, "Password", nil, PasswordFieldOptions{}) }, 10, 10, 1)
-	})
-	panics(t, "SearchInput value", func() { ui.Render(func(c *ui.Context) { SearchInput(c, nil, SearchInputOptions{}) }, 10, 10, 1) })
-	panics(t, "NumberField value", func() {
-		ui.Render(func(c *ui.Context) { NumberField(c, "Count", nil, NumberFieldOptions{}) }, 10, 10, 1)
-	})
-	panics(t, "CurrencyField value", func() {
-		ui.Render(func(c *ui.Context) { CurrencyField(c, "Price", nil, CurrencyFieldOptions{}) }, 10, 10, 1)
-	})
-	panics(t, "PercentField value", func() { ui.Render(func(c *ui.Context) { PercentField(c, "Progress", nil) }, 10, 10, 1) })
-	panics(t, "UnitField unit", func() {
-		v := 1.0
-		unit := "px"
-		ui.Render(func(c *ui.Context) { UnitField(c, "Size", &v, &unit, nil, UnitFieldOptions{}) }, 10, 10, 1)
-	})
-	panics(t, "OTP length", func() { ui.Render(func(c *ui.Context) { OTPInput(c, new(string), 0, OTPInputOptions{}) }, 10, 10, 1) })
-	panics(t, "TagInput tags", func() { ui.Render(func(c *ui.Context) { TagInput(c, nil, new(string), TagInputOptions{}) }, 10, 10, 1) })
-	panics(t, "MentionInput items", func() { ui.Render(func(c *ui.Context) { MentionInput(c, "Comment", new(string), nil) }, 10, 10, 1) })
-	panics(t, "InlineEdit value", func() { ui.Render(func(c *ui.Context) { InlineEdit(c, nil, InlineEditOptions{}) }, 10, 10, 1) })
-	panics(t, "Suggest items", func() { ui.Render(func(c *ui.Context) { Suggest(c, "Fruit", new(string), nil) }, 10, 10, 1) })
-	panics(t, "ComboField option", func() { ui.Render(func(c *ui.Context) { ComboField(c, "Choice", new(string), nil) }, 10, 10, 1) })
-	panics(t, "MultiCombo options", func() { ui.Render(func(c *ui.Context) { MultiCombo(c, "Choose", new([]string), nil) }, 10, 10, 1) })
-	panics(t, "AddressField value", func() { ui.Render(func(c *ui.Context) { AddressField(c, nil, AddressFieldOptions{}) }, 10, 10, 1) })
-	panics(t, "NameField value", func() {
-		ui.Render(func(c *ui.Context) { NameField(c, nil, new(string), NameFieldOptions{}) }, 10, 10, 1)
-	})
-	panics(t, "CardNumberField value", func() {
-		ui.Render(func(c *ui.Context) { CardNumberField(c, nil, CardNumberFieldOptions{}) }, 10, 10, 1)
-	})
-	panics(t, "ExpiryField value", func() { ui.Render(func(c *ui.Context) { ExpiryField(c, nil, ExpiryFieldOptions{}) }, 10, 10, 1) })
-	panics(t, "CVCField value", func() { ui.Render(func(c *ui.Context) { CVCField(c, nil, CVCFieldOptions{}) }, 10, 10, 1) })
-	panics(t, "IBANField value", func() { ui.Render(func(c *ui.Context) { IBANField(c, nil, IBANFieldOptions{}) }, 10, 10, 1) })
-	panics(t, "SlugField slug", func() {
-		ui.Render(func(c *ui.Context) { SlugField(c, "Title", nil, new(bool), SlugFieldOptions{}) }, 10, 10, 1)
-	})
+	nan, one, odd := ui.NewSignal(math.NaN()), ui.NewSignal(1.0), ui.NewSignal(-1)
+	var noText *ui.Signal[string]
+	bounds := "input: AutoTextArea needs valid line bounds"
+	cases := []struct {
+		want string
+		make func()
+	}{
+		{"input: TextField needs a value", func() { TextField("Email", nil, TextFieldOptions{}) }},
+		{"input: AutoTextArea needs a value", func() { AutoTextArea(nil, AutoTextAreaOptions{}) }},
+		{bounds, func() { AutoTextArea(text(""), AutoTextAreaOptions{MinLines: 4, MaxLines: 2}) }},
+		{"input: PasswordField needs a value", func() { PasswordField("Password", nil, PasswordFieldOptions{}) }},
+		{"input: SearchInput needs a value", func() { SearchInput(nil, SearchInputOptions{}) }},
+		{"input: EmailField needs a value", func() { EmailField("Email", nil, EmailFieldOptions{}) }},
+		{"input: URLField needs a value", func() { URLField("Site", nil, URLFieldOptions{}) }},
+		{"input: PhoneField needs a value", func() { PhoneField("Phone", nil, PhoneFieldOptions{}) }},
+		{"input: NumberField needs a finite value", func() { NumberField("Count", nil, NumberFieldOptions{}) }},
+		{"input: NumberField needs a finite value", func() { NumberField("Count", nan, NumberFieldOptions{}) }},
+		{"input: NumberField needs a valid range and step", func() { NumberField("Count", one, NumberFieldOptions{Step: -1}) }},
+		{"input: CurrencyField needs a finite value", func() { CurrencyField("Price", nil, CurrencyFieldOptions{}) }},
+		{"input: CurrencyField needs a finite value", func() { CurrencyField("Price", nan, CurrencyFieldOptions{}) }},
+		{"input: PercentField needs a finite value", func() { PercentField("Progress", nil) }},
+		{"input: PercentField needs a finite value", func() { PercentField("Progress", nan) }},
+		{"input: UnitField needs a finite value and selected unit", func() { UnitField("Size", one, text("px"), nil, UnitFieldOptions{}) }},
+		{"input: UnitField needs units and a valid range", func() {
+			UnitField("Size", one, text("px"), []string{"px"}, UnitFieldOptions{Min: 2, Max: 1})
+		}},
+		{"input: code input needs a value and 1-12 boxes", func() { OTPInput(text(""), 0, OTPInputOptions{}) }},
+		{"input: code input needs a value and 1-12 boxes", func() { PinInput(nil, 4, PinInputOptions{}) }},
+		{"input: TagInput needs tags and draft", func() { TagInput(nil, text(""), TagInputOptions{}) }},
+		{"input: MentionInput needs a value and items", func() { MentionInput("Comment", text(""), nil) }},
+		{"input: CommandInput needs a value and items", func() { CommandInput("Command", nil, []string{"a"}) }},
+		{"input: inline edit needs a value", func() { InlineEdit(nil, InlineEditOptions{}) }},
+		{"input: inline edit needs a value", func() { EditableTitle(nil, EditableTitleOptions{}) }},
+		{"input: Suggest needs a value and suggestions", func() { Suggest("Fruit", text(""), nil) }},
+		{"input: ComboField needs a selected option", func() { ComboField("Choice", text(""), nil) }},
+		{"input: ComboField needs a selected option", func() { ComboField("Choice", nil, []string{"a"}) }},
+		{"input: MultiCombo needs chosen items and options", func() { MultiCombo("Choose", list(), nil) }},
+		{`input: MultiCombo "Choose" duplicate key One (keys must be unique)`, func() {
+			MultiCombo("Choose", list(), []string{"One", "One", "Two"})
+		}},
+		{"input: AddressField needs a value", func() { AddressField(nil, AddressFieldOptions{}) }},
+		{"input: NameField needs both values", func() { NameField(nil, text(""), NameFieldOptions{}) }},
+		{"input: CardNumberField needs a value", func() { CardNumberField(nil, CardNumberFieldOptions{}) }},
+		{"input: ExpiryField needs a value", func() { ExpiryField(nil, ExpiryFieldOptions{}) }},
+		{"input: CVCField needs a value", func() { CVCField(nil, CVCFieldOptions{}) }},
+		{"input: IBANField needs a value", func() { IBANField(nil, IBANFieldOptions{}) }},
+		{"input: SlugField needs slug and lock state", func() { SlugField("Title", nil, ui.NewSignal(false), SlugFieldOptions{}) }},
+		{"input: SlugField requires non-nil title", func() { SlugField(noText, text(""), ui.NewSignal(false), SlugFieldOptions{}) }},
+		{"input: CountedField needs a value and positive limit", func() { CountedField("Bio", text(""), CountedFieldOptions{Max: -1}) }},
+		{"input: AdornedField needs a value", func() { AdornedField("Amount", nil, nil, nil, AdornedFieldOptions{}) }},
+		{"input: ClearableField needs a value", func() { ClearableField("Name", nil, ClearableFieldOptions{}) }},
+		{"input: FloatingLabel needs a value", func() { FloatingLabel("Name", nil, FloatingLabelOptions{}) }},
+		{"input: UnderlineField needs a value", func() { UnderlineField("Name", nil, UnderlineFieldOptions{}) }},
+		{"input: FilledField needs a value", func() { FilledField("Name", nil, FilledFieldOptions{}) }},
+		{"input: JSONField needs a value", func() { JSONField(nil, JSONFieldOptions{}) }},
+		{"input: RegexField needs a pattern", func() { RegexField(nil, "a", RegexFieldOptions{}) }},
+		{"input: RegexField requires non-nil sample", func() { RegexField(text(""), noText, RegexFieldOptions{}) }},
+		{"input: KeyValueField needs rows", func() { KeyValueField(nil, KeyValueFieldOptions{}) }},
+		{"input: ListField needs items", func() { ListField("Items", nil, ListFieldOptions{}) }},
+		{"input: FilterSearch needs query, filters and selection", func() { FilterSearch(text(""), nil, list(), FilterSearchOptions{}) }},
+		{"input: SearchHistory needs query and history", func() { SearchHistory(text(""), nil, SearchHistoryOptions{}) }},
+		{"input: DebouncedSearch needs query and reported values", func() { DebouncedSearch("Find", nil, text(""), DebouncedSearchOptions{}) }},
+		{"input: DebouncedSearch delay must be positive", func() {
+			DebouncedSearch("Find", text(""), text(""), DebouncedSearchOptions{Delay: -1})
+		}},
+		{"input: VerifyField needs a code", func() { VerifyField("Code", nil, VerifyFieldOptions{}) }},
+		{"input: VerifyField countdown must be positive", func() { VerifyField("Code", text(""), VerifyFieldOptions{Countdown: -1}) }},
+		{"input: SignaturePad needs a positive size", func() { SignaturePad(SignaturePadOptions{Width: -1}) }},
+		{"input: RichEditor needs a document", func() { RichEditor(nil) }},
+		{"input: MarkdownEditor needs a source", func() { MarkdownEditor(nil, MarkdownEditorOptions{}) }},
+		{"input: NoteInput needs a value", func() { NoteInput(nil, "Note") }},
+		{"input: QuantityInput needs a value", func() { QuantityInput("Items", nil, QuantityInputOptions{}) }},
+		{"input: QuantityInput needs a valid range", func() { QuantityInput("Items", odd, QuantityInputOptions{}) }},
+		{"input: IPField needs a value", func() { IPField(nil, IPFieldOptions{}) }},
+		{"input: PortField needs a value", func() { PortField("Port", odd, PortFieldOptions{}) }},
+		{"input: MaskedField needs a value and digit slots", func() { MaskedField("Serial", text(""), "abc", MaskedFieldOptions{}) }},
+		{"input: TemplateField needs a value and variables", func() { TemplateField("T", text(""), nil, TemplateFieldOptions{}) }},
+		{"input: AutosizeInput needs a value", func() { AutosizeInput(nil, AutosizeInputOptions{}) }},
+		{"input: AutosizeInput needs valid width bounds", func() { AutosizeInput(text(""), AutosizeInputOptions{MinWidth: 9, MaxWidth: 3}) }},
+		{"input: InputGroup needs one value per label and an action", func() { InputGroup([]string{"a"}, nil, "Go", func() {}) }},
+		{"input: InputGroup needs one value per label and an action", func() {
+			InputGroup([]string{"a"}, []*ui.Signal[string]{text("")}, "Go", nil)
+		}},
+		{"input: InputGroup needs every value", func() { InputGroup([]string{"a"}, []*ui.Signal[string]{nil}, "Go", func() {}) }},
+		{"input: FileNameField needs a name and extension", func() { FileNameField("File", text(""), " ", FileNameFieldOptions{}) }},
+		{"input: ConfirmPassword needs both values", func() { ConfirmPassword(text(""), nil, ConfirmPasswordOptions{}) }},
+	}
+	for _, tc := range cases {
+		uitest.Panics(t, tc.want, func() { ui.NewTester(tc.make, 100, 100) })
+	}
+}
+
+func TestLaterBadValuePanics(t *testing.T) {
+	weight, price, rate := ui.NewSignal(1.0), ui.NewSignal(1.0), ui.NewSignal(1.0)
+	number, count, port, unit, choice := ui.NewSignal(1.0), ui.NewSignal(1), ui.NewSignal(1), text("g"), text("One")
+	for _, tc := range []struct {
+		want string
+		make func()
+		bad  func()
+	}{
+		{"input: NumberField needs a finite value", func() { NumberField("N", number, NumberFieldOptions{}) }, func() { number.Set(math.Inf(1)) }},
+		{"input: QuantityInput needs a valid range", func() { QuantityInput("N", count, QuantityInputOptions{}) }, func() { count.Set(100) }},
+		{"input: PortField needs a value", func() { PortField("P", port, PortFieldOptions{}) }, func() { port.Set(-1) }},
+		{"input: UnitField needs a finite value and selected unit", func() {
+			UnitField("U", ui.NewSignal(1.0), unit, []string{"g"}, UnitFieldOptions{})
+		}, func() { unit.Set("kg") }},
+		{"input: UnitField needs a finite value and selected unit", func() {
+			UnitField("U", weight, text("g"), []string{"g"}, UnitFieldOptions{})
+		}, func() { weight.Set(math.NaN()) }},
+		{"input: CurrencyField needs a finite value", func() { CurrencyField("C", price, CurrencyFieldOptions{}) }, func() { price.Set(math.NaN()) }},
+		{"input: PercentField needs a finite value", func() { PercentField("P", rate) }, func() { rate.Set(math.Inf(1)) }},
+		{"input: ComboField needs a selected option", func() { ComboField("C", choice, []string{"One"}) }, func() { choice.Set("Two") }},
+	} {
+		tt := ui.NewTester(tc.make, 300, 200)
+		uitest.Panics(t, tc.want, func() {
+			tc.bad()
+			tt.Frame()
+		})
+	}
 }

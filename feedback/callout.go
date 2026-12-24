@@ -1,28 +1,29 @@
 package feedback
 
 import (
-	"time"
-
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var grow = []ui.Keyframe{{Value: 0}, {At: 320 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}
+var calloutBase = s.Of(s.Gap(4), s.Padding(12, 16), s.PaddingStart(20))
 
 // Callout is a tinted box whose left border grows in.
-func Callout(c *ui.Context, tone Tone, title string, content func()) ui.Element {
+func Callout(tone Tone, title string, content func()) ui.Element {
 	if content == nil {
 		panic("feedback: Callout needs content")
 	}
-	t := c.Theme()
-	col, _ := look(t, tone)
-	root := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(3), t.Space(4)).PaddingStart(t.Space(5)).
-		Radius(t.Radius).Background(col.Alpha(0.06))
+	c := ui.Current()
+	col, _ := look(tone)
+	root := ui.Column().BaseStyle(calloutBase).Style(filled, s.Radius(kit.Radius(1)), s.Background(col.Alpha(0.06)))
 	return root.Children(func() {
-		edge := ui.Box(c).Absolute().Start(0).Top(0).Bottom(0).Width(t.Space(1)).Radius(t.Radius, 0, 0, t.Radius).
-			Background(col).TransformOrigin(0.5, 0)
-		edge.Scale(1, edge.Keyframes("grow", grow))
+		grown := ui.Keyframes(grow)
+		ui.Box().BaseStyle(s.Width(4)).Style(lane, s.Background(col), s.Origin(0.5, 0),
+			s.Dynamic(func() s.Attr { return s.Radius(c.Theme().Radius, 0, 0, c.Theme().Radius) }),
+			// A pose reads a zero scale as none given.
+			ui.LivePose(func() s.Transform { return s.Transform{ScaleY: max(grown.Get(), 0.001)} }))
 		if title != "" {
-			ui.Text(c, title).Bold().TextColor(t.Text.Mix(col, 0.3))
+			ui.Text(title).Style(bold, s.TextColor(mix(s.Palette.Text, col, 0.3)))
 		}
 		content()
 	})

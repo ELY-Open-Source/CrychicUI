@@ -3,35 +3,37 @@ package choice
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	cardBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Start), s.NoShrink(true), s.Gap(12), s.Padding(12))
+	cardLook = s.Of(snappy, s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background),
+		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+		s.Checked(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.06))))
+	copyBase = s.Of(s.Direction(s.Vertical), s.Gap(2))
+)
+
 // CheckCard is a selectable card with animated border and check.
-func CheckCard(c *ui.Context, title, body string, checked *bool) ui.Element {
+func CheckCard(title, body string, checked *ui.Signal[bool]) ui.Element {
 	if checked == nil || title == "" {
 		panic("choice: " + who("CheckCard", title) + " needs a title and state")
 	}
-	t := c.Theme()
-	root := ui.CheckboxBase(c, checked).Label(title).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Radius(t.Radius)
-	on := *checked
-	edge, fill := t.Border, t.Background
-	if on {
-		edge, fill = t.Accent, t.Accent.Alpha(0.06)
-	} else if root.Hovered() {
-		edge = t.Border.Mix(t.Text, 0.25)
-	}
-	root.Background(root.AnimateColor("fill", fill, ui.Snappy)).Border(1, root.AnimateColor("edge", edge, ui.Snappy))
-	root.AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Grow(1).Gap(t.Space(0.5)).Children(func() {
-			ui.Text(c, title).Bold()
-			if body != "" {
-				kit.Muted(c, body)
-			}
-		})
-		box(c, root, on, false)
+	root := ui.CheckboxBase(checked).Label(title).Group().BaseStyle(cardBase).Style(cardLook, s.Radius(kit.Radius(1)))
+	root.Children(func() {
+		cardCopy(title, body, bold)
+		box(checked.Get, nil)
 	})
-	if kit.Changed(root, sound.Toggle) {
-		kit.Log("CheckCard", "toggled", "on", *checked)
-	}
-	return root
+	return edited(root, sound.Toggle, func() { kit.Log("CheckCard", "toggled", "on", checked.Peek()) })
+}
+
+// cardCopy is a title over an optional muted body.
+func cardCopy(title, body string, look ...s.Attr) {
+	ui.Column().BaseStyle(copyBase).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+		ui.Text(title).Style(look...)
+		if body != "" {
+			kit.Muted(body)
+		}
+	})
 }

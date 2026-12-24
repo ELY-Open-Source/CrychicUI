@@ -1,5 +1,3 @@
-//go:build demos_home
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,10 +28,11 @@ func TestHomeDemosLog(t *testing.T) {
 			if !ok {
 				return fmt.Errorf("%q missing", name)
 			}
-			tt.Press(r.X+r.W/2, r.Y+r.H/2)
+			at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+			tt.Press(at, 0)
 			tt.Frame()
 			tt.Advance(800 * time.Millisecond)
-			tt.Release(r.X+r.W/2, r.Y+r.H/2)
+			tt.Release(at)
 			tt.Frame()
 			return nil
 		}
@@ -54,7 +54,7 @@ func TestHomeDemosLog(t *testing.T) {
 		"Automation": {press("Switch Sunset lights"), "rule false"},
 		"Vacuum":     {press("Start"), "vacuum 1"},
 		"Garage":     {press("Open Garage"), "door true"},
-		"Sprinklers": {press("Run Front lawn"), "running Front lawn"},
+		"Sprinklers": {press("Run Front lawn", "Stop Front lawn"), "running Front lawn\nrunning "},
 	}
 	quiet := map[string]bool{"Camera": true, "Energy": true, "AirQuality": true, "Humidity": true, "Sensors": true, "HomeSummary": true}
 	seen := 0
@@ -72,7 +72,7 @@ func TestHomeDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

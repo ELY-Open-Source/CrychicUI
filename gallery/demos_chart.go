@@ -1,5 +1,3 @@
-//go:build demos_chart
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/chart"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,18 +53,15 @@ var (
 )
 
 // chartBox holds a chart and a shuffle button.
-func chartBox(c *ui.Context, log func(string), w float32, build func(shift int, at *int) ui.Element) {
-	root := ui.Column(c).Width(w).Gap(12)
-	at := intState(root, "at", -1)
-	shift := intState(root, "shift", 0)
-	root.Children(func() {
-		if build(*shift, at).Changed() {
-			log(fmt.Sprintf("chose %d", *at))
-		}
-		if button.Outline(c, "Shuffle data").Clicked() {
-			*shift, *at = *shift+1, -1
-			log(fmt.Sprintf("data %d", *shift))
-		}
+func chartBox(log func(string), w float32, build func(shift func() int, at *ui.Signal[int]) ui.Element) {
+	at, shift := ui.NewSignal(-1), ui.NewSignal(0)
+	ui.Column().Style(s.Width(w), s.Gap(12)).Children(func() {
+		build(shift.Get, at).OnChange(func() { log(fmt.Sprintf("chose %d", at.Peek())) })
+		button.Outline("Shuffle data", func() {
+			at.Set(-1)
+			shift.Set(shift.Peek() + 1)
+			log(fmt.Sprintf("data %d", shift.Peek()))
+		})
 	})
 }
 
@@ -78,93 +74,107 @@ func rotated(vs []float64, n int) []float64 {
 	return out
 }
 
-func chartTwo(shift int) []chart.Series {
-	return []chart.Series{{Name: "Web", Values: rotated(chartWeb, shift)}, {Name: "App", Values: rotated(chartApp, shift)}}
+// turned follows shift with vs rotated by it.
+func turned(vs []float64, shift func() int) func() []float64 {
+	return func() []float64 { return rotated(vs, shift()) }
 }
 
-func demoLine(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Line(c, "Visits", chartMonths, chartTwo(s), at, chart.LineOptions{})
+// chartRow is turned as a named series.
+func chartRow(name string, vs []float64, shift func() int) func() chart.Series {
+	return func() chart.Series { return chart.Series{Name: name, Values: rotated(vs, shift())} }
+}
+
+// chartTwo are two series that move with shift.
+func chartTwo(shift func() int) func() []chart.Series {
+	web, app := chartRow("Web", chartWeb, shift), chartRow("App", chartApp, shift)
+	return func() []chart.Series { return []chart.Series{web(), app()} }
+}
+
+func demoLine(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Line("Visits", chartMonths, chartTwo(shift), at, chart.LineOptions{})
 	})
 }
 
-func demoArea(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Area(c, "Visits", chartMonths, chartTwo(s), at, chart.AreaOptions{})
+func demoArea(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Area("Visits", chartMonths, chartTwo(shift), at, chart.AreaOptions{})
 	})
 }
 
-func demoStackedArea(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.StackedArea(c, "Visits", chartMonths, chartTwo(s), at, chart.StackedAreaOptions{})
+func demoStackedArea(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.StackedArea("Visits", chartMonths, chartTwo(shift), at, chart.StackedAreaOptions{})
 	})
 }
 
-func demoBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Bars(c, "Sales", chartMonths, rotated(chartWeb, s), at, chart.BarsOptions{})
+func demoBars(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Bars("Sales", chartMonths, turned(chartWeb, shift), at, chart.BarsOptions{})
 	})
 }
 
-func demoHBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.HBars(c, "Users", chartShares, rotated(chartUsers, s), at, chart.HBarsOptions{})
+func demoHBars(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.HBars("Users", chartShares, turned(chartUsers, shift), at, chart.HBarsOptions{})
 	})
 }
 
-func demoGroupedBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.GroupedBars(c, "Visits", chartMonths, chartTwo(s), at, chart.GroupedBarsOptions{})
+func demoGroupedBars(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.GroupedBars("Visits", chartMonths, chartTwo(shift), at, chart.GroupedBarsOptions{})
 	})
 }
 
-func demoStackedBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.StackedBars(c, "Visits", chartMonths, chartTwo(s), at, chart.StackedBarsOptions{})
+func demoStackedBars(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.StackedBars("Visits", chartMonths, chartTwo(shift), at, chart.StackedBarsOptions{})
 	})
 }
 
-func demoPie(c *ui.Context, log func(string)) {
-	chartBox(c, log, 400, func(s int, at *int) ui.Element {
-		return chart.Pie(c, "Users by platform", chartShares, rotated(chartUsers, s), at, chart.PieOptions{})
+func demoPie(log func(string)) {
+	chartBox(log, 400, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Pie("Users by platform", chartShares, turned(chartUsers, shift), at, chart.PieOptions{})
 	})
 }
 
-func demoDonut(c *ui.Context, log func(string)) {
-	chartBox(c, log, 400, func(s int, at *int) ui.Element {
-		return chart.Donut(c, "Users by platform", chartShares, rotated(chartUsers, s), at, chart.DonutOptions{})
+func demoDonut(log func(string)) {
+	chartBox(log, 400, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Donut("Users by platform", chartShares, turned(chartUsers, shift), at, chart.DonutOptions{})
 	})
 }
 
-func demoRadialBars(c *ui.Context, log func(string)) {
-	chartBox(c, log, 400, func(s int, at *int) ui.Element {
-		return chart.RadialBars(c, "Goals", chartShares, rotated(chartUsers, s), at, chart.RadialBarsOptions{})
+func demoRadialBars(log func(string)) {
+	chartBox(log, 400, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.RadialBars("Goals", chartShares, turned(chartUsers, shift), at, chart.RadialBarsOptions{})
 	})
 }
 
-func demoPolarArea(c *ui.Context, log func(string)) {
-	chartBox(c, log, 400, func(s int, at *int) ui.Element {
-		return chart.PolarArea(c, "Users by platform", chartShares, rotated(chartUsers, s), at, chart.PolarAreaOptions{})
+func demoPolarArea(log func(string)) {
+	chartBox(log, 400, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.PolarArea("Users by platform", chartShares, turned(chartUsers, shift), at, chart.PolarAreaOptions{})
 	})
 }
 
-func demoScatter(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Scatter(c, "Height and weight", chartPoints(s), at, chart.ScatterOptions{})
+func demoScatter(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Scatter("Height and weight", chartPoints(shift), at, chart.ScatterOptions{})
 	})
 }
 
-func demoBubble(c *ui.Context, log func(string)) {
-	chartBox(c, log, 560, func(s int, at *int) ui.Element {
-		return chart.Bubble(c, "Cities", chartPoints(s), at, chart.BubbleOptions{})
+func demoBubble(log func(string)) {
+	chartBox(log, 560, func(shift func() int, at *ui.Signal[int]) ui.Element {
+		return chart.Bubble("Cities", chartPoints(shift), at, chart.BubbleOptions{})
 	})
 }
 
 // chartPoints are six named points that move with shift.
-func chartPoints(shift int) []chart.Point {
-	var pts []chart.Point
-	for i, m := range chartMonths {
-		pts = append(pts, chart.Point{Name: m, X: chartWeb[i], Y: rotated(chartApp, shift)[i], Size: chartUsers[i%4]})
+func chartPoints(shift func() int) func() []chart.Point {
+	return func() []chart.Point {
+		var pts []chart.Point
+		for i, m := range chartMonths {
+			pts = append(pts, chart.Point{Name: m, X: chartWeb[i], Y: rotated(chartApp, shift())[i], Size: chartUsers[i%4]})
+		}
+		return pts
 	}
-	return pts
 }
