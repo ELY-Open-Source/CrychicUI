@@ -12,22 +12,17 @@ MyGo 原生 UI 的 Go 组件库：1501 个组件，分 39 类，每类一个包�
 go get github.com/ELY-Open-Source/CrychicUI
 ```
 
-要求 Go 1.27.3 与 MyGo v0.8.3。
+要求 Go 1.27.3 与 MyGo v1.0.0-beta.15。
 
 ## 使用
 
-组件是函数：第一个参数是 `*ui.Context`，返回 `ui.Element`；可选项放在最后的 `NameOptions` 里。容器把内容作为最后一个 `func()`，放在选项之后。有多个动作的组件返回多个命名的 `ui.Element`，`root` 在前，例如 `button.SplitButton`。
+组件是函数，不再接收 `*ui.Context`，返回根元素 `ui.Element`（对话框类组件不返回值）。可编辑的值由调用方通过 `*ui.Signal[T]` 持有，用户改动后运行返回元素的 `.OnChange`。动作以函数参数传入，例如 `button.SplitButton` 的 `onClick`。可选项放在 `NameOptions` 里，容器把内容作为最后一个 `func()`。禁用组件时在返回的元素上调用 `.Disabled(v)`。
 
 ```go
-import (
-	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/egoist/mygo/ui"
-)
+import "github.com/ELY-Open-Source/CrychicUI/button"
 
-func view(c *ui.Context) {
-	if button.Solid(c, "Save").Clicked() {
-		save() // 按钮已经播放了自己的音效
-	}
+func view() {
+	button.Solid("Save", save) // 按钮自己播放音效，再运行 save
 }
 ```
 
@@ -82,7 +77,7 @@ func view(c *ui.Context) {
 `diagram.Mermaid` 把 Mermaid 源码画成主题色的图：流程图、时序图、饼图等 33 种。图按自身尺寸显示，容器窄时等比缩小；源码有错时显示 Pele 的报错和行列号。
 
 ```go
-diagram.Mermaid(c, "flowchart LR\n  Wedge[Wedge clay] --> Throw[Throw]", diagram.MermaidOptions{})
+diagram.Mermaid("flowchart LR\n  Wedge[Wedge clay] --> Throw[Throw]", diagram.MermaidOptions{})
 ```
 
 引擎是 [pele-go](https://github.com/Broderick-Westrope/pele-go)（[Pele](https://github.com/obsidianmd/pele) 的 Go 移植，MIT）。只有导入 `diagram` 的程序才链接它，体积增加约 6 MB。链接、远程图片和数学公式不绘制。
