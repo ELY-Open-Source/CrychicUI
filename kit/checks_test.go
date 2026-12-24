@@ -36,9 +36,6 @@ func TestDeadElementsPanic(t *testing.T) {
 		"kit: Lift requires live e element":      func(e ui.Element) { Lift(e) },
 		"kit: Arrive requires live e element":    func(e ui.Element) { Arrive(e, From{Fade: 1}, 0) },
 		"kit: Stagger requires live row element": func(e ui.Element) { Stagger()(e) },
-		"kit: Resting requires live e element": func(e ui.Element) {
-			Resting(e, ui.NewSignal(ui.Point{}), ui.DraggableOptions{})
-		},
 	} {
 		rejects(t, want, func() { call(ui.Element{}) }, func() {
 			e := ui.Box()

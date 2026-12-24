@@ -52,8 +52,11 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
   `Style`: `BaseStyle` scales padding, margins, gaps, and every size above 1 DIP. `BaseStyle` replaces a
   widget's own look, so on a finished widget use `Style`. It also replaces the row direction, centering and `NoShrink`
   of `ui.Row` and MyGo's bases: state them in it, or keep the gap in `Style`.
-- Insets, rems, the theme's radius and font sizes are bound: `kit.Space(n)`, `kit.Rem(n)`, `kit.Radius()`. Never
+- Insets, a space that depends on state, a finished widget's padding, rems, the theme's radius and font sizes are bound:
+  `kit.Space(n)`, `kit.Rem(n)`, `kit.Radius(n)`, n times the radius. Never
   `ui.Untrack` the theme in a component; only `kit.Stagger` does, to read its start distance once as a row is made.
+  Distances in `kit.From` and `s.Enter` are fixed DIPs. A method that takes a plain number (`Split.Gap`) is called in a
+  `ui.Effect` that reads the helper.
 - Pills use radius 999. Hairlines are 1 DIP of `Border`. Lucide icons in the text color, 16 DIP in controls.
 - One soft shadow at most on cards; larger only on popups. No glow. Focus ring and disabled dimming are MyGo's: never
   redraw them.
@@ -69,32 +72,53 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
   then calls `root.SetChanged()` once, not when the value is unchanged. A click that ends a mixed state is an edit even
   if the signal already held the result. Callers use `OnChange`, which does not bubble: around a MyGo input, forward with
   `inner.OnChange(func() { root.SetChanged() })`. A root that is itself a MyGo base or input reports its own edits: no
-  `SetChanged` beside it.
-- The component owns `OnClick`, `OnHover` and `OnPress` on every element it returns: each holds one func, and a second
+  `SetChanged` for those. An edit the component adds to that root (typing, clearing) calls it.
+- The component owns `OnClick`, `OnHover`, `OnPress`, `OnPointerMove`, `ObserveInput`, `Draw` and `DrawOver` on every element it
+  returns: each holds one func, and a second
   call drops the first. Nobody chains them on a library element. The action is a required func parameter when it is the
   component's purpose (`button.Solid("Save", save)`), else `OnX func(...)` in the options.
 - Return the root only. Another element is returned, after the root, only when the caller needs it for layout or
   focus, and is never made inside `Show`, `For` or `Dynamic`, which remake it. No polled results. A component whose
   root is a dialog or a `ui.ToastViewportBase` returns nothing: it reports through `OnAction func(id string)` and
-  `OnClose func()`.
+  `OnClose func()`, for toasts `func(id string)`. `OnClose` hears only a close by the user.
 - What follows a change, and how:
   - State in options (`Loading`, `Busy`, `Open`, `Error`, `ReadOnly`) is `func() T`; nil is the zero value. `Disabled`
-    for the whole root is left out: callers chain `.Disabled(v)`. A component never calls `.Disabled` on the root it
-    returns: `Loading` and `Busy` guard the handler and set `.Busy(v)`.
-  - A parameter whose change v0.8.3 showed (it animated it, redrew it, or a demo or test changes it) is
+    for the whole root is left out: callers chain `.Disabled(v)`. A component that returns
+    nothing keeps it. A component never calls `.Disabled` on the root it
+    returns: `Loading` and `Busy` guard the handler and set `.Busy(v)`, which the caller leaves alone. They go into no
+    `.Disabled` of an inner part either: a part that turns off drops the focus for good.
+  - A parameter whose change v0.8.3 showed (it animated it, or a demo, test or other component changes it) is
     `ui.StringValue`, `ui.FloatValue`, another constraint of `ui/reactive.go`, or `ui.ListValue[T]`; `func() T` if none
     fits.
-  - Names, variants, sizes, icons and fixed choices are plain and read once. Unsure: let it follow.
-- Lists take items and a key. No index-only APIs, fixed lists included. State made in a `For` row dies when its
+  - Names, variants, sizes, icons and fixed choices are plain, read once, unless the line above holds for them.
+    Unsure: let it follow.
+- A port adds no option, key, sound or state that v0.8.3 lacks, and drops none. Parameter order and panic texts stay.
+- An item type of the library carries an `ID` and takes no key func; a generic `T` takes one.
+- Lists take items and a key. No index-only APIs, fixed lists included. A key is an ID that lasts
+  as long as its item, never a label or text. Twin keys, and a key that Go cannot compare or that differs from itself,
+  panic in the binding. An item
+  with a func field never equals itself: `For` goes over its key and signals. State made in a `For` row dies when its
   item changes, and in a `List` row when it scrolls away: keep it outside the row.
 - Forms that submit take the submit func; the send button stays disabled until the value is valid.
+  Where there is `Loading`, the caller sets it inside that func: a held Enter submits again on each repeat.
+  If the value is no longer valid after that func and Send still holds the focus, the focus goes to the field, as Send
+  turns off under it.
 - Every component moves: state attributes or bound styles under `ui.Animate`, enter and exit, content transition,
-  keyframes, loop or animated drawing. One `ui.Animate` per element. Reduce Motion is MyGo's job; fades set `NonMotion`.
-- Arrivals on first build use `kit.Arrive`; `s.Enter` only runs inside a parent already shown. `ui.LivePose` and
+  keyframes, loop or animated drawing. One `ui.Animate` per element: `kit.Press` and
+  `kit.Lift` bring theirs, which eases colors too, so set none beside them.
+  Reduce Motion is MyGo's job; fades set `NonMotion`.
+- Arrivals on first build use `kit.Arrive`; `s.Enter` only runs inside a parent already shown. In a `ui.List`
+  new rows take `s.Enter`, as `kit.Arrive` replays on rows scrolled in; an edited row plays it too, so only
+  new keys get it. New means: not in the list that the last frame showed; where rows are only added at the end, what follows its old end.
+  `ui.LivePose` and
   `ui.LiveOpacity` go once on an element, so one that sets them is not wrapped in `kit.Arrive`.
 - Every interactive component plays one cue on its action, from the handler: `kit.OnClick(e, cue, fn)`,
-  `kit.OnChange(e, cue)` or `sound.Play`.
-- `Draw` reads signals with `Peek`; a `ui.Effect` reads the same signals and calls `Repaint`. Decisions from laid-out
+  `kit.OnChange(e, cue)` or `sound.Play`. `kit.OnClick` plays before `fn` runs: a handler that may refuse (`Loading`,
+  `Busy`) calls `sound.Play` after its guard.
+- An element that draws its own focus needs no `Effect`; a part that draws another element's focus does.
+- `Draw` reads signals with `Peek`; a `ui.Effect` reads the same signals and calls `Repaint`.
+  None is needed where MyGo's own layout repaints on that change, as `ui.Split` does with its size. Geometry in
+  `Draw` comes from `r` and `LayoutBounds`, never from `c.Direction()` or a spacing computed again. Decisions from laid-out
   sizes bind to `el.Size()` (zero until the first layout) or a `ScrollState`'s `MaxX` and `MaxY`.
 - `c.After` is cancelled in `ui.OnCleanup`. Time comes from `c.Now` or `p.Now`, never `time.Now`. Randomness is seeded.
   Demos too: they are captured frame by frame.
@@ -103,7 +127,8 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
 - Copy shown by a component comes from the caller; built-in defaults are English and overridable.
 - Fail fast: panic on programmer errors with component and caller label (`fmt.Sprintf("pkg: Name %q needs ...", label)`).
   Checked first in the body: a nil signal, a nil required func or pointer, an invalid required element, an empty
-  required slice, a fixed value outside its domain. Checked in the binding: a followed value, and a caller func's result
+  required slice, a fixed value outside its domain. Checked in the binding (where a MyGo widget takes the signal itself, in a
+  `ui.Effect`): a followed value, and a caller func's result
   that feeds an index or a range. A helper that would hang or draw wrong in silence checks too. Never a panic: an option
   whose nil or zero has a meaning, and runtime data. Never swallow an error.
 - Composites log state changes with `kit.Log`. Never log typed text or secrets: log counts.
@@ -145,7 +170,7 @@ Filler such as "A", "Item", "Notes" fails review.
 ## Tests
 
 - Gate for a unit: `go test ./<pkg>` with `-run` or `-timeout 60m`, `go tool mygo vet ./<pkg>` (it runs `go vet` first), the `silent` linter, the
-  check that gallery, docs and examples chain no `OnClick`, `OnHover` or `OnPress` on a library element, before and
+  check that gallery and docs set an owned func only on a chain from a constructor it names, before and
   after pictures looked at. The `gallery` suite takes over ten minutes: inside a unit, always `-run`.
 - Before a release: `go tool mygo vet . && go test -timeout 60m ./...` and `GOOS=js GOARCH=wasm go vet ./...`.
 - Behavior tests drive `ui.NewTester` and assert values; interactive tests assert the cue in `sound.Recent()`. Test

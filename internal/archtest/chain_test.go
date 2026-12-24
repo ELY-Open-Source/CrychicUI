@@ -7,14 +7,37 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 )
 
-// single names the events that hold one func each.
-var single = map[string]bool{"OnClick": true, "OnHover": true, "OnPress": true}
+const uiPath = "github.com/egoist/mygo/ui"
 
-// checkChains finds single events set on library elements.
+// single names what holds one func each.
+var single = map[string]bool{"OnClick": true, "OnHover": true, "OnPress": true, "OnPointerMove": true, "ObserveInput": true,
+	"Draw": true, "DrawOver": true}
+
+// makers return a new element, none of single set.
+var makers = map[string][]string{
+	uiPath: strings.Fields("Box Row Column ZStack Spacer ScrollView Button PrimaryButton ButtonBase Text Textf RichText Spans " +
+		"Badge Form Fieldset RadioGroup Themed"),
+	module + "/kit": strings.Fields("Card CardHead Chip Muted Numeric Slide"),
+}
+
+// passers return the element they are given first.
+var passers = map[string][]string{module + "/kit": strings.Fields("Arrive Lift OnChange OnClick Press")}
+
+// swept tells the directories whose code only uses components.
+func swept(dir string) bool {
+	top, _, _ := strings.Cut(dir, "/")
+	return slices.Contains([]string{".", "cmd", "docs", "gallery"}, top)
+}
+
+// checkChains wants single set only where a maker's chain shows.
 func checkChains(fset *token.FileSet, dir string, code []source) (bad []finding, calls int) {
+	if !swept(dir) {
+		return nil, 0
+	}
 	groups := map[string][]source{}
 	for _, s := range code {
 		groups[s.ast.Name.Name] = append(groups[s.ast.Name.Name], s)
@@ -22,25 +45,29 @@ func checkChains(fset *token.FileSet, dir string, code []source) (bad []finding,
 	for _, name := range sortedKeys(groups) {
 		c := newChains(fset, dir, groups[name])
 		for _, s := range groups[name] {
+			called, fields := map[ast.Expr]*ast.CallExpr{}, map[ast.Expr]bool{}
 			ast.Inspect(s.ast, func(n ast.Node) bool {
-				var event string
 				switch n := n.(type) {
-				case *ast.SelectorExpr:
-					if single[n.Sel.Name] && c.library(n.X) {
-						event = n.Sel.Name
+				case *ast.ImportSpec:
+					// kit.OnClick would go by its bare name.
+					if n.Name != nil && n.Name.Name == "." && n.Path.Value == strconv.Quote(module+"/kit") {
+						text := fmt.Sprintf("line %d: dot import of kit", fset.Position(n.Pos()).Line)
+						bad = append(bad, finding{ruleChain, s.file, text})
+					}
+				case *ast.AssignStmt:
+					for _, to := range n.Lhs {
+						fields[ast.Unparen(to)] = true
 					}
 				case *ast.CallExpr:
-					if c.component(callee(n)) {
+					called[callee(n)] = n
+				case *ast.SelectorExpr:
+					if isCategory(strings.TrimPrefix(c.packageOf(n.X), module+"/")) {
 						calls++
 					}
-					if sel, ok := callee(n).(*ast.SelectorExpr); ok && single[sel.Sel.Name] && c.isKit(sel.X) &&
-						len(n.Args) > 0 && c.library(n.Args[0]) {
-						event = "kit." + sel.Sel.Name
+					if single[n.Sel.Name] && !fields[n] && !c.allows(n, called[n]) {
+						text := fmt.Sprintf("line %d: %s set on what no listed constructor made", fset.Position(n.Sel.Pos()).Line, n.Sel.Name)
+						bad = append(bad, finding{ruleChain, s.file, text})
 					}
-				}
-				if event != "" {
-					at := fmt.Sprintf("line %d: ", fset.Position(n.Pos()).Line)
-					bad = append(bad, finding{ruleChain, s.file, at + event + " replaces a component's own; pass it a func"})
 				}
 				return true
 			})
@@ -49,15 +76,15 @@ func checkChains(fset *token.FileSet, dir string, code []source) (bad []finding,
 	return bad, calls
 }
 
-// chains knows which names of a package hold library elements.
+// chains knows a package's names and its local variables' values.
 type chains struct {
-	dir  string
-	info types.Info
-	held map[types.Object]bool
+	pkg   *types.Package
+	info  types.Info
+	given map[types.Object][]ast.Expr
 }
 
 func newChains(fset *token.FileSet, dir string, code []source) *chains {
-	c := &chains{dir: dir, held: map[types.Object]bool{},
+	c := &chains{given: map[types.Object][]ast.Expr{},
 		info: types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}}
 	files := make([]*ast.File, len(code))
 	for i, s := range code {
@@ -65,140 +92,151 @@ func newChains(fset *token.FileSet, dir string, code []source) *chains {
 	}
 	// Imports are not loaded, so type errors are expected.
 	conf := types.Config{Error: func(error) {}}
-	conf.Check(dir, fset, files, &c.info)
-	for before := -1; before != len(c.held); {
-		before = len(c.held)
-		for _, f := range files {
-			ast.Inspect(f, c.follow)
-		}
+	c.pkg, _ = conf.Check(dir, fset, files, &c.info)
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				for i, to := range n.Lhs {
+					c.give(to, n.Rhs, i)
+				}
+			case *ast.ValueSpec:
+				for i, to := range n.Names {
+					if n.Values != nil {
+						c.give(to, n.Values, i)
+					}
+				}
+			case *ast.RangeStmt:
+				c.give(n.Key, nil, 0)
+				c.give(n.Value, nil, 0)
+			case *ast.UnaryExpr:
+				// An element takes no operator but &.
+				c.give(n.X, nil, 0)
+			}
+			return true
+		})
 	}
 	return c
 }
 
-// follow marks variables and functions that hold library elements.
-func (c *chains) follow(n ast.Node) bool {
-	switch n := n.(type) {
-	case *ast.AssignStmt:
-		c.assign(n.Lhs, n.Rhs)
-	case *ast.ValueSpec:
-		names := make([]ast.Expr, len(n.Names))
-		for i, id := range n.Names {
-			names[i] = id
-		}
-		c.assign(names, n.Values)
-	case *ast.RangeStmt:
-		if id, ok := n.Value.(*ast.Ident); ok && c.library(n.X) {
-			c.hold(id)
-		}
-	case *ast.FuncDecl:
-		if n.Body != nil && c.returns(n.Type, n.Body) {
-			c.hold(n.Name)
-		}
+// give notes that to takes the ith value, if known.
+func (c *chains) give(to ast.Expr, values []ast.Expr, i int) {
+	id, _ := ast.Unparen(to).(*ast.Ident)
+	if id == nil {
+		return
 	}
-	return true
-}
-
-func (c *chains) assign(names, values []ast.Expr) {
-	for i, name := range names {
-		if len(values) == 1 {
-			i = 0
+	if v, ok := c.object(id).(*types.Var); ok && v.Kind() == types.LocalVar {
+		var value ast.Expr
+		if i < len(values) {
+			value = values[i]
 		}
-		if id, ok := name.(*ast.Ident); ok && i < len(values) && c.library(values[i]) {
-			c.hold(id)
-		}
+		c.given[v] = append(c.given[v], value)
 	}
 }
 
-func (c *chains) hold(id *ast.Ident) {
-	if o := c.info.ObjectOf(id); o != nil {
-		c.held[o] = true
+// allows judges one of single; call is nil without one.
+func (c *chains) allows(sel *ast.SelectorExpr, call *ast.CallExpr) bool {
+	from, on := c.packageOf(sel.X), sel.X
+	switch {
+	case from != "" && !slices.Contains(passers[from], sel.Sel.Name):
+		// Only other modules have such funcs, as image/draw's Draw.
+		return !strings.HasPrefix(from, module+"/")
+	case call == nil || c.isType(sel.X):
+		return false
+	case from != "" && len(call.Args) > 0:
+		on = call.Args[0]
+	case len(call.Args) != 1:
+		return sel.Sel.Name == "Draw" // a chart's axis takes two
 	}
+	maker := c.maker(on)
+	return maker != nil && slices.Contains(makers[c.packageOf(maker.X)], maker.Sel.Name)
 }
 
-func (c *chains) returns(t *ast.FuncType, body *ast.BlockStmt) bool {
-	if t.Results != nil {
-		for _, r := range t.Results.List {
-			for _, id := range r.Names {
-				if c.library(id) {
-					return true
-				}
-			}
+// maker is the package's func that began e's chain.
+func (c *chains) maker(e ast.Expr) *ast.SelectorExpr {
+	e = c.root(e)
+	if id, ok := e.(*ast.Ident); ok {
+		if values := c.given[c.object(id)]; len(values) == 1 {
+			e = c.root(values[0])
 		}
 	}
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.ReturnStmt:
-			for _, r := range n.Results {
-				found = found || c.library(r)
-			}
-		}
-		return true
-	})
-	return found
+	if call, ok := e.(*ast.CallExpr); ok {
+		sel, _ := callee(call).(*ast.SelectorExpr)
+		return sel
+	}
+	return nil
 }
 
-// library reports whether e is, makes or lists library elements.
-func (c *chains) library(e ast.Expr) bool {
-	switch e := e.(type) {
-	case *ast.ParenExpr:
-		return c.library(e.X)
-	case *ast.Ident:
-		o := c.info.ObjectOf(e)
-		return o != nil && c.held[o]
-	case *ast.FuncLit:
-		return c.returns(e.Type, e.Body)
-	case *ast.IndexExpr:
-		return c.library(e.X)
-	case *ast.CompositeLit:
-		_, list := e.Type.(*ast.ArrayType)
-		return list && slices.ContainsFunc(e.Elts, c.library)
-	case *ast.CallExpr:
-		fn := callee(e)
-		if c.component(fn) {
-			return true
-		}
-		sel, ok := fn.(*ast.SelectorExpr)
+// root drops a chain's methods and the passers around it.
+func (c *chains) root(e ast.Expr) ast.Expr {
+	for {
+		e = ast.Unparen(e)
+		call, ok := e.(*ast.CallExpr)
 		if !ok {
-			return c.library(fn)
+			return e
 		}
-		// kit's helpers return the element they are given.
-		if c.isKit(sel.X) {
-			return len(e.Args) > 0 && c.library(e.Args[0])
+		sel, ok := callee(call).(*ast.SelectorExpr)
+		if !ok {
+			return e
 		}
-		return c.library(sel.X)
+		from := c.packageOf(sel.X)
+		switch {
+		case from == "":
+			e = sel.X
+		case slices.Contains(passers[from], sel.Sel.Name) && len(call.Args) > 0:
+			e = call.Args[0]
+		default:
+			return e
+		}
 	}
-	return false
 }
 
-// component reports whether fn names a category's exported function.
-func (c *chains) component(fn ast.Expr) bool {
-	switch fn := fn.(type) {
+// isType tells the type in ui.Element.OnClick(e, fn).
+func (c *chains) isType(e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.InterfaceType, *ast.StructType:
+		return true
+	case *ast.StarExpr:
+		return c.isType(e.X)
+	case *ast.IndexExpr:
+		return c.isType(e.X)
+	case *ast.IndexListExpr:
+		return c.isType(e.X)
 	case *ast.SelectorExpr:
-		return isCategory(c.imported(fn.X))
+		return c.packageOf(e.X) == uiPath
 	case *ast.Ident:
-		o, ok := c.info.ObjectOf(fn).(*types.Func)
-		return ok && fn.IsExported() && isCategory(c.dir) && o.Signature().Recv() == nil
+		o := c.object(e)
+		_, ok := o.(*types.TypeName)
+		return ok || o == nil && e.IsExported() // under a dot import
 	}
 	return false
 }
 
-func (c *chains) isKit(e ast.Expr) bool { return c.imported(e) == "kit" }
+// object is what id names, nil if nothing declares it.
+func (c *chains) object(id *ast.Ident) types.Object {
+	o := c.info.ObjectOf(id)
+	if o == nil {
+		// go/types may leave the variable of a range unresolved.
+		_, o = c.pkg.Scope().Innermost(id.Pos()).LookupParent(id.Name, id.Pos())
+	}
+	return o
+}
 
-// imported is the module directory that e names, or "".
-func (c *chains) imported(e ast.Expr) string {
+// packageOf is the import path that e names, or "".
+func (c *chains) packageOf(e ast.Expr) string {
 	id, ok := e.(*ast.Ident)
 	if !ok {
 		return ""
 	}
-	switch o := c.info.ObjectOf(id).(type) {
-	case nil: // a document's block may leave its imports out
-		return id.Name
+	switch o := c.object(id).(type) {
 	case *types.PkgName:
-		if rel, ok := strings.CutPrefix(o.Imported().Path(), module+"/"); ok {
-			return rel
+		return o.Imported().Path()
+	case nil: // a document's block may leave its imports out
+		if _, known := tiers[id.Name]; known {
+			return module + "/" + id.Name
+		}
+		if id.Name == "ui" {
+			return uiPath
 		}
 	}
 	return ""

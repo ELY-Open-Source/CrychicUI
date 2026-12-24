@@ -29,7 +29,7 @@ func counter(name string, start int, log func(string)) *ui.Signal[int] {
 
 // tile is a labeled block that fills a demo's slot.
 func tile[V ui.StringValue](label V, h float32) {
-	ui.Column().BaseStyle(s.Padding(8)).Style(s.Height(h), s.Radius(kit.Radius()), s.Background(s.Palette.Surface)).
+	ui.Column().BaseStyle(s.Padding(8)).Style(s.Height(h), s.Radius(kit.Radius(1)), s.Background(s.Palette.Surface)).
 		Children(func() { ui.Text(label) })
 }
 

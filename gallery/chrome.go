@@ -103,7 +103,7 @@ func (a *App) results() {
 }
 
 func (a *App) entryRow(e Entry) {
-	ui.Row().BaseStyle(bar, s.Padding(8, 12)).Style(rowLook, s.Radius(kit.Radius())).
+	ui.Row().BaseStyle(bar, s.Padding(8, 12)).Style(rowLook, s.Radius(kit.Radius(1))).
 		Role(ui.RoleButton).Focusable().Label(e.Name).OnClick(func() { a.Go(e.Path()) }).Children(func() {
 		kit.Muted(fmt.Sprintf("%04d", e.ID)).Style(s.Width(kit.Rem(3)))
 		ui.Text(e.Name).Style(bold, s.Width(kit.Rem(12)))

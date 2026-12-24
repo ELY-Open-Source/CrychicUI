@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,12 +78,21 @@ func TestTransitionsEnterAndExit(t *testing.T) {
 			if !faint(tt, 2, 2) {
 				t.Fatal("entry did not start hidden")
 			}
+			// Off its place, the box leaves the top row bare.
+			posed := func() bool { return near(tt.Image(), 50, 0, bg) && !near(tt.Image(), 50, 50, bg) }
+			tt.Advance(20 * time.Millisecond)
+			if !posed() {
+				t.Error("entry only fades")
+			}
 			uitest.Settles(t, tt, "entry")
 			if !near(tt.Image(), 2, 2, fill) {
 				t.Fatal("entry did not settle")
 			}
 			show.Set(false)
-			tt.Frame()
+			tt.Advance(60 * time.Millisecond)
+			if !posed() {
+				t.Error("exit only fades")
+			}
 			uitest.Settles(t, tt, "exit")
 			if !near(tt.Image(), 2, 2, bg) {
 				t.Error("exit did not settle")
@@ -248,74 +256,6 @@ func TestSlideMirrorsRightToLeft(t *testing.T) {
 		uitest.Settles(t, tt, "slide")
 		if rest := edge(tt, 2); in < 0 || in >= rest || out <= rest {
 			t.Errorf("window %v: page 2 enters at %d as page 1 leaves at %d, rest %d", window, in, out, rest)
-		}
-	}
-}
-
-func TestRestingKeepsItsOwnPlace(t *testing.T) {
-	var log []bool
-	var e ui.Element
-	tt := uitest.Open(t, func() {
-		e = ui.Box().Style(s.Size(40, 40))
-		ui.Watch(Resting(e, nil, ui.DraggableOptions{}).Get, func(on, _ bool) { log = append(log, on) })
-	}, 300, 200)
-	tt.Press(ui.Point{X: 20, Y: 20}, 0)
-	for i := 1; i <= 5; i++ {
-		tt.MoveTo(ui.Point{X: 20 + float32(i)*10, Y: 20})
-	}
-	if !slices.Equal(log, []bool{true, false}) {
-		t.Errorf("%v while held", log)
-	}
-	tt.Release(ui.Point{X: 70, Y: 20})
-	tt.Advance(2 * time.Second)
-	if x := e.Bounds().X; !slices.Equal(log, []bool{true, false, true}) || x < 50 {
-		t.Errorf("%v once still, at %v", log, x)
-	}
-}
-
-func TestRestingAfterRelease(t *testing.T) {
-	home := func(ui.Point) ui.Point { return ui.Point{} }
-	for _, k := range []struct {
-		name   string
-		snap   func(ui.Point) ui.Point
-		reduce bool
-	}{{"back", home, false}, {"where let go", nil, false}, {"less motion", home, true}} {
-		var log []bool
-		settles, at := 0, ui.NewSignal(ui.Point{})
-		tt := uitest.Open(t, func() {
-			still := Resting(ui.Box().Style(s.Size(40, 40)), at, ui.DraggableOptions{Snap: k.snap, OnSettle: func(ui.Point) { settles++ }})
-			ui.Watch(still.Get, func(on, _ bool) { log = append(log, on) })
-		}, 300, 200)
-		tt.SetReduceMotion(k.reduce)
-		if !slices.Equal(log, []bool{true}) {
-			t.Fatalf("%s: %v before any drag, want resting", k.name, log)
-		}
-		tt.Press(ui.Point{X: 20, Y: 20}, 0)
-		for i := 1; i <= 5; i++ {
-			tt.MoveTo(ui.Point{X: 20 + float32(i)*10, Y: 20})
-		}
-		if !slices.Equal(log, []bool{true, false}) {
-			t.Errorf("%s: %v while held", k.name, log)
-		}
-		tt.Release(ui.Point{X: 70, Y: 20})
-		if k.snap != nil && !k.reduce && !slices.Equal(log, []bool{true, false}) {
-			t.Errorf("%s: %v while springing", k.name, log)
-		}
-		tt.Advance(2 * time.Second)
-		if !slices.Equal(log, []bool{true, false, true}) || settles != 1 {
-			t.Errorf("%s: %v once still, settled %d times", k.name, log, settles)
-		}
-		if k.reduce {
-			continue
-		}
-		at.Set(ui.Point{X: 90})
-		tt.Frame()
-		if log[len(log)-1] {
-			t.Errorf("%s: resting while sent elsewhere", k.name)
-		}
-		tt.Advance(2 * time.Second)
-		if !log[len(log)-1] {
-			t.Errorf("%s: not resting where it was sent", k.name)
 		}
 	}
 }

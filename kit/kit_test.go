@@ -133,6 +133,7 @@ func TestInsideClipsToRoundedBox(t *testing.T) {
 func TestMetricsFollowAnotherSpacing(t *testing.T) {
 	var c *ui.Context
 	var inset, big, card, chip, page ui.Element
+	var corner func() float32
 	key := ui.NewSignal(1)
 	tt := uitest.Open(t, func() {
 		c = ui.Current()
@@ -141,8 +142,9 @@ func TestMetricsFollowAnotherSpacing(t *testing.T) {
 			big = ui.Text("Body").Style(s.FontSize(Rem(2)))
 		})
 		Slide(key.Get, func(int) { page = ui.Text("Page") })
+		corner = Radius(1.5)
 		inset = ui.Box().Style(s.Position(s.Absolute), s.Left(Space(3)), s.Top(200), s.Size(60, 60),
-			s.Radius(Radius()), s.Background(s.Palette.Accent))
+			s.Radius(Radius(1)), s.Background(s.Palette.Accent))
 	}, 400, 300)
 	accent := ui.LightTheme().Accent
 	for _, k := range []struct {
@@ -159,6 +161,9 @@ func TestMetricsFollowAnotherSpacing(t *testing.T) {
 		}
 		if square := near(tt.Image(), int(k.inset)+1, 201, accent); square != k.square {
 			t.Errorf("radius %v: corner filled %v", k.radius, square)
+		}
+		if r := ui.Untrack(corner); r != 1.5*k.radius {
+			t.Errorf("radius %v: Radius(1.5) is %v", k.radius, r)
 		}
 		if square := !near(tt.Image(), 0, 0, ui.LightTheme().Background); square != k.square {
 			t.Errorf("radius %v: card corner filled %v", k.radius, square)

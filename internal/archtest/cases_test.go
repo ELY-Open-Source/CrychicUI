@@ -133,47 +133,31 @@ var componentCases = []ruleCase{
 }
 
 var chainCases = []ruleCase{
-	{"call", "gallery", demo("button.Solid(\"Save\", nil).OnClick(nil)"), []string{ruleChain}},
-	{"hover", "gallery", demo("button.Solid(\"Save\", nil).OnHover(nil)"), []string{ruleChain}},
-	{"press", "gallery", demo("button.Solid(\"Save\", nil).OnPress(nil)"), []string{ruleChain}},
-	{"after others", "gallery", demo("button.Solid(\"Save\", nil).Label(\"a\").Disabled(on).OnClick(nil)"), []string{ruleChain}},
-	{"type arguments", "gallery", demo("button.Solid[string](\"Save\", nil).OnClick(nil)"), []string{ruleChain}},
-	{"nested", "gallery", demo("ui.Row().Children(func() { button.Solid(\"Save\", nil).OnClick(nil) })"), []string{ruleChain}},
-	{"variable", "gallery", demo("save := button.Solid(\"Save\", nil)\nsave.OnClick(nil)"), []string{ruleChain}},
-	{"second result", "gallery", demo("_, menu := button.Split()\nmenu.OnClick(nil)"), []string{ruleChain}},
-	{"set in a func", "gallery",
-		demo("var save ui.Element\nui.Row().Children(func() { save = button.Solid(\"Save\", nil) })\nsave.OnClick(nil)"),
-		[]string{ruleChain}},
-	{"range over a list", "gallery",
-		demo("save, menu := button.Split()\nfor _, b := range []ui.Element{save, menu} {\n\tb.OnClick(nil)\n}"), []string{ruleChain}},
-	{"index of a list", "gallery", demo("all := []ui.Element{button.Solid(\"Save\", nil)}\nall[0].OnClick(nil)"),
-		[]string{ruleChain}},
-	{"func in options", "gallery", demo("o := button.SplitOptions{Icon: button.Solid(\"Save\", nil)}\no.OnClick = nil"), nil},
-	{"method value", "gallery", demo("on := button.Solid(\"Save\", nil).OnClick\non(nil)"), []string{ruleChain}},
-	{"through kit", "gallery", demo("kit.Press(button.Solid(\"Save\", nil)).OnClick(nil)"), []string{ruleChain}},
 	{"kit's own", "gallery", demo("kit.OnClick(button.Solid(\"Save\", nil), 0, nil)"), []string{ruleChain}},
-	{"local func", "gallery", demo("mk := func() ui.Element { return button.Solid(\"Save\", nil) }\nmk().OnClick(nil)"),
+	{"kit's own on a box", "gallery", demo("button.Ghost(\"Undo\", nil)\nkit.OnClick(ui.Box(), 0, nil).OnHover(nil)"), nil},
+	{"kit's own on a variable", "gallery", demo("button.Ghost(\"Undo\", nil)\nrow := kit.Card()\nkit.OnClick(row, 0, nil)"), nil},
+	{"kit's own on a variable set twice", "gallery", demo("row := kit.Card()\nrow = button.Ghost(\"Undo\", nil)\nkit.OnClick(row, 0, nil)"),
 		[]string{ruleChain}},
-	{"helper in another file", "gallery", map[string]string{
-		"gallery/a.go": pkg("gallery", "func a() { launch().OnClick(nil) }\n"),
-		"gallery/b.go": pkg("gallery", "func launch() (el ui.Element) {\n\tel = button.Solid(\"Save\", nil)\n\treturn\n}\n", "button"),
-	}, []string{ruleChain}},
+	{"kit's own on a helper's result", "gallery", demo("button.Ghost(\"Undo\", nil)\nkit.OnClick(launch(), 0, nil)"), []string{ruleChain}},
+	{"kit's own as a value", "gallery", demo("button.Ghost(\"Undo\", nil)\nwire(kit.OnClick)"), []string{ruleChain}},
+	{"kit under a dot import", "gallery", one("gallery/a.go", doc+"package gallery\nimport . \""+module+"/kit\"\nimport \""+module+"/button\"\n"+
+		"func a() { OnClick(button.Solid(\"Save\", nil), 0, nil) }\n"), []string{ruleChain}},
+	{"kit's stagger", "gallery", demo("button.Ghost(\"Undo\", nil)\nkit.Stagger()(ui.Box()).OnClick(nil)"), []string{ruleChain}},
 	{"renamed import", "gallery", one("gallery/a.go", doc+"package gallery\nimport b \""+module+"/button\"\n"+
 		"func a() { b.Solid(\"Save\", nil).OnClick(nil) }\n"), []string{ruleChain}},
-	{"another category", "form", one("form/a.go", pkg("form",
-		"func A() ui.Element {\n\tbutton.Solid(\"Save\", nil).OnClick(nil)\n\treturn ui.Box()\n}\n", "button")), []string{ruleChain}},
-	{"own category", "button", map[string]string{"button/solid.go": pkg("button", solid),
-		"button/solid_test.go": pkg("button", "func a() { Solid(\"Save\", nil).OnClick(nil) }\n")}, []string{ruleChain}},
-	{"OnChange", "gallery", demo("button.Solid(\"Save\", nil).OnChange(nil)"), nil},
-	{"ui's own", "gallery", demo("button.Solid(\"Save\", nil)\nui.Button(\"a\").OnClick(nil)\nkit.Press(ui.Box()).OnClick(nil)\n" +
-		"kit.OnClick(ui.Box(), 0, nil)"), nil},
-	{"around a component", "gallery", demo("ui.Row().Children(func() { button.Solid(\"Save\", nil) }).OnClick(nil)"), nil},
-	{"shadowed", "gallery", demo("el := ui.Box()\nui.Row().Children(func() {\n\tel := button.Solid(\"Save\", nil)\n\tel.Focus()\n})\n" +
-		"el.OnClick(nil)"), nil},
+	{"gallery's test", "gallery", map[string]string{"gallery/a.go": pkg("gallery", "func a() { button.Ghost(\"Undo\", nil) }\n", "button"),
+		"gallery/a_test.go": pkg("gallery", "func b() { launch().OnClick(nil) }\n")}, []string{ruleChain}},
+	{"box in the gallery's outer test", "gallery", map[string]string{"gallery/a.go": pkg("gallery", "func a() { button.Ghost(\"Undo\", nil) }\n", "button"),
+		"gallery/a_test.go": pkg("gallery_test", "func b() {\n\tb := ui.Box()\n\tb.OnClick(nil)\n}\n")}, nil},
+	{"command", "cmd/gallery", one("cmd/gallery/a.go", pkg("main", "func a() { launch().OnClick(nil) }\n")), []string{ruleChain}},
+	{"component package", "form", one("form/a.go", pkg("form",
+		"func A() ui.Element {\n\troot := plot(ui.Box())\n\treturn root.DrawOver(nil)\n}\n")), nil},
 	{"document", ".", one("README.md", "```go\nbutton.Solid(\"Save\", nil).OnClick(nil)\n```\n"), []string{ruleChain}},
 	{"document with imports", ".", one("README.md", "```go\nimport \""+module+"/button\"\n\nfunc view() {\n"+
 		"\tbutton.Solid(\"Save\", nil).OnClick(nil)\n}\n```\n"), []string{ruleChain}},
-	{"good document", ".", one("README.md", "```sh\nls (\n```\n```go\nbutton.Solid(\"Save\", nil)\n```\n"), nil},
+	{"document below", "docs", one("docs/a.md", "```go\nsave.OnClick(nil)\n```\n"), []string{ruleChain}},
+	{"document's variable named like a package", "docs", one("docs/a.md", "```go\nbutton.OnClick(nil)\n```\n"), []string{ruleChain}},
+	{"good document", ".", one("README.md", "```sh\nls (\n```\n```go\nbutton.Solid(\"Save\", nil)\nrow := kit.Press(ui.Row())\nrow.OnClick(nil)\n```\n"), nil},
 	{"broken block", ".", one("README.md", "```go\nbutton.Solid(\"Save\", nil)\n```\n```go\nbutton.Solid(\n```\n"),
 		[]string{ruleParse}},
 	{"open block", ".", one("README.md", "```go\nbutton.Solid(\"Save\", nil)\n```\n```go\nx()\n"), []string{ruleParse}},
@@ -181,7 +165,7 @@ var chainCases = []ruleCase{
 
 func TestRulesCatch(t *testing.T) {
 	failing, ran := map[string]bool{}, 0
-	cases := slices.Concat(fileCases, importCases, componentCases, chainCases)
+	cases := slices.Concat(fileCases, importCases, componentCases, chainCases, formCases())
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ran++

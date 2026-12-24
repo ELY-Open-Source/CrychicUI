@@ -22,10 +22,10 @@ func Rem(n float32) func() float32 {
 	return func() float32 { return c.Theme().Rem(n) }
 }
 
-// Radius follows the theme's corner radius.
-func Radius() func() float32 {
+// Radius follows n times the theme's corner radius.
+func Radius(n float32) func() float32 {
 	c := ui.Current()
-	return func() float32 { return c.Theme().Radius }
+	return func() float32 { return c.Theme().Radius * n }
 }
 
 // OnClick handles e's click: it plays cue, then runs fn.
@@ -55,7 +55,7 @@ func OnChange(e ui.Element, cue sound.Cue) ui.Element {
 // Card returns the shared card surface.
 func Card() ui.Element {
 	return ui.Column().Style(s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.Radius(Radius()), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: Shade(0.06)}))
+		s.Radius(Radius(1)), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: Shade(0.06)}))
 }
 
 // Inside clips fn to its box rounded by radius.
@@ -74,7 +74,7 @@ func Shade(a float32) s.Color { return s.RGBA(0, 0, 0, a) }
 
 // Muted returns secondary text.
 func Muted[V ui.StringValue](text V) ui.Element {
-	if isNil(text) {
+	if IsNil(text) {
 		panic("kit: Muted requires non-nil text")
 	}
 	return ui.Text(text).Style(s.TextColor(s.Palette.TextMuted))
@@ -82,7 +82,7 @@ func Muted[V ui.StringValue](text V) ui.Element {
 
 // Numeric returns text whose digits roll on change.
 func Numeric[V ui.StringValue](text V) ui.Element {
-	if isNil(text) {
+	if IsNil(text) {
 		panic("kit: Numeric requires non-nil text")
 	}
 	return ui.Text(text).ContentTransition(ui.ContentTransition{Numeric: true})

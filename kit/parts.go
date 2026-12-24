@@ -25,7 +25,7 @@ var glyphs = icon.Names()
 
 // CardHead is a card's title row: icon, title, then trailing.
 func CardHead[V ui.StringValue](glyph string, title V, trailing func()) ui.Element {
-	if isNil(title) {
+	if IsNil(title) {
 		panic("kit: CardHead requires non-nil title")
 	}
 	if _, ok := slices.BinarySearch(glyphs, glyph); !ok {
@@ -42,10 +42,10 @@ func CardHead[V ui.StringValue](glyph string, title V, trailing func()) ui.Eleme
 
 // Chip is a small tinted pill; new text cross-fades.
 func Chip[V ui.StringValue, C s.ColorValue](text V, ink C) ui.Element {
-	if isNil(text) {
+	if IsNil(text) {
 		panic("kit: Chip requires non-nil text")
 	}
-	if isNil(ink) {
+	if IsNil(ink) {
 		panic(fmt.Sprintf("kit: Chip %q requires non-nil ink", current(text)))
 	}
 	back := tint(text, ink)

@@ -136,28 +136,3 @@ func Slide(key func() int, content func(key int)) ui.Element {
 			})
 		})
 }
-
-// Resting makes e draggable; true once let go and still.
-func Resting(e ui.Element, at *ui.Signal[ui.Point], o ui.DraggableOptions) *ui.Memo[bool] {
-	needLive(e, "kit: Resting requires live e element")
-	if o.Dragging == nil {
-		o.Dragging = ui.NewSignal(false)
-	}
-	settled, onSettle := ui.NewSignal(true), o.OnSettle
-	o.OnSettle = func(p ui.Point) {
-		settled.Set(true)
-		if onSettle != nil {
-			onSettle(p)
-		}
-	}
-	ui.Watch(o.Dragging.Get, func(held, _ bool) {
-		if held {
-			settled.Set(false)
-		}
-	})
-	going := e.Draggable(at, o).Transitioning()
-	return ui.NewMemo(func() bool {
-		still, glides := settled.Get(), going.Get()
-		return still && !glides
-	})
-}
