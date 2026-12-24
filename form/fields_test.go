@@ -284,6 +284,34 @@ func TestRepeaterKeepsTheFocusOfARow(t *testing.T) {
 	}
 }
 
+func TestRepeaterTakesNaN(t *testing.T) {
+	nan := math.NaN()
+	all := list(nan, 1)
+	var own []*ui.Signal[float64]
+	tt, changed := show(t, 500, 400, func() ui.Element {
+		return Repeater(all, func(_ func() int, v *ui.Signal[float64]) { own = append(own, v) }, RepeaterOptions{})
+	})
+	tt.Frame()
+	heard(t, changed, 0, "NaN from the app")
+	own[1].Set(nan)
+	tt.Frame()
+	if now := all.Peek(); !math.IsNaN(now[1]) {
+		t.Errorf("NaN from a group: %v", now)
+	}
+	heard(t, changed, 1, "NaN from a group")
+	all.Set([]float64{2, nan})
+	tt.Frame()
+	if v := own[0].Peek(); v != 2 {
+		t.Errorf("the app's 2 shows as %v", v)
+	}
+	own[0].Set(3)
+	tt.Frame()
+	if now := all.Peek(); now[0] != 3 {
+		t.Errorf("an edit after the app's own: %v", now)
+	}
+	heard(t, changed, 1, "an edit after the app's own")
+}
+
 func TestQuestionBlock(t *testing.T) {
 	answer := text("")
 	tt, changed := show(t, 400, 200, func() ui.Element {

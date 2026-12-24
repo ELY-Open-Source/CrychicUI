@@ -121,6 +121,16 @@ func TestDataTableLayout(t *testing.T) {
 	if h, a := head(), uitest.Find(t, tt, "Age"); h.X > a.X || h.W != 130 || *changes != 3 {
 		t.Errorf("app's layout: Name %v, Age %v, changed %d", h, a, *changes)
 	}
+	layout.Peek().Widths["Name"] = 190
+	layout.Notify()
+	tt.Frame()
+	if h := head(); h.W != 190 || *changes != 3 {
+		t.Errorf("layout changed in place: Name %v, changed %d", h, *changes)
+	}
+	pull(-20)
+	if w := layout.Peek().Widths["Name"]; w != 170 {
+		t.Errorf("a pull after it: width %v, want 170", w)
+	}
 }
 
 func TestDataTableCells(t *testing.T) {

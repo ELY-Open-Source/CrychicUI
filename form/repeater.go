@@ -36,13 +36,20 @@ func Repeater[T comparable](items *ui.Signal[[]T], group func(i func() int, item
 					kit.Log("Repeater", "remove", "count", list.count())
 				})
 			})
-			ui.Watch(item.get, func(v, _ T) { own.Set(v) })
-			// Only the group sets own to something new.
-			ui.Watch(own.Get, func(v, _ T) {
-				if v != ui.Untrack(item.get) {
-					item.set(v)
-					root.SetChanged()
+			given := true // own's next change comes from items
+			ui.Watch(item.get, func(v, _ T) {
+				if v != own.Peek() {
+					given = true
+					own.Set(v)
 				}
+			})
+			ui.Watch(own.Get, func(v, _ T) {
+				if given {
+					given = false
+					return
+				}
+				item.set(v)
+				root.SetChanged()
 			})
 		})
 		plain(o.Add, sound.Pop, func() {

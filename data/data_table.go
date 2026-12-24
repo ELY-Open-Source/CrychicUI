@@ -81,8 +81,9 @@ func DataTable[T any, K comparable, V ui.ListValue[T]](label string, items V, ke
 
 // edits copies state privately; sync writes user changes back.
 func edits[T any](state *ui.Signal[T], equal func(a, b T) bool, told func(T)) (own *ui.Signal[T], sync func()) {
-	own = ui.NewSignalFunc(state.Peek(), equal)
-	ui.WatchFunc(state.Get, func(v, _ T) { own.Set(v) }, equal)
+	own = ui.NewSignalFunc(state.Peek(), nil)
+	// Nil, as a map changed in place equals itself.
+	ui.WatchFunc(state.Get, func(v, _ T) { own.Set(v) }, nil)
 	return own, func() {
 		if v := own.Peek(); !equal(v, state.Peek()) {
 			state.Set(v)
