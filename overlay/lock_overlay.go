@@ -3,6 +3,7 @@ package overlay
 import (
 	"fmt"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -13,22 +14,22 @@ type LockOverlayOptions struct {
 }
 
 // LockOverlay blurs content under a locked panel until unlocked.
-func LockOverlay(c *ui.Context, title string, locked *bool, o LockOverlayOptions, content func()) ui.Element {
+func LockOverlay(title string, locked *ui.Signal[bool], o LockOverlayOptions, content func()) ui.Element {
 	if title == "" || locked == nil || content == nil {
 		panic(fmt.Sprintf("overlay: LockOverlay %q needs locked and content", title))
 	}
 	def(&o.Unlock, "Unlock")
-	t := c.Theme()
-	root := ui.Box(c)
-	cover(c, root, *locked, t.Space(1), content, func() {
-		card(c, title, o.Text, "lock", func() {
-			if primary(c, o.Unlock, t.Accent, t.AccentText).Clicked() {
-				*locked = false
-				root.SetChanged()
-				sound.Play(sound.Success)
-			}
+	moved(locked.Get, "LockOverlay")
+	root := ui.Box()
+	return root.Children(func() {
+		cover(locked.Get, kit.Space(1), content, func() {
+			card(title, o.Text, "lock", func() {
+				primary(o.Unlock, accent, func() {
+					locked.Set(false)
+					root.SetChanged()
+					sound.Play(sound.Success)
+				})
+			})
 		})
 	})
-	moved(root, *locked, "LockOverlay")
-	return root
 }

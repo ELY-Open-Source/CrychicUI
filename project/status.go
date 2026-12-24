@@ -3,6 +3,7 @@ package project
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,34 +11,42 @@ import (
 type StatusOptions struct{ Todo, Doing, Done string }
 
 // Status selects status with colored dots; cue Select.
-func Status(c *ui.Context, status *TaskStatus, o StatusOptions) ui.Element {
-	if status == nil || *status > Done {
-		panic("project: Status needs a state")
+func Status(status *ui.Signal[TaskStatus], o StatusOptions) ui.Element {
+	const bad = "project: Status needs a state"
+	if status == nil {
+		panic(bad)
 	}
+	now := ui.NewMemo(func() TaskStatus {
+		v := status.Get()
+		if v > Done {
+			panic(bad)
+		}
+		return v
+	})
 	def(&o.Todo, "To do")
 	def(&o.Doing, "Doing")
 	def(&o.Done, "Done")
-	t := c.Theme()
-	root := ui.Row(c).Wrap().Gap(t.Space(1.5)).Role(ui.RoleGroup)
-	root.Children(func() {
+	root := ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(6)).Role(ui.RoleGroup)
+	return root.Children(func() {
+		arrive := kit.Stagger()
 		for _, value := range []TaskStatus{Todo, Doing, Done} {
 			name := statusText(value, o.Todo, o.Doing, o.Done)
-			icon, ink := statusLook(t, value)
-			on := *status == value
-			c.Key(int(value))
-			b := pill(c, name, on, ink, func() {
-				c.Key(on)
-				kit.Arrive(glyph(c, icon, 14).TextColor(ink), ui.Pose{Scale: 0.6, Fade: 1}, 0)
-				ui.Text(c, name).FontSize(t.Rem(0.75)).Bold().Shrink(0)
-			})
-			kit.Stagger(c, root, b, int(value))
-			if b.Clicked() && !on {
-				*status = value
+			mark, ink := statusLook(value)
+			on := func() bool { return now.Get() == value }
+			arrive(pill(func() string { return name }, on, always(ink), func() {
+				if status.Peek() == value {
+					return
+				}
+				status.Set(value)
 				root.SetChanged()
 				sound.Play(sound.Select)
 				kit.Log("Status", "selected", "status", value)
-			}
+			}, func() {
+				ui.DynamicOn(on, func(bool) {
+					kit.Arrive(glyph(mark, 14).Style(s.TextColor(ink)), kit.From{Scale: 0.6, Fade: 1}, 0)
+				})
+				ui.Text(name).Style(rem(0.75), bold, kept)
+			}))
 		}
 	})
-	return root
 }

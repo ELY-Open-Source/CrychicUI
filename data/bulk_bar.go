@@ -3,68 +3,68 @@ package data
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Action is an action's label and Lucide icon.
-type Action struct{ Label, Icon string }
+type Action struct{ ID, Label, Icon string }
 
 // BulkBarOptions tune a BulkBar.
 type BulkBarOptions struct {
 	// Selected takes the count.
 	Selected, Clear string
+	// OnClear hears the clear button.
+	OnClear func()
 }
 
+var (
+	bulkLook = s.Of(snappy, s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: kit.Shade(0.2)}), s.Exit(s.Y(24), s.Opacity(0)))
+	bulkLights = s.Hover(s.Background(s.Palette.InverseText.Alpha(0.12)))
+)
+
 // BulkBar slides up actions while count > 0.
-func BulkBar(c *ui.Context, count int, actions []Action, chosen *int, o BulkBarOptions) (root, clear ui.Element) {
+func BulkBar(count func() int, actions []Action, act func(id string), o BulkBarOptions) ui.Element {
 	actionsValid("BulkBar", actions)
-	if count < 0 || chosen == nil || *chosen < -1 || *chosen >= len(actions) {
-		panic("data: BulkBar needs a count and a choice")
+	bad := "data: BulkBar needs a count and a choice"
+	if count == nil || act == nil {
+		panic(bad)
 	}
+	needs(bad, func() bool { return count() >= 0 })
 	def(&o.Selected, "%d selected")
 	def(&o.Clear, "Clear selection")
-	t := c.Theme()
-	fill, ink := t.Inverse, t.InverseText
-	if fill.A == 0 {
-		fill = t.Text
-	}
-	if ink.A == 0 {
-		ink = t.Background
-	}
-	root = ui.Box(c).FillWidth()
-	root.Children(func() {
-		if count == 0 {
-			return
-		}
-		bar := ui.Row(c).Key("bar").FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(t.Radius*1.5).
-			Background(fill).TextColor(ink).Shadow(0, t.Space(2), t.Space(6), 0, kit.Shade(0.2)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Exit: &ui.Motion{Y: t.Space(6)}})
-		kit.Arrive(bar, ui.Pose{Y: t.Space(6), Fade: 1}, 0).Children(func() {
-			kit.Numeric(c, fmt.Sprintf(o.Selected, count)).Bold().Grow(1)
-			for i, a := range actions {
-				c.Key(i)
-				b := kit.Press(ui.ButtonBase(c).Label(a.Label).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius))
-				b.Background(b.AnimateColor("bg", ink.Alpha(0.12*unit(b.Hovered())), ui.Snappy)).Children(func() {
-					ui.Icon(c, icon.Must(a.Icon)).Size(16, 16)
-					ui.Text(c, a.Label)
-				})
-				if b.Clicked() {
-					*chosen = i
-					root.SetChanged()
-					sound.Play(sound.Tap)
-					kit.Log("BulkBar", "chose", "index", i, "count", count)
+	return ui.Box().Style(filled).Children(func() {
+		ui.Show(func() bool { return count() > 0 }, func() {
+			bar := ui.Row().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(filled, bulkLook, rounded(1.5))
+			// The bar on its way out keeps its last count.
+			last := 0
+			kit.Arrive(bar, kit.From{Y: 24, Fade: 1}, 0).Children(func() {
+				kit.Numeric(func() string {
+					if n := count(); n > 0 {
+						last = n
+					}
+					return fmt.Sprintf(o.Selected, last)
+				}).Style(bold, rest)
+				for i, a := range actions {
+					b := ui.ButtonBase().BaseStyle(centered, s.Gap(6), s.Padding(6, 10)).Label(a.Label)
+					kit.OnClick(kit.Press(b).Style(rounded(1), bulkLights), sound.Tap, func() {
+						kit.Log("BulkBar", "chose", "index", i, "count", ui.Untrack(count))
+						act(a.ID)
+					}).Children(func() {
+						glyph(a.Icon)
+						ui.Text(a.Label)
+					})
 				}
-			}
-			clear = kit.Press(ui.ButtonBase(c).Label(o.Clear).Tooltip(o.Clear).Size(t.Space(8), t.Space(8)).Center().Radius(t.Radius))
-			clear.Children(func() { ui.Icon(c, icon.Must("x")).Size(16, 16) })
-			if clear.Clicked() {
-				sound.Play(sound.Tap)
-				kit.Log("BulkBar", "cleared")
-			}
+				kit.OnClick(square(o.Clear, 32, func() { glyph("x") }).Tooltip(o.Clear), sound.Tap, func() {
+					kit.Log("BulkBar", "cleared")
+					if o.OnClear != nil {
+						o.OnClear()
+					}
+				})
+			})
 		})
 	})
-	return root, clear
 }

@@ -6,225 +6,250 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // drag moves the pointer from a to b, pressed.
 func drag(tt *ui.Tester, a, b ui.Rect, dy float32) {
-	x0, y0 := a.X+a.W/2, a.Y+a.H/2
-	x1, y1 := b.X+b.W/2, b.Y+b.H/2+dy
-	tt.Press(x0, y0)
+	from, to := middle(a), middle(b)
+	to.Y += dy
+	tt.Press(from, 0)
 	for i := 1; i <= 8; i++ {
-		tt.Move(x0+(x1-x0)*float32(i)/8, y0+(y1-y0)*float32(i)/8)
+		k := float32(i) / 8
+		tt.MoveTo(ui.Point{X: from.X + (to.X-from.X)*k, Y: from.Y + (to.Y-from.Y)*k})
 		tt.Advance(16 * time.Millisecond)
 	}
-	tt.Release(x1, y1)
+	tt.Release(to)
 	tt.Frame()
 }
 
+func board(lanes ...Lane) *ui.Signal[[]Lane] { return ui.NewSignalFunc(lanes, nil) }
+
 func TestKanban(t *testing.T) {
-	lanes := []Lane{{"To do", []string{"A", "B"}}, {"Done", []string{"C"}}}
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Kanban(c, "Board", &lanes).Changed() {
-			changed++
-		}
-	}, 900, 500)
-	settles(t, tt, "board")
-	before := baseline()
+	lanes := board(Lane{"todo", "To do", []string{"A", "B"}}, Lane{"done", "Done", []string{"C"}})
+	cards := func(i int) []string { return lanes.Peek()[i].Cards }
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Kanban("Board", lanes).OnChange(changed) }, 900, 500)
+	uitest.Settles(t, tt, "board")
+	before := uitest.Baseline()
+	// The board takes the first Tab, a card the second.
+	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(ui.Alt, ui.KeyRight)
-	tt.Frame()
-	if !slices.Equal(lanes[1].Cards, []string{"A", "C"}) {
-		t.Fatalf("Alt+Right: %v", lanes)
+	if !slices.Equal(cards(1), []string{"A", "C"}) {
+		t.Fatalf("Alt+Right: %v", lanes.Peek())
 	}
 	// The moved card keeps focus in its new lane.
 	tt.Key(ui.Alt, ui.KeyLeft)
+	if !slices.Equal(cards(0), []string{"A", "B"}) || !slices.Equal(cards(1), []string{"C"}) {
+		t.Fatalf("Alt+Left: %v", lanes.Peek())
+	}
+	uitest.Settles(t, tt, "moves")
+	drag(tt, uitest.Find(t, tt, "B"), uitest.Find(t, tt, "C"), 0)
+	if !slices.Equal(cards(1), []string{"B", "C"}) {
+		t.Fatalf("drop on C: %v", lanes.Peek())
+	}
+	uitest.Rests(t, tt, "drop")
+	c := uitest.Find(t, tt, "C")
+	drag(tt, uitest.Find(t, tt, "A"), c, c.H)
+	if len(cards(0)) != 0 || !slices.Equal(cards(1), []string{"B", "C", "A"}) {
+		t.Fatalf("drop on lane: %v", lanes.Peek())
+	}
+	if *changes != 4 {
+		t.Errorf("changed %d", *changes)
+	}
+	uitest.Cues(t, before, sound.Drop, sound.Drop, sound.Drop, sound.Drop)
+	lanes.Set([]Lane{{"todo", "To do", []string{"D"}}, {"done", "Done", nil}})
 	tt.Frame()
-	if !slices.Equal(lanes[0].Cards, []string{"A", "B"}) || !slices.Equal(lanes[1].Cards, []string{"C"}) {
-		t.Fatalf("Alt+Left: %v", lanes)
+	if !tt.HasText("D") || *changes != 4 {
+		t.Errorf("app's lanes %q, changed %d", tt.Texts(), *changes)
 	}
-	settles(t, tt, "moves")
-	drag(tt, find(t, tt, "B"), find(t, tt, "C"), 0)
-	if !slices.Equal(lanes[1].Cards, []string{"B", "C"}) {
-		t.Fatalf("drop on C: %v", lanes)
-	}
-	settles(t, tt, "drop")
-	drag(tt, find(t, tt, "A"), find(t, tt, "C"), find(t, tt, "C").H)
-	if len(lanes[0].Cards) != 0 || !slices.Equal(lanes[1].Cards, []string{"B", "C", "A"}) {
-		t.Fatalf("drop on lane: %v", lanes)
-	}
-	if changed != 4 {
-		t.Errorf("changed %d", changed)
-	}
-	cues(t, before, sound.Drop, sound.Drop, sound.Drop, sound.Drop)
-	panics(t, "twin cards", func() {
-		render(func(c *ui.Context) { ls := []Lane{{"a", []string{"x"}}, {"b", []string{"x"}}}; Kanban(c, "x", &ls) })
+	rejects(t, `data: Kanban "x" items need distinct text`, func() {
+		Kanban("x", board(Lane{"1", "a", []string{"x"}}, Lane{"2", "b", []string{"x"}}))
 	})
 }
 
 func TestKanbanEdgesAndFlight(t *testing.T) {
-	lanes := []Lane{{"To do", []string{"A"}}, {"Done", nil}}
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Kanban(c, "Board", &lanes).Changed() {
-			changed++
-		}
-	}, 900, 500)
-	settles(t, tt, "board")
-	before := baseline()
-	tt.Key(0, ui.KeyTab)
+	lanes := board(Lane{"todo", "To do", []string{"A"}}, Lane{"done", "Done", nil})
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Kanban("Board", lanes).OnChange(changed) }, 900, 500)
+	uitest.Settles(t, tt, "board")
+	before := uitest.Baseline()
+	if err := tt.Focus("A"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Key(ui.Alt, ui.KeyUp)
 	tt.Key(ui.Alt, ui.KeyLeft)
-	tt.Frame()
-	if changed != 0 {
-		t.Fatalf("edge moves reported %d changes: %v", changed, lanes)
+	if *changes != 0 {
+		t.Fatalf("edge moves reported %d changes: %v", *changes, lanes.Peek())
 	}
-	cues(t, before)
-	from := find(t, tt, "A").X
+	uitest.Cues(t, before)
+	from := uitest.Find(t, tt, "A").X
 	tt.Key(ui.Alt, ui.KeyRight)
-	tt.Frame()
 	tt.Advance(60 * time.Millisecond)
-	mid := find(t, tt, "A").X
-	settles(t, tt, "flight")
-	to := find(t, tt, "A").X
-	if len(lanes[1].Cards) != 1 || mid <= from+1 || mid >= to-1 {
+	mid := uitest.Find(t, tt, "A").X
+	uitest.Settles(t, tt, "flight")
+	to := uitest.Find(t, tt, "A").X
+	if len(lanes.Peek()[1].Cards) != 1 || mid <= from+1 || mid >= to-1 {
 		t.Errorf("card at %v mid-flight, from %v to %v", mid, from, to)
 	}
 }
 
 func TestMasterDetail(t *testing.T) {
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		MasterDetail(c, "Mail", []string{"Alpha", "Beta"}, &chosen, func(i int) { ui.Text(c, "Body "+[]string{"A", "B"}[i]) }, MasterDetailOptions{})
+	chosen := ui.NewSignal("")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		MasterDetail("Mail", []string{"Alpha", "Beta"}, chosen, func(it string) { ui.Text("Body " + it) }, MasterDetailOptions{}).OnChange(changed)
 	}, 700, 400)
 	if !tt.HasText("Choose an item") {
 		t.Fatalf("shows %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Beta")
-	th := ui.LightTheme()
-	if chosen != 1 || tinted(tt, find(t, tt, "Body B"), th.Text) {
-		t.Fatalf("chosen %d, detail did not fade in: %q", chosen, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Beta")
+	if chosen.Peek() != "Beta" || tinted(tt, uitest.Find(t, tt, "Body Beta"), s.Palette.Text) {
+		t.Fatalf("chosen %q, detail did not fade in: %q", chosen.Peek(), tt.Texts())
 	}
-	settles(t, tt, "fade")
-	if !tinted(tt, find(t, tt, "Body B"), th.Text) {
+	uitest.Settles(t, tt, "fade")
+	if !tinted(tt, uitest.Find(t, tt, "Body Beta"), s.Palette.Text) {
 		t.Fatal("detail never showed")
 	}
-	click(t, tt, "Beta")
-	cues(t, before, sound.Select)
-	panics(t, "range", func() {
-		render(func(c *ui.Context) {
-			n := 2
-			MasterDetail(c, "x", []string{"a"}, &n, func(int) {}, MasterDetailOptions{})
-		})
+	uitest.Click(t, tt, "Beta")
+	uitest.Cues(t, before, sound.Select)
+	chosen.Set("Alpha")
+	tt.Frame()
+	if !tt.HasText("Body Alpha") || *changes != 1 {
+		t.Errorf("app's choice %q, changed %d", tt.Texts(), *changes)
+	}
+	rejects(t, `data: MasterDetail "x" needs items, a choice or -1, and a detail`, func() {
+		MasterDetail("x", []string{"a"}, ui.NewSignal("b"), func(string) {}, MasterDetailOptions{})
 	})
 }
 
 func TestAccordionList(t *testing.T) {
-	open := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		AccordionList(c, "FAQ", []string{"Shipping", "Returns"}, &open, func(i int) { ui.Text(c, []string{"Two days", "Thirty days"}[i]) })
+	open := ui.NewSignal("")
+	changes, changed := count()
+	answers := map[string]string{"Shipping": "Two days", "Returns": "Thirty days"}
+	tt := uitest.Open(t, func() {
+		AccordionList("FAQ", []string{"Shipping", "Returns"}, open, func(title string) { ui.Text(answers[title]) }).OnChange(changed)
 	}, 500, 400)
-	before := baseline()
-	click(t, tt, "Returns")
-	if open != 1 || !tt.HasText("Thirty days") || !tt.FramePending() {
-		t.Fatalf("open %d, %q", open, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Returns")
+	if open.Peek() != "Returns" || !tt.HasText("Thirty days") {
+		t.Fatalf("open %q, %q", open.Peek(), tt.Texts())
 	}
-	settles(t, tt, "open")
-	click(t, tt, "Shipping")
-	if open != 0 || !tt.HasText("Two days") {
-		t.Fatalf("open %d", open)
+	uitest.Settles(t, tt, "open")
+	uitest.Click(t, tt, "Shipping")
+	if open.Peek() != "Shipping" || !tt.HasText("Two days") {
+		t.Fatalf("open %q", open.Peek())
 	}
-	settles(t, tt, "switch")
+	uitest.Settles(t, tt, "switch")
 	if tt.HasText("Thirty days") {
 		t.Error("two rows open")
 	}
-	click(t, tt, "Shipping")
-	if open != -1 {
-		t.Errorf("open %d", open)
+	uitest.Click(t, tt, "Shipping")
+	if open.Peek() != "" || *changes != 3 {
+		t.Errorf("open %q, changed %d", open.Peek(), *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
+	open.Set("Returns")
+	tt.Frame()
+	if !tt.HasText("Thirty days") || *changes != 3 {
+		t.Errorf("app's open %q, changed %d", tt.Texts(), *changes)
+	}
 }
 
 func TestTagCloud(t *testing.T) {
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		TagCloud(c, "Topics", []Tag{{"go", 10}, {"rust", 1}}, &chosen)
+	chosen := ui.NewSignal("")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		TagCloud("Topics", []Tag{{"g", "go", 10}, {"r", "rust", 1}}, chosen).OnChange(changed)
 	}, 500, 300)
-	settles(t, tt, "cloud")
-	if g, r := find(t, tt, "go"), find(t, tt, "rust"); g.H <= r.H*1.5 {
+	uitest.Settles(t, tt, "cloud")
+	if g, r := uitest.Find(t, tt, "go"), uitest.Find(t, tt, "rust"); g.H <= r.H*1.5 {
 		t.Errorf("go %v not larger than rust %v", g.H, r.H)
 	}
-	before := baseline()
-	click(t, tt, "rust")
-	if chosen != 1 {
-		t.Errorf("chosen %d", chosen)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "rust")
+	if chosen.Peek() != "r" || *changes != 1 {
+		t.Errorf("chosen %q, changed %d", chosen.Peek(), *changes)
 	}
-	cues(t, before, sound.Tap)
-	panics(t, "NaN", func() {
-		render(func(c *ui.Context) { n := -1; TagCloud(c, "x", []Tag{{"a", math.NaN()}}, &n) })
-	})
+	uitest.Cues(t, before, sound.Tap)
+	chosen.Set("g")
+	tt.Frame()
+	if !tt.Checked("go") || *changes != 1 {
+		t.Errorf("app's choice: shown %v, changed %d", tt.Checked("go"), *changes)
+	}
+	rejects(t, `data: TagCloud "x" weights must be finite and not negative`, func() { TagCloud("x", []Tag{{"1", "a", math.NaN()}}, chosen) })
 }
 
 func TestDataCards(t *testing.T) {
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		DataCards(c, "Clients", []Entry{{"Acme", []Pair{{"City", "Oslo"}}}, {"Globex", nil}}, &chosen)
+	chosen := ui.NewSignal("")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		DataCards("Clients", []Entry{{"a", "Acme", []Pair{{"City", "Oslo"}}}, {"g", "Globex", nil}}, chosen).OnChange(changed)
 	}, 700, 400)
-	settles(t, tt, "cards")
+	uitest.Settles(t, tt, "cards")
 	if !tt.HasText("Oslo") {
 		t.Fatalf("shows %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Globex")
-	if chosen != 1 {
-		t.Errorf("chosen %d", chosen)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Globex")
+	if chosen.Peek() != "g" || *changes != 1 {
+		t.Errorf("chosen %q, changed %d", chosen.Peek(), *changes)
 	}
-	cues(t, before, sound.Tap)
-	panics(t, "twins", func() {
-		render(func(c *ui.Context) { n := -1; DataCards(c, "x", []Entry{{Title: "a"}, {Title: "a"}}, &n) })
+	uitest.Cues(t, before, sound.Tap)
+	chosen.Set("a")
+	tt.Frame()
+	if !tt.Checked("Acme") || *changes != 1 {
+		t.Errorf("app's choice: shown %v, changed %d", tt.Checked("Acme"), *changes)
+	}
+	rejects(t, `data: DataCards "x" items need distinct text`, func() {
+		DataCards("x", []Entry{{ID: "1", Title: "a"}, {ID: "2", Title: "a"}}, ui.NewSignal(""))
 	})
 }
 
 func TestRecordViewAndAuditTrail(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		RecordView(c, "Order", []Section{{"Buyer", []Pair{{"Name", "Ada"}}}, {"Payment", []Pair{{"Card", "•• 42"}}}})
-		AuditTrail(c, "Changes", []Audit{{"Grace", "Renamed the file", "2 min ago"}})
+	tt := uitest.Open(t, func() {
+		RecordView("Order", []Section{{"b", "Buyer", []Pair{{"Name", "Ada"}}}, {"p", "Payment", []Pair{{"Card", "•• 42"}}}})
+		AuditTrail("Changes", []Audit{{"1", "Grace", "Renamed the file", "2 min ago"}})
 	}, 600, 500)
-	if !tt.FramePending() {
-		t.Error("nothing arrives")
-	}
-	settles(t, tt, "record")
-	for _, s := range []string{"Buyer", "Ada", "•• 42", "Renamed the file", "2 min ago"} {
-		if !tt.HasText(s) {
-			t.Errorf("no %q in %q", s, tt.Texts())
+	uitest.Settles(t, tt, "record")
+	for _, text := range []string{"Buyer", "Ada", "•• 42", "Renamed the file", "2 min ago"} {
+		if !tt.HasText(text) {
+			t.Errorf("no %q in %q", text, tt.Texts())
 		}
 	}
-	panics(t, "no who", func() { render(func(c *ui.Context) { AuditTrail(c, "x", []Audit{{What: "a"}}) }) })
-	panics(t, "no sections", func() { render(func(c *ui.Context) { RecordView(c, "x", nil) }) })
+	rejects(t, `data: AuditTrail "x" audits need who and what`, func() { AuditTrail("x", []Audit{{ID: "1", What: "a"}}) })
+	rejects(t, `data: RecordView "x" needs sections`, func() { RecordView("x", []Section{}) })
 }
 
 func TestVersionList(t *testing.T) {
-	current := 1
-	versions := []Version{{"v1", "May 1", "First draft"}, {"v2", "May 3", ""}}
-	tt := ui.NewTester(func(c *ui.Context) { VersionList(c, "History", versions, &current, VersionListOptions{}) }, 500, 300)
-	settles(t, tt, "versions")
-	before := baseline()
+	current := ui.NewSignal("2")
+	versions := []Version{{"1", "v1", "May 1", "First draft"}, {"2", "v2", "May 3", ""}}
+	changes, changed := count()
+	tt := uitest.Open(t, func() { VersionList("History", versions, current, VersionListOptions{}).OnChange(changed) }, 500, 300)
+	uitest.Settles(t, tt, "versions")
+	before := uitest.Baseline()
 	if _, ok := tt.Find("Restore v2"); ok {
 		t.Fatal("the current version offers restore")
 	}
-	click(t, tt, "Restore v1")
-	if current != 0 {
-		t.Fatalf("current %d", current)
+	uitest.Click(t, tt, "Restore v1")
+	if current.Peek() != "1" || *changes != 1 {
+		t.Fatalf("current %q, changed %d", current.Peek(), *changes)
 	}
-	tt.Frame()
 	if _, ok := tt.Find("Restore v2"); !ok {
 		t.Error("v2 does not offer restore")
 	}
-	cues(t, before, sound.Success)
-	panics(t, "range", func() {
-		render(func(c *ui.Context) { n := 2; VersionList(c, "x", versions, &n, VersionListOptions{}) })
+	uitest.Cues(t, before, sound.Success)
+	current.Set("2")
+	tt.Frame()
+	if _, ok := tt.Find("Restore v1"); !ok || *changes != 1 {
+		t.Errorf("app's version: v1 offers restore %v, changed %d", ok, *changes)
+	}
+	rejects(t, `data: VersionList "x" needs versions and a current one`, func() {
+		VersionList("x", versions, ui.NewSignal("3"), VersionListOptions{})
 	})
 }

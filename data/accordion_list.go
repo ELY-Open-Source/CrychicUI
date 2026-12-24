@@ -1,46 +1,45 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AccordionList opens one row's detail at a time.
-func AccordionList(c *ui.Context, label string, titles []string, open *int, detail func(i int)) ui.Element {
-	if label == "" || len(titles) == 0 || open == nil || detail == nil || *open < -1 || *open >= len(titles) {
-		panic(fmt.Sprintf("data: AccordionList %q needs titles, an open row or -1, and a detail", label))
+func AccordionList[V ui.ListValue[string]](label string, titles V, open *ui.Signal[string], detail func(title string)) ui.Element {
+	bad := who("AccordionList", label) + " needs titles, an open row or -1, and a detail"
+	if label == "" || open == nil || detail == nil {
+		panic(bad)
 	}
-	unique("AccordionList", label, titles)
-	t := c.Theme()
-	root := frame(c, label).Dividers(1, t.Border)
-	shown := *open
+	f := texts("AccordionList", label, bad, titles)
+	if len(ui.Untrack(f.all)) == 0 {
+		panic(bad)
+	}
+	one(bad, f, open)
+	root := ruledFrame(label)
 	return root.Children(func() {
-		for i, title := range titles {
-			c.Key(title)
-			on := i == shown
-			ui.Column(c).FillWidth().Children(func() {
-				b := kit.Press(ui.ButtonBase(c).Label(title).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).
-					Padding(t.Space(2.5), t.Space(3))).Expanded(on)
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-					ui.Text(c, title).Bold().Grow(1)
-					chevron(c, on)
-				})
-				if b.Clicked() {
-					*open = i
-					if on {
-						*open = -1
+		f.rows(func(title string) {
+			on := func() bool { return open.Get() == title }
+			ui.Column().Style(filled).Children(func() {
+				b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Gap(8), s.Padding(10, 12)).Label(title)).Style(filled, lights).Expanded(on)
+				kit.OnClick(b, sound.Toggle, func() {
+					to := title
+					if open.Peek() == title {
+						to = ""
 					}
+					open.Set(to)
 					root.SetChanged()
-					sound.Play(sound.Toggle)
-					kit.Log("AccordionList", "toggled", "index", i, "open", !on)
-				}
-				kids(c, on, func() {
-					ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(0, t.Space(3), t.Space(3), t.Space(3)).Children(func() { detail(i) })
+					kit.Log("AccordionList", "toggled", "index", f.index(title), "open", to != "")
+				}).Children(func() {
+					ui.Text(title).Style(bold, rest)
+					chevron(on)
+				})
+				ui.Show(on, func() {
+					ui.Column().BaseStyle(s.Gap(4), s.Padding(0, 12, 12, 12)).Style(filled, springing).Children(func() { detail(title) })
 				})
 			})
-		}
+		})
 	})
 }

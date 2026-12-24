@@ -2,78 +2,89 @@ package project
 
 import (
 	"fmt"
+	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Change is one changelog entry; Who, From, To optional.
 type Change struct {
-	Who, Text, Time, From, To string
+	ID, Who, Text, Time, From, To string
 }
 
 // ChangesOptions word the card.
 type ChangesOptions struct{ Title, Empty string }
 
 // Changes shows a task changelog on a rail.
-func Changes(c *ui.Context, entries []Change, o ChangesOptions) ui.Element {
+func Changes[V ui.ListValue[Change]](entries V, o ChangesOptions) ui.Element {
 	def(&o.Title, "History")
 	def(&o.Empty, "No changes yet")
-	for i, entry := range entries {
-		if entry.Text == "" || entry.Time == "" || (entry.From == "") != (entry.To == "") {
-			panic(fmt.Sprintf("project: Changes %q entry %d needs text, time, and both or neither of from and to", o.Title, i))
-		}
+	read := kit.List[Change](entries)
+	if read == nil {
+		panic(fmt.Sprintf("project: Changes %q requires non-nil entries", o.Title))
 	}
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "history", o.Title, func() { kit.Chip(c, fmt.Sprint(len(entries)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(3))
-		list.Children(func() {
-			if len(entries) == 0 {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "history", 16)
-					ui.Text(c, o.Empty).FontSize(t.Rem(0.8)).Shrink(0)
-				})
+	id := func(entry Change) string { return entry.ID }
+	now := ui.NewMemoFunc(func() []Change {
+		all := read()
+		for i, entry := range all {
+			if entry.Text == "" || entry.Time == "" || (entry.From == "") != (entry.To == "") {
+				panic(fmt.Sprintf("project: Changes %q entry %d needs text, time, and both or neither of from and to", o.Title, i))
 			}
-			for i, entry := range entries {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Stretch)
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Column(c).Width(t.Space(7)).Shrink(0).AlignItems(ui.Center).Children(func() {
-						if entry.Who != "" {
-							display.Avatar(c, entry.Who, nil).Size(t.Space(7), t.Space(7)).FontSize(t.Rem(0.55))
-						} else {
-							ui.Box(c).Size(t.Space(7), t.Space(7)).Center().Children(func() {
-								ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Radius(999).Background(t.Accent)
+		}
+		kit.Unique(all, id, fmt.Sprintf("project: Changes %q", o.Title))
+		return all
+	}, nil)
+	soft := blend(s.Palette.Text, s.Palette.TextMuted, 0.4)
+	return card().Children(func() {
+		kit.CardHead("history", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get())) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(s.Padding(12)).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(now.Get()) == 0 }, func() {
+				ui.Box().BaseStyle(across, s.Gap(8)).Style(muted).Children(func() {
+					glyph("history", 16)
+					ui.Text(o.Empty).Style(rem(0.8), kept)
+				})
+			})
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(k string, entry func() Change) {
+				who, from := func() string { return entry().Who }, func() string { return entry().From }
+				named := func() bool { return who() != "" }
+				arrive(ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(10)).Style(filled)).Children(func() {
+					ui.Column().BaseStyle(s.Width(28), s.Align(s.Center)).Style(kept).Children(func() {
+						ui.Show(named, func() { face(who, 7, 0.55) }, func() {
+							ui.Box().BaseStyle(centered, s.Size(28)).Children(func() {
+								ui.Box().BaseStyle(s.Size(10)).Style(s.Radius(999), s.Background(s.Palette.Accent))
 							})
-						}
-						if i < len(entries)-1 {
-							ui.Box(c).Width(1).Grow(1).MinHeight(t.Space(2)).Background(t.Border)
-						}
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Padding(t.Space(1), 0, t.Space(3), 0).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Start).Children(func() {
-							ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(t.Space(1)).Children(func() {
-								if entry.Who != "" {
-									ui.Text(c, entry.Who).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-								}
-								ui.Text(c, entry.Text).FontSize(t.Rem(0.8)).TextColor(t.Text.Mix(t.TextMuted, 0.4)).MinWidth(0).Wrap()
-							})
-							kit.Muted(c, entry.Time).FontSize(t.Rem(0.7)).Shrink(0)
 						})
-						if entry.From != "" {
-							ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-								tag(c, entry.From, t.TextMuted)
-								glyph(c, "arrow-right", 12).TextColor(t.TextMuted)
-								tag(c, entry.To, t.Accent)
+						ui.Show(func() bool {
+							all := now.Get()
+							i := slices.IndexFunc(all, func(entry Change) bool { return entry.ID == k })
+							return i >= 0 && i < len(all)-1
+						}, func() {
+							ui.Box().BaseStyle(s.MinHeight(8)).Style(s.Width(1), s.Grow(1), s.Background(s.Palette.Border))
+						})
+					})
+					ui.Column().BaseStyle(s.Gap(4), s.Padding(4, 0, 12, 0)).Style(flexible).Children(func() {
+						ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(6)).Style(filled).Children(func() {
+							ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(4)).Style(flexible).Children(func() {
+								ui.Show(named, func() { ui.Text(who).Style(rem(0.8), bold, kept) })
+								ui.Text(func() string { return entry().Text }).Style(rem(0.8), s.TextColor(soft), s.MinWidth(0))
 							})
-						}
+							kit.Muted(func() string { return entry().Time }).Style(rem(0.7), kept)
+						})
+						ui.Show(func() bool { return from() != "" }, func() {
+							ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(6)).Style(filled).Children(func() {
+								tag(from, always(s.Palette.TextMuted))
+								glyph("arrow-right", 12).Style(muted)
+								tag(func() string { return entry().To }, always(s.Palette.Accent))
+							})
+						})
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
 }

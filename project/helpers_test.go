@@ -1,57 +1,112 @@
 package project
 
 import (
-	"slices"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// epoch is when a tester's clock starts.
+var epoch = time.Unix(1_000_000, 0)
+
+// open shows view padded, once its arrival is over.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	uitest.Settles(t, tt, "arrival")
+	return tt
 }
 
-func settles(t *testing.T, tt *ui.Tester) {
+// fresh shows view padded, without waiting.
+func fresh(t *testing.T, view func(), width, height float32) *ui.Tester {
 	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Error("animation did not settle")
-	}
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	tt.Frame()
+	return tt
 }
+
+// narrow lays view out 320 DIP wide.
+func narrow(view func()) func() { return func() { ui.Column().Style(s.Width(320)).Children(view) } }
+
+// list is a caller's list; every Set wakes its readers.
+func list[T any](items ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(items, nil) }
 
 func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, name)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
+func center(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
+
+// drag moves the pointer from one point to another, pressed.
+func drag(tt *ui.Tester, from, to ui.Point) {
+	tt.PressButton(from, 0, 1)
+	tt.MoveTo(ui.Point{X: (from.X + to.X) / 2, Y: (from.Y + to.Y) / 2})
+	tt.MoveTo(to)
+	tt.ReleaseButton(to, 0)
+	tt.Frame()
 }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
+// below is a spot in the lane under its title.
+func below(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 20} }
+
+// panics wants a panic whose message holds want.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
+	defer func() {
+		t.Helper()
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
+			t.Errorf("panic %v, want %q", r, want)
 		}
-		got = after[i:]
+	}()
+	ui.Render(view, 600, 500, 1)
+}
+
+// swapUnderPress presses name, reorders, then releases there.
+func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
+	t.Helper()
+	at := center(uitest.Find(t, tt, name))
+	tt.PressButton(at, 0, 1)
+	reorder()
+	tt.Frame()
+	tt.ReleaseButton(at, 0)
+	tt.Frame()
+}
+
+// swapped is the list with its first two items exchanged.
+func swapped[T any](l *ui.Signal[[]T]) {
+	all := append([]T(nil), l.Peek()...)
+	all[0], all[1] = all[1], all[0]
+	l.Set(all)
+}
+
+// shows checks for texts shown exactly so.
+func shows(t *testing.T, tt *ui.Tester, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if !tt.HasExactText(text) {
+			t.Errorf("missing %q in %q", text, tt.Texts())
+		}
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
+}
+
+func has(t *testing.T, tt *ui.Tester, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if !tt.HasText(text) {
+			t.Errorf("missing %q in %q", text, tt.Texts())
+		}
 	}
 }
 
 func testTask() Task {
 	return Task{ID: "T-1", Title: "Ship UI", Assignee: "Ana", Due: "Friday", Labels: []string{"UI"}}
 }
+
+func still[T any](v T) func() T { return func() T { return v } }

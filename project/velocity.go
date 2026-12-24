@@ -2,75 +2,116 @@ package project
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Sprint is one sprint's completed points.
 type Sprint struct {
-	Name   string
-	Points int
+	ID, Name string
+	Points   int
 }
 
 // VelocityOptions word the chart; Average takes the mean.
 type VelocityOptions struct{ Title, Average string }
 
+// pace is checked sprints, their mean and their best.
+type pace struct {
+	sprints []Sprint
+	mean    float64
+	most    int
+}
+
+func (p pace) at(id string) int {
+	return slices.IndexFunc(p.sprints, func(sp Sprint) bool { return sp.ID == id })
+}
+
 // Velocity shows points per sprint bars against their average.
-func Velocity(c *ui.Context, sprints []Sprint, o VelocityOptions) ui.Element {
-	if len(sprints) == 0 {
-		panic("project: Velocity needs sprints")
+func Velocity[V ui.ListValue[Sprint]](sprints V, o VelocityOptions) ui.Element {
+	const bad = "project: Velocity needs sprints"
+	read := kit.List[Sprint](sprints)
+	if read == nil {
+		panic(bad)
 	}
 	def(&o.Title, "Velocity")
 	def(&o.Average, "Avg %.0f pts")
-	maxPoints, sum := 1, 0.0
-	for _, sprint := range sprints {
-		if sprint.Name == "" || sprint.Points < 0 {
-			panic(fmt.Sprintf("project: Velocity %q has an invalid sprint %q", o.Title, sprint.Name))
+	id := func(sp Sprint) string { return sp.ID }
+	now := ui.NewMemoFunc(func() pace {
+		p, sum := pace{sprints: read(), most: 1}, 0.0
+		if len(p.sprints) == 0 {
+			panic(bad)
 		}
-		maxPoints = max(maxPoints, sprint.Points)
-		sum += float64(sprint.Points)
-	}
-	mean := sum / float64(len(sprints))
-	t := c.Theme()
-	barH := t.Space(30)
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "chart-column", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Average, mean), t.Accent) })
-		chart := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.End).Padding(t.Space(3))
+		for _, sp := range p.sprints {
+			if sp.Name == "" || sp.Points < 0 {
+				panic(fmt.Sprintf("project: Velocity %q has an invalid sprint %q", o.Title, sp.Name))
+			}
+			p.most = max(p.most, sp.Points)
+			sum += float64(sp.Points)
+		}
+		kit.Unique(p.sprints, id, fmt.Sprintf("project: Velocity %q", o.Title))
+		p.mean = sum / float64(len(p.sprints))
+		return p
+	}, nil)
+	return card().Children(func() {
+		kit.CardHead("chart-column", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Average, now.Get().mean) }, s.Palette.Accent)
+		})
+		wells := map[string]ui.Element{}
+		chart := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(8), s.Padding(12)).Style(filled)
+		ui.Effect(func() {
+			now.Get()
+			chart.Repaint()
+		})
 		chart.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			y := r.Y + t.Space(3) + t.Space(5) + barH*(1-float32(mean)/float32(maxPoints))
-			for x := r.X + t.Space(3); x < r.X+r.W-t.Space(3); x += t.Space(2) {
-				p.Line(x, y, min(x+t.Space(1), r.X+r.W-t.Space(3)), y, 1, t.TextMuted.Alpha(0.6))
+			v := now.Peek()
+			well, around := wells[v.sprints[0].ID].LayoutBounds(), chart.LayoutBounds()
+			// The well is 30 spaces high, padded by 3.
+			dash := well.H / 30
+			from, to := r.X+3*dash, r.X+r.W-3*dash
+			y := r.Y + well.Y - around.Y + well.H*(1-float32(v.mean)/float32(v.most))
+			for x := from; x < to; x += 2 * dash {
+				p.Line(x, y, min(x+dash, to), y, 1, s.Palette.TextMuted.Alpha(0.6))
 			}
 		})
 		chart.Children(func() {
-			for i, sprint := range sprints {
-				latest := i == len(sprints)-1
-				ink := t.Accent.Alpha(0.45)
-				if latest {
-					ink = t.Accent
-				}
-				c.Key(i)
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(t.Space(1)).Children(func() {
-					kit.Numeric(c, fmt.Sprint(sprint.Points)).FontSize(t.Rem(0.7)).Bold().Height(t.Space(4))
-					well := ui.Box(c).FillWidth().MaxWidth(t.Space(10)).Height(barH)
-					delay := time.Duration(i) * 50 * time.Millisecond
-					frames := []ui.Keyframe{{Value: 0}}
-					if delay > 0 {
-						frames = append(frames, ui.Keyframe{At: delay})
-					}
-					rise := well.Keyframes("rise", append(frames, ui.Keyframe{At: delay + 600*time.Millisecond, Value: 1, Ease: ui.EaseOut}))
-					share := well.AnimateTo("share", float32(sprint.Points)/float32(maxPoints), ui.Smooth)
-					well.Draw(func(p *ui.Painter, r ui.Rect) {
-						h := r.H * share * rise
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, ink, t.Space(1))
-					})
-					kit.Muted(c, sprint.Name).FontSize(t.Rem(0.65)).SingleLine().MinWidth(0)
+			made := 0
+			rows(func() []Sprint { return now.Get().sprints }, id, func(k string, sprint func() Sprint) {
+				delay := time.Duration(made) * 50 * time.Millisecond
+				made++
+				ui.Column().BaseStyle(s.Align(s.Center), s.Gap(4)).Style(flexible, s.Basis(0)).Children(func() {
+					kit.Numeric(func() string { return fmt.Sprint(sprint().Points) }).BaseStyle(s.Height(16)).Style(rem(0.7), bold)
+					wells[k] = velocityBar(func() float32 { return float32(sprint().Points) / float32(now.Get().most) }, func() bool {
+						v := now.Get()
+						return v.at(k) == len(v.sprints)-1
+					}, delay)
+					ui.OnCleanup(func() { delete(wells, k) })
+					kit.Muted(func() string { return sprint().Name }).Style(rem(0.65), s.SingleLine(true), s.MinWidth(0))
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// velocityBar rises to its share; the latest is solid.
+func velocityBar(share func() float32, latest func() bool, delay time.Duration) ui.Element {
+	well := ui.Box().BaseStyle(s.Height(120), s.MaxWidth(40)).Style(filled)
+	rise := ui.Keyframes([]ui.Keyframe{{}, {At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}, ui.KeyframeOptions{Delay: delay})
+	at := ui.AnimateTo(share, ui.Smooth)
+	ui.Effect(func() {
+		rise.Get()
+		at.Get()
+		latest()
+		well.Repaint()
+	})
+	return well.Draw(func(p *ui.Painter, r ui.Rect) {
+		h, ink := r.H*at.Peek()*rise.Peek(), s.Palette.Accent.Alpha(0.45)
+		if ui.Untrack(latest) {
+			ink = s.Palette.Accent
+		}
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, ink, r.H/30)
+	})
 }

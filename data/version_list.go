@@ -1,16 +1,16 @@
 package data
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Version is a named, dated save with a note.
-type Version struct{ Name, When, Note string }
+type Version struct{ ID, Name, When, Note string }
 
 // VersionListOptions tune a VersionList.
 type VersionListOptions struct {
@@ -19,53 +19,46 @@ type VersionListOptions struct {
 }
 
 // VersionList lists versions; restoring makes one current.
-func VersionList(c *ui.Context, label string, versions []Version, current *int, o VersionListOptions) ui.Element {
-	if label == "" || len(versions) == 0 || current == nil || !valid(*current, len(versions)) {
-		panic(fmt.Sprintf("data: VersionList %q needs versions and a current one", label))
+func VersionList[V ui.ListValue[Version]](label string, versions V, current *ui.Signal[string], o VersionListOptions) ui.Element {
+	name := who("VersionList", label)
+	bad := name + " needs versions and a current one"
+	if label == "" || current == nil {
+		panic(bad)
 	}
-	var names []string
-	for _, v := range versions {
-		names = append(names, v.Name)
-	}
-	unique("VersionList", label, names)
+	f := some(name, bad, versions, func(v Version) string { return v.ID }, func(all []Version) {
+		unique("VersionList", label, all, func(v Version) string { return v.Name })
+	})
+	needs(bad, func() bool {
+		_, ok := f.places()[current.Get()]
+		return ok
+	})
 	def(&o.Restore, "Restore")
 	def(&o.Current, "Current")
-	t := c.Theme()
-	root := frame(c, label).Dividers(1, t.Border)
-	shown := *current
+	root := ruledFrame(label)
 	return root.Children(func() {
-		for i, v := range versions {
-			c.Key(v.Name)
-			on := i == shown
-			row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(3))
-			row.Background(row.AnimateColor("bg", t.Accent.Alpha(0.08*unit(on)), ui.Snappy))
-			kit.Arrive(row, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				ui.Column(c).Grow(1).Gap(t.Space(0.5)).Children(func() {
-					ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, v.Name).Bold()
-						kit.Muted(c, v.When)
+		f.rows(func(v Version) {
+			on := func() bool { return current.Get() == v.ID }
+			row := ui.Row().BaseStyle(rowBase, s.Padding(10, 12)).Style(filled, snappy, s.When(on, s.Background(s.Palette.Accent.Alpha(0.08))))
+			kit.Arrive(row, kit.From{Y: 8, Fade: 1}, f.after(v.ID, 40*time.Millisecond)).Children(func() {
+				ui.Column().BaseStyle(stackBase).Style(rest).Children(func() {
+					ui.Row().BaseStyle(across, s.Gap(8)).Children(func() {
+						ui.Text(v.Name).Style(bold)
+						kit.Muted(v.When)
 					})
 					if v.Note != "" {
-						kit.Muted(c, v.Note)
+						kit.Muted(v.Note)
 					}
 				})
-				if on {
-					ui.Text(c, o.Current).FontSize(t.Rem(0.8)).Bold().TextColor(t.Success).Padding(t.Space(0.5), t.Space(2)).
-						Radius(999).Background(t.Success.Alpha(0.12)).ContentTransition(ui.ContentTransition{})
-					return
-				}
-				name := o.Restore + " " + v.Name
-				b := kit.Press(ui.ButtonBase(c).Label(name).Padding(t.Space(1), t.Space(2.5)).Radius(t.Radius).Border(1, t.Border))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-					ui.Text(c, o.Restore).FontSize(t.Rem(0.85))
+				ui.Show(on, func() {
+					ui.Text(o.Current).BaseStyle(s.Padding(2, 8)).Style(rem(0.8), bold, s.TextColor(s.Palette.Success), s.Radius(999),
+						s.Background(s.Palette.Success.Alpha(0.12)))
+				}, func() {
+					b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Padding(4, 10)).Label(o.Restore+" "+v.Name)).Style(edge, rounded(1), lights)
+					b.OnClick(func() {
+						choose(root, current, v.ID, sound.Success, func() { kit.Log("VersionList", "restored", "index", f.index(v.ID)) })
+					}).Children(func() { ui.Text(o.Restore).Style(rem(0.85)) })
 				})
-				if b.Clicked() {
-					*current = i
-					root.SetChanged()
-					sound.Play(sound.Success)
-					kit.Log("VersionList", "restored", "index", i)
-				}
 			})
-		}
+		})
 	})
 }

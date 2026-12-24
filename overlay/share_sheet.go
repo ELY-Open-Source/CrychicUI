@@ -7,83 +7,81 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ShareTarget is a label and Lucide icon.
-type ShareTarget struct{ Label, Icon string }
+type ShareTarget struct{ ID, Label, Icon string }
 
 // ShareSheetOptions tune a ShareSheet.
 type ShareSheetOptions struct {
 	Copy, Copied string
+	// OnCopy runs as the user copies the link.
+	OnCopy func()
+	// OnAction runs with the ID of the target chosen.
+	OnAction func(id string)
+	// OnClose runs as the user closes it without sharing.
+	OnClose func()
 }
 
 // ShareSheet offers targets and a link to copy.
-func ShareSheet(c *ui.Context, title, link string, targets []ShareTarget, chosen *int, open *bool, o ShareSheetOptions) ui.Element {
-	if title == "" || link == "" || len(targets) == 0 || chosen == nil || open == nil || *chosen < -1 || *chosen >= len(targets) {
-		panic(fmt.Sprintf("overlay: ShareSheet %q needs a link, targets, a choice or -1, and open", title))
+func ShareSheet(title, link string, targets []ShareTarget, chosen *ui.Signal[string], open *ui.Signal[bool], o ShareSheetOptions) {
+	bad := fmt.Sprintf("overlay: ShareSheet %q needs a link, targets, a choice or -1, and open", title)
+	if title == "" || link == "" || len(targets) == 0 || chosen == nil || open == nil {
+		panic(bad)
 	}
-	for _, s := range targets {
-		if s.Label == "" {
+	for _, t := range targets {
+		if t.Label == "" {
 			panic(fmt.Sprintf("overlay: ShareSheet %q targets need labels", title))
 		}
-		icon.Must(s.Icon)
+		icon.Must(t.Icon)
 	}
+	ids := idsOf(targets, func(t ShareTarget) string { return t.ID })
+	identified(fmt.Sprintf("overlay: ShareSheet %q", title), ids)
+	oneOf(bad, ids, chosen, true)
 	def(&o.Copy, "Copy link")
 	def(&o.Copied, "Copied")
-	t := c.Theme()
-	root := ui.Box(c)
-	copied := ui.Local(root, "copied", func() time.Time { return time.Time{} })
-	now := c.Now()
-	fresh := !copied.IsZero() && now.Sub(*copied) < 1500*time.Millisecond
-	if fresh {
-		c.After(copied.Add(1500 * time.Millisecond).Sub(now))
+	c, copied, stop := ui.Current(), ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	copyLink := func() {
+		c.WriteClipboard(link)
+		copied.Set(true)
+		stop()
+		stop = c.After(1500*time.Millisecond, func() { copied.Set(false) })
+		sound.Play(sound.Pop)
+		kit.Log("ShareSheet", "copied")
+		call(o.OnCopy)
 	}
-	if side(c, open, title, bottom(c), ui.Pose{Y: t.Space(60)}, func() {
-		ui.Text(c, title).Bold().FontSize(t.Rem(1.1))
-		ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).FocusGroup(ui.Horizontal).Children(func() {
-			for i, s := range targets {
-				c.Key(i)
-				b := kit.Press(ui.ButtonBase(c).Label(s.Label).Width(t.Space(18)).Padding(t.Space(1)).Radius(t.Radius))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-					ui.Column(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(t.Space(12), t.Space(12)).Center().Radius(999).Background(t.Accent.Alpha(0.12)).Children(func() {
-							ui.Icon(c, icon.Must(s.Icon)).Size(16, 16).TextColor(t.Accent)
-						})
-						ui.Text(c, s.Label).FontSize(t.Rem(0.8)).SingleLine()
-					})
-				})
-				if b.Clicked() {
-					*chosen, *open = i, false
-					root.SetChanged()
+	moved(open.Get, "ShareSheet")
+	side(open, o.OnClose, title, bottom, rising, func() {
+		ui.Text(title).Style(bold, s.FontSize(kit.Rem(1.1)))
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(12)).Style(filled).FocusGroup(ui.Horizontal).Children(func() {
+			for i, t := range targets {
+				b := kit.Press(ui.ButtonBase().BaseStyle(s.Align(s.Center), s.Gap(6), s.Width(72), s.Padding(4)).Label(t.Label))
+				b.Style(hovered, s.Radius(kit.Radius(1))).OnClick(func() {
+					chosen.Set(t.ID)
+					open.Set(false)
 					sound.Play(sound.Pop)
 					kit.Log("ShareSheet", "shared", "index", i)
-				}
+					tell(o.OnAction, t.ID)
+				}).Children(func() {
+					badge(t.Icon, 48, round)
+					ui.Text(t.Label).Style(single, s.FontSize(kit.Rem(0.8)))
+				})
 			}
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(3)).
-			Radius(t.Radius).Border(1, t.Border).Children(func() {
-			kit.Muted(c, link).Grow(1).SingleLine()
-			word := o.Copy
-			if fresh {
-				word = o.Copied
-			}
-			b := kit.Press(ui.ButtonBase(c).Label(o.Copy).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius))
-			b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-				ui.Text(c, word).SingleLine().ContentTransition(ui.ContentTransition{})
+		ui.Box().BaseStyle(line, s.Gap(8), s.Padding(4, 4, 4, 12)).Style(filled, edged, s.Radius(kit.Radius(1))).Children(func() {
+			kit.Muted(link).Style(growing, single)
+			kit.Press(ui.ButtonBase().BaseStyle(centered, s.Padding(6, 12)).Label(o.Copy)).Style(hovered, s.Radius(kit.Radius(1))).
+				OnClick(copyLink).Children(func() {
+				ui.Text(func() string {
+					if copied.Get() {
+						return o.Copied
+					}
+					return o.Copy
+				}).ContentTransition(ui.ContentTransition{}).Style(single)
 			})
-			if b.Clicked() {
-				c.WriteClipboard(link)
-				*copied = now
-				c.After(1500 * time.Millisecond)
-				root.SetChanged()
-				sound.Play(sound.Pop)
-				kit.Log("ShareSheet", "copied")
-			}
 		})
-	}) {
-		root.SetChanged()
-	}
-	moved(root, *open, "ShareSheet")
-	return root
+	})
 }

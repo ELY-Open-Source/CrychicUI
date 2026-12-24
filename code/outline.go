@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,10 +24,13 @@ const (
 
 // Symbol is one symbol of a file.
 type Symbol struct {
+	ID   string
 	Kind SymbolKind
 	Name string
 	Line int
 }
+
+func symbolID(sym Symbol) string { return sym.ID }
 
 // OutlineOptions name the kind sections and word lines.
 type OutlineOptions struct {
@@ -35,73 +39,79 @@ type OutlineOptions struct {
 	Line string
 }
 
+var (
+	outlineBase = s.Of(down, s.Gap(4))
+	outlineHead = s.Of(flush, s.Gap(8), s.Padding(6, 8, 2, 8))
+	outlineRow  = s.Of(down, s.Padding(4, 8))
+)
+
 // Outline lists a file's symbols in sections by kind.
-func Outline(c *ui.Context, label string, symbols []Symbol, selected *int, o OutlineOptions) ui.Element {
-	if label == "" || len(symbols) == 0 || selected == nil || *selected < -1 || *selected >= len(symbols) {
-		panic(fmt.Sprintf("code: Outline %q needs a label, symbols and a choice or -1", label))
+func Outline[V ui.ListValue[Symbol]](label string, symbols V, selected *ui.Signal[string], o OutlineOptions) ui.Element {
+	bad := fmt.Sprintf("code: Outline %q needs a label, symbols and a choice or -1", label)
+	read := kit.List[Symbol](symbols)
+	if label == "" || read == nil || selected == nil {
+		panic(bad)
 	}
-	var count [symbolKindCount]int
-	for _, s := range symbols {
-		if s.Kind >= symbolKindCount || s.Name == "" || s.Line < 1 {
-			panic(fmt.Sprintf("code: Outline %q needs a kind, a name and a line", label))
+	items := func() []Symbol {
+		now := read()
+		if len(now) == 0 {
+			panic(bad)
 		}
-		count[s.Kind]++
+		for _, sym := range now {
+			if sym.Kind >= symbolKindCount || sym.Name == "" || sym.Line < 1 {
+				panic(fmt.Sprintf("code: Outline %q needs a kind, a name and a line", label))
+			}
+		}
+		kit.Unique(now, symbolID, fmt.Sprintf("code: Outline %q", label))
+		return now
 	}
+	oneOf(bad, items, symbolID, selected, true)
 	def(&o.Funcs, "Functions")
 	def(&o.Types, "Types")
 	def(&o.Vars, "Variables")
 	def(&o.Consts, "Constants")
 	def(&o.Line, ":%d")
 	names := [symbolKindCount]string{o.Funcs, o.Types, o.Vars, o.Consts}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1)).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
-	return root.Children(func() {
-		k := 0
-		for _, kind := range []SymbolKind{SymType, SymFunc, SymVar, SymConst} {
-			if count[kind] == 0 {
-				continue
+	of := func(kind SymbolKind) []Symbol {
+		var out []Symbol
+		for _, sym := range items() {
+			if sym.Kind == kind {
+				out = append(out, sym)
 			}
-			c.Key(kind)
-			ui.Column(c).FillWidth().Children(func() { k = outlineSection(c, root, kind, names[kind], count[kind], symbols, selected, o.Line, k) })
 		}
-	})
-}
-
-// outlineSection builds a kind's rows; it returns the stagger.
-func outlineSection(c *ui.Context, root ui.Element, kind SymbolKind, name string, n int, symbols []Symbol, selected *int, line string, k int) int {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2), t.Space(0.5), t.Space(2)).Children(func() {
-		kit.Muted(c, name).FontSize(t.Rem(0.7)).Bold().Grow(1).MinWidth(0).SingleLine()
-		kit.Numeric(c, strconv.Itoa(n)).FontSize(t.Rem(0.7)).TextColor(t.TextMuted)
-	})
-	seen := map[string]int{}
-	for i, s := range symbols {
-		if s.Kind != kind {
-			continue
+		return out
+	}
+	kinds := func() []SymbolKind {
+		var out []SymbolKind
+		for _, kind := range []SymbolKind{SymType, SymFunc, SymVar, SymConst} {
+			if len(of(kind)) > 0 {
+				out = append(out, kind)
+			}
 		}
-		c.Key(ident(seen, fmt.Sprintf("%q %d", s.Name, s.Line)))
-		on := i == *selected
-		b := kit.Press(ui.ButtonBase(c).Label(s.Name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1), t.Space(2)).
-			Radius(t.Radius).Checked(on))
-		kit.Stagger(c, root, b, k)
-		k++
-		b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-		b.Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				kindBadge(c, s.Kind)
-				txt := ui.Text(c, s.Name).Font("monospace").FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-				if on {
-					txt.Bold()
-				}
-				kit.Muted(c, fmt.Sprintf(line, s.Line)).Font("monospace").FontSize(t.Rem(0.75)).Shrink(0)
+		return out
+	}
+	root := ui.Column().BaseStyle(outlineBase).Style(fill).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		ui.For(kinds, func(k SymbolKind) SymbolKind { return k }, func(kind SymbolKind) {
+			ui.Column().BaseStyle(down).Style(fill).Children(func() {
+				ui.Row().BaseStyle(outlineHead).Style(fill).Children(func() {
+					kit.Muted(names[kind]).Style(bold, grows, single, font(0.7))
+					kit.Numeric(func() string { return strconv.Itoa(len(of(kind))) }).Style(muted, font(0.7))
+				})
+				ui.For(func() []Symbol { return of(kind) }, symbolID, func(sym Symbol) {
+					b, on := option(sym.Name, selected, sym.ID, outlineRow, s.Palette.Accent.Alpha(0.12), func() {
+						choose(root, "Outline", "selected", selected, sym.ID, sound.Select, items, symbolID)
+					})
+					arrive(b).Children(func() {
+						ui.Row().BaseStyle(rowFace).Style(fill).Children(func() {
+							kindBadge(sym.Kind)
+							ui.Text(sym.Name).Style(mono, grows, single, font(0.8), s.When(on, bold))
+							kit.Muted(fmt.Sprintf(o.Line, sym.Line)).Style(hintMono, font(0.75))
+						})
+					})
+				})
 			})
 		})
-		if b.Clicked() && !on {
-			*selected = i
-			root.SetChanged()
-			sound.Play(sound.Select)
-			kit.Log("Outline", "selected", "index", i)
-		}
-	}
-	return k
+	})
 }

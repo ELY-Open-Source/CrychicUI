@@ -1,76 +1,80 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Node is a label with nested nodes.
 type Node struct {
-	Label    string
-	Children []Node
+	ID, Label string
+	Children  []Node
 }
 
-// CheckTree cascades checks; checked holds leaf paths.
-func CheckTree(c *ui.Context, label string, nodes []Node, checked *ui.Selection[string]) ui.Element {
-	if label == "" || len(nodes) == 0 || checked == nil {
-		panic(fmt.Sprintf("data: CheckTree %q needs nodes and checks", label))
+func nodeID(n Node) string    { return n.ID }
+func nodeKids(n Node) []Node  { return orNil(n.Children) }
+func nodeLabel(n Node) string { return n.Label }
+
+// leaves lists the leaf IDs under n.
+func leaves(n Node) []string {
+	if len(n.Children) == 0 {
+		return []string{n.ID}
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Role(ui.RoleTree).Label(label)
-	// leaves lists the leaf paths under n.
-	var leaves func(n Node, path string) []string
-	leaves = func(n Node, path string) []string {
-		if len(n.Children) == 0 {
-			return []string{path}
-		}
-		var out []string
-		for _, k := range n.Children {
-			out = append(out, leaves(k, path+"/"+k.Label)...)
-		}
-		return out
+	var out []string
+	for _, k := range n.Children {
+		out = append(out, leaves(k)...)
 	}
-	var level func(ns []Node, at string, depth int)
-	level = func(ns []Node, at string, depth int) {
-		var names []string
+	return out
+}
+
+// CheckTree cascades checks; checked holds leaf IDs.
+func CheckTree[V ui.ListValue[Node]](label string, nodes V, checked *ui.Set[string]) ui.Element {
+	name := who("CheckTree", label)
+	read := kit.List[Node](nodes)
+	if label == "" || read == nil || checked == nil || len(ui.Untrack(read)) == 0 {
+		panic(name + " needs nodes and checks")
+	}
+	var check func(ns []Node)
+	check = func(ns []Node) {
+		named("CheckTree", label, ns, nodeLabel)
 		for _, n := range ns {
-			names = append(names, n.Label)
+			check(n.Children)
 		}
-		named("CheckTree", label, names)
-		for _, n := range ns {
-			path := at + n.Label
-			all := leaves(n, path)
-			got := 0
-			for _, p := range all {
-				if checked.Has(p) {
-					got++
-				}
-			}
-			on := got == len(all)
-			c.Key(n.Label)
-			ui.Column(c).FillWidth().Gap(t.Space(0.5)).Children(func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), 0, t.Space(1), t.Space(5)*float32(depth)).Children(func() {
-					if checkbox(c, n.Label, &on, got > 0 && got < len(all)).Changed() {
-						for _, p := range all {
-							if on {
-								checked.Add(p)
-							} else {
-								checked.Remove(p)
-							}
-						}
-						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("CheckTree", "checked", "leaves", len(all), "on", on)
+	}
+	// Every branch stays open.
+	open := ui.NewSet[string]()
+	all := ui.NewMemoFunc(func() []Node {
+		now := read()
+		check(now)
+		return now
+	}, nil)
+	ui.WatchFunc(func() []string { return allIDs(name, all.Get(), nodeID, nodeKids) }, func(ids, _ []string) { open.Replace(ids...) }, nil)
+	root := ui.Column().Style(filled)
+	return root.Children(func() {
+		ui.TreeBase(all, nodeID, nodeKids, func(n Node, r ui.TreeRow) {
+			under := leaves(n)
+			got := func() int {
+				count := 0
+				for _, id := range under {
+					if checked.Has(id) {
+						count++
 					}
-					ui.Text(c, n.Label)
+				}
+				return count
+			}
+			on := func() bool { return got() == len(under) }
+			ui.Row().BaseStyle(across, s.Gap(8), s.Padding(5, 0, 5, 20*float32(r.Depth()))).Children(func() {
+				checkbox(n.Label, on, func() bool { return got() > 0 && got() < len(under) }, func() {
+					to := !ui.Untrack(on)
+					for _, id := range under {
+						checked.Set(id, to)
+					}
+					root.SetChanged()
+					kit.Log("CheckTree", "checked", "leaves", len(under), "on", to)
 				})
-				level(n.Children, path+"/", depth+1)
+				ui.Text(n.Label)
 			})
-		}
-	}
-	root.Children(func() { level(nodes, "", 0) })
-	return root
+		}).Expanded(open).RowLabel(nodeLabel).Label(label).Style(filled)
+	})
 }

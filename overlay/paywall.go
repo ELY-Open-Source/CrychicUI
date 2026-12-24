@@ -14,21 +14,22 @@ type PaywallOptions struct {
 }
 
 // Paywall blurs content under an upgrade card.
-func Paywall(c *ui.Context, title, text string, o PaywallOptions, content func()) (root, upgrade ui.Element) {
+func Paywall[B ui.StringValue](title string, text B, onUpgrade func(), o PaywallOptions, content func()) ui.Element {
 	if title == "" || content == nil {
 		panic(fmt.Sprintf("overlay: Paywall %q needs content", title))
 	}
+	nonNil("Paywall", "text", text)
+	nonNil("Paywall", "onUpgrade", onUpgrade)
 	def(&o.Upgrade, "Upgrade")
-	t := c.Theme()
-	root = ui.Box(c)
-	cover(c, root, true, t.Space(1), content, func() {
-		card(c, title, text, "sparkles", func() {
-			upgrade = primary(c, o.Upgrade, t.Accent, t.AccentText)
-			if upgrade.Clicked() {
-				sound.Play(sound.Open)
-				kit.Log("Paywall", "upgrade")
-			}
+	return ui.Box().Children(func() {
+		cover(func() bool { return true }, kit.Space(1), content, func() {
+			card(title, text, "sparkles", func() {
+				primary(o.Upgrade, accent, func() {
+					sound.Play(sound.Open)
+					kit.Log("Paywall", "upgrade")
+					onUpgrade()
+				})
+			})
 		})
 	})
-	return root, upgrade
 }

@@ -1,189 +1,260 @@
 package data
 
 import (
+	"fmt"
+	"math"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 var fields, ops = []string{"Name", "Age"}, []string{"is", "contains"}
 
+func ruled1(rs ...Rule) *ui.Signal[[]Rule] { return ui.NewSignalFunc(rs, nil) }
+
 func TestFilterBuilder(t *testing.T) {
-	var rs []Rule
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if FilterBuilder(c, "Filters", fields, ops, &rs, FilterBuilderOptions{}).Changed() {
-			changed++
-		}
-	}, 600, 400)
-	before := baseline()
-	click(t, tt, "Add filter")
-	if len(rs) != 1 || rs[0] != (Rule{Field: "Name", Op: "is"}) || !tt.FramePending() {
-		t.Fatalf("add: %+v", rs)
+	rs := ruled1()
+	changes, changed := count()
+	tt := uitest.Open(t, func() { FilterBuilder("Filters", fields, ops, rs, FilterBuilderOptions{}).OnChange(changed) }, 600, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Add filter")
+	if len(rs.Peek()) != 1 || rs.Peek()[0].Field != "Name" || rs.Peek()[0].Op != "is" || rs.Peek()[0].Value != "" {
+		t.Fatalf("add: %+v", rs.Peek())
 	}
-	settles(t, tt, "added")
-	click(t, tt, "Value 1")
+	uitest.Settles(t, tt, "added")
+	uitest.Click(t, tt, "Value 1")
 	tt.Type("Ada")
+	if rs.Peek()[0].Value != "Ada" {
+		t.Fatalf("value %q", rs.Peek()[0].Value)
+	}
+	uitest.Click(t, tt, "Add filter")
+	uitest.Click(t, tt, "Remove filter 1")
+	if len(rs.Peek()) != 1 || rs.Peek()[0].Value != "" {
+		t.Fatalf("remove first: %+v", rs.Peek())
+	}
+	uitest.Cues(t, before, sound.Pop, sound.Pop, sound.Delete)
+	uitest.Settles(t, tt, "removed")
+	was := *changes
+	rs.Set([]Rule{{"z", "Age", "contains", "4"}})
 	tt.Frame()
-	if rs[0].Value != "Ada" {
-		t.Fatalf("value %q", rs[0].Value)
+	if !tt.HasText("Age") || *changes != was || was < 4 {
+		t.Errorf("app's rules %q, changed %d then %d", tt.Texts(), was, *changes)
 	}
-	click(t, tt, "Add filter")
-	click(t, tt, "Remove filter 1")
-	if len(rs) != 1 || rs[0].Value != "" || !tt.FramePending() {
-		t.Fatalf("remove first: %+v", rs)
-	}
-	cues(t, before, sound.Pop, sound.Pop, sound.Delete)
-	settles(t, tt, "removed")
-	panics(t, "unknown field", func() {
-		render(func(c *ui.Context) {
-			r := []Rule{{"Height", "is", ""}}
-			FilterBuilder(c, "x", fields, ops, &r, FilterBuilderOptions{})
-		})
+	rejects(t, `data: FilterBuilder "x" rules need an offered field and operator`, func() {
+		FilterBuilder("x", fields, ops, ruled1(Rule{"1", "Height", "is", ""}), FilterBuilderOptions{})
 	})
 }
 
 func TestQueryBuilder(t *testing.T) {
-	q := Query{Rules: []Rule{{"Name", "is", "Ada"}}}
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if QueryBuilder(c, "Query", fields, ops, &q, QueryBuilderOptions{}).Changed() {
-			changed++
-		}
-	}, 700, 500)
-	before := baseline()
-	click(t, tt, "Any")
-	click(t, tt, "Add group")
-	if !q.Any || len(q.Groups) != 1 || len(q.Groups[0].Rules) != 1 {
-		t.Fatalf("any and group: %+v", q)
+	q := ui.NewSignalFunc(Query{Rules: []Rule{{"1", "Name", "is", "Ada"}}}, nil)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { QueryBuilder("Query", fields, ops, q, QueryBuilderOptions{}).OnChange(changed) }, 700, 500)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Any")
+	uitest.Click(t, tt, "Add group")
+	if g := q.Peek(); !g.Any || len(g.Groups) != 1 || len(g.Groups[0].Rules) != 1 {
+		t.Fatalf("any and group: %+v", g)
 	}
-	click(t, tt, "Remove group")
-	click(t, tt, "Add rule")
-	if len(q.Groups) != 0 || len(q.Rules) != 2 {
-		t.Fatalf("remove group, add rule: %+v", q)
+	uitest.Click(t, tt, "Remove group")
+	uitest.Click(t, tt, "Add rule")
+	if g := q.Peek(); len(g.Groups) != 0 || len(g.Rules) != 2 {
+		t.Fatalf("remove group, add rule: %+v", g)
 	}
-	click(t, tt, "Add group")
+	uitest.Click(t, tt, "Add group")
 	// The top rule is built before the group.
-	click(t, tt, "Remove rule 1")
-	if len(q.Rules) != 1 || q.Rules[0].Value != "" || len(q.Groups) != 1 || changed != 6 {
-		t.Errorf("remove rule: %+v, changed %d", q, changed)
+	uitest.Click(t, tt, "Remove rule 1")
+	if g := q.Peek(); len(g.Rules) != 1 || g.Rules[0].Value != "" || len(g.Groups) != 1 || *changes != 6 {
+		t.Errorf("remove rule: %+v, changed %d", g, *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Pop, sound.Delete, sound.Pop, sound.Pop, sound.Delete)
+	uitest.Cues(t, before, sound.Toggle, sound.Pop, sound.Delete, sound.Pop, sound.Pop, sound.Delete)
+	q.Set(Query{Rules: []Rule{{"9", "Name", "is", "Grace"}}})
+	tt.Frame()
+	if !tt.Checked("All") || *changes != 6 {
+		t.Errorf("app's query: all %v, changed %d", tt.Checked("All"), *changes)
+	}
+}
+
+func TestQueryBuilderEditsNestedGroup(t *testing.T) {
+	inner := Query{ID: "g", Groups: []Query{{ID: "h", Rules: []Rule{{"1", "Name", "is", ""}}}}}
+	q := ui.NewSignalFunc(Query{Groups: []Query{inner}}, nil)
+	tt := uitest.Open(t, func() { QueryBuilder("Query", fields, ops, q, QueryBuilderOptions{}) }, 700, 500)
+	uitest.Click(t, tt, "Value 1")
+	tt.Type("Ada")
+	if got := q.Peek().Groups[0].Groups[0].Rules[0].Value; got != "Ada" || inner.Groups[0].Rules[0].Value != "" {
+		t.Errorf("nested value %q, caller's own %q", got, inner.Groups[0].Rules[0].Value)
+	}
 }
 
 func TestFacets(t *testing.T) {
-	facets := []Facet{{"Color", []FacetOption{{"Red", 12}, {"Blue", 3}}}, {"Size", []FacetOption{{"Red", 1}}}}
-	var chosen ui.Selection[string]
-	tt := ui.NewTester(func(c *ui.Context) { Facets(c, "Filters", facets, &chosen) }, 400, 400)
+	facets := []Facet{{"c", "Color", []FacetOption{{"cr", "Red", 12}, {"cb", "Blue", 3}}}, {"s", "Size", []FacetOption{{"sr", "Red", 1}}}}
+	chosen := ui.NewSet[string]()
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Facets("Filters", facets, chosen).OnChange(changed) }, 400, 400)
 	if !tt.HasText("12") {
 		t.Fatalf("counts %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Blue")
-	if !chosen.Has("Color/Blue") || chosen.Len() != 1 {
-		t.Errorf("chose %d", chosen.Len())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Blue")
+	if !chosen.PeekHas("cb") || chosen.PeekLen() != 1 || *changes != 1 {
+		t.Errorf("chose %v, changed %d", chosen.PeekKeys(), *changes)
 	}
-	cues(t, before, sound.Toggle)
-	panics(t, "negative", func() {
-		render(func(c *ui.Context) {
-			var s ui.Selection[string]
-			Facets(c, "x", []Facet{{"a", []FacetOption{{"b", -1}}}}, &s)
-		})
-	})
+	uitest.Cues(t, before, sound.Toggle)
+	chosen.Clear()
+	tt.Frame()
+	if tt.Checked("Blue") || *changes != 1 {
+		t.Errorf("app's clear: shown %v, changed %d", tt.Checked("Blue"), *changes)
+	}
+	rejects(t, `data: Facets "x" counts must not be negative`, func() { Facets("x", []Facet{{"1", "a", []FacetOption{{"2", "b", -1}}}}, chosen) })
 }
 
 func TestResults(t *testing.T) {
-	results := []Result{{"Go tour", "Learn go fast"}, {"Rust book", "Ownership"}}
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) { Results(c, "Search", "go", results, &chosen, ResultsOptions{}) }, 500, 400)
-	if !tt.FramePending() {
-		t.Error("results do not stagger in")
+	results := []Result{{"g", "Go tour", "Learn go fast"}, {"r", "Rust book", "Ownership"}}
+	chosen, query := ui.NewSignal(""), ui.NewSignal("go")
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Results("Search", query, results, chosen, ResultsOptions{}).OnChange(changed) }, 500, 400)
+	uitest.Settles(t, tt, "results")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Rust book")
+	if chosen.Peek() != "r" || *changes != 1 {
+		t.Errorf("chose %q, changed %d", chosen.Peek(), *changes)
 	}
-	settles(t, tt, "results")
-	before := baseline()
-	click(t, tt, "Rust book")
-	if chosen != 1 {
-		t.Errorf("chose %d", chosen)
+	uitest.Cues(t, before, sound.Tap)
+	uitest.Rests(t, tt, "choice")
+	query.Set("rust")
+	tt.Frame()
+	uitest.Settles(t, tt, "new query")
+	if *changes != 1 {
+		t.Errorf("app's query reported: %d", *changes)
 	}
-	cues(t, before, sound.Tap)
-	empty := ui.NewTester(func(c *ui.Context) { ch := -1; Results(c, "Search", "zz", nil, &ch, ResultsOptions{}) }, 400, 200)
+	empty := uitest.Open(t, func() { Results("Search", "zz", []Result{}, ui.NewSignal(""), ResultsOptions{}) }, 400, 200)
 	if !empty.HasText("No results") {
 		t.Errorf("empty %q", empty.Texts())
 	}
 }
 
 func TestTableFooter(t *testing.T) {
-	page, size := 0, 10
-	tt := ui.NewTester(func(c *ui.Context) { TableFooter(c, 42, &page, &size, TableFooterOptions{}) }, 600, 300)
+	page, size := ui.NewSignal(0), ui.NewSignal(10)
+	total := func() int { return 42 }
+	changes, changed := count()
+	tt := uitest.Open(t, func() { TableFooter(total, page, size, TableFooterOptions{}).OnChange(changed) }, 600, 300)
 	if !tt.HasText("1–10 of 42") {
 		t.Fatalf("range %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	for range 4 {
-		click(t, tt, "Next page")
+		uitest.Click(t, tt, "Next page")
 	}
-	if page != 4 || !tt.HasText("41–42 of 42") {
-		t.Fatalf("last page: %d, %q", page, tt.Texts())
+	if page.Peek() != 4 || !tt.HasText("41–42 of 42") {
+		t.Fatalf("last page: %d, %q", page.Peek(), tt.Texts())
 	}
-	click(t, tt, "Next page")
-	if page != 4 {
-		t.Errorf("Next past the end: %d", page)
+	uitest.Click(t, tt, "Next page")
+	if page.Peek() != 4 {
+		t.Errorf("Next past the end: %d", page.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	tt.Frame()
-	click(t, tt, "25")
-	if size != 25 || page != 0 {
-		t.Errorf("size: %d, page %d", size, page)
+	uitest.Click(t, tt, "25")
+	if size.Peek() != 25 || page.Peek() != 0 || *changes != 5 {
+		t.Errorf("size: %d, page %d, changed %d", size.Peek(), page.Peek(), *changes)
 	}
-	cues(t, before, sound.Tap, sound.Tap, sound.Tap, sound.Tap, sound.Select)
-	panics(t, "page", func() {
-		render(func(c *ui.Context) { p, s := 5, 10; TableFooter(c, 42, &p, &s, TableFooterOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tap, sound.Tap, sound.Tap, sound.Tap, sound.Select)
+	page.Set(1)
+	tt.Frame()
+	if !tt.HasText("26–42 of 42") || *changes != 5 {
+		t.Errorf("app's page %q, changed %d", tt.Texts(), *changes)
+	}
+	rejects(t, "data: TableFooter page 5 is not among 5", func() { TableFooter(total, ui.NewSignal(5), ui.NewSignal(10), TableFooterOptions{}) })
+	for _, n := range []int{-1, 0} {
+		rejects(t, fmt.Sprintf("data: TableFooter size %d is not positive", n), func() {
+			TableFooter(total, ui.NewSignal(0), ui.NewSignal(10), TableFooterOptions{Sizes: []int{n, 10}})
+		})
+	}
 }
 
 func TestBulkBar(t *testing.T) {
-	count, chosen, clears := 0, -1, 0
-	actions := []Action{{"Archive", "archive"}, {"Delete", "trash-2"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, clear := BulkBar(c, count, actions, &chosen, BulkBarOptions{}); clear.Clicked() {
-			clears++
-			count = 0
-		}
+	n, acted := ui.NewSignal(0), ""
+	clears, cleared := count()
+	actions := []Action{{"archive", "Archive", "archive"}, {"delete", "Delete", "trash-2"}}
+	tt := uitest.Open(t, func() {
+		BulkBar(n.Get, actions, func(id string) { acted = id }, BulkBarOptions{OnClear: func() { cleared(); n.Set(0) }})
 	}, 600, 300)
 	if tt.HasText("Archive") {
 		t.Fatal("bar shown with nothing selected")
 	}
-	count = 3
+	n.Set(3)
 	tt.Frame()
-	if !tt.HasText("3 selected") || !tt.FramePending() {
+	if !tt.HasText("3 selected") {
 		t.Fatalf("bar %q", tt.Texts())
 	}
-	settles(t, tt, "bar")
-	before := baseline()
-	click(t, tt, "Archive")
-	click(t, tt, "Clear selection")
-	if chosen != 0 || clears != 1 {
-		t.Errorf("chosen %d, clears %d", chosen, clears)
+	uitest.Settles(t, tt, "bar")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Archive")
+	uitest.Click(t, tt, "Clear selection")
+	if acted != "archive" || *clears != 1 {
+		t.Errorf("acted %q, clears %d", acted, *clears)
 	}
-	cues(t, before, sound.Tap, sound.Tap)
-	settles(t, tt, "bar gone")
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	uitest.Settles(t, tt, "bar gone")
+	if tt.HasText("Archive") {
+		t.Errorf("bar stayed: %q", tt.Texts())
+	}
 }
 
 func TestRowActions(t *testing.T) {
-	chosen, open := -1, false
-	actions := []Action{{"Edit", "pencil"}, {"Delete", "trash-2"}}
-	tt := ui.NewTester(func(c *ui.Context) { RowActions(c, "More actions", actions, &chosen, &open) }, 500, 400)
-	before := baseline()
-	click(t, tt, "More actions")
-	if !open || !tt.HasText("Delete") {
-		t.Fatalf("open %v, %q", open, tt.Texts())
+	acted, open := "", ui.NewSignal(false)
+	actions := []Action{{"edit", "Edit", "pencil"}, {"delete", "Delete", "trash-2"}}
+	changes, changed := count()
+	tt := uitest.Open(t, func() { RowActions("More actions", actions, func(id string) { acted = id }, open).OnChange(changed) }, 500, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "More actions")
+	if !open.Peek() || !tt.HasText("Delete") || *changes != 1 {
+		t.Fatalf("open %v, %q, changed %d", open.Peek(), tt.Texts(), *changes)
 	}
-	settles(t, tt, "menu")
-	click(t, tt, "Delete")
-	if chosen != 1 || open {
-		t.Errorf("chose %d, open %v", chosen, open)
+	uitest.Settles(t, tt, "menu")
+	uitest.Click(t, tt, "Delete")
+	if acted != "delete" || open.Peek() || *changes != 2 {
+		t.Errorf("acted %q, open %v, changed %d", acted, open.Peek(), *changes)
 	}
-	cues(t, before, sound.Open, sound.Select)
+	uitest.Cues(t, before, sound.Open, sound.Select)
+	rejects(t, "data: RowActions actions need labels", func() { RowActions("x", []Action{{"1", "", "copy"}}, func(string) {}, open) })
+	rejects(t, "data: RowActions requires non-empty item ID", func() { RowActions("x", []Action{{"", "a", "copy"}}, func(string) {}, open) })
+}
+
+func TestRowActionsOpenByCallerIsSilent(t *testing.T) {
+	open := ui.NewSignal(true)
+	changes, changed := count()
+	before := uitest.Baseline()
+	tt := uitest.Open(t, func() {
+		RowActions("More actions", []Action{{"e", "Edit", "pencil"}}, func(string) {}, open).OnChange(changed)
+	}, 500, 400)
+	tt.Frame()
+	if !tt.HasText("Edit") {
+		t.Errorf("shows %q", tt.Texts())
+	}
+	open.Set(false)
+	tt.Frame()
+	uitest.Rests(t, tt, "closed")
+	if tt.HasText("Edit") || *changes != 0 {
+		t.Errorf("shows %q, changed %d", tt.Texts(), *changes)
+	}
+	uitest.Cues(t, before)
+}
+
+func TestNumbersAndListsMustBeSound(t *testing.T) {
+	const bad = `data: PropertyGrid "Props" number "n" needs finite Min < Max, Step and value`
+	for _, p := range []Property{
+		{Name: "n", Value: ui.NewSignal(1.0), Max: 2, Step: math.NaN()},
+		{Name: "n", Value: ui.NewSignal(1.0), Max: 2, Step: math.Inf(1)},
+		{Name: "n", Value: ui.NewSignal(math.NaN()), Max: 2},
+	} {
+		rejects(t, bad, func() { PropertyGrid("Props", []Property{p}) })
+	}
+	rejects(t, `data: FilterBuilder "Filters" needs fields and operators`, func() {
+		FilterBuilder("Filters", nil, ops[:1], ruled1(), FilterBuilderOptions{})
+	})
+	rejects(t, `data: QueryBuilder "Query" needs fields and operators`, func() {
+		QueryBuilder("Query", fields[:1], nil, ui.NewSignalFunc(Query{}, nil), QueryBuilderOptions{})
+	})
 }

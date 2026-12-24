@@ -1,5 +1,3 @@
-//go:build demos_project
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/project"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +35,12 @@ var projectEntries2 = []Entry{
 
 func init() { register(projectEntries2...) }
 
-func demoEpic(c *ui.Context, log func(string)) {
+func projectTeam() []project.Person {
+	return []project.Person{{ID: "maya", Name: "Maya Chen"}, {ID: "daniel", Name: "Daniel Okafor"}, {ID: "priya", Name: "Priya Nair"},
+		{ID: "lucas", Name: "Lucas Martin"}, {ID: "sofia", Name: "Sofia Rossi"}}
+}
+
+func demoEpic(log func(string)) {
 	children := []project.Task{
 		{ID: "ATL-121", Title: "Cache trips in SQLite", Assignee: "Maya Chen", Done: true},
 		{ID: "ATL-122", Title: "Queue edits made offline", Assignee: "Daniel Okafor", Done: true},
@@ -44,14 +48,13 @@ func demoEpic(c *ui.Context, log func(string)) {
 		{ID: "ATL-124", Title: "Show a sync status badge", Assignee: "Lucas Martin"},
 		{ID: "ATL-125", Title: "Background sync on iOS", Assignee: "Sofia Rossi"},
 	}
-	ui.Column(c).Width(440).Children(func() {
-		project.Epic(c, "Offline mode for saved trips", children, project.EpicOptions{Key: "ATL-120 · Epic"})
+	projectWide(440, func() {
+		project.Epic("Offline mode for saved trips", children, project.EpicOptions{Key: "ATL-120 · Epic"})
 	})
 }
 
-func demoDependencies(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	opened := textState(root, "opened", "")
+func demoDependencies(log func(string)) {
+	opened := ui.NewSignal("")
 	blockedBy := []project.Link{
 		{Key: "ATL-151", Title: "Crash when opening a shared map link", Status: project.Doing},
 		{Key: "ATL-138", Title: "Migrate push tokens", Status: project.Done},
@@ -60,249 +63,220 @@ func demoDependencies(c *ui.Context, log func(string)) {
 		{Key: "ATL-160", Title: "Public beta release", Status: project.Todo},
 		{Key: "ATL-163", Title: "App Store screenshots", Status: project.Todo},
 	}
-	root.Children(func() {
-		if project.Dependencies(c, blockedBy, blocks, opened, project.DependenciesOptions{}).Changed() {
-			log("opened " + *opened)
-		}
+	projectWide(420, func() {
+		project.Dependencies(blockedBy, blocks, opened, project.DependenciesOptions{}).OnChange(func() { log("opened " + opened.Peek()) })
 	})
 }
 
-func demoWatchers(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	watching := boolState(root, "watching", false)
-	root.Children(func() {
-		if project.Watchers(c, []string{"Maya Chen", "Daniel Okafor", "Priya Nair"}, watching, project.WatchersOptions{}).Changed() {
-			log("watching " + fmt.Sprint(*watching))
-		}
+func demoWatchers(log func(string)) {
+	watching := ui.NewSignal(false)
+	projectWide(400, func() {
+		project.Watchers(projectTeam()[:3], watching, project.WatchersOptions{}).OnChange(func() { log(fmt.Sprint("watching ", watching.Peek())) })
 	})
 }
 
-func demoWorkload(c *ui.Context, log func(string)) {
+func demoWorkload(log func(string)) {
 	people := []project.WorkloadPerson{
-		{Name: "Maya Chen", Role: "iOS", Load: 0.72},
-		{Name: "Daniel Okafor", Role: "Backend", Load: 1.15},
-		{Name: "Priya Nair", Role: "Design", Load: 0.9},
-		{Name: "Lucas Martin", Role: "Android", Load: 0.55},
-		{Name: "Sofia Rossi", Role: "QA", Load: 0.8},
+		{ID: "maya", Name: "Maya Chen", Role: "iOS", Load: 0.72},
+		{ID: "daniel", Name: "Daniel Okafor", Role: "Backend", Load: 1.15},
+		{ID: "priya", Name: "Priya Nair", Role: "Design", Load: 0.9},
+		{ID: "lucas", Name: "Lucas Martin", Role: "Android", Load: 0.55},
+		{ID: "sofia", Name: "Sofia Rossi", Role: "QA", Load: 0.8},
 	}
-	ui.Column(c).Width(420).Children(func() { project.Workload(c, people, project.WorkloadOptions{}) })
+	projectWide(420, func() { project.Workload(people, project.WorkloadOptions{}) })
 }
 
-func demoProjectCard(c *ui.Context, log func(string)) {
-	members := []string{"Maya Chen", "Daniel Okafor", "Priya Nair", "Lucas Martin", "Sofia Rossi"}
-	ui.Column(c).Width(360).Children(func() {
-		project.ProjectCard(c, "Atlas mobile 2.0", members, 0.64, project.ProjectCardOptions{
+func demoProjectCard(log func(string)) {
+	projectWide(360, func() {
+		project.ProjectCard("Atlas mobile 2.0", projectTeam(), 0.64, project.ProjectCardOptions{
 			Description: "Offline trips, faster maps and a new onboarding.", Due: "Nov 12"})
 	})
 }
 
-func demoProjectHeader(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	tab := textState(root, "tab", "Board")
-	tabs := []string{"Overview", "Board", "Timeline", "Docs", "Releases"}
-	root.Children(func() {
-		o := project.ProjectHeaderOptions{Subtitle: "Travel planner for iOS and Android"}
-		if project.ProjectHeader(c, "Atlas mobile 2.0", tab, tabs, o).Changed() {
-			log("tab " + *tab)
-		}
+func demoProjectHeader(log func(string)) {
+	tab := ui.NewSignal("board")
+	tabs := []project.ProjectTab{{ID: "overview", Label: "Overview"}, {ID: "board", Label: "Board"}, {ID: "timeline", Label: "Timeline"},
+		{ID: "docs", Label: "Docs"}, {ID: "releases", Label: "Releases"}}
+	projectWide(480, func() {
+		project.ProjectHeader("Atlas mobile 2.0", tab, tabs, project.ProjectHeaderOptions{Subtitle: "Travel planner for iOS and Android"}).
+			OnChange(func() { log("tab " + tab.Peek()) })
 	})
 }
 
-func demoProjectChecklist(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	items := ui.Local(root, "items", func() []project.ChecklistItem {
-		return []project.ChecklistItem{
-			{ID: "strings", Title: "Freeze strings for translation", Done: true},
-			{ID: "regression", Title: "Run the full regression suite", Done: true},
-			{ID: "screens", Title: "Update App Store screenshots"},
-			{ID: "notes", Title: "Write release notes"},
-			{ID: "support", Title: "Brief the support team"},
-		}
-	})
-	root.Children(func() {
-		if project.Checklist(c, items, project.ChecklistOptions{Title: "Launch checklist"}).Changed() {
+func demoProjectChecklist(log func(string)) {
+	items := ui.NewSignalFunc([]project.ChecklistItem{
+		{ID: "strings", Title: "Freeze strings for translation", Done: true},
+		{ID: "regression", Title: "Run the full regression suite", Done: true},
+		{ID: "screens", Title: "Update App Store screenshots"},
+		{ID: "notes", Title: "Write release notes"},
+		{ID: "support", Title: "Brief the support team"},
+	}, nil)
+	projectWide(400, func() {
+		project.Checklist(items, project.ChecklistOptions{Title: "Launch checklist"}).OnChange(func() {
 			done := 0
-			for _, item := range *items {
+			for _, item := range items.Peek() {
 				if item.Done {
 					done++
 				}
 			}
-			log(fmt.Sprintf("items %d, %d done", len(*items), done))
-		}
+			log(fmt.Sprintf("items %d, %d done", len(items.Peek()), done))
+		})
 	})
 }
 
-func demoRetro(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	columns := ui.Local(root, "columns", func() []project.RetroColumn {
-		return []project.RetroColumn{
-			{Title: "Went well", Cards: []string{"Offline sync landed a week early", "Design reviews took a day, not three"}},
-			{Title: "To improve", Cards: []string{"Flaky UI tests blocked merges twice"}},
-			{Title: "Action items", Cards: []string{"Quarantine flaky tests by Friday"}},
-		}
-	})
-	root.Children(func() {
-		if project.Retro(c, columns, project.RetroOptions{}).Changed() {
-			counts := make([]int, len(*columns))
-			for i, column := range *columns {
-				counts[i] = len(column.Cards)
+func demoRetro(log func(string)) {
+	columns := ui.NewSignalFunc([]project.RetroColumn{
+		{ID: "well", Title: "Went well", Cards: []project.RetroCard{{ID: "sync", Text: "Offline sync landed a week early"},
+			{ID: "reviews", Text: "Design reviews took a day, not three"}}},
+		{ID: "improve", Title: "To improve", Cards: []project.RetroCard{{ID: "flaky", Text: "Flaky UI tests blocked merges twice"}}},
+		{ID: "actions", Title: "Action items", Cards: []project.RetroCard{{ID: "quarantine", Text: "Quarantine flaky tests by Friday"}}},
+	}, nil)
+	projectWide(520, func() {
+		project.Retro(columns, project.RetroOptions{}).OnChange(func() {
+			counts := []int{}
+			for _, column := range columns.Peek() {
+				counts = append(counts, len(column.Cards))
 			}
 			log(fmt.Sprintf("cards %v", counts))
-		}
+		})
 	})
 }
 
-func demoVote(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	cards := []string{"Fix the flaky UI tests", "Ship dark mode first", "Weekly design office hours", "Move stand-up to 9:45"}
-	votes := ui.Local(root, "votes", func() []int { return []int{4, 2, 1, 0} })
-	root.Children(func() {
-		if project.Vote(c, cards, votes, project.VoteOptions{Title: "Next sprint focus"}).Changed() {
-			log(fmt.Sprintf("votes %v", *votes))
-		}
+func demoVote(log func(string)) {
+	cards := []project.VoteCard{{ID: "flaky", Text: "Fix the flaky UI tests"}, {ID: "dark", Text: "Ship dark mode first"},
+		{ID: "hours", Text: "Weekly design office hours"}, {ID: "standup", Text: "Move stand-up to 9:45"}}
+	votes := ui.NewSignalFunc([]int{4, 2, 1, 0}, nil)
+	projectWide(420, func() {
+		project.Vote(cards, votes, project.VoteOptions{Title: "Next sprint focus"}).OnChange(func() { log(fmt.Sprintf("votes %v", votes.Peek())) })
 	})
 }
 
-func demoStandUp(c *ui.Context, log func(string)) {
+func demoStandUp(log func(string)) {
 	people := []project.StandUpPerson{
-		{Name: "Maya Chen", Yesterday: "Finished the SQLite trip cache", Today: "Pair with Priya on the sync badge"},
-		{Name: "Daniel Okafor", Yesterday: "Reproduced the shared link crash", Today: "Guard the deep link router",
+		{ID: "maya", Name: "Maya Chen", Yesterday: "Finished the SQLite trip cache", Today: "Pair with Priya on the sync badge"},
+		{ID: "daniel", Name: "Daniel Okafor", Yesterday: "Reproduced the shared link crash", Today: "Guard the deep link router",
 			Blockers: "Waiting on staging push certificates"},
-		{Name: "Priya Nair", Yesterday: "Reviewed onboarding copy", Today: "Final sync badge states"},
+		{ID: "priya", Name: "Priya Nair", Yesterday: "Reviewed onboarding copy", Today: "Final sync badge states"},
 	}
-	ui.Column(c).Width(440).Children(func() { project.StandUp(c, people, project.StandUpOptions{}) })
+	projectWide(440, func() { project.StandUp(people, project.StandUpOptions{}) })
 }
 
-func demoDocCard(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(380).Gap(8).Children(func() {
-		project.DocCard(c, "Offline sync design", "2h ago", project.DocCardOptions{Author: "Priya Nair",
+func demoDocCard(log func(string)) {
+	ui.Column().Style(s.Width(380), s.Gap(8)).Children(func() {
+		project.DocCard("Offline sync design", "2h ago", project.DocCardOptions{Author: "Priya Nair",
 			Preview: "How trips, edits and conflicts move between the device and the server."})
-		project.DocCard(c, "Release 2.0 runbook", "yesterday", project.DocCardOptions{Author: "Daniel Okafor", Icon: "notebook-pen"})
+		project.DocCard("Release 2.0 runbook", "yesterday", project.DocCardOptions{Author: "Daniel Okafor", Icon: "notebook-pen"})
 	})
 }
 
-func demoWhiteboard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	notes := ui.Local(root, "notes", func() []project.StickyNote {
-		return []project.StickyNote{
-			{ID: "n1", Text: "Map loads slowly on 3G", X: 0.04, Y: 0.06},
-			{ID: "n2", Text: "Show trip size before download", X: 0.38, Y: 0.1},
-			{ID: "n3", Text: "Sync badge confuses testers", X: 0.68, Y: 0.05},
-			{ID: "n4", Text: "Offer a Wi-Fi only option", X: 0.12, Y: 0.55},
-			{ID: "n5", Text: "Retry quietly, then tell me", X: 0.5, Y: 0.6},
-		}
-	})
-	root.Children(func() {
-		if project.Whiteboard(c, notes).Changed() {
-			log("notes moved")
-		}
+func demoWhiteboard(log func(string)) {
+	notes := ui.NewSignalFunc([]project.StickyNote{
+		{ID: "n1", Text: "Map loads slowly on 3G", X: 0.04, Y: 0.06},
+		{ID: "n2", Text: "Show trip size before download", X: 0.38, Y: 0.1},
+		{ID: "n3", Text: "Sync badge confuses testers", X: 0.68, Y: 0.05},
+		{ID: "n4", Text: "Offer a Wi-Fi only option", X: 0.12, Y: 0.55},
+		{ID: "n5", Text: "Retry quietly, then tell me", X: 0.5, Y: 0.6},
+	}, nil)
+	projectWide(520, func() { project.Whiteboard(notes).OnChange(func() { log("notes moved") }) })
+}
+
+func demoMindMap(log func(string)) {
+	branches := ui.NewSignalFunc([]project.Branch{{ID: "offline", Name: "Offline"}, {ID: "maps", Name: "Maps"},
+		{ID: "onboarding", Name: "Onboarding"}, {ID: "sharing", Name: "Sharing"}, {ID: "widgets", Name: "Widgets"}}, nil)
+	more := []project.Branch{{ID: "dark", Name: "Dark mode"}, {ID: "payments", Name: "Payments"}, {ID: "search", Name: "Search"}}
+	added := ui.NewSignal(-1)
+	projectWide(480, func() {
+		project.MindMap("Atlas 2.0", branches, added, project.MindMapOptions{}).OnChange(func() {
+			now := branches.Peek()
+			branches.Set(append(now[:len(now):len(now)], more[len(now)-5]))
+			log(fmt.Sprint("branches ", len(now)+1))
+			added.Set(-1)
+		})
 	})
 }
 
-func demoMindMap(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	branches := ui.Local(root, "branches", func() []string { return []string{"Offline", "Maps", "Onboarding", "Sharing", "Widgets"} })
-	added := intState(root, "added", -1)
-	more := []string{"Dark mode", "Payments", "Search"}
-	root.Children(func() {
-		if project.MindMap(c, "Atlas 2.0", *branches, added, project.MindMapOptions{}).Changed() {
-			*branches = append(*branches, more[len(*branches)-5])
-			log("branches " + fmt.Sprint(len(*branches)))
-			*added = -1
-		}
-	})
-}
-
-func demoOKR(c *ui.Context, log func(string)) {
+func demoOKR(log func(string)) {
 	results := []project.KeyResult{
-		{Title: "Ship offline mode to every user", Current: 64, Target: 100},
-		{Title: "Reach a 4.7 App Store rating", Current: 4.5, Target: 4.7},
-		{Title: "Grow weekly active planners to 40,000", Current: 26500, Target: 40000},
+		{ID: "ship", Title: "Ship offline mode to every user", Current: 64, Target: 100},
+		{ID: "rating", Title: "Reach a 4.7 App Store rating", Current: 4.5, Target: 4.7},
+		{ID: "grow", Title: "Grow weekly active planners to 40,000", Current: 26500, Target: 40000},
 	}
-	ui.Column(c).Width(440).Children(func() {
-		project.OKR(c, "Make Atlas the fastest way to plan a trip", results, project.OKROptions{Owner: "Maya Chen", Period: "Q4 2026"})
+	projectWide(440, func() {
+		project.OKR("Make Atlas the fastest way to plan a trip", results, project.OKROptions{Owner: "Maya Chen", Period: "Q4 2026"})
 	})
 }
 
-func demoRisks(c *ui.Context, log func(string)) {
+func demoRisks(log func(string)) {
 	risks := []project.Risk{
-		{Title: "App Store review delay", Likelihood: 3, Impact: 5},
-		{Title: "Push certificates expire", Likelihood: 2, Impact: 4},
-		{Title: "Map tile costs spike", Likelihood: 3, Impact: 3},
-		{Title: "Designer on leave", Likelihood: 4, Impact: 2},
-		{Title: "Offline data loss", Likelihood: 1, Impact: 5},
+		{ID: "review", Title: "App Store review delay", Likelihood: 3, Impact: 5},
+		{ID: "push", Title: "Push certificates expire", Likelihood: 2, Impact: 4},
+		{ID: "tiles", Title: "Map tile costs spike", Likelihood: 3, Impact: 3},
+		{ID: "leave", Title: "Designer on leave", Likelihood: 4, Impact: 2},
+		{ID: "loss", Title: "Offline data loss", Likelihood: 1, Impact: 5},
 	}
-	ui.Column(c).Width(440).Children(func() { project.Risks(c, risks, project.RisksOptions{}) })
+	projectWide(440, func() { project.Risks(risks, project.RisksOptions{}) })
 }
 
-func demoChanges(c *ui.Context, log func(string)) {
+func demoChanges(log func(string)) {
 	entries := []project.Change{
-		{Who: "Daniel Okafor", Text: "created the issue", Time: "Oct 19"},
-		{Who: "Maya Chen", Text: "set priority", Time: "Oct 19", From: "Medium", To: "Urgent"},
-		{Who: "Daniel Okafor", Text: "moved it", Time: "Oct 21", From: "To do", To: "In progress"},
-		{Who: "Priya Nair", Text: "attached a screen recording", Time: "Oct 22"},
-		{Text: "Linked to release v2.0.0", Time: "Oct 23"},
+		{ID: "e1", Who: "Daniel Okafor", Text: "created the issue", Time: "Oct 19"},
+		{ID: "e2", Who: "Maya Chen", Text: "set priority", Time: "Oct 19", From: "Medium", To: "Urgent"},
+		{ID: "e3", Who: "Daniel Okafor", Text: "moved it", Time: "Oct 21", From: "To do", To: "In progress"},
+		{ID: "e4", Who: "Priya Nair", Text: "attached a screen recording", Time: "Oct 22"},
+		{ID: "e5", Text: "Linked to release v2.0.0", Time: "Oct 23"},
 	}
-	ui.Column(c).Width(420).Children(func() { project.Changes(c, entries, project.ChangesOptions{}) })
+	projectWide(420, func() { project.Changes(entries, project.ChangesOptions{}) })
 }
 
-func demoRelease(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	shipped := boolState(root, "shipped", false)
+func demoRelease(log func(string)) {
+	shipped := ui.NewSignal(false)
 	items := []project.ReleaseItem{
-		{Kind: project.ReleaseAdded, Text: "Offline mode for saved trips"},
-		{Kind: project.ReleaseAdded, Text: "Dark mode across every screen"},
-		{Kind: project.ReleaseFixed, Text: "Crash when opening a shared map link"},
-		{Kind: project.ReleaseChanged, Text: "Faster map tiles on slow networks"},
+		{ID: "offline", Kind: project.ReleaseAdded, Text: "Offline mode for saved trips"},
+		{ID: "dark", Kind: project.ReleaseAdded, Text: "Dark mode across every screen"},
+		{ID: "crash", Kind: project.ReleaseFixed, Text: "Crash when opening a shared map link"},
+		{ID: "tiles", Kind: project.ReleaseChanged, Text: "Faster map tiles on slow networks"},
 	}
-	root.Children(func() {
-		if project.Release(c, "v2.0.0", items, shipped, project.ReleaseOptions{Date: "Planned for Nov 12"}).Changed() {
-			log("shipped")
-		}
+	projectWide(420, func() {
+		project.Release("v2.0.0", items, shipped, project.ReleaseOptions{Date: "Planned for Nov 12"}).OnChange(func() { log("shipped") })
 	})
 }
 
-func demoTeamLoad(c *ui.Context, log func(string)) {
+func demoTeamLoad(log func(string)) {
 	weeks := []project.TeamWeek{
-		{Person: "Maya Chen", Loads: []float64{0.7, 0.85, 0.9, 0.6}},
-		{Person: "Daniel Okafor", Loads: []float64{1.1, 1.2, 0.95, 0.8}},
-		{Person: "Priya Nair", Loads: []float64{0.9, 0.6, 0.5, 0.4}},
-		{Person: "Lucas Martin", Loads: []float64{0.5, 0.7, 1.05, 0.9}},
-		{Person: "Sofia Rossi", Loads: []float64{0.6, 0.8, 0.9, 1}},
+		{ID: "maya", Person: "Maya Chen", Loads: []float64{0.7, 0.85, 0.9, 0.6}},
+		{ID: "daniel", Person: "Daniel Okafor", Loads: []float64{1.1, 1.2, 0.95, 0.8}},
+		{ID: "priya", Person: "Priya Nair", Loads: []float64{0.9, 0.6, 0.5, 0.4}},
+		{ID: "lucas", Person: "Lucas Martin", Loads: []float64{0.5, 0.7, 1.05, 0.9}},
+		{ID: "sofia", Person: "Sofia Rossi", Loads: []float64{0.6, 0.8, 0.9, 1}},
 	}
-	ui.Column(c).Width(480).Children(func() {
-		project.TeamLoad(c, weeks, project.TeamLoadOptions{Weeks: []string{"Oct 26", "Nov 2", "Nov 9", "Nov 16"}})
+	projectWide(480, func() {
+		project.TeamLoad(weeks, project.TeamLoadOptions{Weeks: []string{"Oct 26", "Nov 2", "Nov 9", "Nov 16"}})
 	})
 }
 
-func demoTemplates(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	selected := intState(root, "selected", 0)
+func demoTemplates(log func(string)) {
+	selected := ui.NewSignal("kanban")
 	templates := []project.Template{
-		{Title: "Kanban board", Description: "To do, doing, done lanes for steady work.", Icon: "kanban"},
-		{Title: "Sprint planning", Description: "Two-week sprints with a backlog and burndown.", Icon: "zap"},
-		{Title: "Product launch", Description: "Checklist, risks and a release plan.", Icon: "rocket"},
-		{Title: "Bug triage", Description: "Sort incoming bugs by priority and owner.", Icon: "bug"},
+		{ID: "kanban", Title: "Kanban board", Description: "To do, doing, done lanes for steady work.", Icon: "kanban"},
+		{ID: "sprint", Title: "Sprint planning", Description: "Two-week sprints with a backlog and burndown.", Icon: "zap"},
+		{ID: "launch", Title: "Product launch", Description: "Checklist, risks and a release plan.", Icon: "rocket"},
+		{ID: "triage", Title: "Bug triage", Description: "Sort incoming bugs by priority and owner.", Icon: "bug"},
 	}
-	root.Children(func() {
-		if project.Templates(c, templates, selected).Changed() {
-			log("selected " + fmt.Sprint(*selected))
-		}
+	projectWide(460, func() {
+		project.Templates(templates, selected).OnChange(func() { log("selected " + selected.Peek()) })
 	})
 }
 
-func demoQuickAdd(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	title, created := textState(root, "title", "Write release notes tomorrow"), boolState(root, "created", false)
-	due := ui.Local(root, "due", func() time.Time { return time.Time{} })
-	root.Children(func() {
-		root, add := project.QuickAdd(c, title, due, created, project.QuickAddOptions{})
-		if root.Changed() {
-			log("draft " + fmt.Sprint(utf8.RuneCountInString(*title)) + " runes")
-		}
-		if add.Changed() {
-			log("created " + due.Format("2006-01-02"))
-			*title, *created = "", false
-		}
+func demoQuickAdd(log func(string)) {
+	title, created, due := ui.NewSignal("Write release notes tomorrow"), ui.NewSignal(false), ui.NewSignal(time.Time{})
+	projectWide(440, func() {
+		project.QuickAdd(title, due, created, project.QuickAddOptions{}).OnChange(func() {
+			log(fmt.Sprint("draft ", utf8.RuneCountInString(title.Peek()), " runes"))
+			if created.Peek() {
+				log("created " + due.Peek().Format("2006-01-02"))
+				title.Set("")
+				created.Set(false)
+			}
+		})
 	})
 }

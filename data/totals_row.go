@@ -1,9 +1,8 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/motion"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,19 +13,26 @@ type TotalsRowOptions struct {
 }
 
 // TotalsRow is a footer of column sums; digits roll.
-func TotalsRow(c *ui.Context, label string, cols []Column, sums []int64, o TotalsRowOptions) ui.Element {
+func TotalsRow(label string, cols []Column, sums func() []int64, o TotalsRowOptions) ui.Element {
 	columns("TotalsRow", label, cols)
-	if len(sums) != len(cols)-1 {
-		panic(fmt.Sprintf("data: TotalsRow %q needs a sum per column after the first", label))
+	bad := who("TotalsRow", label) + " needs a sum per column after the first"
+	if sums == nil {
+		panic(bad)
 	}
+	needs(bad, func() bool { return len(sums()) == len(cols)-1 })
 	def(&o.Total, "Total")
-	t := c.Theme()
-	root := ui.Row(c).Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Role(ui.RoleGroup).Label(label)
-	return line(c, root, cols, nil, func(col int) {
-		if col == 0 {
-			ui.Text(c, o.Total).Bold()
-			return
-		}
-		motion.RollingDigits(c, sums[col-1]).FontSize(t.Rem(1))
+	return frame(label).Style(s.Radius(0), s.BorderWidth(1, 0, 0, 0), s.Background(s.Palette.Surface)).Children(func() {
+		line(slots(cols), nil, func(col int) {
+			if col == 0 {
+				ui.Text(o.Total).Style(bold)
+				return
+			}
+			motion.RollingDigits(func() int64 {
+				if now := sums(); valid(col-1, len(now)) {
+					return now[col-1]
+				}
+				panic(bad)
+			}).Style(rem(1))
+		})
 	})
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,80 +15,118 @@ import (
 type TimeTrackerOptions struct{ Start, Stop, Task, Running, Paused string }
 
 // TimeTracker starts and stops with total; cue Toggle.
-func TimeTracker(c *ui.Context, running *bool, total *time.Duration, o TimeTrackerOptions) ui.Element {
-	if running == nil || total == nil || *total < 0 {
-		panic("project: TimeTracker needs state")
+func TimeTracker(running *ui.Signal[bool], total *ui.Signal[time.Duration], o TimeTrackerOptions) ui.Element {
+	const bad = "project: TimeTracker needs state"
+	if running == nil || total == nil {
+		panic(bad)
 	}
 	def(&o.Start, "Start")
 	def(&o.Stop, "Stop")
 	def(&o.Task, "Time tracked")
 	def(&o.Running, "Running")
 	def(&o.Paused, "Paused")
-	t := c.Theme()
-	root := card(c).Row().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3))
-	started := ui.Local(root, "started", func() time.Time { return time.Time{} })
-	wasRunning := ui.Local(root, "wasRunning", func() bool { return *running })
-	if *running != *wasRunning {
-		if *running {
-			*started = c.Now()
+	saved := ui.NewMemo(func() time.Duration {
+		d := total.Get()
+		if d < 0 {
+			panic(bad)
 		}
-		*wasRunning = *running
-	}
-	if *running && (*started).IsZero() {
-		*started = c.Now()
-	}
-	// Seconds add without overflow; Durations near the limit would not.
-	secs := int64(*total / time.Second)
-	if *running {
-		elapsed := c.Now().Sub(*started)
-		frac := *total%time.Second + elapsed%time.Second
-		secs += int64(elapsed/time.Second) + int64(frac/time.Second)
-		c.After(time.Second - frac%time.Second)
-	}
-	ink := t.TextMuted.Mix(t.Success, unit(*running))
-	root.Children(func() {
-		ui.Box(c).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(999).
-			Background(root.AnimateColor("tile", ink.Alpha(0.14), ui.Snappy)).TextColor(root.AnimateColor("tint", ink, ui.Snappy)).
-			Children(func() { glyph(c, "timer", 18) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, o.Task).FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
-				state := o.Paused
-				if *running {
-					state = o.Running
-				}
-				c.Key(*running)
-				kit.Arrive(tag(c, state, ink), ui.Pose{Scale: 0.8, Fade: 1}, 0)
-			})
-			ui.Text(c, fmt.Sprintf("%d:%02d:%02d", secs/3600, secs/60%60, secs%60)).Font("monospace").FontSize(t.Rem(1.4)).Bold()
-		})
-		name, icon, fill := o.Start, "play", t.Accent
-		if *running {
-			name, icon, fill = o.Stop, "square", t.Danger
-		}
-		c.Key("toggle")
-		b := kit.Press(ui.ButtonBase(c).Label(name).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(999).TextColor(t.AccentText))
-		b.Background(b.AnimateColor("bg", fill.Mix(t.Text, 0.12*unit(b.Hovered())), ui.Snappy))
-		b.Children(func() {
-			c.Key(icon)
-			kit.Arrive(glyph(c, icon, 16), ui.Pose{Scale: 0.5, Rotate: -45, Fade: 1}, 0)
-		})
-		if b.Clicked() {
-			if *running {
-				elapsed := c.Now().Sub(*started)
-				if elapsed > time.Duration(math.MaxInt64)-*total {
-					panic("project: TimeTracker total overflow")
-				}
-				*total += elapsed
-				*running = false
-			} else {
-				*started = c.Now()
-				*running = true
-			}
-			root.SetChanged()
-			sound.Play(sound.Toggle)
-			kit.Log("TimeTracker", "toggled", "running", *running)
-		}
+		return d
 	})
-	return root
+	c := ui.Current()
+	since := ui.NewMemo(func() time.Time {
+		if running.Get() {
+			return c.Now()
+		}
+		return time.Time{}
+	})
+	run := func(from time.Time) time.Duration {
+		if from.IsZero() {
+			return 0
+		}
+		return c.Now().Sub(from)
+	}
+	beat, stop := ui.NewSignal(0), func() {}
+	// wait beats at the next whole second while running.
+	var wait func()
+	wait = func() {
+		stop()
+		stop = func() {}
+		if running.Peek() {
+			frac := total.Peek()%time.Second + run(since.Peek())%time.Second
+			stop = c.After(time.Second-frac%time.Second, func() {
+				beat.Set(beat.Peek() + 1)
+				wait()
+			})
+		}
+	}
+	wait()
+	ui.OnCleanup(func() { stop() })
+	ui.Watch(running.Get, func(bool, bool) { wait() })
+	ui.Watch(total.Get, func(time.Duration, time.Duration) { wait() })
+	// Seconds add without overflow; Durations near the limit would not.
+	secs := func() int64 {
+		beat.Get()
+		sum, more := saved.Get(), run(since.Get())
+		return int64(sum/time.Second) + int64(more/time.Second) + int64((sum%time.Second+more%time.Second)/time.Second)
+	}
+	root := card(across, s.Gap(12), s.Padding(12))
+	toggle := func() {
+		if running.Peek() {
+			more := run(since.Peek())
+			if more > time.Duration(math.MaxInt64)-total.Peek() {
+				panic("project: TimeTracker total overflow")
+			}
+			total.Set(total.Peek() + more)
+			running.Set(false)
+		} else {
+			running.Set(true)
+		}
+		root.SetChanged()
+		sound.Play(sound.Toggle)
+		kit.Log("TimeTracker", "toggled", "running", running.Peek())
+	}
+	return root.Children(func() {
+		ui.Box().BaseStyle(centered, s.Size(40)).Style(kept, s.Radius(999), eased, muted, s.Background(s.Palette.TextMuted.Alpha(0.14)),
+			s.When(running, s.TextColor(s.Palette.Success), s.Background(s.Palette.Success.Alpha(0.14)))).Children(func() { glyph("timer", 18) })
+		ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+			ui.Box().BaseStyle(across, s.Gap(6)).Style(filled).Children(func() {
+				ui.Text(o.Task).Style(rem(0.8), bold, restLine)
+				ui.DynamicOn(running.Get, func(on bool) {
+					text, ink := o.Paused, s.Palette.TextMuted
+					if on {
+						text, ink = o.Running, s.Palette.Success
+					}
+					kit.Arrive(tag(func() string { return text }, always(ink)), kit.From{Scale: 0.8, Fade: 1}, 0)
+				})
+			})
+			ui.Text(func() string {
+				n := secs()
+				return fmt.Sprintf("%d:%02d:%02d", n/3600, n/60%60, n%60)
+			}).Style(s.Font("monospace"), rem(1.4), bold)
+		})
+		fill := func() s.Color {
+			if running.Get() {
+				return s.Palette.Danger
+			}
+			return s.Palette.Accent
+		}
+		kit.Press(ui.ButtonBase().BaseStyle(centered, s.Size(40)).Style(kept, s.Radius(999), s.TextColor(s.Palette.AccentText), s.Background(fill),
+			s.Dynamic(func() s.Attr {
+				t := c.Theme()
+				return s.Hover(s.Background(t.Resolve(fill()).Mix(t.Resolve(s.Palette.Text), 0.12)))
+			}))).Label(func() string {
+			if running.Get() {
+				return o.Stop
+			}
+			return o.Start
+		}).OnClick(toggle).Children(func() {
+			ui.DynamicOn(running.Get, func(on bool) {
+				mark := "play"
+				if on {
+					mark = "square"
+				}
+				turnIn(glyph(mark, 16), 0.5, -45)
+			})
+		})
+	})
 }

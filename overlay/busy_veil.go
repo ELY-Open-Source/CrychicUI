@@ -1,24 +1,33 @@
 package overlay
 
 import (
+	"reflect"
+
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // BusyVeil covers content with a spinner and message while busy.
-func BusyVeil(c *ui.Context, busy bool, message string, content func()) ui.Element {
-	if message == "" || content == nil {
+func BusyVeil[B ui.BoolValue, M ui.StringValue](busy B, message M, content func()) ui.Element {
+	if blank(message) || content == nil {
 		panic("overlay: BusyVeil needs a message and content")
 	}
-	t := c.Theme()
-	root := ui.Box(c)
-	cover(c, root, busy, 0, content, func() {
-		ui.Column(c).FillWidth().FillHeight().Center().Gap(t.Space(2)).Padding(t.Space(4)).Radius(t.Radius).
-			Background(t.Background.Alpha(0.85)).Role(ui.RoleStatus).Label(message).Children(func() {
-			feedback.Spin(c, message, feedback.SpinOptions{})
-			ui.Text(c, message).TextColor(t.TextMuted)
+	nonNil("BusyVeil", "busy", busy)
+	on := follow[bool](busy)
+	if on == nil {
+		fixed := reflect.ValueOf(busy).Bool()
+		on = func() bool { return fixed }
+	}
+	moved(on, "BusyVeil")
+	return ui.Box().Busy(on).Children(func() {
+		cover(on, sharp, content, func() {
+			ui.Column().BaseStyle(veilBase).Style(filled, s.Height(s.Fill), s.Radius(kit.Radius(1)), s.Background(s.Palette.Background.Alpha(0.85))).
+				Role(ui.RoleStatus).Label(message).Children(func() {
+				feedback.Spin(current(message), feedback.SpinOptions{}).Label(message)
+				kit.Muted(message)
+			})
 		})
 	})
-	moved(root, busy, "BusyVeil")
-	return root
 }

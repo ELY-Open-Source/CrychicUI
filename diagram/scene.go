@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,16 +21,17 @@ type scene struct {
 
 // run is ink under one transform.
 type run struct {
-	t     ui.Transform
+	t     ui.Matrix
 	marks []mark
 }
 
 // mark is a path, or a line of text.
 type mark struct {
 	path         *ui.Path
-	fill, stroke ui.Color
+	fill, stroke s.Color
 	width        float32
 	text         *ui.TextLayout
+	spans        []ui.Span
 	x, y, halo   float32
 }
 
@@ -44,6 +46,7 @@ type frame struct {
 type line struct {
 	x, y   float32
 	anchor string
+	fill   s.Color
 	spans  []ui.Span
 }
 
@@ -61,7 +64,7 @@ type walker struct {
 // parse reads pele-go's SVG; size is its font size.
 func parse(svg string, pal palette, size float32, font string) (*scene, error) {
 	w := &walker{pal: pal, font: font}
-	root := style{fill: ui.RGB(0, 0, 0), fillA: 1, strokeA: 1, alpha: 1, width: 1, cap: ui.ButtCap, join: ui.MiterJoin,
+	root := style{t: ui.Identity, fill: s.RGB(0, 0, 0), fillA: 1, strokeA: 1, alpha: 1, width: 1, cap: ui.ButtCap, join: ui.MiterJoin,
 		size: size, root: size, family: font, anchor: "start"}
 	dec := xml.NewDecoder(strings.NewReader(svg))
 	for {
@@ -220,29 +223,32 @@ func (w *walker) breakLine(text bool) error {
 }
 
 // chars keeps a title, or adds a span.
-func (w *walker) chars(s string) {
+func (w *walker) chars(text string) {
 	if len(w.stack) == 0 {
 		return
 	}
 	f := w.top()
 	switch {
 	case f.name == "title" && len(w.stack) == 2:
-		w.out.title += s
+		w.out.title += text
 	// MyGo reads size zero as unset: draw nothing.
 	case f.st.size > 0 && (f.name == "text" || f.name == "tspan"):
 		st := &f.st
-		sp := ui.Span{Font: st.family, Size: st.size, Weight: st.weight, Italic: st.italic, Underline: st.underline,
-			Strikethrough: st.struck, BaselineShift: st.shift, Color: st.fill.Alpha(st.fillA * st.alpha)}
-		if sp.Color.A == 0 {
-			sp.Color = st.stroke.Alpha(st.strokeA * st.alpha)
+		fill := st.fill.Alpha(st.fillA * st.alpha)
+		if fill.A == 0 {
+			fill = st.stroke.Alpha(st.strokeA * st.alpha)
 		}
+		look := s.Of(st.font(), s.Underline(st.underline), s.Strikethrough(st.struck), s.BaselineShift(st.shift), s.TextColor(fill))
 		l := &w.lines[len(w.lines)-1]
-		for _, word := range words(s, st.word != 0) {
-			sp.Text, sp.LetterSpacing = word, st.spacing
+		if len(l.spans) == 0 {
+			l.fill = fill
+		}
+		for _, word := range cut(text, st.word != 0) {
+			spacing := st.spacing
 			if word == " " || word == string(nbsp) {
-				sp.LetterSpacing += st.word
+				spacing += st.word
 			}
-			l.spans = append(l.spans, sp)
+			l.spans = append(l.spans, ui.Span{Text: word, Style: s.Of(look, s.LetterSpacing(spacing))})
 		}
 	}
 }
@@ -250,8 +256,8 @@ func (w *walker) chars(s string) {
 // nbsp is a word separator, as the space is.
 const nbsp = '\u00a0'
 
-// words cuts s around its spaces when they are spaced.
-func words(s string, spaced bool) []string {
+// cut cuts s around its spaces when they are spaced.
+func cut(s string, spaced bool) []string {
 	if !spaced {
 		return []string{s}
 	}
@@ -275,25 +281,27 @@ func (w *walker) close() error {
 	return nil
 }
 
+// font is the text style that lines and spans share.
+func (st *style) font() s.Attr {
+	return s.Of(s.Font(st.family), s.FontSize(st.size), s.FontWeight(st.weight), s.Italic(st.italic))
+}
+
 // text shapes the lines read and places them by anchor.
 func (w *walker) text(st *style) {
-	font := ui.Font{Family: st.family, Size: st.size, Weight: st.weight, Italic: st.italic}
 	for _, l := range w.lines {
 		if len(l.spans) == 0 {
 			continue
 		}
-		layout := ui.ShapeRichText(l.spans, font, 0)
-		rows := layout.Lines()
-		if len(rows) == 0 {
+		layout := ui.ShapeRichText(l.spans, st.font(), 0)
+		if len(layout.Lines) == 0 {
 			continue
 		}
-		width, _ := layout.Size()
-		m := mark{text: layout, x: l.x, y: l.y - rows[0].Baseline, fill: l.spans[0].Color}
+		m := mark{text: layout, spans: l.spans, x: l.x, y: l.y - layout.Lines[0].Baseline, fill: l.fill}
 		switch l.anchor {
 		case "middle":
-			m.x -= width / 2
+			m.x -= layout.Width / 2
 		case "end":
-			m.x -= width
+			m.x -= layout.Width
 		}
 		if st.fill.A == 0 {
 			m.halo = st.width / 2

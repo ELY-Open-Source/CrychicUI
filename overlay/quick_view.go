@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,29 +16,33 @@ type QuickViewOptions struct {
 }
 
 // QuickView is a preview card scaling up over its anchor.
-func QuickView(c *ui.Context, anchor ui.Element, title string, open *bool, o QuickViewOptions, content func()) ui.Element {
+func QuickView(anchor ui.Element, title string, open *ui.Signal[bool], o QuickViewOptions, content func()) ui.Element {
 	if title == "" || open == nil || content == nil {
 		panic(fmt.Sprintf("overlay: QuickView %q needs open and content", title))
 	}
+	nonNil("QuickView", "anchor", anchor)
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	if ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorCenter, ui.AnchorCenter).Width(t.Space(90)).Padding(t.Space(4)).Radius(t.Radius*1.5).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 12, 32, 0, kit.Shade(0.2))
-		kit.Arrive(panel, ui.Pose{Scale: 0.85, Fade: 1}, 0)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			if heading(c, title, o.Close).Clicked() {
-				*open = false
-				root.SetChanged()
-			}
-			content()
-		})
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	if opened, _ := moved(root, *open, "QuickView"); opened {
-		sound.Play(sound.Open)
-	}
-	return root
+	moved(open.Get, "QuickView", sound.Open)
+	changed := func() { anchor.SetChanged() }
+	ui.PopoverBase(anchor, bound(open, changed), func(panel ui.Element) {
+		panel.Label(title).BaseStyle(s.Width(360), s.Padding(16), s.Gap(12)).
+			Style(paper, edged, shadow(12, 32, 0.2), s.Radius(kit.Radius(1.5)), centeredOn(panel, anchor))
+		kit.Arrive(panel, kit.From{Scale: 0.85, Fade: 1}, 0)
+		heading(title, o.Close, closer(open, changed))
+		content()
+	}, ui.Placement{Side: ui.SideBottom, Align: s.Center})
+	return anchor
+}
+
+// centeredOn moves panel over anchor, inside the window.
+func centeredOn(panel, anchor ui.Element) s.Attr {
+	size, window := panel.Size(), ui.Current().Size()
+	return s.Y(func() float32 {
+		h, room := size.Get().Height, window.Get().Height
+		if h == 0 {
+			return 0
+		}
+		a := anchor.Bounds()
+		return max(4, min(a.Y+a.H/2-h/2, room-h-4)) - panel.LayoutBounds().Y
+	})
 }

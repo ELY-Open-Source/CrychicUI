@@ -1,16 +1,16 @@
 package data
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Result is a search result's title and snippet.
-type Result struct{ Title, Snippet string }
+type Result struct{ ID, Title, Snippet string }
 
 // ResultsOptions tune Results.
 type ResultsOptions struct {
@@ -19,49 +19,54 @@ type ResultsOptions struct {
 }
 
 // Results lists results with query words marked.
-func Results(c *ui.Context, label, query string, results []Result, chosen *int, o ResultsOptions) ui.Element {
-	if label == "" || chosen == nil || *chosen < -1 || *chosen >= len(results) {
-		panic(fmt.Sprintf("data: Results %q needs a choice or -1", label))
+func Results[Q ui.StringValue, V ui.ListValue[Result]](label string, query Q, results V, chosen *ui.Signal[string], o ResultsOptions) ui.Element {
+	name := who("Results", label)
+	bad := name + " needs a choice or -1"
+	q := str(query)
+	if label == "" || chosen == nil || q == nil {
+		panic(bad)
 	}
-	for _, r := range results {
-		if r.Title == "" {
-			panic(fmt.Sprintf("data: Results %q results need titles", label))
-		}
-	}
-	def(&o.Empty, "No results")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1)).Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		if len(results) == 0 {
-			kit.Muted(c, o.Empty).Padding(t.Space(3)).Key("empty").Transition(kit.Enter)
-			return
-		}
-		for i, r := range results {
-			c.Key(struct {
-				q string
-				i int
-			}{query, i})
-			b := ui.ButtonBase(c).Label(r.Title).FillWidth().Gap(t.Space(1)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius)
-			bg := t.SurfaceHover.Alpha(unit(b.Hovered()))
-			if i == *chosen {
-				bg = t.Accent.Alpha(0.1)
-			}
-			b.Background(b.AnimateColor("bg", bg, ui.Snappy))
-			kit.Arrive(b, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Space(0.5)).Children(func() {
-					ui.RichText(c, marked(t, r.Title, query)...).Bold().TextColor(t.Accent)
-					if r.Snippet != "" {
-						ui.RichText(c, marked(t, r.Snippet, query)...).TextColor(t.TextMuted).FontSize(t.Rem(0.9))
-					}
-				})
-			})
-			if b.Clicked() {
-				*chosen = i
-				root.SetChanged()
-				sound.Play(sound.Tap)
-				kit.Log("Results", "chose", "index", i)
+	f := owned(name, bad, results, func(r Result) string { return r.ID }, func(all []Result) {
+		for _, r := range all {
+			if r.Title == "" {
+				panic(name + " results need titles")
 			}
 		}
 	})
-	return root
+	one(bad, f, chosen)
+	def(&o.Empty, "No results")
+	// A new query brings its results in anew.
+	type found struct {
+		query string
+		Result
+	}
+	hits := func() []found {
+		var out []found
+		for _, r := range f.all() {
+			out = append(out, found{q(), r})
+		}
+		return out
+	}
+	root := ui.Column().BaseStyle(s.Gap(4)).Style(filled).Role(ui.RoleList).Label(label)
+	return root.Children(func() {
+		ui.Show(func() bool { return len(f.all()) == 0 }, func() {
+			kit.Muted(o.Empty).Style(s.Padding(kit.Space(3)), kit.Enter)
+		})
+		ui.For(hits, func(h found) [2]string { return [2]string{h.query, h.ID} }, func(h found) {
+			on := func() bool { return chosen.Get() == h.ID }
+			b := kit.OnClick(ui.ButtonBase().BaseStyle(stackBase, s.Padding(8, 12)).Label(h.Title), sound.Tap, func() {
+				if chosen.Peek() != h.ID {
+					chosen.Set(h.ID)
+					root.SetChanged()
+				}
+				kit.Log("Results", "chose", "index", f.index(h.ID))
+			}).Style(filled, s.Align(s.Start), s.TextAlign(s.Start), tinting, rounded(1), s.When(on, selected))
+			kit.Arrive(b, kit.From{Y: 8, Fade: 1}, f.after(h.ID, 40*time.Millisecond)).Children(func() {
+				highlighted(h.Title, h.query).Style(bold, s.TextColor(s.Palette.Accent))
+				if h.Snippet != "" {
+					highlighted(h.Snippet, h.query).Style(muted, rem(0.9))
+				}
+			})
+		})
+	})
 }

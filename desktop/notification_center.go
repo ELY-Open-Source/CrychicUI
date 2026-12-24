@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,88 +18,100 @@ type DesktopNote struct {
 	Time                       time.Time
 }
 
+func noteID(n DesktopNote) string { return n.ID }
+
 // NotificationCenterOptions word the panel; Time is a layout.
 type NotificationCenterOptions struct{ Title, Clear, Empty, Time string }
 
+var (
+	centerBase = s.Of(s.Gap(12), s.Padding(12))
+	clearBase  = s.Of(middle, s.Padding(4, 10))
+	noteBase   = s.Of(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(10), s.Padding(12))
+)
+
 // NotificationCenter lists notifications by app; clear cues Delete.
-func NotificationCenter(c *ui.Context, notes []DesktopNote, o NotificationCenterOptions) (root, clear ui.Element) {
+func NotificationCenter[V ui.ListValue[DesktopNote]](notes V, onClear func(), o NotificationCenterOptions) ui.Element {
 	def(&o.Title, "Notifications")
 	def(&o.Clear, "Clear all")
 	def(&o.Empty, "No notifications")
 	def(&o.Time, "15:04")
-	ids := make([]string, len(notes))
-	var apps []string
-	for i, n := range notes {
-		if strings.TrimSpace(n.App) == "" || n.Icon == "" || strings.TrimSpace(n.Title) == "" {
-			panic(fmt.Sprintf("desktop: NotificationCenter note %q needs an app, an icon and a title", n.ID))
-		}
-		ids[i] = n.ID
-		if !slices.Contains(apps, n.App) {
-			apps = append(apps, n.App)
-		}
-	}
-	unique("NotificationCenter", ids)
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Radius(t.Radius*2).Background(t.SurfaceHover).Border(1, t.Border).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{X: t.Space(4), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, o.Title).FontSize(t.Rem(0.95)).Bold().Grow(1).MinWidth(0).SingleLine()
-			clear = kit.Press(ui.ButtonBase(c).Label(o.Clear).Padding(t.Space(1), t.Space(2.5)).Radius(999).Disabled(len(notes) == 0))
-			clear.Background(clear.AnimateColor("bg", t.Background.Mix(t.Border, unit(clear.Hovered())), ui.Snappy))
-			clear.Children(func() {
-				ui.Text(c, o.Clear).FontSize(t.Rem(0.72)).Bold().Shrink(0).MaxWidth(t.Space(30)).SingleLine()
-			})
-			if clear.Clicked() {
-				sound.Play(sound.Delete)
-				kit.Log("NotificationCenter", "cleared", "count", len(notes))
+	needs("NotificationCenter", "onClear", onClear)
+	read := listed("NotificationCenter", "notes", notes, func(all []DesktopNote) {
+		for _, n := range all {
+			if blank(n.App) || n.Icon == "" || blank(n.Title) {
+				panic(fmt.Sprintf("desktop: NotificationCenter note %q needs an app, an icon and a title", n.ID))
 			}
-		})
-		if len(notes) == 0 {
-			ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(8), 0).Children(func() {
-				kit.Arrive(glyph(c, "bell-off", 24).TextColor(t.TextMuted), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-				kit.Muted(c, o.Empty).FontSize(t.Rem(0.84)).FillWidth().TextAlign(ui.Center).Wrap()
-			})
-			return
 		}
-		groups := ui.Column(c).FillWidth().Gap(t.Space(3))
-		groups.Children(func() {
-			for gi, app := range apps {
-				c.Key(strconv.Quote(app))
-				var mine []DesktopNote
-				for _, n := range notes {
+		unique("NotificationCenter", column(all, noteID))
+	})
+	none := func() bool { return len(read()) == 0 }
+	root := ui.Column().BaseStyle(centerBase).Style(filled, rounded(2), bar, edged).Role(ui.RoleGroup)
+	kit.Arrive(root, kit.From{X: 16, Fade: 1}, 0)
+	return root.Children(func() {
+		ui.Row().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			ui.Text(o.Title).Style(rem(0.95), bold, restLine)
+			clear := kit.Press(ui.ButtonBase().BaseStyle(clearBase).Label(o.Clear).
+				Style(kept, pill, surfaces(s.Palette.Background, s.Palette.Border)).Disabled(none))
+			clear.OnClick(func() {
+				sound.Play(sound.Delete)
+				kit.Log("NotificationCenter", "cleared", "count", len(ui.Untrack(read)))
+				onClear()
+			}).Children(func() {
+				ui.Text(o.Clear).BaseStyle(s.MaxWidth(120)).Style(rem(0.72), bold, hugging)
+			})
+		})
+		ui.Show(none, func() { empty("bell-off", o.Empty) }, func() { noteGroups(read, o.Time) })
+	})
+}
+
+// noteGroups lists each app's notes under its name.
+func noteGroups(read func() []DesktopNote, layout string) {
+	ui.Column().BaseStyle(s.Gap(12)).Style(filled).Children(func() {
+		stagger := kit.Stagger()
+		ui.For(func() (apps []string) {
+			for _, n := range read() {
+				if !slices.Contains(apps, n.App) {
+					apps = append(apps, n.App)
+				}
+			}
+			return apps
+		}, same, func(app string) {
+			var last []DesktopNote // for a group on its way out
+			mine := ui.NewMemoFunc(func() []DesktopNote {
+				var now []DesktopNote
+				for _, n := range read() {
 					if n.App == app {
-						mine = append(mine, n)
+						now = append(now, n)
 					}
 				}
-				g := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				kit.Stagger(c, groups, g, gi).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(0, t.Space(1)).Children(func() {
-						glyph(c, mine[0].Icon, 14).TextColor(t.TextMuted)
-						kit.Muted(c, app).FontSize(t.Rem(0.72)).Bold().Grow(1).MinWidth(0).SingleLine()
-						kit.Chip(c, strconv.Itoa(len(mine)), t.TextMuted)
-					})
-					for _, n := range mine {
-						c.Key(strconv.Quote(n.ID))
-						ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Start).Padding(t.Space(3)).Radius(t.Radius*1.5).Background(t.Background).
-							Shadow(0, 1, 3, 0, t.Text.Alpha(0.06)).Children(func() {
-							tile(c, n.Icon, t.Accent, t.Space(8))
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-								ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-									ui.Text(c, n.Title).FontSize(t.Rem(0.82)).Bold().Grow(1).MinWidth(0).SingleLine()
-									if !n.Time.IsZero() {
-										kit.Muted(c, n.Time.Format(o.Time)).FontSize(t.Rem(0.68)).Shrink(0).MaxWidth(t.Space(20)).SingleLine()
-									}
-								})
-								if n.Text != "" {
-									kit.Muted(c, n.Text).FontSize(t.Rem(0.76)).FillWidth().MaxLines(2).Wrap()
-								}
-							})
-						})
-					}
+				if len(now) > 0 {
+					last = now
+				}
+				return last
+			}, nil)
+			stagger(ui.Column().BaseStyle(s.Gap(6)).Style(filled)).Children(func() {
+				ui.Row().BaseStyle(across, s.Gap(6), s.Padding(0, 4)).Style(filled).Children(func() {
+					glyph(func() string { return mine.Get()[0].Icon }, 14).Style(muted)
+					kit.Muted(app).Style(rem(0.72), bold, restLine)
+					kit.Chip(func() string { return strconv.Itoa(len(mine.Get())) }, s.Palette.TextMuted)
 				})
-			}
+				each(mine.Get, noteID, func(_ string, note func() DesktopNote) { noteCard(note, layout) })
+			})
 		})
 	})
-	return root, clear
+}
+
+func noteCard(note func() DesktopNote, layout string) {
+	ui.Box().BaseStyle(noteBase).Style(filled, rounded(1.5), paper, faint).Children(func() {
+		tile(func() string { return note().Icon }, s.Palette.Accent, 8)
+		ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+			ui.Row().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+				ui.Text(func() string { return note().Title }).Style(rem(0.82), bold, restLine)
+				kit.Muted(func() string { return note().Time.Format(layout) }).BaseStyle(s.MaxWidth(80)).Style(rem(0.68), hugging).
+					Hidden(func() bool { return note().Time.IsZero() })
+			})
+			kit.Muted(func() string { return note().Text }).Style(rem(0.76), filled, s.MaxLines(2)).
+				Hidden(func() bool { return note().Text == "" })
+		})
+	})
 }

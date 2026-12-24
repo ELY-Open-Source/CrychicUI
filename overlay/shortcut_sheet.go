@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,10 +27,12 @@ type ShortcutGroup struct {
 type ShortcutSheetOptions struct {
 	// Close names the close button.
 	Close string
+	// OnClose runs as the user closes it.
+	OnClose func()
 }
 
 // ShortcutSheet lists shortcuts by group in a dialog.
-func ShortcutSheet(c *ui.Context, title string, groups []ShortcutGroup, open *bool, o ShortcutSheetOptions) ui.Element {
+func ShortcutSheet(title string, groups []ShortcutGroup, open *ui.Signal[bool], o ShortcutSheetOptions) {
 	if title == "" || len(groups) == 0 || open == nil {
 		panic(fmt.Sprintf("overlay: ShortcutSheet %q needs groups and open", title))
 	}
@@ -37,50 +40,39 @@ func ShortcutSheet(c *ui.Context, title string, groups []ShortcutGroup, open *bo
 		if g.Title == "" || len(g.Shortcuts) == 0 {
 			panic(fmt.Sprintf("overlay: ShortcutSheet %q groups need titles and shortcuts", title))
 		}
-		for _, s := range g.Shortcuts {
-			if s.Label == "" || len(s.Keys) == 0 {
+		for _, k := range g.Shortcuts {
+			if k.Label == "" || len(k.Keys) == 0 {
 				panic(fmt.Sprintf("overlay: ShortcutSheet %q shortcuts need labels and keys", title))
 			}
 		}
 	}
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	if dialog(c, open, t.Space(150), func() {
-		if heading(c, title, o.Close).Clicked() {
-			*open = false
-			root.SetChanged()
-		}
-		ui.Scroll(c).FillWidth().MaxHeight(t.Space(110)).Children(func() {
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(6)).Children(func() {
-				for g, grp := range groups {
-					c.Key(g)
-					col := ui.Column(c).Width(t.Space(60)).Gap(t.Space(2))
-					kit.Arrive(col, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(g)*40*time.Millisecond).Children(func() {
-						kit.Muted(c, grp.Title).Bold().FontSize(t.Rem(0.75))
-						for i, s := range grp.Shortcuts {
-							c.Key(i)
-							ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, s.Label).Grow(1)
-								ui.Row(c).Gap(t.Space(1)).Children(func() {
-									for _, k := range s.Keys {
-										typography.Kbd(c, k, false)
-									}
-								})
-							})
-						}
-					})
+	moved(open.Get, "ShortcutSheet", sound.Open, sound.Close)
+	dialog(open, o.OnClose, title, 600, func() {
+		heading(title, o.Close, closer(open, o.OnClose))
+		list := ui.Column().BaseStyle(s.MaxHeight(440)).Style(filled, s.Overflow(s.Scroll), s.Radius(kit.Radius(1)))
+		// Focusable, so that the keyboard scrolls it.
+		list.Role(ui.RoleGroup).Label(title).Focusable().FocusRingOffset(-2).Children(func() {
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(24), s.NoShrink(true)).Style(filled).Children(func() {
+				for i, g := range groups {
+					col := ui.Column().BaseStyle(s.Width(240), s.Gap(8))
+					kit.Arrive(col, kit.From{Y: 8, Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() { shortcuts(g) })
 				}
 			})
 		})
-	}).Dismissed() {
-		root.SetChanged()
+	})
+}
+
+func shortcuts(g ShortcutGroup) {
+	kit.Muted(g.Title).Style(bold, s.FontSize(kit.Rem(0.75)))
+	for _, k := range g.Shortcuts {
+		ui.Box().BaseStyle(line, s.Gap(8)).Style(filled).Children(func() {
+			ui.Text(k.Label).Style(growing)
+			ui.Box().BaseStyle(line, s.Gap(4)).Children(func() {
+				for _, key := range k.Keys {
+					typography.Kbd(key, false)
+				}
+			})
+		})
 	}
-	switch opened, closed := moved(root, *open, "ShortcutSheet"); {
-	case opened:
-		sound.Play(sound.Open)
-	case closed:
-		sound.Play(sound.Close)
-	}
-	return root
 }

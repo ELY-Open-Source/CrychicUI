@@ -1,9 +1,8 @@
-//go:build demos_overlay
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +11,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/overlay"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,360 +48,294 @@ var demoEmoji = []overlay.EmojiGroup{
 	{Title: "Food", Emoji: []overlay.Emoji{{Char: "🍎", Name: "apple"}, {Char: "🍕", Name: "pizza"}, {Char: "🍣", Name: "sushi"}, {Char: "☕", Name: "coffee"}}},
 }
 
-func demoEmojiPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	chosen := ui.Local(root, "chosen", func() string { return "" })
-	root.Children(func() {
-		if overlay.EmojiPicker(c, "Emoji", demoEmoji, chosen, overlay.EmojiPickerOptions{}).Changed() {
-			log("chose " + *chosen)
-		}
-	})
+func demoEmojiPicker(log func(string)) {
+	chosen := ui.NewSignal("")
+	overlay.EmojiPicker("Emoji", demoEmoji, chosen, overlay.EmojiPickerOptions{}).OnChange(func() { log("chose " + chosen.Peek()) })
 }
 
-func demoDropOverlay(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	files := ui.Local(root, "files", func() []string { return nil })
-	root.Children(func() {
-		if overlay.DropOverlay(c, files, overlay.DropOverlayOptions{}, func() {
-			ui.Column(c).FillWidth().Height(140).Center().Radius(c.Theme().Radius).Border(1, c.Theme().Border).Children(func() {
-				kit.Muted(c, "Drag files from your desktop here")
-			})
-		}).Changed() {
-			log(fmt.Sprint("dropped ", len(*files), " files"))
-		}
+func demoDropOverlay(log func(string)) {
+	files := ui.NewSignalFunc([]string(nil), nil)
+	ui.Column().Style(s.Width(360)).Children(func() {
+		overlay.DropOverlay(files, overlay.DropOverlayOptions{}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(140), s.Align(s.Center), s.Justify(s.Center), s.Radius(kit.Radius(1)),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() { kit.Muted("Drag files from your desktop here") })
+		}).OnChange(func() { log(fmt.Sprint("dropped ", len(files.Peek()), " files")) })
 	})
 }
 
 // veiled is sample content for the veils to cover.
-func veiled(c *ui.Context, title string) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(t.Space(4)).Gap(t.Space(2)).Radius(t.Radius).Border(1, t.Border).Children(func() {
-		ui.Text(c, title).Bold()
-		kit.Muted(c, "Quarterly revenue grew 12% on the year.")
-		button.Outline(c, "Open report")
+func veiled(title string) {
+	ui.Column().BaseStyle(s.Padding(16), s.Gap(8)).Style(s.Width(s.Fill), s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
+		Children(func() {
+			ui.Text(title).Style(s.FontWeight(s.Bold))
+			kit.Muted("Quarterly revenue grew 12% on the year.")
+			button.Outline("Open report", func() {})
+		})
+}
+
+func demoBusyVeil(log func(string)) {
+	busy := ui.NewSignal(false)
+	ui.Column().Style(s.Width(360), s.Gap(12)).Children(func() {
+		button.Outline(func() string {
+			if busy.Get() {
+				return "Finish"
+			}
+			return "Start saving"
+		}, func() {
+			busy.Set(!busy.Peek())
+			log(fmt.Sprint("busy ", busy.Peek()))
+		})
+		overlay.BusyVeil(busy, "Saving…", func() { veiled("Report") })
 	})
 }
 
-func demoBusyVeil(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(12)
-	busy := flag(root, "busy")
-	root.Children(func() {
-		word := "Start saving"
-		if *busy {
-			word = "Finish"
-		}
-		if button.Outline(c, word).Clicked() {
-			*busy = !*busy
-			log(fmt.Sprint("busy ", *busy))
-		}
-		overlay.BusyVeil(c, *busy, "Saving…", func() { veiled(c, "Report") })
-	})
-}
-
-func demoLockOverlay(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(12)
-	locked := ui.Local(root, "locked", func() bool { return true })
-	root.Children(func() {
-		if !*locked && button.Outline(c, "Lock").Clicked() {
-			*locked = true
-			log("locked")
-		}
-		if overlay.LockOverlay(c, "Vault is locked", locked, overlay.LockOverlayOptions{Text: "Unlock to read your notes."},
-			func() { veiled(c, "Notes") }).Changed() {
-			log("unlocked")
-		}
-	})
-}
-
-func demoPaywall(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(360).Children(func() {
-		if _, up := overlay.Paywall(c, "Pro charts", "Upgrade to see every quarter.", overlay.PaywallOptions{},
-			func() { veiled(c, "Charts") }); up.Clicked() {
-			log("upgrade")
-		}
-	})
-}
-func demoShareSheet(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	targets := []overlay.ShareTarget{{Label: "Mail", Icon: "mail"}, {Label: "Messages", Icon: "message-circle"},
-		{Label: "Notes", Icon: "notebook-pen"}, {Label: "Drive", Icon: "hard-drive"}}
-	root.Children(func() {
-		launch(c, "Share", open, log)
-		if overlay.ShareSheet(c, "Share report", "https://crychic.dev/r/42", targets, chosen, open, overlay.ShareSheetOptions{}).Changed() {
-			log(fmt.Sprintf("target %d, open %v", *chosen, *open))
-		}
-	})
-}
-
-func demoActionSheet(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	root.Children(func() {
-		launch(c, "Message actions", open, log)
-		if overlay.ActionSheet(c, "Message", overlayItems, chosen, open, overlay.ActionSheetOptions{}).Changed() {
-			log(fmt.Sprintf("chose %d, open %v", *chosen, *open))
-		}
-	})
-}
-
-func demoMiniPlayer(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	playing := flag(root, "playing")
-	root.Children(func() {
-		if overlay.MiniPlayer(c, "Haruhikage", "CRYCHIC", playing, 0.4, overlay.MiniPlayerOptions{}).Changed() {
-			log(fmt.Sprint("playing ", *playing))
-		}
-	})
-}
-
-func demoFloatingPanel(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	at := ui.Local(root, "at", func() ui.Point { return ui.Point{X: 16, Y: 16} })
-	root.Children(func() {
-		if overlay.FloatingPanel(c, "Layers", at, overlay.FloatingPanelOptions{Height: 260}, func() {
-			kit.Muted(c, "Drag me anywhere.")
-		}).Changed() {
-			log(fmt.Sprintf("moved to %.0f, %.0f", at.X, at.Y))
-		}
-	})
-}
-
-func demoPiPBox(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	corner := ui.Local(root, "corner", func() int { return 3 })
-	root.Children(func() {
-		if overlay.PiPBox(c, "Call", corner, overlay.PiPBoxOptions{Height: 260}, func() {
-			ui.Column(c).FillWidth().FillHeight().Center().Background(c.Theme().Accent.Alpha(0.12)).Children(func() {
-				ui.Text(c, "Ada").Bold()
+func demoLockOverlay(log func(string)) {
+	locked := ui.NewSignal(true)
+	ui.Column().Style(s.Width(360), s.Gap(12)).Children(func() {
+		ui.Show(func() bool { return !locked.Get() }, func() {
+			button.Outline("Lock", func() {
+				locked.Set(true)
+				log("locked")
 			})
-		}).Changed() {
-			log(fmt.Sprint("corner ", *corner))
-		}
+		})
+		overlay.LockOverlay("Vault is locked", locked, overlay.LockOverlayOptions{Text: "Unlock to read your notes."}, func() { veiled("Notes") }).
+			OnChange(says(log, "unlocked"))
 	})
 }
 
-func demoCalloutPopover(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	root.Children(func() {
-		a := button.Outline(c, "Before you publish")
-		if a.Clicked() {
-			*open = !*open
-			log(fmt.Sprint("open ", *open))
-		}
-		if overlay.CalloutPopover(c, a, open, feedback.ToneWarning, "Check the links", "Two links point to drafts.").Changed() {
-			log("dismissed")
-		}
+func demoPaywall(log func(string)) {
+	ui.Column().Style(s.Width(360)).Children(func() {
+		overlay.Paywall("Pro charts", "Upgrade to see every quarter.", says(log, "upgrade"), overlay.PaywallOptions{}, func() { veiled("Charts") })
 	})
 }
 
-func demoInfoPopover(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Gap(8).AlignItems(ui.Center)
-	open := flag(root, "open")
-	root.Children(func() {
-		ui.Text(c, "Price per seat")
-		if overlay.InfoPopover(c, "About pricing", "Billed monthly; taxes added at checkout.", open).Changed() {
-			log(fmt.Sprint("open ", *open))
-		}
+func demoShareSheet(log func(string)) {
+	open, chosen := ui.NewSignal(false), ui.NewSignal("")
+	targets := []overlay.ShareTarget{{ID: "mail", Label: "Mail", Icon: "mail"}, {ID: "messages", Label: "Messages", Icon: "message-circle"},
+		{ID: "notes", Label: "Notes", Icon: "notebook-pen"}, {ID: "drive", Label: "Drive", Icon: "hard-drive"}}
+	launch("Share", open, log)
+	changed := func() {
+		i := slices.IndexFunc(targets, func(t overlay.ShareTarget) bool { return t.ID == chosen.Peek() })
+		log(fmt.Sprintf("target %d, open %v", i, open.Peek()))
+	}
+	overlay.ShareSheet("Share report", "https://crychic.dev/r/42", targets, chosen, open,
+		overlay.ShareSheetOptions{OnCopy: changed, OnAction: func(string) { changed() }, OnClose: changed})
+}
+
+func demoActionSheet(log func(string)) {
+	open, chosen := ui.NewSignal(false), ui.NewSignal("")
+	launch("Message actions", open, log)
+	changed := func() { log(fmt.Sprintf("chose %d, open %v", overlayItem(chosen.Peek()), open.Peek())) }
+	overlay.ActionSheet("Message", overlayItems, chosen, open, overlay.ActionSheetOptions{OnAction: func(string) { changed() }, OnClose: changed})
+}
+
+func demoMiniPlayer(log func(string)) {
+	playing := ui.NewSignal(false)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		overlay.MiniPlayer("Haruhikage", "CRYCHIC", playing, 0.4, overlay.MiniPlayerOptions{}).
+			OnChange(func() { log(fmt.Sprint("playing ", playing.Peek())) })
 	})
 }
 
-func demoConfirmPopover(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	root.Children(func() {
-		a := button.Outline(c, "Delete draft")
-		if a.Clicked() {
-			*open = !*open
-			log(fmt.Sprint("open ", *open))
-		}
-		r, yes := overlay.ConfirmPopover(c, a, open, overlay.ConfirmPopoverOptions{Question: "Delete this draft?"})
-		if yes.Clicked() {
-			log("deleted")
-		} else if r.Changed() {
-			log("kept")
-		}
+func demoFloatingPanel(log func(string)) {
+	at := ui.NewSignal(ui.Point{X: 16, Y: 16})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		overlay.FloatingPanel("Layers", at, overlay.FloatingPanelOptions{Height: 260}, func() { kit.Muted("Drag me anywhere.") }).
+			OnChange(func() { log(fmt.Sprintf("moved to %.0f, %.0f", at.Peek().X, at.Peek().Y)) })
 	})
 }
 
-func demoSelectMenu(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
+func demoPiPBox(log func(string)) {
+	corner := ui.NewSignal(3)
+	ui.Column().Style(s.Width(420)).Children(func() {
+		overlay.PiPBox("Call", corner, overlay.PiPBoxOptions{Height: 260}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.12))).
+				Children(func() { ui.Text("Ada").Style(s.FontWeight(s.Bold)) })
+		}).OnChange(func() { log(fmt.Sprint("corner ", corner.Peek())) })
+	})
+}
+
+func demoCalloutPopover(log func(string)) {
+	open := ui.NewSignal(false)
+	overlay.CalloutPopover(anchored("Before you publish", open, log), open, feedback.ToneWarning, "Check the links", "Two links point to drafts.").
+		OnChange(says(log, "dismissed"))
+}
+
+func demoInfoPopover(log func(string)) {
+	open := ui.NewSignal(false)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("Price per seat")
+		overlay.InfoPopover("About pricing", "Billed monthly; taxes added at checkout.", open).
+			OnChange(func() { log(fmt.Sprint("open ", open.Peek())) })
+	})
+}
+
+func demoConfirmPopover(log func(string)) {
+	open, deleted := ui.NewSignal(false), false
+	yes := func() {
+		deleted = true
+		log("deleted")
+	}
+	overlay.ConfirmPopover(anchored("Delete draft", open, log), open, yes, overlay.ConfirmPopoverOptions{Question: "Delete this draft?"}).
+		OnChange(func() {
+			if !deleted {
+				log("kept")
+			}
+			deleted = false
+		})
+}
+
+func demoSelectMenu(log func(string)) {
+	open, chosen := ui.NewSignal(false), ui.NewSignal("")
 	fruits := []string{"Apple", "Banana", "Cherry", "Grape", "Lemon", "Mango", "Peach", "Pear"}
-	root.Children(func() {
-		if overlay.SelectMenu(c, "Fruit", fruits, chosen, open, overlay.SelectMenuOptions{}).Changed() {
-			log(fmt.Sprintf("chose %d, open %v", *chosen, *open))
-		}
+	overlay.SelectMenu("Fruit", fruits, chosen, open, overlay.SelectMenuOptions{}).OnChange(func() {
+		log(fmt.Sprintf("chose %d, open %v", slices.Index(fruits, chosen.Peek()), open.Peek()))
 	})
 }
 
 // typedMenu opens a menu when its field gains mark.
-func typedMenu(c *ui.Context, label, mark string, menu func(field ui.Element, text *string, open *bool, done func())) {
-	root := ui.Column(c).Width(320)
-	text := ui.Local(root, "text", func() string { return "" })
-	open := flag(root, "open")
-	jump := flag(root, "jump")
-	root.Children(func() {
-		field := ui.TextInput(c, text).Label(label).Placeholder("Type " + mark).FillWidth()
-		// The field holds the new text only from this build.
-		if *jump {
-			field.SetTextSelection(utf8.RuneCountInString(*text), utf8.RuneCountInString(*text))
-			*jump = false
-		}
-		word := (*text)[strings.LastIndex(*text, " ")+1:]
-		if field.Changed() && strings.HasPrefix(word, mark) {
-			*open = true
-		}
-		menu(field, text, open, func() {
-			*jump = true
-			c.Invalidate()
+func typedMenu(label, mark string, menu func(field ui.Element, text *ui.Signal[string], open *ui.Signal[bool], write func(string))) {
+	c, text, open := ui.Current(), ui.NewSignal(""), ui.NewSignal(false)
+	ui.Column().Style(s.Width(320)).Children(func() {
+		field := ui.TextInput(text).Placeholder("Type " + mark)
+		el := field.Label(label).Style(s.Width(s.Fill)).OnChange(func() {
+			word := text.Peek()[strings.LastIndex(text.Peek(), " ")+1:]
+			if strings.HasPrefix(word, mark) {
+				open.Set(true)
+			}
+		})
+		menu(el, text, open, func(now string) {
+			text.Set(now)
+			end := utf8.RuneCountInString(now)
+			// The field holds the new text only after this event.
+			c.Post(func() { field.SetTextSelection(end, end) })
 		})
 	})
 }
 
-func demoMentionMenu(c *ui.Context, log func(string)) {
+func demoMentionMenu(log func(string)) {
 	people := []string{"Ada Lovelace", "Alan Turing", "Grace Hopper", "Linus Torvalds"}
-	typedMenu(c, "Message", "@", func(field ui.Element, text *string, open *bool, done func()) {
-		chosen := ui.Local(field, "chosen", func() int { return -1 })
-		at := strings.LastIndex(*text, "@")
-		if overlay.MentionMenu(c, "People", field, (*text)[at+1:], people, chosen, open, overlay.MentionMenuOptions{}).Changed() {
-			if !*open && *chosen >= 0 && at >= 0 {
-				*text = (*text)[:at] + "@" + people[*chosen] + " "
-				*chosen = -1
-				done()
-				log("mentioned")
-			} else {
-				log(fmt.Sprint("open ", *open))
+	typedMenu("Message", "@", func(field ui.Element, text *ui.Signal[string], open *ui.Signal[bool], write func(string)) {
+		chosen := ui.NewSignal("")
+		query := func() string { return text.Get()[strings.LastIndex(text.Get(), "@")+1:] }
+		overlay.MentionMenu("People", field, query, people, chosen, open, overlay.MentionMenuOptions{}).OnChange(func() {
+			at, name := strings.LastIndex(text.Peek(), "@"), chosen.Peek()
+			if open.Peek() || name == "" || at < 0 {
+				log(fmt.Sprint("open ", open.Peek()))
+				return
 			}
-		}
+			write(text.Peek()[:at] + "@" + name + " ")
+			chosen.Set("")
+			log("mentioned")
+		})
 	})
 }
 
-func demoSlashMenu(c *ui.Context, log func(string)) {
-	blocks := []overlay.MenuItem{{Label: "Heading", Icon: "heading"}, {Label: "List", Icon: "list"},
-		{Label: "Image", Icon: "image"}, {Label: "Table", Icon: "table"}, {Label: "Quote", Icon: "quote"}}
-	typedMenu(c, "Note", "/", func(field ui.Element, text *string, open *bool, done func()) {
-		chosen := ui.Local(field, "chosen", func() int { return -1 })
-		at := strings.LastIndex(*text, "/")
-		if overlay.SlashMenu(c, "Blocks", field, (*text)[at+1:], blocks, chosen, open, overlay.SlashMenuOptions{}).Changed() {
-			if !*open && *chosen >= 0 && at >= 0 {
-				*text = (*text)[:at]
-				done()
-				log("inserted " + blocks[*chosen].Label)
-				*chosen = -1
-			} else {
-				log(fmt.Sprint("open ", *open))
+func demoSlashMenu(log func(string)) {
+	blocks := []overlay.MenuItem{{ID: "Heading", Label: "Heading", Icon: "heading"}, {ID: "List", Label: "List", Icon: "list"},
+		{ID: "Image", Label: "Image", Icon: "image"}, {ID: "Table", Label: "Table", Icon: "table"}, {ID: "Quote", Label: "Quote", Icon: "quote"}}
+	typedMenu("Note", "/", func(field ui.Element, text *ui.Signal[string], open *ui.Signal[bool], write func(string)) {
+		chosen := ui.NewSignal("")
+		query := func() string { return text.Get()[strings.LastIndex(text.Get(), "/")+1:] }
+		overlay.SlashMenu("Blocks", field, query, blocks, chosen, open, overlay.SlashMenuOptions{}).OnChange(func() {
+			at, block := strings.LastIndex(text.Peek(), "/"), chosen.Peek()
+			if open.Peek() || block == "" || at < 0 {
+				log(fmt.Sprint("open ", open.Peek()))
+				return
 			}
-		}
+			write(text.Peek()[:at])
+			chosen.Set("")
+			log("inserted " + block)
+		})
 	})
 }
-func demoShortcutSheet(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
+
+func demoShortcutSheet(log func(string)) {
+	open := ui.NewSignal(false)
 	groups := []overlay.ShortcutGroup{
 		{Title: "General", Shortcuts: []overlay.Shortcut{{Label: "Command palette", Keys: []string{"Ctrl", "K"}}, {Label: "Settings", Keys: []string{"Ctrl", ","}}}},
 		{Title: "Editing", Shortcuts: []overlay.Shortcut{{Label: "Undo", Keys: []string{"Ctrl", "Z"}}, {Label: "Redo", Keys: []string{"Ctrl", "Shift", "Z"}}}},
 		{Title: "View", Shortcuts: []overlay.Shortcut{{Label: "Zoom in", Keys: []string{"Ctrl", "+"}}, {Label: "Zoom out", Keys: []string{"Ctrl", "-"}}}},
 	}
-	root.Children(func() {
-		launch(c, "Keyboard shortcuts", open, log)
-		if overlay.ShortcutSheet(c, "Keyboard shortcuts", groups, open, overlay.ShortcutSheetOptions{}).Changed() {
-			log("closed")
-		}
-	})
+	launch("Keyboard shortcuts", open, log)
+	overlay.ShortcutSheet("Keyboard shortcuts", groups, open, overlay.ShortcutSheetOptions{OnClose: says(log, "closed")})
 }
 
-func demoStepDialog(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	step := ui.Local(root, "step", func() int { return 0 })
-	steps := []string{"Account", "Plan", "Payment"}
-	root.Children(func() {
-		if launch(c, "Start setup", open, log).Clicked() {
-			*step = 0
-		}
-		if overlay.StepDialog(c, "Set up workspace", steps, step, open, func(i int) {
-			kit.Muted(c, fmt.Sprintf("Fill in the %s details.", strings.ToLower(steps[i])))
-		}, overlay.StepDialogOptions{}).Changed() {
-			log(fmt.Sprintf("step %d, open %v", *step, *open))
-		}
+func demoStepDialog(log func(string)) {
+	open, step := ui.NewSignal(false), ui.NewSignal("Account")
+	names := []string{"Account", "Plan", "Payment"}
+	var steps []overlay.DialogStep
+	for _, name := range names {
+		steps = append(steps, overlay.DialogStep{ID: name, Name: name})
+	}
+	button.Outline("Start setup", func() {
+		step.Set("Account")
+		open.Set(true)
+		log("opened")
 	})
+	changed := func() { log(fmt.Sprintf("step %d, open %v", slices.Index(names, step.Peek()), open.Peek())) }
+	overlay.StepDialog("Set up workspace", steps, step, open, func(id string) {
+		kit.Muted(fmt.Sprintf("Fill in the %s details.", strings.ToLower(id)))
+	}, overlay.StepDialogOptions{OnChange: changed, OnAction: func(string) { changed() }, OnClose: changed})
 }
 
-func demoRenameDialog(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(8)
-	open := flag(root, "open")
-	name := ui.Local(root, "name", func() string { return "report.pdf" })
-	root.Children(func() {
-		ui.Text(c, *name)
-		launch(c, "Rename", open, log)
-		before := *name
-		if r, _ := overlay.RenameDialog(c, "Rename file", name, open, overlay.RenameDialogOptions{}); r.Changed() {
-			if *name != before {
-				log(fmt.Sprint("renamed, ", len(*name), " characters"))
-			} else {
-				log("closed")
+func demoRenameDialog(log func(string)) {
+	open, name := ui.NewSignal(false), ui.NewSignal("report.pdf")
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Text(name)
+		launch("Rename", open, log)
+	})
+	overlay.RenameDialog("Rename file", name, open, overlay.RenameDialogOptions{
+		OnAction: func(string) { log(fmt.Sprint("renamed, ", len(name.Peek()), " characters")) }, OnClose: says(log, "closed")})
+}
+
+func demoSessionTimeout(log func(string)) {
+	c, open := ui.Current(), ui.NewSignal(false)
+	deadline := ui.NewSignal(c.Now().Add(10 * time.Second))
+	button.Outline("Simulate idle", func() {
+		deadline.Set(c.Now().Add(10 * time.Second))
+		open.Set(true)
+		log("opened")
+	})
+	said := map[string]string{"stay": "stayed", "leave": "signed out", "expire": "open false"}
+	overlay.SessionTimeout(deadline.Get, open, overlay.SessionTimeoutOptions{
+		OnAction: func(id string) { log(said[id]) }, OnClose: says(log, "open false")})
+}
+
+func demoFeedbackWidget(log func(string)) {
+	open, text, sent := ui.NewSignal(false), ui.NewSignal(""), false
+	ui.Column().Style(s.Width(420), s.Height(300), s.Justify(s.End)).Children(func() {
+		overlay.FeedbackWidget(text, open, func() {
+			log(fmt.Sprint("sent ", len(text.Peek()), " characters"))
+			text.Set("")
+			sent = true
+		}, overlay.FeedbackWidgetOptions{}).OnChange(func() {
+			if !sent {
+				log(fmt.Sprint("open ", open.Peek(), ", ", len(text.Peek()), " characters"))
 			}
-		}
+			sent = false
+		})
 	})
 }
 
-func demoSessionTimeout(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	open := flag(root, "open")
-	deadline := ui.Local(root, "deadline", func() time.Time { return c.Now().Add(10 * time.Second) })
-	root.Children(func() {
-		if launch(c, "Simulate idle", open, log).Clicked() {
-			*deadline = c.Now().Add(10 * time.Second)
+func demoSheetStack(log func(string)) {
+	depth := ui.NewSignal(0)
+	names := []string{"Settings", "Account", "Password"}
+	var sheets []overlay.Sheet
+	for _, name := range names {
+		sheets = append(sheets, overlay.Sheet{ID: name, Title: name})
+	}
+	dive := func(to int) func() {
+		return func() {
+			depth.Set(to)
+			log(fmt.Sprint("depth ", to))
 		}
-		r, stay, leave := overlay.SessionTimeout(c, *deadline, open, overlay.SessionTimeoutOptions{})
-		switch {
-		case stay.Clicked():
-			log("stayed")
-		case leave.Clicked():
-			log("signed out")
-		case r.Changed():
-			log(fmt.Sprint("open ", *open))
+	}
+	button.Outline("Open settings", dive(1))
+	overlay.SheetStack(sheets, depth, func(id string) {
+		kit.Muted(id + " options go here.")
+		if i := slices.Index(names, id); i+1 < len(names) {
+			button.Solid("Open "+names[i+1], dive(i+2))
 		}
-	})
-}
-
-func demoFeedbackWidget(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Height(300).Justify(ui.End)
-	open := flag(root, "open")
-	text := ui.Local(root, "text", func() string { return "" })
-	root.Children(func() {
-		r, send := overlay.FeedbackWidget(c, text, open, overlay.FeedbackWidgetOptions{})
-		if send.Clicked() {
-			log(fmt.Sprint("sent ", len(*text), " characters"))
-			*text = ""
-		} else if r.Changed() {
-			log(fmt.Sprint("open ", *open, ", ", len(*text), " characters"))
-		}
-	})
-}
-
-func demoSheetStack(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	depth := ui.Local(root, "depth", func() int { return 0 })
-	titles := []string{"Settings", "Account", "Password"}
-	root.Children(func() {
-		if button.Outline(c, "Open settings").Clicked() {
-			*depth = 1
-			log("depth 1")
-		}
-		if overlay.SheetStack(c, titles, depth, func(i int) {
-			kit.Muted(c, titles[i]+" options go here.")
-			if i+1 < len(titles) && button.Solid(c, "Open "+titles[i+1]).Clicked() {
-				*depth = i + 2
-				log(fmt.Sprint("depth ", *depth))
-			}
-		}, overlay.SheetStackOptions{}).Changed() {
-			log(fmt.Sprint("depth ", *depth))
-		}
-	})
+	}, overlay.SheetStackOptions{OnClose: func() { log(fmt.Sprint("depth ", depth.Peek())) }})
 }

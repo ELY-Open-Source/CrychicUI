@@ -3,37 +3,37 @@ package desktop
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TrafficLightsOptions name the three buttons.
 type TrafficLightsOptions struct{ Close, Minimize, Zoom string }
 
+var lightMark = s.Of(s.TextColor(s.Palette.Text.Alpha(0.7)), eased, s.Opacity(0), s.GroupHover(s.Opacity(1)))
+
 // TrafficLights close, minimize and zoom; cue Tap.
-func TrafficLights(c *ui.Context, o TrafficLightsOptions) (root, close, minimize, zoom ui.Element) {
+func TrafficLights(onClose, onMinimize, onZoom func(), o TrafficLightsOptions) ui.Element {
 	def(&o.Close, "Close")
 	def(&o.Minimize, "Minimize")
 	def(&o.Zoom, "Zoom")
-	t := c.Theme()
-	root = ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Role(ui.RoleToolbar)
-	kit.Arrive(root, ui.Pose{Scale: 0.8, Fade: 1}, 0)
-	root.Children(func() {
-		light := func(label, mark string, ink ui.Color) ui.Element {
-			b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(3.5), t.Space(3.5)).Center().Radius(999))
-			hover := b.AnimateTo("hover", unit(b.Hovered()), ui.Snappy)
-			b.Background(ink.Mix(t.Text, 0.12*hover)).Border(1, ink.Mix(t.Text, 0.2))
-			b.Children(func() {
-				glyph(c, mark, t.Space(2.5)).TextColor(t.Text.Alpha(0.7)).Opacity(hover)
-			})
-			if b.Clicked() {
-				sound.Play(sound.Tap)
-				kit.Log("TrafficLights", "pressed", "button", label)
-			}
-			return b
-		}
-		close = light(o.Close, "x", t.Danger)
-		minimize = light(o.Minimize, "minus", t.Warning)
-		zoom = light(o.Zoom, "maximize-2", t.Success)
+	needs("TrafficLights", "onClose", onClose)
+	needs("TrafficLights", "onMinimize", onMinimize)
+	needs("TrafficLights", "onZoom", onZoom)
+	light := func(label, mark string, ink s.Color, press func()) {
+		b := kit.Press(ui.ButtonBase().BaseStyle(middle, size(3.5, 3.5)).Label(label).Group().Style(pill, s.Background(ink),
+			hoverBlend(ink, s.Palette.Text, 0.12), s.BorderWidth(1), s.BorderColor(blend(ink, s.Palette.Text, 0.2))))
+		kit.OnClick(b, sound.Tap, func() {
+			kit.Log("TrafficLights", "pressed", "button", label)
+			press()
+		}).Children(func() {
+			glyph(mark, 0).Style(s.Width(kit.Space(2.5)), s.Height(kit.Space(2.5)), lightMark)
+		})
+	}
+	root := ui.Row().BaseStyle(across, s.Gap(8)).Role(ui.RoleToolbar)
+	return kit.Arrive(root, kit.From{Scale: 0.8, Fade: 1}, 0).Children(func() {
+		light(o.Close, "x", s.Palette.Danger, onClose)
+		light(o.Minimize, "minus", s.Palette.Warning, onMinimize)
+		light(o.Zoom, "maximize-2", s.Palette.Success, onZoom)
 	})
-	return root, close, minimize, zoom
 }

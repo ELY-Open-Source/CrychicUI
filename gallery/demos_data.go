@@ -1,5 +1,3 @@
-//go:build demos_data
-
 package gallery
 
 import (
@@ -9,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/data"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -53,152 +52,163 @@ var (
 	dataOps    = []string{"is", "contains", "is not"}
 )
 
-// personCell shows dataPeople's cell.
-func personCell(c *ui.Context, rows [][]string) func(r, col int) {
-	return func(r, col int) { ui.Text(c, rows[r][col]).SingleLine() }
+// dataWide is a demo's column, w wide with gap between.
+func dataWide(w, gap float32, content func()) {
+	ui.Column().Style(s.Width(w), s.Gap(gap)).Children(content)
 }
 
-func demoDataTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	sort := ui.Local(root, "sort", func() ui.SortOrder { return ui.SortOrder{} })
-	root.Children(func() {
-		rows := slices.Clone(dataPeople)
-		col := slices.IndexFunc(dataCols, func(k data.Column) bool { return k.Title == sort.Column })
-		if col >= 0 {
-			slices.SortStableFunc(rows, func(a, b []string) int {
-				if sort.Descending {
+func personName(p []string) string { return p[0] }
+
+// personCell shows a cell of dataPeople.
+func personCell(p []string, col int) { ui.Text(p[col]).Style(s.SingleLine(true)) }
+
+// personAt is the row of name in dataPeople.
+func personAt(name string) int {
+	return slices.IndexFunc(dataPeople, func(p []string) bool { return p[0] == name })
+}
+
+func demoDataTable(log func(string)) {
+	sort := ui.NewSignal(ui.SortOrder{})
+	cols := []ui.TableColumn{{Title: "Name", Sortable: true}, {Title: "Role", Sortable: true}, {Title: "Age", Width: 60, Align: s.End, Sortable: true}}
+	rows := func() [][]string {
+		out, by := slices.Clone(dataPeople), sort.Get()
+		if col := slices.Index(dataFields, by.Column); col >= 0 {
+			slices.SortStableFunc(out, func(a, b []string) int {
+				if by.Descending {
 					a, b = b, a
 				}
 				return strings.Compare(a[col], b[col])
 			})
 		}
-		if data.DataTable(c, "People", dataCols, len(rows), sort, personCell(c, rows), data.DataTableOptions{}).Changed() {
-			log(fmt.Sprintf("sorted by %s, descending %v", sort.Column, sort.Descending))
-		}
-	})
-}
-
-func demoSelectTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	chosen := ui.Local(root, "chosen", func() ui.Selection[int] { return ui.Selection[int]{} })
-	root.Children(func() {
-		if data.SelectTable(c, "People", dataCols, len(dataPeople), chosen, personCell(c, dataPeople), data.SelectTableOptions{}).Changed() {
-			log(fmt.Sprint(chosen.Len(), " chosen"))
-		}
-	})
-}
-
-func demoExpandTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	open := ui.Local(root, "open", func() ui.Selection[int] { return ui.Selection[int]{} })
-	root.Children(func() {
-		if data.ExpandTable(c, "People", dataCols, len(dataPeople), open, personCell(c, dataPeople), func(r int) {
-			kit.Muted(c, fmt.Sprintf("%s joined as %s.", dataPeople[r][0], strings.ToLower(dataPeople[r][1])))
-		}, data.ExpandTableOptions{}).Changed() {
-			log(fmt.Sprint(open.Len(), " open"))
-		}
-	})
-}
-
-func demoEditTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	rows := ui.Local(root, "rows", func() [][]string {
-		var out [][]string
-		for _, r := range dataPeople[:3] {
-			out = append(out, slices.Clone(r))
-		}
 		return out
-	})
-	at := ui.Local(root, "at", func() [2]int { return [2]int{-1, -1} })
-	root.Children(func() {
-		if data.EditTable(c, "People", dataCols, *rows, at, data.EditTableOptions{}).Changed() {
-			log(fmt.Sprint("editing ", *at))
-		}
-	})
-}
-
-func demoTreeTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	open := ui.Local(root, "open", func() ui.Selection[string] { return ui.Selection[string]{} })
-	rows := []data.TreeRow{
-		{Cells: []string{"src", "3"}, Children: []data.TreeRow{{Cells: []string{"main.go", "1"}}, {Cells: []string{"ui", "2"},
-			Children: []data.TreeRow{{Cells: []string{"view.go", "1"}}, {Cells: []string{"theme.go", "1"}}}}}},
-		{Cells: []string{"go.mod", "1"}},
 	}
-	root.Children(func() {
-		if data.TreeTable(c, "Files", []data.Column{{Title: "Name"}, {Title: "Files", Width: 60, End: true}}, rows, open, data.TreeTableOptions{}).Changed() {
-			log(fmt.Sprint(open.Len(), " open"))
-		}
+	dataWide(520, 0, func() {
+		data.DataTable("People", rows, personName, cols, personCell, data.DataTableOptions[string]{Sort: sort}).OnChange(func() {
+			log(fmt.Sprintf("sorted by %s, descending %v", sort.Peek().Column, sort.Peek().Descending))
+		})
 	})
 }
 
-func demoVirtualList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	root.Children(func() {
-		if data.VirtualList(c, "Invoices", 10000, chosen, func(i int) {
-			ui.Text(c, fmt.Sprintf("Invoice %05d", i+1)).Grow(1)
-			kit.Muted(c, fmt.Sprintf("$%d", (i*37)%900+100))
-		}, data.VirtualListOptions{Height: 260}).Changed() {
-			log(fmt.Sprint("chose ", *chosen))
-		}
+func demoSelectTable(log func(string)) {
+	chosen := ui.NewSet[string]()
+	dataWide(520, 0, func() {
+		data.SelectTable("People", dataCols, dataPeople, personName, chosen, personCell, data.SelectTableOptions{}).OnChange(func() {
+			log(fmt.Sprint(chosen.PeekLen(), " chosen"))
+		})
 	})
 }
 
-func demoGroupedList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	chosen := ui.Local(root, "chosen", func() [2]int { return [2]int{-1, -1} })
-	groups := []data.Group{{Title: "A", Items: []string{"Ada", "Alan", "Anita"}}, {Title: "G", Items: []string{"Grace", "Guido"}},
-		{Title: "L", Items: []string{"Linus", "Lisa", "Leslie"}}, {Title: "M", Items: []string{"Margaret", "Mary"}}}
-	root.Children(func() {
-		if data.GroupedList(c, "Contacts", groups, chosen, data.GroupedListOptions{Height: 260}).Changed() {
-			log(fmt.Sprint("chose ", *chosen))
-		}
+func demoExpandTable(log func(string)) {
+	open := ui.NewSet[string]()
+	dataWide(520, 0, func() {
+		data.ExpandTable("People", dataCols, dataPeople, personName, open, personCell, func(p []string) {
+			kit.Muted(fmt.Sprintf("%s joined as %s.", p[0], strings.ToLower(p[1])))
+		}, data.ExpandTableOptions{}).OnChange(func() { log(fmt.Sprint(open.PeekLen(), " open")) })
 	})
 }
 
-func demoReorderList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	items := ui.Local(root, "items", func() []string { return []string{"Plan", "Design", "Build", "Test", "Ship"} })
-	root.Children(func() {
-		if data.ReorderList(c, "Steps", items, data.ReorderListOptions{Height: 240}).Changed() {
-			log(strings.Join(*items, ", "))
-		}
+// lineAt is a cell's place in rows, or -1, -1.
+func lineAt(rows []data.Line, at data.Cell) [2]int {
+	r := slices.IndexFunc(rows, func(l data.Line) bool { return l.ID == at.Row })
+	if r < 0 {
+		return [2]int{-1, -1}
+	}
+	return [2]int{r, at.Col}
+}
+
+func demoEditTable(log func(string)) {
+	var lines []data.Line
+	for _, p := range dataPeople[:3] {
+		lines = append(lines, data.Line{ID: p[0], Cells: slices.Clone(p)})
+	}
+	rows, at := ui.NewSignalFunc(lines, nil), ui.NewSignal(data.Cell{})
+	dataWide(520, 0, func() {
+		data.EditTable("People", dataCols, rows, at, data.EditTableOptions{}).OnChange(func() {
+			log(fmt.Sprint("editing ", lineAt(rows.Peek(), at.Peek())))
+		})
 	})
 }
 
-func demoSwipeList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(8)
-	items := ui.Local(root, "items", func() []string { return []string{"Invoice from Acme", "Team lunch", "Weekly report", "Build failed"} })
-	archived := ui.Local(root, "archived", func() []string { return nil })
-	root.Children(func() {
-		kit.Muted(c, "Swipe right to archive, left to delete.")
-		if data.SwipeList(c, "Inbox", items, archived).Changed() {
-			log(fmt.Sprintf("%d left, %d archived", len(*items), len(*archived)))
-		}
+func demoTreeTable(log func(string)) {
+	open := ui.NewSet[string]()
+	rows := []data.TreeRow{
+		{ID: "src", Cells: []string{"src", "3"}, Children: []data.TreeRow{{ID: "main", Cells: []string{"main.go", "1"}}, {ID: "ui", Cells: []string{"ui", "2"},
+			Children: []data.TreeRow{{ID: "view", Cells: []string{"view.go", "1"}}, {ID: "theme", Cells: []string{"theme.go", "1"}}}}}},
+		{ID: "mod", Cells: []string{"go.mod", "1"}},
+	}
+	dataWide(520, 0, func() {
+		data.TreeTable("Files", []data.Column{{Title: "Name"}, {Title: "Files", Width: 60, End: true}}, rows, open, data.TreeTableOptions{}).OnChange(func() {
+			log(fmt.Sprint(open.PeekLen(), " open"))
+		})
 	})
 }
 
-func demoCardList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	cards := []data.Card{{Title: "Starter", Text: "One seat, basic reports.", Icon: "user"},
-		{Title: "Team", Text: "Five seats and shared boards.", Icon: "users"}, {Title: "Business", Text: "SSO and audit logs.", Icon: "building-2"}}
-	root.Children(func() {
-		if data.CardList(c, "Plans", cards, chosen).Changed() {
-			log("chose " + cards[*chosen].Title)
-		}
+func demoVirtualList(log func(string)) {
+	chosen, rows := ui.NewSignal(-1), make([]int, 10000)
+	for i := range rows {
+		rows[i] = i
+	}
+	dataWide(360, 0, func() {
+		data.VirtualList("Invoices", rows, func(i int) int { return i }, chosen, func(i int) {
+			ui.Text(fmt.Sprintf("Invoice %05d", i+1)).Style(s.Grow(1))
+			kit.Muted(fmt.Sprintf("$%d", (i*37)%900+100))
+		}, data.VirtualListOptions{Height: 260}).OnChange(func() { log(fmt.Sprint("chose ", chosen.Peek())) })
 	})
 }
 
-func demoGridList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	tiles := []data.Tile{{Label: "Photos", Icon: "image"}, {Label: "Music", Icon: "music"}, {Label: "Docs", Icon: "file-text"},
-		{Label: "Mail", Icon: "mail"}, {Label: "Maps", Icon: "map"}, {Label: "Notes", Icon: "notebook-pen"}}
-	root.Children(func() {
-		if data.GridList(c, "Apps", tiles, chosen, data.GridListOptions{Height: 220}).Changed() {
-			log("chose " + tiles[*chosen].Label)
+func demoGroupedList(log func(string)) {
+	chosen := ui.NewSignal("")
+	var groups []data.Group
+	for _, names := range [][]string{{"Ada", "Alan", "Anita"}, {"Grace", "Guido"}, {"Linus", "Lisa", "Leslie"}, {"Margaret", "Mary"}} {
+		g := data.Group{ID: names[0][:1], Title: names[0][:1]}
+		for _, n := range names {
+			g.Items = append(g.Items, data.Item{ID: n, Text: n})
 		}
+		groups = append(groups, g)
+	}
+	dataWide(360, 0, func() {
+		data.GroupedList("Contacts", groups, chosen, data.GroupedListOptions{Height: 260}).OnChange(func() {
+			for g, group := range groups {
+				if i := slices.IndexFunc(group.Items, func(it data.Item) bool { return it.ID == chosen.Peek() }); i >= 0 {
+					log(fmt.Sprint("chose ", [2]int{g, i}))
+				}
+			}
+		})
+	})
+}
+
+func demoReorderList(log func(string)) {
+	items := ui.NewSignalFunc([]string{"Plan", "Design", "Build", "Test", "Ship"}, slices.Equal[[]string])
+	dataWide(360, 0, func() {
+		data.ReorderList("Steps", items, data.ReorderListOptions{Height: 240}).OnChange(func() { log(strings.Join(items.Peek(), ", ")) })
+	})
+}
+
+func demoSwipeList(log func(string)) {
+	items := ui.NewSignalFunc([]string{"Invoice from Acme", "Team lunch", "Weekly report", "Build failed"}, slices.Equal[[]string])
+	archived := ui.NewSignalFunc([]string(nil), slices.Equal[[]string])
+	dataWide(360, 8, func() {
+		kit.Muted("Swipe right to archive, left to delete.")
+		data.SwipeList("Inbox", items, archived).OnChange(func() {
+			log(fmt.Sprintf("%d left, %d archived", len(items.Peek()), len(archived.Peek())))
+		})
+	})
+}
+
+func demoCardList(log func(string)) {
+	chosen := ui.NewSignal("")
+	cards := []data.Card{{ID: "Starter", Title: "Starter", Text: "One seat, basic reports.", Icon: "user"},
+		{ID: "Team", Title: "Team", Text: "Five seats and shared boards.", Icon: "users"}, {ID: "Business", Title: "Business", Text: "SSO and audit logs.", Icon: "building-2"}}
+	dataWide(380, 0, func() {
+		data.CardList("Plans", cards, chosen).OnChange(func() { log("chose " + chosen.Peek()) })
+	})
+}
+
+func demoGridList(log func(string)) {
+	chosen := ui.NewSignal("")
+	tiles := []data.Tile{{ID: "Photos", Label: "Photos", Icon: "image"}, {ID: "Music", Label: "Music", Icon: "music"}, {ID: "Docs", Label: "Docs", Icon: "file-text"},
+		{ID: "Mail", Label: "Mail", Icon: "mail"}, {ID: "Maps", Label: "Maps", Icon: "map"}, {ID: "Notes", Label: "Notes", Icon: "notebook-pen"}}
+	dataWide(440, 0, func() {
+		data.GridList("Apps", tiles, chosen, data.GridListOptions{Height: 220}).OnChange(func() { log("chose " + chosen.Peek()) })
 	})
 }

@@ -2,12 +2,13 @@ package code
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,7 +27,7 @@ type REPLOptions struct {
 }
 
 // REPL evaluates arithmetic in a terminal with history; cue Send.
-func REPL(c *ui.Context, label string, history *[]REPLLine, draft *string, o REPLOptions) (root, send ui.Element) {
+func REPL(label string, history *ui.Signal[[]REPLLine], draft *ui.Signal[string], o REPLOptions) ui.Element {
 	if label == "" || history == nil || draft == nil {
 		panic(fmt.Sprintf("code: REPL %q needs a label and bound values", label))
 	}
@@ -35,73 +36,50 @@ func REPL(c *ui.Context, label string, history *[]REPLLine, draft *string, o REP
 	if o.FormatError == nil {
 		o.FormatError = func(err error) string { return "error: " + err.Error() }
 	}
-	size("REPL", &o.Height, t40(c))
-	t := c.Theme()
-	bg, fg := inversePair(t)
-	root = ui.Column(c).FillWidth().Radius(t.Radius).Clip().Background(bg).TextColor(fg).
-		Shadow(0, 1, 3, 0, kit.Shade(0.06)).Role(ui.RoleGroup).Label(label)
-	pending := ui.Local(root, "pending", func() string { return "" })
-	root.Children(func() {
-		termChrome(c, label, fg)
-		c.Key("history")
-		ui.Scroll(c).FillWidth().MaxHeight(o.Height).Padding(t.Space(2), 0).Children(func() {
-			for i, l := range *history {
-				c.Key(i)
-				entry := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(0.5), t.Space(3))
-				kit.Stagger(c, root, entry, i).Children(func() {
-					ui.Text(c, "> "+l.In).Font("monospace").FontSize(t.Rem(0.8)).TextColor(fg.Alpha(0.7)).Wrap()
-					out := ui.Text(c, "= "+l.Out).Font("monospace").FontSize(t.Rem(0.8)).Bold().Wrap()
-					if l.Err {
-						out.TextColor(t.Danger)
-					} else {
-						out.TextColor(t.Success)
-					}
-				})
-			}
-		})
-		c.Key("prompt")
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-			BorderWidth(1, 0, 0, 0).BorderColor(fg.Alpha(0.12)).Children(func() {
-			ui.Text(c, "›").Font("monospace").FontSize(t.Rem(0.95)).Bold().TextColor(t.Accent)
-			in := ui.TextInput(c, draft).Label(o.Placeholder).Placeholder(o.Placeholder).Font("monospace").FontSize(t.Rem(0.85)).Grow(1)
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEnter {
-					*pending = strings.TrimSpace(k.Text())
-					k.SetText("")
-					return true
-				}
-				return false
-			})
-			if in.Changed() {
-				root.SetChanged()
-			}
-			send = kit.Press(ui.ButtonBase(c).Label(o.Run).Tooltip(o.Run).Size(t.Space(7), t.Space(7)).Shrink(0).Center().Radius(999)).
-				Disabled(strings.TrimSpace(*draft) == "")
-			send.Background(send.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(send.Hovered())), ui.Snappy)).TextColor(t.AccentText).
-				Children(func() { ui.Icon(c, icon.Must("corner-down-left")).Size(14, 14) })
-		})
-	})
+	height := size("REPL", o.Height, 40)
+	root := ui.Column().Style(termCard, rounded()).Role(ui.RoleGroup).Label(label)
 	run := func(src string) {
 		line := REPLLine{In: src}
-		v, err := eval(src)
-		if err != nil {
-			line.Out = o.FormatError(err)
-			line.Err = true
+		if v, err := eval(src); err != nil {
+			line.Out, line.Err = o.FormatError(err), true
 		} else {
 			line.Out = evalText(v)
 		}
-		*history = append(*history, line)
+		history.Set(append(slices.Clone(history.Peek()), line))
 		root.SetChanged()
 		sound.Play(sound.Send)
 		kit.Log("REPL", "ran", "runes", utf8.RuneCountInString(src), "error", line.Err)
 	}
-	if *pending != "" {
-		run(*pending)
-		*pending = ""
-	}
-	if send.Clicked() && strings.TrimSpace(*draft) != "" {
-		run(strings.TrimSpace(*draft))
-		*draft = ""
-	}
-	return root, send
+	return root.Children(func() {
+		termChrome(label)
+		historyView(label, height, func() {
+			arrive := kit.Stagger()
+			ui.For(number(history.Get), placeOf[REPLLine], func(n numbered[REPLLine]) {
+				arrive(ui.Column().BaseStyle(entryBase).Style(fill)).Children(func() {
+					ink := s.Palette.Success
+					if n.item.Err {
+						ink = s.Palette.Danger
+					}
+					ui.Text("> "+n.item.In).Style(mono, s.TextColor(s.Palette.InverseText.Alpha(0.7)), font(0.8))
+					ui.Text("= "+n.item.Out).Style(mono, bold, s.TextColor(ink), font(0.8))
+				})
+			})
+		})
+		ui.Row().BaseStyle(promptBase).Style(fill, promptEdge).Children(func() {
+			ui.Text("›").Style(mono, bold, s.TextColor(s.Palette.Accent), font(0.95))
+			in := ui.TextInput(draft).Placeholder(o.Placeholder).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter {
+					return false
+				}
+				src := strings.TrimSpace(k.Text())
+				k.SetText("")
+				if src != "" {
+					run(src)
+				}
+				return true
+			})
+			in.Label(o.Placeholder).Style(mono, s.Grow(1), font(0.85)).OnChange(func() { root.SetChanged() })
+			sendButton(o.Run, "corner-down-left", 14, draft, in.Element, run)
+		})
+	})
 }

@@ -3,40 +3,42 @@ package overlay
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// fadeOut fades a veil away as it goes.
-var fadeOut = ui.ElementTransition{Duration: 200 * time.Millisecond, Exit: &ui.Motion{}}
+var (
+	stackBase = s.Of(s.Columns(s.Tracks(s.Fr(1))), s.Rows(s.Tracks(s.Fr(1))))
+	cell      = s.Of(s.ColumnStart(1), s.RowStart(1))
+	// fadeOut fades a veil away as it goes.
+	fadeOut = s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Opacity: true}), s.Exit(s.Opacity(0)))
+
+	veilBase = s.Of(s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(16))
+)
 
 // cover veils content in one cell, disabling it.
-func cover(c *ui.Context, root ui.Element, on bool, blur float32, content, veil func()) {
-	root.Children(func() {
-		ui.Grid(c).Columns(1).FillWidth().Children(func() {
-			body := ui.Box(c).Key("content").ColumnStart(1).RowStart(1).Disabled(on)
-			body.Blur(body.AnimateTo("blur", blur*unit(on), ui.Smooth)).Children(content)
-			if on {
-				v := ui.Column(c).Key("veil").ColumnStart(1).RowStart(1).FillWidth().FillHeight().Center().Transition(fadeOut)
-				kit.Arrive(v, ui.Pose{Fade: 1}, 0).Children(veil)
-			}
+func cover(on func() bool, blur func() float32, content, veil func()) {
+	k := ui.AnimateTo(func() float32 { return blur() * unit(on()) }, ui.Smooth)
+	ui.Box().BaseStyle(stackBase).Style(filled).Children(func() {
+		ui.Box().Style(cell, s.Blur(k.Get)).Disabled(on).Children(content)
+		ui.Show(on, func() {
+			v := ui.Box().BaseStyle(s.Align(s.Center), s.Justify(s.Center)).Style(cell, fadeOut).OnHover(func(bool) {})
+			kit.Arrive(v, kit.From{Fade: 1}, 0).Children(veil)
 		})
 	})
 }
 
+func sharp() float32 { return 0 }
+
 // card is a centered panel: icon, title, text, then actions.
-func card(c *ui.Context, title, text, glyph string, actions func()) {
-	t := c.Theme()
-	ui.Column(c).Width(t.Space(72)).Padding(t.Space(5)).Gap(t.Space(2)).AlignItems(ui.Center).Radius(t.Radius).
-		Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).Role(ui.RoleGroup).Label(title).Children(func() {
-		ui.Box(c).Size(t.Space(10), t.Space(10)).Center().Radius(999).Background(t.Accent.Alpha(0.12)).Children(func() {
-			ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(t.Accent)
-		})
-		ui.Text(c, title).Bold()
-		if text != "" {
-			kit.Muted(c, text).TextAlign(ui.Center)
-		}
+func card[B ui.StringValue](title string, text B, name string, actions func()) {
+	read := str(text)
+	ui.Column().BaseStyle(s.Width(288), s.Padding(20), s.Gap(8), s.Align(s.Center)).Style(popped, s.Radius(kit.Radius(1))).
+		Role(ui.RoleGroup).Label(title).Children(func() {
+		badge(name, 40, round)
+		ui.Text(title).Style(bold)
+		ui.Show(func() bool { return read() != "" }, func() { kit.Muted(text).Style(s.TextAlign(s.Center)) })
 		actions()
 	})
 }

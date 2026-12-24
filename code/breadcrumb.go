@@ -4,66 +4,94 @@ import (
 	"fmt"
 	"path"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// PathPart is one folder, file or symbol of a path.
+type PathPart struct{ ID, Name string }
+
+func partID(p PathPart) string { return p.ID }
+
+// crumb is a part with its glyph and place.
+type crumb struct {
+	PathPart
+	glyph string
+	first bool
+}
+
+var (
+	crumbsBase = s.Of(across, s.Wrap(true), s.Gap(2), s.Padding(4, 6))
+	crumbCell  = s.Of(across, fixed, s.Gap(2))
+	crumbBase  = s.Of(middle, s.Padding(3, 6))
+	crumbOn    = s.Of(s.Background(s.Palette.Background), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.Background)))
+)
+
 // Breadcrumb is a folder, file and symbol path; cue Tap.
-func Breadcrumb(c *ui.Context, label string, parts []string, at *int) ui.Element {
-	if label == "" || len(parts) == 0 || at == nil || *at < 0 || *at >= len(parts) {
-		panic(fmt.Sprintf("code: Breadcrumb %q needs parts and a position", label))
+func Breadcrumb[V ui.ListValue[PathPart]](label string, parts V, at *ui.Signal[string]) ui.Element {
+	bad := fmt.Sprintf("code: Breadcrumb %q needs parts and a position", label)
+	read := kit.List[PathPart](parts)
+	if label == "" || read == nil || at == nil {
+		panic(bad)
 	}
-	file := -1
-	for i, part := range parts {
-		if part == "" {
-			panic(fmt.Sprintf("code: Breadcrumb %q needs text in every part", label))
+	items := func() []PathPart {
+		now := read()
+		if len(now) == 0 {
+			panic(bad)
 		}
-		if path.Ext(part) != "" {
+		for _, p := range now {
+			if p.Name == "" {
+				panic(fmt.Sprintf("code: Breadcrumb %q needs text in every part", label))
+			}
+		}
+		kit.Unique(now, partID, fmt.Sprintf("code: Breadcrumb %q", label))
+		return now
+	}
+	oneOf(bad, items, partID, at, false)
+	root := ui.Row().BaseStyle(crumbsBase).Style(fill, rounded(), s.Background(s.Palette.Surface), framed).
+		FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		ui.For(func() []crumb { return crumbs(items()) }, func(k crumb) string { return k.ID }, func(k crumb) {
+			on := func() bool { return at.Get() == k.ID }
+			ui.Row().BaseStyle(crumbCell).Children(func() {
+				if !k.first {
+					ui.Icon(iconChevron).Style(square(14), s.TextColor(s.Palette.TextMuted.Alpha(0.6)))
+				}
+				b := kit.Press(ui.ButtonBase().Label(k.Name).Tooltip(k.Name).Checked(on)).BaseStyle(crumbBase).
+					Style(rounded(), muted, s.Hover(hot, s.TextColor(s.Palette.Text)), s.When(on, crumbOn)).
+					OnClick(func() { choose(root, "Breadcrumb", "to", at, k.ID, sound.Tap, items, partID) })
+				arrive(b).Children(func() {
+					ui.Row().BaseStyle(sideFace).Children(func() {
+						ui.Icon(svg(k.glyph)).Style(square(14))
+						ui.Text(k.Name).Style(fixed, single, s.MaxWidth(kit.Space(40)), font(0.85), s.When(on, bold))
+					})
+				})
+			})
+		})
+	})
+}
+
+// crumbs tells folders, the file and its symbols apart.
+func crumbs(parts []PathPart) []crumb {
+	file := -1
+	for i, p := range parts {
+		if path.Ext(p.Name) != "" {
 			file = i
 		}
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(0.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1.5)).
-		Radius(t.Radius).Background(t.Surface).Border(1, t.Border).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		for i, part := range parts {
-			// Keyed by its path prefix: new paths, new crumbs.
-			c.Key(fmt.Sprintf("%q", parts[:i+1]))
-			glyph := "folder"
-			switch {
-			case i == file:
-				glyph = glyphFor(part)
-			case file >= 0 && i > file:
-				glyph = "square-function"
-			}
-			ui.Row(c).Gap(t.Space(0.5)).AlignItems(ui.Center).Children(func() {
-				if i > 0 {
-					ui.Icon(c, iconChevron).Size(14, 14).TextColor(t.TextMuted.Alpha(0.6))
-				}
-				on := i == *at
-				b := kit.Press(ui.ButtonBase(c).Label(part).Tooltip(part).Padding(t.Space(0.75), t.Space(1.5)).Radius(t.Radius).Checked(on))
-				kit.Stagger(c, root, b, i)
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Background, unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Text, unit(on || b.Hovered())), ui.Snappy))
-				b.Children(func() {
-					ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon.Must(glyph)).Size(14, 14).Shrink(0)
-						txt := ui.Text(c, part).FontSize(t.Rem(0.85)).Shrink(0).MaxWidth(t.Space(40)).SingleLine()
-						if on {
-							txt.Bold()
-						}
-					})
-				})
-				if b.Clicked() && !on {
-					*at = i
-					root.SetChanged()
-					sound.Play(sound.Tap)
-					kit.Log("Breadcrumb", "to", "index", i)
-				}
-			})
+	out := make([]crumb, len(parts))
+	for i, p := range parts {
+		glyph := "folder"
+		switch {
+		case i == file:
+			glyph = glyphFor(p.Name)
+		case file >= 0 && i > file:
+			glyph = "square-function"
 		}
-	})
-	return root
+		out[i] = crumb{p, glyph, i == 0}
+	}
+	return out
 }

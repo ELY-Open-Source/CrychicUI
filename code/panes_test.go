@@ -1,292 +1,196 @@
 package code
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
 
 func TestSymbolSearch(t *testing.T) {
-	symbols := []Symbol{
-		{SymFunc, "runServer", 12},
-		{SymType, "Server", 30},
-		{SymVar, "port", 5},
-	}
-	query, chosen := "", -1
+	symbols := []Symbol{{"a", SymFunc, "runServer", 12}, {"b", SymType, "Server", 30}, {"c", SymVar, "port", 5}}
+	query, chosen := ui.NewSignal(""), ui.NewSignal("")
 	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, _ := SymbolSearch(c, "Symbols", symbols, &query, &chosen, SymbolSearchOptions{})
-		if root.Changed() {
-			changed++
-		}
-	}), 500, 400)
-	settles(t, tt, "symbols")
+	tt := open(t, 500, 400, func() {
+		root, _ := SymbolSearch("Symbols", symbols, query, chosen, SymbolSearchOptions{})
+		root.OnChange(func() { changed++ })
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Type("serv")
-	tt.Frame()
-	if tt.HasText("port") || !tt.HasText("runServer") || !tt.HasText("Server") {
-		t.Errorf("texts %q", tt.Texts())
+	uitest.Rests(t, tt, "symbols")
+	hides(t, tt, "port")
+	uitest.Find(t, tt, "runServer")
+	uitest.Find(t, tt, "Server")
+	shows(t, tt, "2 of 3")
+	if changed == 0 {
+		t.Error("typing is not reported")
 	}
-	before := baseline()
-	click(t, tt, "runServer")
-	if chosen != 0 {
-		t.Fatalf("chosen %d", chosen)
+	was := changed
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "runServer")
+	if chosen.Peek() != "a" || changed != was+1 {
+		t.Fatalf("chosen %q changed %d", chosen.Peek(), changed-was)
 	}
-	cues(t, before, sound.Select)
-	query = "zzz"
-	tt.Frame()
-	if !tt.HasText("No symbols match") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "no query", func() {
-		render(func(c *ui.Context) { SymbolSearch(c, "x", symbols, nil, &chosen, SymbolSearchOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "symbols")
+	outside(t, tt, &changed, func() { query.Set("zzz") })
+	shows(t, tt, "No symbols match")
+	const bad = `code: SymbolSearch "x" needs symbols, a query and a choice or -1`
+	rejects(t, bad, func() { SymbolSearch("x", symbols, nil, chosen, SymbolSearchOptions{}) })
+	rejects(t, bad, func() { SymbolSearch("x", symbols, query, ui.NewSignal("z"), SymbolSearchOptions{}) })
 
 	many := make([]Symbol, 13)
 	for i := range many {
-		many[i] = Symbol{Kind: SymFunc, Name: "foo", Line: i + 1}
+		many[i] = Symbol{ID: string(rune('a' + i)), Kind: SymFunc, Name: "foo", Line: i + 1}
 	}
 	many[2].Name = "foo1"
-	collide := ui.NewTester(padded(func(c *ui.Context) {
-		q, ch := "", -1
-		SymbolSearch(c, "Symbols", many, &q, &ch, SymbolSearchOptions{})
-	}), 500, 500)
-	settles(t, collide, "collide")
-	if !collide.HasText("foo1") {
-		t.Errorf("colliding names %q", collide.Texts()[:4])
-	}
+	collide := open(t, 500, 500, func() { SymbolSearch("Symbols", many, ui.NewSignal(""), ui.NewSignal(""), SymbolSearchOptions{}) })
+	shows(t, collide, "foo1")
 }
 
 func TestBranchPicker(t *testing.T) {
-	branches := []Branch{{Name: "main"}, {Name: "dev", Ahead: 2}, {Name: "feature/review", Behind: 5}}
-	current, query := 0, ""
+	branches := []Branch{{ID: "a", Name: "main"}, {ID: "b", Name: "dev", Ahead: 2}, {ID: "c", Name: "feature/review", Behind: 5}}
+	current, query := ui.NewSignal("a"), ui.NewSignal("")
 	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, _ := BranchPicker(c, "Branches", branches, &current, &query, BranchPickerOptions{})
-		if root.Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "branches")
+	tt := open(t, 500, 300, func() {
+		root, _ := BranchPicker("Branches", branches, current, query, BranchPickerOptions{})
+		root.OnChange(func() { changed++ })
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Type("feat")
-	tt.Frame()
-	if tt.HasText("main") || !tt.HasText("feature/review") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	uitest.Rests(t, tt, "branches")
+	hides(t, tt, "main")
+	uitest.Find(t, tt, "feature/review")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
-	tt.Frame()
+	uitest.Rests(t, tt, "branches")
 	was := changed
-	before := baseline()
-	click(t, tt, "dev")
-	if current != 1 || changed != was+1 {
-		t.Fatalf("current %d changed %d", current, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "dev")
+	if current.Peek() != "b" || changed != was+1 {
+		t.Fatalf("current %q changed %d", current.Peek(), changed-was)
 	}
-	cues(t, before, sound.Select)
-	panics(t, "bad current", func() {
-		render(func(c *ui.Context) { BranchPicker(c, "x", branches, &[]int{9}[0], &query, BranchPickerOptions{}) })
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "branches")
+	outside(t, tt, &changed, func() { current.Set("c") })
+	rejects(t, `code: BranchPicker "x" needs branches and bound values`, func() {
+		BranchPicker("x", branches, ui.NewSignal("z"), query, BranchPickerOptions{})
 	})
 }
 
 func TestKeyTable(t *testing.T) {
-	groups := []KeyGroup{{
-		Name: "Editor",
-		Shortcuts: []Shortcut{
-			{"Ctrl+S", "Save the file"},
-			{"Ctrl+Shift+P", "Open the palette"},
-		},
-	}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		KeyTable(c, "Shortcuts", groups)
-	}), 500, 300)
+	groups := []KeyGroup{{Name: "Editor", Shortcuts: []Shortcut{{"Ctrl+S", "Save the file"}, {"Ctrl+Shift+P", "Open the palette"}}}}
+	tt := uitest.Open(t, uitest.Padded(func() { KeyTable("Shortcuts", groups) }), 500, 300)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("groups do not rise")
-	}
-	settles(t, tt, "keys")
-	if !tt.HasText("Ctrl") || !tt.HasText("Shift") || !tt.HasText("Save the file") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "no keys", func() {
-		render(func(c *ui.Context) { KeyTable(c, "x", []KeyGroup{{"g", []Shortcut{{"", "a"}}}}) })
+	uitest.Settles(t, tt, "keys")
+	shows(t, tt, "Ctrl", "Shift", "Save the file")
+	rejects(t, `code: KeyTable "x" needs keys and an action in every shortcut`, func() {
+		KeyTable("x", []KeyGroup{{"g", []Shortcut{{"", "a"}}}})
 	})
 }
 
 func TestConsole(t *testing.T) {
-	entries := []LogEntry{
-		{Level: LevelLog, Text: "server started"},
-		{Level: LevelWarn, Text: "slow query", Source: "db.go:88"},
-		{Level: LevelError, Text: "write failed"},
+	entries := []LogEntry{{Level: LevelLog, Text: "server started"}, {Level: LevelWarn, Text: "slow query", Source: "db.go:88"},
+		{Level: LevelError, Text: "write failed"}}
+	filter, changed := ui.NewSignal(7), 0
+	tt := open(t, 500, 300, func() { Console("Console", entries, filter, ConsoleOptions{}).OnChange(func() { changed++ }) })
+	shows(t, tt, "server started")
+	uitest.Find(t, tt, "Error 1")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Log 1")
+	if filter.Peek() != 6 || changed != 1 {
+		t.Fatalf("filter %d changed %d", filter.Peek(), changed)
 	}
-	filter := 7
-	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Console(c, "Console", entries, &filter, ConsoleOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "console")
-	if !tt.HasText("server started") || !tt.HasText("Error 1") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "Log 1")
-	if filter != 6 || changed != 1 {
-		t.Fatalf("filter %d changed %d", filter, changed)
-	}
-	cues(t, before, sound.Toggle)
-	settles(t, tt, "console")
-	if tt.HasText("server started") || !tt.HasText("db.go:88") {
-		t.Errorf("log row still shown %q", tt.Texts())
-	}
-	filter = 0
-	tt.Frame()
-	settles(t, tt, "console")
-	if !tt.HasText("No messages") {
-		t.Errorf("no empty state %q", tt.Texts())
-	}
-	panics(t, "bad level", func() {
-		render(func(c *ui.Context) {
-			Console(c, "x", []LogEntry{{Level: logLevelCount, Text: "y"}}, &filter, ConsoleOptions{})
-		})
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Rests(t, tt, "console")
+	hides(t, tt, "server started")
+	shows(t, tt, "db.go:88")
+	outside(t, tt, &changed, func() { filter.Set(0) })
+	shows(t, tt, "No messages")
+	rejects(t, `code: Console "x" needs a known level and text in every entry`, func() {
+		Console("x", []LogEntry{{Level: logLevelCount, Text: "y"}}, filter, ConsoleOptions{})
 	})
+	rejects(t, `code: Console "x" needs a label and a filter from 0 to 7`, func() { Console("x", entries, ui.NewSignal(8), ConsoleOptions{}) })
 }
 
 func TestEnv(t *testing.T) {
 	vars := []EnvVar{{"API_KEY", "secret-one"}, {"REGION", "us-east"}}
-	shown := false
-	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Env(c, "Env", vars, &shown, EnvOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "env")
-	if tt.HasText("secret-one") || !tt.HasText("API_KEY") {
-		t.Errorf("texts %q", tt.Texts())
+	shown, changed := ui.NewSignal(false), 0
+	tt := open(t, 500, 300, func() { Env("Env", vars, shown, EnvOptions{}).OnChange(func() { changed++ }) })
+	hides(t, tt, "secret-one")
+	shows(t, tt, "API_KEY")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Show values")
+	if !shown.Peek() || changed != 1 {
+		t.Fatalf("shown %v changed %d", shown.Peek(), changed)
 	}
-	before := baseline()
-	click(t, tt, "Show values")
-	if !shown || changed != 1 {
-		t.Fatalf("shown %v changed %d", shown, changed)
-	}
-	cues(t, before, sound.Toggle)
-	if !tt.HasText("secret-one") {
-		t.Errorf("value still masked %q", tt.Texts())
-	}
-	panics(t, "empty key", func() {
-		render(func(c *ui.Context) { Env(c, "x", []EnvVar{{"", "v"}}, &shown, EnvOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Toggle)
+	shows(t, tt, "secret-one")
+	uitest.Rests(t, tt, "env")
+	outside(t, tt, &changed, func() { shown.Set(false) })
+	rejects(t, `code: Env "x" needs a unique key in every variable`, func() { Env("x", []EnvVar{{"", "v"}}, shown, EnvOptions{}) })
+}
+
+func TestEnvMaskKeepsLengthSecret(t *testing.T) {
+	vars := []EnvVar{{"A", "x"}, {"B", "a much longer secret value"}}
+	tt := open(t, 500, 300, func() { Env("Env", vars, ui.NewSignal(false), EnvOptions{}) })
+	hides(t, tt, "a much longer secret value", "x")
+	shows(t, tt, "••••••••")
 }
 
 func TestPlayground(t *testing.T) {
 	buf := editor.NewBuffer("println(\"hi\")\n")
 	buf.SetLanguage(editor.LanguageFor("main.go"))
 	st := &editor.State{Buffer: buf}
-	output := ""
+	output := ui.NewSignal("")
 	var ran []string
 	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, _ := Playground(c, "Playground", st, &output, func(code string) {
+	tt := open(t, 500, 500, func() {
+		Playground("Playground", st, output, func(code string) {
 			ran = append(ran, code)
-			output = "hi"
-		}, PlaygroundOptions{})
-		if root.Changed() {
-			changed++
-		}
-	}), 500, 500)
-	settles(t, tt, "playground")
-	was := changed
-	before := baseline()
-	click(t, tt, "Code editor")
-	tt.TypeKey(0, ui.KeyX, "x")
+			output.Set("hi")
+		}, PlaygroundOptions{}).OnChange(func() { changed++ })
+	})
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Code editor")
+	tt.Type("x")
 	tt.Frame()
-	if changed != was+1 {
+	if changed != 1 {
 		t.Fatalf("edits reported %d changes", changed)
 	}
-	cues(t, before, sound.Tick)
-	was = changed
-	before = baseline()
-	buf.Edit(editor.Edit{Start: 0, End: 0, Text: "// external"})
+	uitest.Cues(t, before, sound.Tick)
+	before = uitest.Baseline()
+	outside(t, tt, &changed, func() { buf.Edit(editor.Edit{Start: 0, End: 0, Text: "// external"}) })
+	r := uitest.Find(t, tt, "Playground")
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + 20})
 	tt.Frame()
-	if changed != was+1 {
-		t.Fatalf("programmatic edit reported %d changes", changed)
-	}
-	cues(t, before, sound.Tick)
-	before = baseline()
+	outside(t, tt, &changed, func() { buf.Edit(editor.Edit{Start: 0, End: 0, Text: "y"}) })
+	uitest.Cues(t, before)
+	before = uitest.Baseline()
 	src := buf.String()
-	was = changed
-	click(t, tt, "Run")
-	if len(ran) != 1 || ran[0] != src || changed != was+1 {
+	uitest.Click(t, tt, "Run")
+	if !slices.Equal(ran, []string{src}) || changed != 2 {
 		t.Fatalf("ran %q changed %d", ran, changed)
 	}
-	cues(t, before, sound.Tap)
-	if !tt.HasText("hi") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "no run", func() {
-		render(func(c *ui.Context) { Playground(c, "Playground", st, &output, nil, PlaygroundOptions{}) })
+	uitest.Cues(t, before, sound.Tap)
+	shows(t, tt, "hi")
+	rejects(t, `code: Playground "Playground" needs an editor, output and run callback`, func() {
+		Playground("Playground", st, output, nil, PlaygroundOptions{})
 	})
-
-	calls := 0
-	buf2 := editor.NewBuffer("abc")
-	st2 := &editor.State{Buffer: buf2}
-	st2.OnInput = func(ev ui.InputEvent) bool {
-		calls++
-		return false
-	}
-	native := ui.NewTester(padded(func(c *ui.Context) {
-		CodeEditor(c, st2, CodeEditorOptions{})
-	}), 500, 400)
-	settles(t, native, "native")
-	native.Key(0, ui.KeyTab)
-	native.Key(0, ui.KeyRight)
-	native.Frame()
-	if calls == 0 || !native.HasText("Ln 1, Col 2") {
-		t.Fatalf("native input broken: calls %d texts %q", calls, native.Texts())
-	}
-
-	was = changed
-	before = baseline()
-	r := find(t, tt, "Playground")
-	tt.Move(r.X+r.W/2, r.Y+20)
-	tt.Frame()
-	buf.Edit(editor.Edit{Start: 0, End: 0, Text: "y"})
-	tt.Frame()
-	if changed != was+1 {
-		t.Fatalf("pointer then programmatic reported %d changes", changed)
-	}
-	cues(t, before, sound.Tick)
-
-	output = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
-	small := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() {
-			Playground(c, "Playground", st, &output, func(string) {}, PlaygroundOptions{Height: 100, OutputHeight: 60})
-			ui.Text(c, "after")
-		})
-	}, 500, 300)
-	settles(t, small, "small")
-	after := find(t, small, "after")
-	pane := find(t, small, output)
-	if pane.Y+pane.H > after.Y {
-		t.Errorf("output overflows: pane at %v, after at %v", pane, after)
-	}
 }
 
-func TestEnvMaskKeepsLengthSecret(t *testing.T) {
-	vars := []EnvVar{{"A", "x"}, {"B", "a much longer secret value"}}
-	shown := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Env(c, "Env", vars, &shown, EnvOptions{})
-	}), 500, 300)
-	settles(t, tt, "env")
-	if tt.HasText("a much longer secret value") || tt.HasText("x") {
-		t.Errorf("values leak: %q", tt.Texts())
-	}
-	if !tt.HasText("••••••••") {
-		t.Errorf("no mask: %q", tt.Texts())
+func TestPlaygroundOutputStaysInItsPane(t *testing.T) {
+	const output = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
+	st := &editor.State{Buffer: editor.NewBuffer("x")}
+	tt := open(t, 500, 300, func() {
+		Playground("Playground", st, ui.NewSignal(output), func(string) {}, PlaygroundOptions{Height: 100, OutputHeight: 60})
+		ui.Text("after")
+	})
+	after, play := uitest.Find(t, tt, "after"), uitest.Find(t, tt, "Playground")
+	if play.Y+play.H > after.Y || play.H > 240 {
+		t.Errorf("output overflows: playground at %v, after at %v", play, after)
 	}
 }

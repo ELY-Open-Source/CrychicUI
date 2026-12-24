@@ -1,9 +1,9 @@
 package data
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,10 +12,12 @@ type TableToolbarOptions struct {
 	Search, Filters, Columns, Density string
 	// Densities label compact, default and roomy.
 	Densities [3]string
+	// OnFilters and OnColumns hear the two buttons.
+	OnFilters, OnColumns func()
 }
 
 // TableToolbar holds search, filters, columns and density.
-func TableToolbar(c *ui.Context, label string, query *string, d *Density, o TableToolbarOptions) (root, filters, columns ui.Element) {
+func TableToolbar(label string, query *ui.Signal[string], d *ui.Signal[Density], o TableToolbarOptions) (root, filters, columns ui.Element) {
 	if label == "" || query == nil || d == nil {
 		panic("data: TableToolbar needs a label, a query and a density")
 	}
@@ -23,31 +25,23 @@ func TableToolbar(c *ui.Context, label string, query *string, d *Density, o Tabl
 	def(&o.Filters, "Filters")
 	def(&o.Columns, "Columns")
 	def(&o.Density, "Row density")
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Role(ui.RoleToolbar).Label(label)
-	tool := func(name, glyph string) ui.Element {
-		b := kit.Press(ui.ButtonBase(c.Key(name)).Label(name).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(3)).
-			Radius(t.Radius).Border(1, t.Border))
-		b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must(glyph)).Size(16, 16)
-			ui.Text(c, name)
-		})
-		if b.Clicked() {
-			sound.Play(sound.Tap)
+	root = ui.Row().BaseStyle(across, s.Gap(8)).Style(filled).Role(ui.RoleToolbar).Label(label)
+	tool := func(name, icon string, hear func()) ui.Element {
+		return kit.OnClick(labeled(name, icon).Style(edge), sound.Tap, func() {
 			kit.Log("TableToolbar", "tool", "name", name)
-		}
-		return b
+			if hear != nil {
+				hear()
+			}
+		})
 	}
 	root.Children(func() {
-		if ui.SearchField(c, query).Label(o.Search).Grow(1).Changed() {
+		ui.SearchField(query).Label(o.Search).Style(rest).OnChange(func() {
 			root.SetChanged()
-			kit.Log("TableToolbar", "searched", "length", len([]rune(*query)))
-		}
-		filters = tool(o.Filters, "list-filter")
-		columns = tool(o.Columns, "columns-3")
-		if DensitySwitch(c, o.Density, d, DensitySwitchOptions{Names: o.Densities}).Changed() {
-			root.SetChanged()
-		}
+			kit.Log("TableToolbar", "searched", "length", len([]rune(query.Peek())))
+		})
+		filters = tool(o.Filters, "list-filter", o.OnFilters)
+		columns = tool(o.Columns, "columns-3", o.OnColumns)
+		DensitySwitch(o.Density, d, DensitySwitchOptions{Names: o.Densities}).OnChange(func() { root.SetChanged() })
 	})
 	return root, filters, columns
 }

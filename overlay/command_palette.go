@@ -10,36 +10,34 @@ import (
 type CommandPaletteOptions struct {
 	// Empty shows when no command matches.
 	Empty string
+	// OnAction runs with the ID of the command chosen.
+	OnAction func(id string)
+	// OnClose runs as the user closes it without choosing.
+	OnClose func()
 }
 
 // CommandPalette opens on Cmd+K and filters commands as typed.
-func CommandPalette(c *ui.Context, label string, commands []MenuItem, chosen *int, open *bool, o CommandPaletteOptions) ui.Element {
-	items("CommandPalette", label, commands, chosen)
+func CommandPalette(label string, list []MenuItem, chosen *ui.Signal[string], open *ui.Signal[bool], o CommandPaletteOptions) {
+	items("CommandPalette", label, list, chosen)
 	if open == nil {
 		panic("overlay: CommandPalette needs open")
 	}
 	def(&o.Empty, "No matching commands")
-	t := c.Theme()
-	root := ui.Box(c)
-	query := searchText(root, *open)
-	if c.Shortcut(ui.Cmd, ui.KeyK) && !*open {
-		*open = true
-		root.SetChanged()
+	query := cleared(open)
+	f := finding(query.Get, open, commands(list, false))
+	choose := func(id string) {
+		chosen.Set(id)
+		open.Set(false)
+		sound.Play(sound.Select)
+		kit.Log("CommandPalette", "chose")
+		tell(o.OnAction, id)
 	}
-	if dialog(c, open, t.Space(120), func() {
-		field := ui.SearchField(c, query).Label(label).FillWidth()
-		results(c, root, field, *query, len(commands), func(i int) string { return commands[i].Label },
-			func(int) string { return "" }, nil, func(i int) {
-				*chosen, *open = i, false
-				root.SetChanged()
-				sound.Play(sound.Select)
-				kit.Log("CommandPalette", "chose", "index", i)
-			}, o.Empty)
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	if opened, _ := moved(root, *open, "CommandPalette"); opened {
-		sound.Play(sound.Open)
-	}
-	return root
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() { open.Set(true) })
+	moved(open.Get, "CommandPalette", sound.Open)
+	dialog(open, o.OnClose, label, 480, func() {
+		field := ui.SearchField(query).Label(label).Style(filled).AutoFocus()
+		f.keys(field, open.Peek, choose)
+		ignoreHeld(field)
+		f.results(label, o.Empty, choose)
+	})
 }

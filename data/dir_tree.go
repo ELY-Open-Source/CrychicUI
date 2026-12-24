@@ -2,16 +2,17 @@ package data
 
 import (
 	"fmt"
+	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Dir is a folder, its count and subfolders.
 type Dir struct {
-	Name     string
+	ID, Name string
 	Count    int
 	Children []Dir
 }
@@ -22,56 +23,57 @@ type DirTreeOptions struct {
 	Expand string
 }
 
-// DirTree is a folder tree; paths join with "/".
-func DirTree(c *ui.Context, label string, dirs []Dir, open *ui.Selection[string], chosen *string, o DirTreeOptions) ui.Element {
-	if label == "" || len(dirs) == 0 || open == nil || chosen == nil {
-		panic(fmt.Sprintf("data: DirTree %q needs folders, open folders and a choice", label))
+// DirTree is a folder tree; open and chosen hold IDs.
+func DirTree[V ui.ListValue[Dir]](label string, dirs V, open *ui.Set[string], chosen *ui.Signal[string], o DirTreeOptions) ui.Element {
+	name := who("DirTree", label)
+	read := kit.List[Dir](dirs)
+	if label == "" || read == nil || open == nil || chosen == nil || len(ui.Untrack(read)) == 0 {
+		panic(name + " needs folders, open folders and a choice")
 	}
 	def(&o.Expand, "Expand %s")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Role(ui.RoleTree).Label(label)
-	shown := *chosen
-	var level func(ds []Dir, at string, depth int)
-	level = func(ds []Dir, at string, depth int) {
-		var names []string
+	id, kids := func(d Dir) string { return d.ID }, func(d Dir) []Dir { return orNil(d.Children) }
+	var check func(ds []Dir)
+	check = func(ds []Dir) {
 		for _, d := range ds {
 			if d.Count < 0 {
-				panic(fmt.Sprintf("data: DirTree %q counts must not be negative", label))
+				panic(name + " counts must not be negative")
 			}
-			names = append(names, d.Name)
 		}
-		named("DirTree", label, names)
+		named("DirTree", label, ds, func(d Dir) string { return d.Name })
 		for _, d := range ds {
-			path := at + d.Name
-			c.Key(d.Name)
-			ui.Column(c).FillWidth().Children(func() {
-				branch(c, root, "DirTree", fmt.Sprintf(o.Expand, d.Name), path, depth, len(d.Children) > 0, open, func() {
-					b := ui.ButtonBase(c).Label(d.Name).Grow(1).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).
-						Radius(t.Radius).Checked(path == shown)
-					bg := t.SurfaceHover.Alpha(unit(b.Hovered()))
-					if path == shown {
-						bg = t.Accent.Alpha(0.12)
-					}
-					b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-						glyph := "folder"
-						if open.Has(path) {
-							glyph = "folder-open"
-						}
-						ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(t.Accent).ContentTransition(ui.ContentTransition{})
-						ui.Text(c, d.Name).Grow(1).SingleLine()
-						kit.Numeric(c, fmt.Sprint(d.Count)).FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-					})
-					if b.Clicked() {
-						*chosen = path
-						root.SetChanged()
-						sound.Play(sound.Select)
-						kit.Log("DirTree", "chose", "depth", depth)
-					}
-				})
-				kids(c, open.Has(path), func() { level(d.Children, path+"/", depth+1) })
-			})
+			check(d.Children)
 		}
 	}
-	root.Children(func() { level(dirs, "", 0) })
-	return root
+	all := ui.NewMemoFunc(func() []Dir {
+		now := read()
+		check(now)
+		allIDs(name, now, id, kids)
+		return now
+	}, nil)
+	ui.Untrack(all.Get)
+	root := ui.Column().Style(filled)
+	return root.Children(func() {
+		ui.TreeBase(all, id, kids, func(d Dir, r ui.TreeRow) {
+			on := func() bool { return chosen.Get() == d.ID }
+			// Assistive technology reads the row, not the button in it.
+			r.Element().Checked(on)
+			treeRow(r.Depth(), func() {
+				treeArrow(root, "DirTree", fmt.Sprintf(o.Expand, d.Name), r)
+				ui.ButtonBase().BaseStyle(across, s.Gap(8), s.Padding(6, 8)).Label(d.Name).Checked(on).
+					Style(rest, tinting, rounded(1), s.When(on, selected)).
+					OnClick(func() {
+						choose(root, chosen, d.ID, sound.Select, func() { kit.Log("DirTree", "chose", "depth", r.Depth()) })
+					}).Children(func() {
+					swapping(func() string {
+						if r.HasChildren() && r.Expanded() {
+							return "folder-open"
+						}
+						return "folder"
+					}).Style(s.TextColor(s.Palette.Accent))
+					ui.Text(d.Name).Style(restLine)
+					kit.Numeric(strconv.Itoa(d.Count)).Style(rem(0.75), muted)
+				})
+			})
+		}).Expanded(open).RowLabel(func(d Dir) string { return d.Name }).MoveAnimation(ui.Snappy).Label(label).Style(filled)
+	})
 }

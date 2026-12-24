@@ -2,16 +2,17 @@ package project
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // KeyResult is one objective key result.
 type KeyResult struct {
-	Title           string
+	ID, Title       string
 	Current, Target float64
 }
 
@@ -19,71 +20,92 @@ type KeyResult struct {
 type OKROptions struct{ Owner, Period, Label string }
 
 // OKR shows an objective with key result bars.
-func OKR(c *ui.Context, objective string, results []KeyResult, o OKROptions) ui.Element {
-	if objective == "" || len(results) == 0 {
-		panic(fmt.Sprintf("project: OKR %q needs key results", objective))
+func OKR[V ui.ListValue[KeyResult]](objective string, results V, o OKROptions) ui.Element {
+	bad := fmt.Sprintf("project: OKR %q needs key results", objective)
+	read := kit.List[KeyResult](results)
+	if objective == "" || read == nil {
+		panic(bad)
 	}
 	def(&o.Label, "KR%d")
-	titles := make([]string, len(results))
-	score := 0.0
-	for i, result := range results {
-		if result.Current < 0 || result.Target <= 0 || !finite(result.Current) || !finite(result.Target) {
-			panic(fmt.Sprintf("project: OKR %q has an invalid result %q", objective, result.Title))
+	id := func(r KeyResult) string { return r.ID }
+	now := ui.NewMemoFunc(func() []KeyResult {
+		all := read()
+		if len(all) == 0 {
+			panic(bad)
 		}
-		titles[i] = result.Title
-		score += min(1, result.Current/result.Target)
-	}
-	unique("OKR", titles)
-	score /= float64(len(results))
-	t := c.Theme()
-	ink := func(v float64) ui.Color {
-		switch {
-		case v >= 0.7:
-			return t.Success
-		case v >= 0.4:
-			return t.Warning
+		titles := make([]string, len(all))
+		for i, r := range all {
+			if r.Current < 0 || r.Target <= 0 || !finite(r.Current) || !finite(r.Target) {
+				panic(fmt.Sprintf("project: OKR %q has an invalid result %q", objective, r.Title))
+			}
+			titles[i] = r.Title
 		}
-		return t.Danger
+		unique("OKR", titles)
+		kit.Unique(all, id, fmt.Sprintf("project: OKR %q", objective))
+		return all
+	}, nil)
+	share := func(r KeyResult) float64 { return min(1, r.Current/r.Target) }
+	score := func() float64 {
+		sum := 0.0
+		for _, r := range now.Get() {
+			sum += share(r)
+		}
+		return sum / float64(len(now.Get()))
 	}
-	root := card(c)
-	root.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Start).Children(func() {
-				tile(c, "target", t.Accent)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-					ui.Text(c, objective).FontSize(t.Rem(0.9)).Bold().Wrap().FillWidth()
+	ink := func(v func() float64) func() s.Color {
+		return func() s.Color {
+			switch at := v(); {
+			case at >= 0.7:
+				return s.Palette.Success
+			case at >= 0.4:
+				return s.Palette.Warning
+			}
+			return s.Palette.Danger
+		}
+	}
+	number := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	return card().Children(func() {
+		ui.Column().BaseStyle(s.Gap(10), s.Padding(12)).Style(filled, s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(10)).Style(filled).Children(func() {
+				tile("target", always(s.Palette.Accent))
+				ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+					ui.Text(objective).Style(rem(0.9), bold, filled)
 					if o.Owner != "" || o.Period != "" {
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
+						ui.Box().BaseStyle(across, s.Gap(6)).Style(filled).Children(func() {
 							if o.Owner != "" {
-								display.Avatar(c, o.Owner, nil).Size(t.Space(5), t.Space(5)).FontSize(t.Rem(0.5))
-								kit.Muted(c, o.Owner).FontSize(t.Rem(0.72)).Shrink(0)
+								face(func() string { return o.Owner }, 5, 0.5)
+								kit.Muted(o.Owner).Style(rem(0.72), kept)
 							}
-							kit.Muted(c, o.Period).FontSize(t.Rem(0.72)).Grow(1).MinWidth(0).SingleLine()
+							kit.Muted(o.Period).Style(rem(0.72), restLine)
 						})
 					}
 				})
-				kit.Chip(c, fmt.Sprintf("%d%%", percent(score)), ink(score))
+				kit.Chip(func() string { return fmt.Sprintf("%d%%", percent(score())) }, ink(score))
 			})
-			progress(c, score, ink(score))
+			progress(objective, score, ink(score))
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, result := range results {
-				c.Key(result.Title)
-				share := min(1, result.Current/result.Target)
-				row := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						kit.Muted(c, fmt.Sprintf(o.Label, i+1)).FontSize(t.Rem(0.65)).Bold().Shrink(0).Padding(t.Space(0.25), t.Space(1.5)).
-							Radius(999).Background(t.SurfaceHover)
-						ui.Text(c, result.Title).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).Wrap()
-						value := strconv.FormatFloat(result.Current, 'f', -1, 64) + "/" + strconv.FormatFloat(result.Target, 'f', -1, 64)
-						kit.Numeric(c, value).FontSize(t.Rem(0.75)).Bold().Shrink(0).MaxWidth(t.Space(30)).SingleLine().TextColor(t.TextMuted)
+		ui.Column().BaseStyle(s.Gap(12), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(k string, result func() KeyResult) {
+				title, level := func() string { return result().Title }, func() float64 { return share(result()) }
+				last := 0
+				place := func() int {
+					if i := slices.IndexFunc(now.Get(), func(r KeyResult) bool { return r.ID == k }); i >= 0 {
+						last = i + 1
+					}
+					return last
+				}
+				arrive(ui.Column().BaseStyle(s.Gap(6)).Style(filled)).Children(func() {
+					ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+						kit.Muted(func() string { return fmt.Sprintf(o.Label, place()) }).BaseStyle(s.Padding(1, 6)).
+							Style(rem(0.65), bold, kept, s.Radius(999), s.Background(s.Palette.SurfaceHover))
+						ui.Text(title).Style(rem(0.8), flexible)
+						kit.Numeric(func() string { return number(result().Current) + "/" + number(result().Target) }).
+							BaseStyle(s.MaxWidth(120)).Style(rem(0.75), bold, kept, s.SingleLine(true), muted)
 					})
-					progress(c, share, ink(share))
+					progress(title, level, ink(level))
 				})
-			}
+			})
 		})
 	})
-	return root
 }

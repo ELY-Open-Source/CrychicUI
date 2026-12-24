@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,58 +15,75 @@ type SessionTimeoutOptions struct {
 	Title, Stay, Leave string
 	// Text takes the seconds left.
 	Text string
+	// OnAction runs with "stay", "leave" or, at zero, "expire".
+	OnAction func(id string)
+	// OnClose runs as the user dismisses it.
+	OnClose func()
 }
 
+// tick swings the clock as a pendulum.
+var tick = []ui.Keyframe{{Value: -6}, {At: 500 * time.Millisecond, Value: 6, Ease: ui.EaseInOut},
+	{At: time.Second, Value: -6, Ease: ui.EaseInOut}}
+
 // SessionTimeout counts down to deadline; it closes itself at zero.
-func SessionTimeout(c *ui.Context, deadline time.Time, open *bool, o SessionTimeoutOptions) (root, stay, leave ui.Element) {
-	if deadline.IsZero() || open == nil {
-		panic("overlay: SessionTimeout needs a deadline and open")
+func SessionTimeout(deadline func() time.Time, open *ui.Signal[bool], o SessionTimeoutOptions) {
+	const bad = "overlay: SessionTimeout needs a deadline and open"
+	if deadline == nil || open == nil {
+		panic(bad)
 	}
 	def(&o.Title, "Still there?")
 	def(&o.Text, "You will be signed out in %d s.")
 	def(&o.Stay, "Stay signed in")
 	def(&o.Leave, "Sign out")
-	t := c.Theme()
-	root = ui.Box(c)
-	now := c.Now()
-	left := deadline.Sub(now)
-	if *open && left <= 0 {
-		*open = false
-		root.SetChanged()
-		kit.Log("SessionTimeout", "expired")
+	c, secs, stop := ui.Current(), ui.NewSignal(int64(0)), func() {}
+	ui.OnCleanup(func() { stop() })
+	var count func(at time.Time)
+	count = func(at time.Time) {
+		stop()
+		if !open.Peek() {
+			return
+		}
+		left := at.Sub(c.Now())
+		if left <= 0 {
+			open.Set(false)
+			kit.Log("SessionTimeout", "expired")
+			tell(o.OnAction, "expire")
+			return
+		}
+		n := int64((left + time.Second - 1) / time.Second)
+		secs.Set(n)
+		stop = c.After(left-time.Duration(n-1)*time.Second, func() { count(at) })
 	}
-	secs := int64((left + time.Second - 1) / time.Second)
-	if *open {
-		c.After(left - time.Duration(secs-1)*time.Second)
+	type run struct {
+		at time.Time
+		on bool
 	}
-	shut := func(why string) {
-		*open = false
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("SessionTimeout", why)
+	ui.Watch(func() run {
+		at := deadline()
+		if at.IsZero() {
+			panic(bad)
+		}
+		return run{at, open.Get()}
+	}, func(r, _ run) { count(r.at) })
+	shut := func(why, id string) func() {
+		return func() {
+			open.Set(false)
+			sound.Play(sound.Tap)
+			kit.Log("SessionTimeout", why)
+			tell(o.OnAction, id)
+		}
 	}
-	if dialog(c, open, t.Space(90), func() {
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			clock := ui.Icon(c, icon.Must("timer")).Size(16, 16).TextColor(t.Warning)
-			clock.Rotate(12 * (clock.Loop("tick", time.Second, ui.Bounce(ui.EaseInOut)) - 0.5))
-			ui.Text(c, o.Title).Bold().FontSize(t.Rem(1.1))
+	moved(open.Get, "SessionTimeout", sound.Warning)
+	dialog(open, o.OnClose, o.Title, 360, func() {
+		ui.Box().BaseStyle(line, s.Gap(8)).Children(func() {
+			glyph("timer").Style(s.TextColor(s.Palette.Warning),
+				ui.LivePose(ui.AnimatedPose{Rotate: ui.Keyframes(tick, ui.KeyframeOptions{Repeat: ui.RepeatForever})}))
+			ui.Text(o.Title).Style(bold, s.FontSize(kit.Rem(1.1)))
 		})
-		kit.Numeric(c, fmt.Sprintf(o.Text, max(secs, 0))).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Justify(ui.End).Children(func() {
-			leave = quiet(c, o.Leave)
-			if leave.Clicked() {
-				shut("left")
-			}
-			stay = primary(c, o.Stay, t.Accent, t.AccentText)
-			if stay.Clicked() {
-				shut("stayed")
-			}
+		kit.Numeric(func() string { return fmt.Sprintf(o.Text, secs.Get()) }).Style(s.TextColor(s.Palette.TextMuted))
+		ui.Box().BaseStyle(atEnd).Style(filled).Children(func() {
+			quiet(o.Leave, shut("left", "leave"))
+			primary(o.Stay, accent, shut("stayed", "stay"))
 		})
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	if opened, _ := moved(root, *open, "SessionTimeout"); opened {
-		sound.Play(sound.Warning)
-	}
-	return root, stay, leave
+	})
 }

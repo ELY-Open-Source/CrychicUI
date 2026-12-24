@@ -4,73 +4,72 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// lit reports whether label's center shows the page background.
-func lit(t *testing.T, tt *ui.Tester, label string) bool {
+// bright reports whether label's center shows the page background.
+func bright(t *testing.T, tt *ui.Tester, label string) bool {
 	t.Helper()
-	r, bg := find(t, tt, label), ui.LightTheme().Background
-	p := tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+r.H/2))
-	return p.R == bg.R && p.G == bg.G && p.B == bg.B
+	p := middle(uitest.Find(t, tt, label))
+	return is(tt, p.X, p.Y, ui.LightTheme().Background)
 }
 
 func TestTour(t *testing.T) {
-	step, open, changed := 0, true, 0
-	steps := []TourStep{{"Name it", "Type a name."}, {"Save it", "Keep your work."}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(40).Gap(200).Children(func() {
-			a := ui.ButtonBase(c).Label("Name field").Size(120, 32)
-			b := ui.ButtonBase(c).Label("Save button").Size(120, 32)
-			if Tour(c, "Intro", []ui.Element{a, b}, steps, &step, &open, TourOptions{}).Changed() {
-				changed++
-			}
+	step, open, changed := ui.NewSignal("name"), ui.NewSignal(true), 0
+	steps := []TourStep{{"name", "Name it", "Type a name."}, {"save", "Save it", "Keep your work."}}
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Padding(40), s.Gap(200)).Children(func() {
+			a, b := block("Name field", 120, 32), block("Save button", 120, 32)
+			Tour("Intro", []ui.Element{a, b}, steps, step, open, TourOptions{OnChange: bump(&changed), OnClose: bump(&changed)})
 		})
 	}, 600, 600)
-	settles(t, tt, "Tour")
-	if !lit(t, tt, "Name field") || lit(t, tt, "Save button") {
+	uitest.Rests(t, tt, "Tour")
+	if !bright(t, tt, "Name field") || bright(t, tt, "Save button") {
 		t.Fatalf("step 1: the hole is not on the first anchor")
 	}
-	before := baseline()
-	click(t, tt, "Next")
-	if step != 1 || !tt.FramePending() {
-		t.Fatalf("next: step %d, moving %v", step, tt.FramePending())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Next")
+	if step.Peek() != "save" || !tt.Animating() {
+		t.Fatalf("next: step %s, moving %v", step.Peek(), tt.Animating())
 	}
-	settles(t, tt, "next")
-	if lit(t, tt, "Name field") || !lit(t, tt, "Save button") {
+	uitest.Rests(t, tt, "next")
+	if bright(t, tt, "Name field") || !bright(t, tt, "Save button") {
 		t.Errorf("step 2: the hole did not move to the second anchor")
 	}
-	click(t, tt, "Done")
-	if open || changed != 2 {
-		t.Errorf("done: open %v, changed %d", open, changed)
+	uitest.Click(t, tt, "Done")
+	if open.Peek() || changed != 2 {
+		t.Errorf("done: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Tick, sound.Tick)
-	panics(t, "anchor per step", func() {
-		render(func(c *ui.Context) { s, o := 0, true; Tour(c, "x", nil, steps, &s, &o, TourOptions{}) })
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	panics(t, `overlay: Tour "x" needs an anchor per step, a step and open`, func() {
+		Tour("x", nil, steps, ui.NewSignal("name"), ui.NewSignal(true), TourOptions{})
 	})
 }
 
 func TestPreviewPane(t *testing.T) {
-	key := -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		PreviewPane(c, "Preview", key, PreviewPaneOptions{}, func() { ui.Text(c, fmt.Sprint("Item ", key)) })
+	key := ui.NewSignal(-1)
+	tt := uitest.Open(t, func() {
+		PreviewPane("Preview", key.Get, PreviewPaneOptions{}, func() { ui.Text(fmt.Sprint("Item ", key.Peek())) })
 	}, 400, 300)
 	if !tt.HasText("Select an item to preview") {
 		t.Fatalf("empty %q", tt.Texts())
 	}
-	key = 1
+	key.Set(1)
 	tt.Frame()
-	settles(t, tt, "first item")
-	key = 2
+	uitest.Rests(t, tt, "first item")
+	key.Set(2)
 	tt.Frame()
-	// Texts leaves out the page fading away.
-	if !tt.HasText("Item 2") || !tt.FramePending() {
+	if !tt.HasText("Item 2") || !tt.Animating() {
 		t.Fatalf("no cross-fade: %q", tt.Texts())
 	}
-	settles(t, tt, "cross-fade")
+	uitest.Rests(t, tt, "cross-fade")
 	if tt.HasText("Item 1") {
 		t.Errorf("old item stayed: %q", tt.Texts())
 	}
-	panics(t, "bad key", func() { render(func(c *ui.Context) { PreviewPane(c, "x", -2, PreviewPaneOptions{}, func() {}) }) })
+	panics(t, `overlay: PreviewPane "x" needs content and a key or -1`, func() {
+		PreviewPane("x", func() int { return -2 }, PreviewPaneOptions{}, func() {})
+	})
 }

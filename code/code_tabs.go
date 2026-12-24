@@ -3,21 +3,29 @@ package code
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CodeFile is one tab of a CodeTabs view.
 type CodeFile struct {
-	Name, Lang, Code string
+	ID, Name, Lang, Code string
 }
 
+func fileID(f CodeFile) string { return f.ID }
+
+var (
+	stripBase = s.Of(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Stretch))
+	tabBase   = s.Of(middle, s.Padding(8, 12))
+)
+
 // CodeTabs shows files as tabs over numbered code.
-func CodeTabs(c *ui.Context, files []CodeFile, current *int) ui.Element {
-	if len(files) == 0 || current == nil || *current < 0 || *current >= len(files) {
-		panic(fmt.Sprintf("code: CodeTabs needs files and a tab, got %d of %d", deref(current), len(files)))
+func CodeTabs(files []CodeFile, current *ui.Signal[string]) ui.Element {
+	const bad = "code: CodeTabs requires non-empty files and a current tab signal"
+	if len(files) == 0 || current == nil {
+		panic(bad)
 	}
 	seen := map[string]bool{}
 	for _, f := range files {
@@ -26,50 +34,47 @@ func CodeTabs(c *ui.Context, files []CodeFile, current *int) ui.Element {
 		}
 		seen[f.Name] = true
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Clip().Role(ui.RoleGroup)
-	root.Children(func() {
+	kit.Unique(files, fileID, "code: CodeTabs")
+	items := func() []CodeFile { return files }
+	oneOf(bad, items, fileID, current, false)
+	root := ui.Column().Style(surface, rounded()).Role(ui.RoleGroup)
+	return root.Children(func() {
 		// The strip scrolls: tabs keep whole names.
-		ui.ScrollHorizontal(c).FillWidth().Background(t.SurfaceHover).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
-			FocusGroup(ui.Horizontal).Role(ui.RoleTabList).Children(func() {
-			for i, f := range files {
-				c.Key(f.Name)
-				on := i == *current
-				b := kit.Press(ui.ButtonBase(c).Label(f.Name).Padding(t.Space(2), t.Space(3)).Checked(on).Role(ui.RoleTab))
-				bg := t.SurfaceHover.Mix(t.Surface, unit(on))
-				b.Background(b.AnimateColor("bg", bg, ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Text, unit(on || b.Hovered())), ui.Snappy))
-				line := b.AnimateTo("line", unit(on), ui.Snappy)
-				b.Draw(func(p *ui.Painter, r ui.Rect) {
-					if line > 0 {
-						w := r.W * line
-						p.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + r.H - 2, W: w, H: 2}, t.Accent, 0)
-					}
-				})
-				b.Children(func() {
-					ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon.Must(glyphFor(f.Name))).Size(14, 14).Shrink(0)
-						ui.Text(c, f.Name).Font("monospace").FontSize(t.Rem(0.8)).Shrink(0)
-					})
-				})
-				if b.Clicked() && !on {
-					*current = i
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("CodeTabs", "selected", "index", i)
-				}
+		ui.ScrollView().BaseStyle(stripBase).Style(fill, fixed, hot, under).FocusGroup(ui.Horizontal).Role(ui.RoleTabList).Children(func() {
+			for _, f := range files {
+				fileTab(f, current, func() { choose(root, "CodeTabs", "selected", current, f.ID, sound.Select, items, fileID) })
 			}
 		})
-		f := files[*current]
-		body := ui.Column(c).FillWidth().Key("body." + f.Name)
-		kit.Arrive(body, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() { codeBody(c, f.Lang, f.Code, true, nil, nil) })
+		ui.DynamicOn(current.Get, func(id string) {
+			i := place(files, fileID, id)
+			if i < 0 {
+				return
+			}
+			body := ui.Column().Style(fill)
+			kit.Arrive(body, kit.From{Y: 4, Fade: 1}, 0).Children(func() { codeBody(files[i].Lang, files[i].Code, true, nil, nil) })
+		})
 	})
-	return root
 }
 
-func deref(p *int) int {
-	if p == nil {
-		return -1
-	}
-	return *p
+// fileTab is a tab whose underline grows from its middle.
+func fileTab(f CodeFile, current *ui.Signal[string], onClick func()) {
+	on := func() bool { return current.Get() == f.ID }
+	line := ui.AnimateTo(func() float32 { return unit(on()) }, ui.Snappy)
+	b := kit.Press(ui.ButtonBase().Label(f.Name).Checked(on).Role(ui.RoleTab)).BaseStyle(tabBase).
+		Style(muted, s.Hover(s.TextColor(s.Palette.Text)), s.When(on, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text))).OnClick(onClick)
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		if w := r.W * line.Peek(); w > 0 {
+			p.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + r.H - 2, W: w, H: 2}, s.Palette.Accent, 0)
+		}
+	})
+	ui.Effect(func() {
+		line.Get()
+		b.Repaint()
+	})
+	b.Children(func() {
+		ui.Row().BaseStyle(sideFace).Children(func() {
+			ui.Icon(svg(glyphFor(f.Name))).Style(square(14))
+			ui.Text(f.Name).Style(mono, fixed, font(0.8))
+		})
+	})
 }

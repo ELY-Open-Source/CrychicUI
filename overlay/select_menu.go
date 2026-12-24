@@ -2,10 +2,11 @@ package overlay
 
 import (
 	"fmt"
+	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,55 +17,52 @@ type SelectMenuOptions struct {
 }
 
 // SelectMenu is a button opening a searchable list of choices.
-func SelectMenu(c *ui.Context, label string, options []string, chosen *int, open *bool, o SelectMenuOptions) ui.Element {
-	if label == "" || len(options) == 0 || chosen == nil || open == nil || *chosen < -1 || *chosen >= len(options) {
-		panic(fmt.Sprintf("overlay: SelectMenu %q needs options, a choice or -1, and open", label))
+func SelectMenu(label string, options []string, chosen *ui.Signal[string], open *ui.Signal[bool], o SelectMenuOptions) ui.Element {
+	name := fmt.Sprintf("overlay: SelectMenu %q", label)
+	if label == "" || len(options) == 0 || chosen == nil || open == nil {
+		panic(name + " needs options, a choice or -1, and open")
 	}
-	for _, s := range options {
-		if s == "" {
-			panic(fmt.Sprintf("overlay: SelectMenu %q options need text", label))
-		}
+	if slices.Contains(options, "") {
+		panic(name + " options need text")
 	}
+	identified(name, options)
+	oneOf(name+" needs options, a choice or -1, and open", options, chosen, true)
 	def(&o.Placeholder, "Select")
 	def(&o.Search, "Search")
 	def(&o.Empty, "No matches")
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	query := searchText(root, *open)
-	field := opening(c, root, *open)
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(label).MinWidth(t.Space(48)).Gap(t.Space(2)).AlignItems(ui.Center).
-			Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius).Border(1, t.Border)).Expanded(*open)
-		trigger.Background(trigger.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || trigger.Hovered())), ui.Snappy)).Children(func() {
-			if *chosen < 0 {
-				kit.Muted(c, o.Placeholder).Grow(1).SingleLine()
-			} else {
-				ui.Text(c, options[*chosen]).Grow(1).SingleLine().ContentTransition(ui.ContentTransition{})
-			}
-			chev := ui.Icon(c, icon.Must("chevrons-up-down")).Size(16, 16).TextColor(t.TextMuted)
-			chev.Rotate(180 * chev.AnimateTo("turn", unit(*open), ui.Snappy))
+	query := cleared(open)
+	f := finding(query.Get, open, texts(options, ""))
+	moved(open.Get, "SelectMenu")
+	root := ui.Box().Style(atStart)
+	return root.Children(func() {
+		none := func() bool { return chosen.Get() == "" }
+		trigger := kit.Press(ui.ButtonBase().BaseStyle(line, s.NoShrink(true), s.MinWidth(192), s.Gap(8), s.Padding(6, 12)).Label(label)).
+			Value(chosen).HasPopup(ui.PopupDialog).
+			Style(edged, hovered, s.Radius(kit.Radius(1)), s.When(open, s.Background(s.Palette.SurfaceHover)))
+		trigger.OnClick(func() {
+			open.Set(!open.Peek())
+			root.SetChanged()
+		}).Children(func() {
+			ui.Text(func() string {
+				if none() {
+					return o.Placeholder
+				}
+				return chosen.Get()
+			}).ContentTransition(ui.ContentTransition{}).Style(growing, single, s.When(none, s.TextColor(s.Palette.TextMuted)))
+			glyph("chevrons-up-down").Style(snappy, s.TextColor(s.Palette.TextMuted), s.When(open, s.Rotate(180)))
 		})
-		if trigger.Clicked() {
-			*open = !*open
+		choose := func(id string) {
+			chosen.Set(id)
+			open.Set(false)
 			root.SetChanged()
+			sound.Play(sound.Select)
+			kit.Log("SelectMenu", "chose", "index", slices.Index(options, id))
 		}
-		if ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1), 0, 0, 0).Width(t.Space(64)).Padding(t.Space(1)).Gap(t.Space(1)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(0.5, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			// A plain input: SearchField's wrapper cannot take focus.
-			search := ui.TextInput(c, query).Label(label).Placeholder(o.Search).FillWidth().Bind(field)
-			results(c, root, search, *query, len(options), func(i int) string { return options[i] }, func(int) string { return "" }, nil,
-				func(i int) {
-					*chosen, *open = i, false
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("SelectMenu", "chose", "index", i)
-				}, o.Empty)
-		}).Dismissed() {
-			root.SetChanged()
-		}
+		ui.PopoverBase(trigger, bound(open, func() { root.SetChanged() }), func(panel ui.Element) {
+			pop(panel, 0.95, s.Width(256), s.Padding(4), s.Gap(4))
+			field := ui.TextInput(query).Placeholder(o.Search).Label(label).Style(filled).AutoFocus()
+			f.keys(field, open.Peek, choose)
+			f.results(label, o.Empty, choose)
+		}, below(4))
 	})
-	moved(root, *open, "SelectMenu")
-	return root
 }

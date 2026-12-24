@@ -5,10 +5,10 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,10 +17,25 @@ type Base64ToolOptions struct {
 	Encode, Decode, Invalid string
 	// YourText and Base64 name the two panes.
 	YourText, Base64, Copy string
+	// OnCopy runs once the result is on the clipboard.
+	OnCopy func()
+}
+
+var (
+	toolBody  = s.Of(down, s.Gap(8), s.Padding(12))
+	turnRow   = s.Of(middle, s.Gap(8))
+	resultBox = s.Of(across, s.Gap(8), s.Padding(8, 4, 8, 12))
+	boxed     = s.Of(fill, s.Background(s.Palette.Surface), framed)
+)
+
+// converted is a tool's result; bad input has none.
+type converted struct {
+	out string
+	bad bool
 }
 
 // Base64Tool encodes or decodes between two panes; cue Tick.
-func Base64Tool(c *ui.Context, label string, text *string, encode *bool, o Base64ToolOptions) (root, copy ui.Element) {
+func Base64Tool(label string, text *ui.Signal[string], encode *ui.Signal[bool], o Base64ToolOptions) ui.Element {
 	if label == "" || text == nil || encode == nil {
 		panic(fmt.Sprintf("code: Base64Tool %q needs a label and bound values", label))
 	}
@@ -30,69 +45,57 @@ func Base64Tool(c *ui.Context, label string, text *string, encode *bool, o Base6
 	def(&o.YourText, "Text")
 	def(&o.Base64, "Base64")
 	def(&o.Copy, "Copy")
-	t := c.Theme()
-	var out string
-	var err error
-	// convert reads the text after its input applied edits.
-	convert := func() {
-		err = nil
-		if *encode {
-			out = base64.StdEncoding.EncodeToString([]byte(*text))
-			return
+	result := ui.NewMemo(func() converted {
+		if encode.Get() {
+			return converted{out: base64.StdEncoding.EncodeToString([]byte(text.Get()))}
 		}
-		var b []byte
-		b, err = base64.StdEncoding.DecodeString(*text)
-		out = string(b)
+		b, err := base64.StdEncoding.DecodeString(text.Get())
+		return converted{string(b), err != nil}
+	})
+	out := func() string { return result.Get().out }
+	bad := func() bool { return result.Get().bad }
+	pane := func(plain bool) func() string {
+		return func() string {
+			if encode.Get() == plain {
+				return o.YourText
+			}
+			return o.Base64
+		}
 	}
-	from, to := o.YourText, o.Base64
-	if !*encode {
-		from, to = to, from
-	}
-	root = kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	var enc, dec ui.Element
-	root.Children(func() {
-		kit.CardHead(c, "binary", label, func() { enc, dec = pair(c, o.Encode, o.Decode, "lock", "lock-open", *encode) })
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			captioned(c, from, func() {
-				if ui.TextArea(c, text).Label(from).Font("monospace").Lines(2, 5).FillWidth().Changed() {
-					edited(root, "Base64Tool")
+	root := kit.Card().Style(fill).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		kit.CardHead("binary", label, func() {
+			pair(o.Encode, o.Decode, "lock", "lock-open", encode.Get, func(to bool) {
+				if to == encode.Peek() {
+					return
 				}
+				encode.Set(to)
+				root.SetChanged()
+				sound.Play(sound.Tick)
+				kit.Log("Base64Tool", map[bool]string{true: "encode", false: "decode"}[to])
 			})
-			convert()
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-				typography.Bytes(c, int64(len(*text))).FontSize(t.Rem(0.7)).TextColor(t.TextMuted)
-				arrow := ui.Icon(c, icon.Must("arrow-down")).Size(16, 16).TextColor(t.TextMuted)
-				arrow.Rotate(180 * arrow.AnimateTo("turn", unit(!*encode), ui.Snappy))
-				typography.Bytes(c, int64(len(out))).FontSize(t.Rem(0.7)).TextColor(t.TextMuted)
+		})
+		ui.Column().BaseStyle(toolBody).Style(fill).Children(func() {
+			captioned(pane(true), func() {
+				ui.TextArea(text).Lines(2, 5).Label(pane(true)).Style(mono, fill).OnChange(func() { edited(root, "Base64Tool") })
 			})
-			fieldLabel(c, to)
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(1), t.Space(2), t.Space(3)).
-				Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Children(func() {
-				switch {
-				case err != nil:
-					ui.Icon(c, icon.Must("circle-x")).Size(14, 14).Shrink(0).TextColor(t.Danger)
-					ui.Text(c, o.Invalid).FontSize(t.Rem(0.85)).TextColor(t.Danger).Grow(1)
-				default:
-					ui.Text(c, out).Font("monospace").FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap().ContentTransition(ui.ContentTransition{})
-				}
-				copy = button.CopyButton(c, o.Copy, out).Disabled(err != nil || out == "")
+			ui.Row().BaseStyle(turnRow).Style(fill).Children(func() {
+				typography.Bytes(func() int64 { return int64(len(text.Get())) }).Style(muted, font(0.7))
+				ui.Icon(svg("arrow-down")).Style(square(16), muted, snappy, s.When(func() bool { return !encode.Get() }, s.Rotate(180)))
+				typography.Bytes(func() int64 { return int64(len(out())) }).Style(muted, font(0.7))
+			})
+			fieldLabel(pane(false))
+			ui.Row().BaseStyle(resultBox).Style(boxed, rounded()).Children(func() {
+				ui.Show(bad, func() {
+					ui.Icon(iconXCircle).Style(square(14), s.TextColor(s.Palette.Danger))
+					ui.Text(o.Invalid).Style(s.Grow(1), s.TextColor(s.Palette.Danger), font(0.85))
+				}, func() {
+					ui.Text(out).Style(mono, grows, font(0.85)).ContentTransition(cross)
+				})
+				button.CopyButton(o.Copy, out, copied(o.OnCopy, func() {
+					kit.Log("Base64Tool", "copied", "bytes", len(result.Peek().out))
+				})).Disabled(func() bool { return bad() || out() == "" })
 			})
 		})
 	})
-	flip := func(to bool, event string) {
-		*encode = to
-		root.SetChanged()
-		sound.Play(sound.Tick)
-		kit.Log("Base64Tool", event)
-	}
-	switch {
-	case enc.Clicked() && !*encode:
-		flip(true, "encode")
-	case dec.Clicked() && *encode:
-		flip(false, "decode")
-	}
-	if copy.Clicked() {
-		kit.Log("Base64Tool", "copied", "bytes", len(out))
-	}
-	return root, copy
 }

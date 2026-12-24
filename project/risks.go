@@ -6,108 +6,127 @@ import (
 	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Risk rates likelihood and impact from 1 to 5.
 type Risk struct {
-	Title              string
+	ID, Title          string
 	Likelihood, Impact int
 }
 
 // RisksOptions word the card, axes and severity tags.
 type RisksOptions struct{ Title, Likelihood, Impact, Low, Medium, High string }
 
+var cellBase = s.Of(s.Height(48), s.Gap(2), s.Padding(3))
+
 // Risks shows a likelihood by impact grid.
-func Risks(c *ui.Context, risks []Risk, o RisksOptions) ui.Element {
+func Risks[V ui.ListValue[Risk]](risks V, o RisksOptions) ui.Element {
 	def(&o.Title, "Risks")
 	def(&o.Likelihood, "Likelihood")
 	def(&o.Impact, "Impact")
 	def(&o.Low, "Low")
 	def(&o.Medium, "Medium")
 	def(&o.High, "High")
-	if len(risks) == 0 {
-		panic(fmt.Sprintf("project: Risks %q needs risks", o.Title))
+	bad := fmt.Sprintf("project: Risks %q needs risks", o.Title)
+	read := kit.List[Risk](risks)
+	if read == nil {
+		panic(bad)
 	}
-	titles := make([]string, len(risks))
-	for i, risk := range risks {
-		if risk.Likelihood < 1 || risk.Likelihood > 5 || risk.Impact < 1 || risk.Impact > 5 {
-			panic(fmt.Sprintf("project: Risks %q has %q off the 5 by 5 grid", o.Title, risk.Title))
+	id := func(risk Risk) string { return risk.ID }
+	now := ui.NewMemoFunc(func() []Risk {
+		all := read()
+		if len(all) == 0 {
+			panic(bad)
 		}
-		titles[i] = risk.Title
-	}
-	unique("Risks", titles)
-	t := c.Theme()
-	level := func(score int) (string, ui.Color) {
+		titles := make([]string, len(all))
+		for i, risk := range all {
+			if risk.Likelihood < 1 || risk.Likelihood > 5 || risk.Impact < 1 || risk.Impact > 5 {
+				panic(fmt.Sprintf("project: Risks %q has %q off the 5 by 5 grid", o.Title, risk.Title))
+			}
+			titles[i] = risk.Title
+		}
+		unique("Risks", titles)
+		kit.Unique(all, id, fmt.Sprintf("project: Risks %q", o.Title))
+		return all
+	}, nil)
+	level := func(score int) (string, s.Color) {
 		switch {
 		case score >= 12:
-			return o.High, t.Danger
+			return o.High, s.Palette.Danger
 		case score >= 5:
-			return o.Medium, t.Warning
+			return o.Medium, s.Palette.Warning
 		}
-		return o.Low, t.Success
+		return o.Low, s.Palette.Success
 	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "shield-alert", o.Title, func() { kit.Chip(c, fmt.Sprint(len(risks)), t.TextMuted) })
-		ui.Column(c).FillWidth().Gap(t.Space(0.75)).Padding(t.Space(3)).Children(func() {
-			kit.Muted(c, o.Impact).FontSize(t.Rem(0.65)).Bold()
+	line := s.Of(s.Direction(s.Horizontal), s.Gap(3))
+	return card().Children(func() {
+		kit.CardHead("shield-alert", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get())) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(s.Gap(3), s.Padding(12)).Style(filled).Children(func() {
+			kit.Muted(o.Impact).Style(rem(0.65), bold)
 			for impact := 5; impact >= 1; impact-- {
-				c.Key(impact)
-				ui.Row(c).FillWidth().Gap(t.Space(0.75)).Children(func() {
-					kit.Muted(c, fmt.Sprint(impact)).FontSize(t.Rem(0.65)).Width(t.Space(4)).Shrink(0).AlignSelf(ui.Center)
+				ui.Box().BaseStyle(line).Style(filled).Children(func() {
+					kit.Muted(fmt.Sprint(impact)).BaseStyle(s.Width(16)).Style(rem(0.65), kept, s.AlignSelf(s.Center))
 					for likelihood := 1; likelihood <= 5; likelihood++ {
-						c.Key(likelihood)
 						_, ink := level(likelihood * impact)
-						cell := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Height(t.Space(12)).Gap(t.Space(0.5)).Padding(t.Space(0.75)).
-							Radius(t.Space(1)).Background(ink.Alpha(0.06 + 0.012*float32(likelihood*impact)))
-						cell.Children(func() {
-							var here []Risk
-							for _, risk := range risks {
+						riskCell(func() (here []Risk) {
+							for _, risk := range now.Get() {
 								if risk.Likelihood == likelihood && risk.Impact == impact {
 									here = append(here, risk)
 								}
 							}
-							for _, risk := range here[:min(len(here), 2)] {
-								c.Key(risk.Title)
-								chip := ui.Text(c, risk.Title).FontSize(t.Rem(0.6)).Bold().MinWidth(0).SingleLine().Padding(t.Space(0.25), t.Space(1)).
-									Radius(999).Background(t.Background).TextColor(ink).Border(1, ink.Alpha(0.4))
-								kit.Arrive(chip, ui.Pose{Scale: 0.7, Fade: 1}, 0)
-							}
-							if len(here) > 2 {
-								kit.Muted(c, fmt.Sprintf("+%d", len(here)-2)).FontSize(t.Rem(0.6)).Bold()
-							}
-						})
+							return here
+						}, ink, 0.06+0.012*float32(likelihood*impact))
 					}
 				})
 			}
-			ui.Row(c).FillWidth().Gap(t.Space(0.75)).Children(func() {
-				ui.Box(c).Width(t.Space(4)).Shrink(0)
+			ui.Box().BaseStyle(line).Style(filled).Children(func() {
+				ui.Box().BaseStyle(s.Width(16)).Style(kept)
 				for likelihood := 1; likelihood <= 5; likelihood++ {
-					c.Key(likelihood)
-					ui.Row(c).Grow(1).Basis(0).MinWidth(0).Justify(ui.Center).Children(func() {
-						kit.Muted(c, fmt.Sprint(likelihood)).FontSize(t.Rem(0.65))
+					ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Justify(s.Center)).Style(flexible, s.Basis(0)).Children(func() {
+						kit.Muted(fmt.Sprint(likelihood)).Style(rem(0.65))
 					})
 				}
 			})
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() { kit.Muted(c, o.Likelihood).FontSize(t.Rem(0.65)).Bold() })
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Justify(s.End)).Style(filled).Children(func() {
+				kit.Muted(o.Likelihood).Style(rem(0.65), bold)
+			})
 		})
-		ranked := slices.Clone(risks)
-		slices.SortStableFunc(ranked, func(a, b Risk) int { return cmp.Compare(b.Likelihood*b.Impact, a.Likelihood*a.Impact) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(2), t.Space(2), t.Space(2)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
-		list.Children(func() {
-			for i, risk := range ranked {
-				c.Key(risk.Title)
-				name, ink := level(risk.Likelihood * risk.Impact)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(1))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Box(c).Size(t.Space(2), t.Space(2)).Shrink(0).Radius(999).Background(ink)
-					ui.Text(c, risk.Title).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-					kit.Muted(c, fmt.Sprintf("%d×%d", risk.Likelihood, risk.Impact)).FontSize(t.Rem(0.7)).Shrink(0)
-					kit.Chip(c, name, ink)
+		ranked := func() []Risk {
+			all := slices.Clone(now.Get())
+			slices.SortStableFunc(all, func(a, b Risk) int { return cmp.Compare(b.Likelihood*b.Impact, a.Likelihood*a.Impact) })
+			return all
+		}
+		ui.Column().BaseStyle(s.Padding(4, 8, 8, 8)).Style(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			arrive := kit.Stagger()
+			rows(ranked, id, func(_ string, risk func() Risk) {
+				name := func() string { name, _ := level(risk().Likelihood * risk().Impact); return name }
+				ink := func() s.Color { _, ink := level(risk().Likelihood * risk().Impact); return ink }
+				arrive(ui.Box().BaseStyle(across, s.Gap(8), s.Padding(6, 4)).Style(filled)).Children(func() {
+					ui.Box().BaseStyle(s.Size(8)).Style(kept, s.Radius(999), s.Background(ink))
+					ui.Text(func() string { return risk().Title }).Style(rem(0.8), restLine)
+					kit.Muted(func() string { return fmt.Sprintf("%d×%d", risk().Likelihood, risk().Impact) }).Style(rem(0.7), kept)
+					kit.Chip(name, ink)
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// riskCell names two of its risks and counts the rest.
+func riskCell(here func() []Risk, ink s.Color, tint float32) {
+	ui.Column().BaseStyle(cellBase).Style(flexible, s.Basis(0), s.Radius(kit.Space(1)), s.Background(ink.Alpha(tint))).Children(func() {
+		rows(func() []Risk { all := here(); return all[:min(len(all), 2)] }, func(risk Risk) string { return risk.ID },
+			func(_ string, risk func() Risk) {
+				kit.Arrive(ui.Text(func() string { return risk().Title }).BaseStyle(s.Padding(1, 4)).Style(rem(0.6), bold, s.MinWidth(0),
+					s.SingleLine(true), s.Radius(999), s.Background(s.Palette.Background), s.TextColor(ink), s.BorderWidth(1),
+					s.BorderColor(ink.Alpha(0.4))), kit.From{Scale: 0.7, Fade: 1}, 0)
+			})
+		ui.Show(func() bool { return len(here()) > 2 }, func() {
+			kit.Muted(func() string { return fmt.Sprintf("+%d", len(here())-2) }).Style(rem(0.6), bold)
+		})
+	})
 }

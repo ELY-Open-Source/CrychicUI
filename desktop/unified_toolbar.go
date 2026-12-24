@@ -2,63 +2,57 @@ package desktop
 
 import (
 	"fmt"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // UnifiedToolbarOptions word the toolbar.
-type UnifiedToolbarOptions struct{ Subtitle, Placeholder, Back, Forward string }
+type UnifiedToolbarOptions struct {
+	// Subtitle follows; nil or empty shows none.
+	Subtitle                   func() string
+	Placeholder, Back, Forward string
+}
+
+var (
+	toolbarSearch = s.Of(across, s.MinWidth(80), s.Gap(6), s.Padding(5, 8))
+	toolbarFrame  = s.Of(s.Shrink(1), paper, framed, s.BorderColor(s.Palette.Border))
+)
 
 // UnifiedToolbar has nav, a title and search; cue Tap.
-func UnifiedToolbar(c *ui.Context, title string, query *string, o UnifiedToolbarOptions) (root, back, forward ui.Element) {
+func UnifiedToolbar[T ui.StringValue](title T, query *ui.Signal[string], onBack, onForward func(), o UnifiedToolbarOptions) ui.Element {
 	def(&o.Placeholder, "Search")
 	def(&o.Back, "Back")
 	def(&o.Forward, "Forward")
-	if strings.TrimSpace(title) == "" || query == nil {
-		panic(fmt.Sprintf("desktop: UnifiedToolbar %q needs a title and a query", title))
+	name, subtitle := words(title), optional(o.Subtitle)
+	if first := ui.Untrack(name); blank(first) || query == nil {
+		panic(fmt.Sprintf("desktop: UnifiedToolbar %q needs a title and a query", first))
 	}
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(3)).
-		Background(t.SurfaceHover).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Role(ui.RoleToolbar)
-	kit.Arrive(root, ui.Pose{Y: -t.Space(1), Fade: 1}, 0)
-	root.Children(func() {
-		lights(c, true)
-		nav := func(label, mark string) ui.Element {
-			b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1)).Radius(t.Radius))
-			b.Background(b.AnimateColor("bg", t.Border.Alpha(0.6*unit(b.Hovered())), ui.Snappy))
-			b.Children(func() { glyph(c, mark, 16).TextColor(t.TextMuted) })
-			if b.Clicked() {
-				sound.Play(sound.Tap)
-				kit.Log("UnifiedToolbar", "nav", "to", label)
-			}
-			return b
-		}
-		ui.Row(c).Shrink(0).Children(func() {
-			back = nav(o.Back, "chevron-left")
-			forward = nav(o.Forward, "chevron-right")
+	needs("UnifiedToolbar", "onBack", onBack)
+	needs("UnifiedToolbar", "onForward", onForward)
+	nav := func(label, mark string, press func()) {
+		b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(4)).Label(label).Style(rounded(1), triggerLook))
+		kit.OnClick(b, sound.Tap, func() {
+			kit.Log("UnifiedToolbar", "nav", "to", label)
+			press()
+		}).Children(func() { glyph(mark, 16).Style(muted) })
+	}
+	root := ui.Box().BaseStyle(titleBase).Style(filled, bar, under).Role(ui.RoleToolbar)
+	return kit.Arrive(root, kit.From{Y: -4, Fade: 1}, 0).Children(func() {
+		lights(always(true))
+		ui.Row().Style(kept).Children(func() {
+			nav(o.Back, "chevron-left", onBack)
+			nav(o.Forward, "chevron-right", onForward)
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, title).FontSize(t.Rem(0.86)).Bold().FillWidth().MinWidth(0).SingleLine()
-			if o.Subtitle != "" {
-				kit.Muted(c, o.Subtitle).FontSize(t.Rem(0.7)).FillWidth().MinWidth(0).SingleLine()
-			}
+		ui.Column().Style(rest).Children(func() {
+			ui.Text(name).Style(rem(0.86), bold, fullLine)
+			kit.Muted(subtitle).Style(rem(0.7), fullLine).Hidden(func() bool { return subtitle() == "" })
 		})
-		c.Key("search")
-		frame := ui.Row(c).Basis(t.Space(44)).Shrink(1).MinWidth(t.Space(20)).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1.25), t.Space(2)).
-			Radius(t.Radius).Background(t.Background)
-		frame.Border(1, frame.AnimateColor("ring", t.Border.Mix(t.Accent, unit(frame.FocusWithin())), ui.Snappy))
-		frame.Children(func() {
-			glyph(c, "search", 14).TextColor(t.TextMuted)
-			in := ui.TextInputBase(c, query).Label(o.Placeholder).Placeholder(o.Placeholder).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0)
-			if in.Changed() {
-				root.SetChanged()
-				kit.Log("UnifiedToolbar", "query", "runes", utf8.RuneCountInString(*query))
-			}
+		ui.Box().BaseStyle(toolbarSearch).Style(toolbarFrame, rounded(1), s.Basis(kit.Space(44))).Children(func() {
+			glyph("search", 14).Style(muted)
+			search(root, "UnifiedToolbar", o.Placeholder, query, 0.8)
 		})
 	})
-	return root, back, forward
 }

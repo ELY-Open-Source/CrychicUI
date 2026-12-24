@@ -1,71 +1,71 @@
 package data
 
 import (
-	"slices"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
-	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
+// count is a counter and the func that bumps it.
+func count() (*int, func()) {
+	n := new(int)
+	return n, func() { *n++ }
 }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
+// rejects checks that building view panics with want.
+func rejects(t *testing.T, want string, view func()) {
 	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
-	}
-	tt.Frame()
+	uitest.Panics(t, want, func() { ui.NewTester(view, 400, 600).Close() })
 }
 
-func panics(t *testing.T, what string, fn func()) {
+// later checks that view panics with want after change.
+func later(t *testing.T, want string, view, change func()) {
 	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
+	tt := ui.NewTester(view, 400, 600)
+	uitest.Panics(t, want, func() {
+		change()
+		tt.Frame()
+	})
+}
+
+func moving(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
+
+func near(a, b uint8) bool { return a+8 >= b && b+8 >= a }
+
+// ink counts pixels near k in r.
+func ink(tt *ui.Tester, r ui.Rect, k s.Color) int {
+	img, n := tt.Image(), 0
+	c := ui.LightTheme().Resolve(k)
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if p := img.RGBAAt(x, y); near(p.R, c.R) && near(p.G, c.G) && near(p.B, c.B) {
+				n++
+			}
 		}
-	}()
-	fn()
+	}
+	return n
 }
 
-func render(view func(c *ui.Context)) { ui.Render(view, 400, 600, 1) }
+// tinted reports whether r holds ink near color k.
+func tinted(tt *ui.Tester, r ui.Rect, k s.Color) bool { return ink(tt, r, k) > 0 }
 
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
+// band counts pixels near k beside r, 600 wide.
+func band(tt *ui.Tester, r ui.Rect, k s.Color) int {
+	return ink(tt, ui.Rect{X: 0, Y: r.Y - 4, W: 600, H: r.H + 8}, k)
 }
 
-// baseline fills Recent with Error, which data never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Error)
-	}
-	return sound.Recent()
-}
+func middle(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Error {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
-}
+// person is a row of test data.
+type person struct{ id, name, age string }
+
+func personID(p person) string { return p.id }
+
+func (p person) cell(col int) { ui.Text([]string{p.name, p.age}[col]) }
+
+var (
+	people  = []person{{"1", "Ada", "36"}, {"2", "Grace", "45"}, {"3", "Linus", "28"}}
+	nameAge = []Column{{Title: "Name"}, {Title: "Age"}}
+)

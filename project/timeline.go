@@ -2,95 +2,145 @@ package project
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TimelineTask is one Gantt interval as span fractions.
 type TimelineTask struct {
-	Title      string
+	ID, Title  string
 	Start, End float64
 }
 
 // TimelineOptions head the span with evenly spaced Ticks.
 type TimelineOptions struct{ Ticks []string }
 
+var spanInks = [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+
 // Timeline shows Gantt bars by task; drag resizes; cue Tick.
-func Timeline(c *ui.Context, tasks *[]TimelineTask, o TimelineOptions) ui.Element {
-	if tasks == nil || len(*tasks) == 0 {
-		panic("project: Timeline needs tasks")
+func Timeline(tasks *ui.Signal[[]TimelineTask], o TimelineOptions) ui.Element {
+	const bad = "project: Timeline needs tasks"
+	if tasks == nil {
+		panic(bad)
 	}
-	names := make([]string, len(*tasks))
-	for i, task := range *tasks {
-		if task.Start < 0 || task.End <= task.Start || task.End > 1 || !finite(task.Start) || !finite(task.End) {
-			panic(fmt.Sprintf("project: Timeline task %q has an invalid span", task.Title))
+	id := func(task TimelineTask) string { return task.ID }
+	now := ui.NewMemoFunc(func() []TimelineTask {
+		all := tasks.Get()
+		if len(all) == 0 {
+			panic(bad)
 		}
-		names[i] = task.Title
+		names := make([]string, len(all))
+		for i, task := range all {
+			if task.Start < 0 || task.End <= task.Start || task.End > 1 || !finite(task.Start) || !finite(task.End) {
+				panic(fmt.Sprintf("project: Timeline task %q has an invalid span", task.Title))
+			}
+			names[i] = task.Title
+		}
+		unique("Timeline", names)
+		kit.Unique(all, id, "project: Timeline")
+		return all
+	}, nil)
+	place := func(all []TimelineTask, k string) int {
+		return slices.IndexFunc(all, func(task TimelineTask) bool { return task.ID == k })
 	}
-	unique("Timeline", names)
-	t := c.Theme()
-	palette := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger}
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Role(ui.RoleGroup)
-	root.Children(func() {
+	root := ui.Column().BaseStyle(s.Gap(6)).Style(filled).Role(ui.RoleGroup)
+	// resize moves the end by a share; false if unmoved.
+	resize := func(k string, by float64) bool {
+		all := slices.Clone(tasks.Peek())
+		i := place(all, k)
+		if i < 0 {
+			return false
+		}
+		cur := all[i]
+		next := min(1, max(cur.Start+min(0.05, cur.End-cur.Start), cur.End+by))
+		if next == cur.End {
+			return false
+		}
+		all[i].End = next
+		tasks.Set(all)
+		root.SetChanged()
+		return true
+	}
+	return root.Children(func() {
 		if len(o.Ticks) > 0 {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				ui.Box(c).Width(t.Space(24)).Shrink(0)
-				ui.Row(c).Grow(1).MinWidth(0).Children(func() {
-					for i, tick := range o.Ticks {
-						c.Key(i)
-						ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							kit.Muted(c, tick).FontSize(t.Rem(0.65)).Bold().SingleLine().MinWidth(0)
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8)).Style(filled).Children(func() {
+				ui.Box().BaseStyle(s.Width(96)).Style(kept)
+				ui.Box().BaseStyle(s.Direction(s.Horizontal)).Style(flexible).Children(func() {
+					for _, tick := range o.Ticks {
+						ui.Box().Style(flexible, s.Basis(0)).Children(func() {
+							kit.Muted(tick).Style(rem(0.65), bold, s.SingleLine(true), s.MinWidth(0))
 						})
 					}
 				})
 			})
 		}
-		for i, task := range *tasks {
-			ink := palette[i%len(palette)]
-			c.Key(task.Title)
-			row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-			kit.Stagger(c, root, row, i).Children(func() {
-				ui.Text(c, task.Title).FontSize(t.Rem(0.8)).Width(t.Space(24)).Shrink(0).SingleLine()
-				track := ui.Box(c).Grow(1).MinWidth(0).Height(t.Space(7)).Radius(t.Radius).Clip().Cursor(ui.CursorResizeEW)
-				moved := ui.Local(track, "moved", func() bool { return false })
-				dx, _, held := track.Dragged()
-				track.Background(track.AnimateColor("bg", t.SurfaceHover.Alpha(0.5).Mix(t.SurfaceHover, unit(track.Hovered())), ui.Snappy))
-				fill := track.AnimateColor("ink", ink.Alpha(0.7).Mix(ink, unit(held || *moved)), ui.Snappy)
-				lo := track.AnimateTo("lo", float32(task.Start), ui.Snappy)
-				hi := track.AnimateTo("hi", float32(task.End), ui.Snappy)
-				kit.Settle(c, track, []float32{track.LayoutBounds().W}, func() []float32 { return []float32{track.LayoutBounds().W} })
-				ticks := len(o.Ticks)
-				track.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-					for k := 1; k < ticks; k++ {
-						x := r.X + r.W*float32(k)/float32(ticks)
-						p.Line(x, r.Y, x, r.Y+r.H, 1, t.Border.Alpha(0.7))
-					}
-					inset := t.Space(1)
-					bar := ui.Rect{X: r.X + r.W*lo, Y: r.Y + inset, W: r.W * (hi - lo), H: r.H - 2*inset}
-					p.Fill(bar, fill, t.Space(1))
-					grip := t.Space(0.5)
-					p.Fill(ui.Rect{X: bar.X + bar.W - 3*grip, Y: bar.Y + bar.H/4, W: grip, H: bar.H / 2}, t.AccentText.Alpha(0.8), grip/2)
-				}))
-				if held {
-					width := track.LayoutBounds().W
-					if dx != 0 && width > 0 {
-						cur := (*tasks)[i]
-						next := min(1, max(cur.Start+min(0.05, cur.End-cur.Start), cur.End+float64(dx)/float64(width)))
-						if next != (*tasks)[i].End {
-							(*tasks)[i].End = next
-							root.SetChanged()
-							*moved = true
-						}
-					}
-				} else if *moved {
-					*moved = false
-					sound.Play(sound.Tick)
-					kit.Log("Timeline", "resized", "index", i)
-				}
+		arrive := kit.Stagger()
+		rows(now.Get, id, func(k string, task func() TimelineTask) {
+			arrive(ui.Box().BaseStyle(across, s.Gap(8)).Style(filled)).Children(func() {
+				ui.Text(func() string { return task().Title }).BaseStyle(s.Width(96)).Style(rem(0.8), kept, s.SingleLine(true))
+				timelineTrack(task, func() s.Color {
+					return spanInks[max(0, place(now.Get(), k))%len(spanInks)]
+				}, len(o.Ticks), func(by float64) bool { return resize(k, by) })
 			})
+		})
+	})
+}
+
+// timelineTrack draws a span whose end a drag moves.
+func timelineTrack(task func() TimelineTask, ink func() s.Color, ticks int, resize func(by float64) bool) {
+	c, held := ui.Current(), ui.NewSignal(false)
+	track := ui.Box().BaseStyle(s.Height(28)).Style(flexible, s.Radius(kit.Radius(1)), s.Overflow(s.Clip), eased,
+		s.Cursor(s.CursorResizeEW), s.Background(s.Palette.SurfaceHover.Alpha(0.5)), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	fill := ui.AnimateColorTo(func() s.Color {
+		if held.Get() {
+			return ink()
+		}
+		return ink().Alpha(0.7)
+	}, ui.Snappy)
+	lo := ui.AnimateTo(func() float32 { return float32(task().Start) }, ui.Snappy)
+	hi := ui.AnimateTo(func() float32 { return float32(task().End) }, ui.Snappy)
+	ui.Effect(func() {
+		fill.Get()
+		lo.Get()
+		hi.Get()
+		track.Repaint()
+	})
+	track.Draw(func(p *ui.Painter, r ui.Rect) {
+		u := r.H / 7
+		p.Clip(r, min(c.Theme().Radius, r.W/2, r.H/2), func() {
+			for k := 1; k < ticks; k++ {
+				x := r.X + r.W*float32(k)/float32(ticks)
+				p.Line(x, r.Y, x, r.Y+r.H, 1, s.Palette.Border.Alpha(0.7))
+			}
+			bar := ui.Rect{X: r.X + r.W*lo.Peek(), Y: r.Y + u, W: r.W * (hi.Peek() - lo.Peek()), H: r.H - 2*u}
+			p.Fill(bar, fill.Peek(), u)
+			grip := u / 2
+			p.Fill(ui.Rect{X: bar.X + bar.W - 3*grip, Y: bar.Y + bar.H/4, W: grip, H: bar.H / 2}, s.Palette.AccentText.Alpha(0.8), grip/2)
+		})
+	})
+	at, moved := float32(0), false
+	track.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				held.Set(true)
+				at, moved = ev.Window.X, false
+			}
+		case ui.PointerMove:
+			if width := track.LayoutBounds().W; held.Peek() && width > 0 {
+				moved = resize(float64((ev.Window.X-at)/width)) || moved
+				at = ev.Window.X
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if held.Peek() && moved {
+				sound.Play(sound.Tick)
+				kit.Log("Timeline", "resized", "id", task().ID)
+			}
+			held.Set(false)
 		}
 	})
-	return root
 }

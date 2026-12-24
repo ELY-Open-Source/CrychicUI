@@ -4,69 +4,90 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// RoadmapItem is one initiative of a quarter.
+type RoadmapItem struct{ ID, Title string }
+
 // Quarter is one roadmap quarter and initiatives.
 type Quarter struct {
-	Label string
-	Items []string
+	ID, Label string
+	Items     []RoadmapItem
 }
 
-// RoadmapOptions mark the Current quarter with Now.
-type RoadmapOptions struct{ Current, Now string }
+// RoadmapOptions mark the quarter whose ID is Current with Now.
+type RoadmapOptions struct {
+	Current func() string
+	Now     string
+}
 
 // Roadmap shows quarters with initiatives.
-func Roadmap(c *ui.Context, quarters []Quarter, o RoadmapOptions) ui.Element {
-	if len(quarters) == 0 {
-		panic("project: Roadmap needs quarters")
+func Roadmap[V ui.ListValue[Quarter]](quarters V, o RoadmapOptions) ui.Element {
+	const bad = "project: Roadmap needs quarters"
+	read := kit.List[Quarter](quarters)
+	if read == nil {
+		panic(bad)
 	}
-	labels := make([]string, len(quarters))
-	for i, quarter := range quarters {
-		if len(quarter.Items) == 0 {
-			panic(fmt.Sprintf("project: Roadmap quarter %q needs initiatives", quarter.Label))
+	id, itemID := func(q Quarter) string { return q.ID }, func(item RoadmapItem) string { return item.ID }
+	all := ui.NewMemoFunc(func() []Quarter {
+		all := read()
+		if len(all) == 0 {
+			panic(bad)
 		}
-		unique("Roadmap", quarter.Items)
-		labels[i] = quarter.Label
-	}
-	unique("Roadmap", labels)
+		labels := make([]string, len(all))
+		for i, q := range all {
+			if len(q.Items) == 0 {
+				panic(fmt.Sprintf("project: Roadmap quarter %q needs initiatives", q.Label))
+			}
+			titles := make([]string, len(q.Items))
+			for j, item := range q.Items {
+				titles[j] = item.Title
+			}
+			unique("Roadmap", titles)
+			kit.Unique(q.Items, itemID, "project: Roadmap "+fmt.Sprintf("%q", q.Label))
+			labels[i] = q.Label
+		}
+		unique("Roadmap", labels)
+		kit.Unique(all, id, "project: Roadmap")
+		return all
+	}, nil)
 	def(&o.Now, "Now")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Start).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		n := 0
-		for _, quarter := range quarters {
-			now := quarter.Label == o.Current
-			c.Key(quarter.Label)
-			col := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1.5)).Padding(t.Space(2)).Radius(t.Radius)
-			col.Background(col.AnimateColor("bg", t.SurfaceHover.Alpha(0.5).Mix(t.Accent.Alpha(0.08), unit(now)), ui.Snappy))
-			col.Border(1, col.AnimateColor("line", t.Border.Alpha(0).Mix(t.Accent.Alpha(0.4), unit(now)), ui.Snappy))
-			col.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, quarter.Label).FontSize(t.Rem(0.85)).Bold().TextColor(col.AnimateColor("ink", t.Text.Mix(t.Accent, unit(now)), ui.Snappy)).
-						Grow(1).MinWidth(0).SingleLine()
-					if now {
-						kit.Chip(c, o.Now, t.Accent)
-					} else {
-						kit.Chip(c, fmt.Sprint(len(quarter.Items)), t.TextMuted)
-					}
+	root := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(8)).Style(filled).Role(ui.RoleGroup)
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		arrive := kit.Stagger()
+		rows(all.Get, id, func(k string, quarter func() Quarter) {
+			now := func() bool { return o.Current != nil && o.Current() == k }
+			ui.Column().BaseStyle(s.Gap(6), s.Padding(8)).Style(flexible, s.Basis(0), s.Radius(kit.Radius(1)), eased,
+				s.Background(s.Palette.SurfaceHover.Alpha(0.5)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0)),
+				s.When(now, s.Background(s.Palette.Accent.Alpha(0.08)), s.BorderColor(s.Palette.Accent.Alpha(0.4)))).Children(func() {
+				ui.Box().BaseStyle(across, s.Gap(6)).Style(filled).Children(func() {
+					ui.Text(func() string { return quarter().Label }).Style(rem(0.85), bold, restLine, eased, s.TextColor(s.Palette.Text),
+						s.When(now, s.TextColor(s.Palette.Accent)))
+					kit.Chip(func() string {
+						if now() {
+							return o.Now
+						}
+						return fmt.Sprint(len(quarter().Items))
+					}, func() s.Color {
+						if now() {
+							return s.Palette.Accent
+						}
+						return s.Palette.TextMuted
+					})
 				})
-				items := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				items.Children(func() {
-					for _, item := range quarter.Items {
-						ink := labelInk(t, item)
-						c.Key(item)
-						tile := kit.Lift(kit.Card(c).FillWidth().Row().Gap(t.Space(2)).AlignItems(ui.Stretch).Padding(t.Space(2)))
-						kit.Stagger(c, root, tile, n).Children(func() {
-							ui.Box(c).Width(t.Space(0.75)).Shrink(0).Radius(999).Background(ink)
-							ui.Text(c, item).FontSize(t.Rem(0.75)).Bold().Grow(1).MinWidth(0).Wrap()
-						})
-						n++
-					}
+				ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+					rows(func() []RoadmapItem { return quarter().Items }, itemID, func(_ string, item func() RoadmapItem) {
+						title := func() string { return item().Title }
+						arrive(kit.Lift(kit.Card().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(8), s.Padding(8)).Style(filled))).
+							Children(func() {
+								ui.Box().BaseStyle(s.Width(3)).Style(kept, s.Radius(999), s.Background(func() s.Color { return labelInk(title()) }))
+								ui.Text(title).Style(rem(0.75), bold, flexible)
+							})
+					})
 				})
 			})
-		}
+		})
 	})
-	return root
 }

@@ -12,18 +12,17 @@ import (
 type measurer struct{ font string }
 
 func (m measurer) Width(text string, size float64, st pele.Style) float64 {
-	f := ui.Font{Family: m.font, Size: float32(size), Italic: st&pele.Italic != 0}
+	f := style{family: m.font, size: float32(size), italic: st&pele.Italic != 0}
 	if st&pele.Mono != 0 {
-		f.Family = "monospace"
+		f.family = "monospace"
 	}
 	if st&(pele.Sub|pele.Sup) != 0 {
-		f.Size /= 1.2
+		f.size /= 1.2
 	}
 	if st&pele.Bold != 0 {
-		f.Weight = bold
+		f.weight = bold
 	}
-	w, _ := ui.ShapeText(text, f, 0).Size()
-	return float64(w)
+	return float64(ui.ShapeRichText([]ui.Span{{Text: text}}, f.font(), 0).Width)
 }
 
 // render lays Mermaid source out and reads the drawing.

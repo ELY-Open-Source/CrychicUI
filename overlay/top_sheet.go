@@ -3,7 +3,9 @@ package overlay
 import (
 	"fmt"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,31 +13,22 @@ import (
 type TopSheetOptions struct {
 	// Close names the close button.
 	Close string
+	// OnClose runs as the user closes it.
+	OnClose func()
 }
 
 // TopSheet is a panel dropping from the top.
-func TopSheet(c *ui.Context, title string, open *bool, o TopSheetOptions, content func()) ui.Element {
+func TopSheet(title string, open *ui.Signal[bool], o TopSheetOptions, content func()) {
 	if title == "" || open == nil || content == nil {
 		panic(fmt.Sprintf("overlay: TopSheet %q needs open and content", title))
 	}
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	place := func(back ui.Element) ui.Element {
-		back.AlignItems(ui.Start)
-		return ui.Column(c).Grow(1).Padding(t.Space(5)).Gap(t.Space(3))
-	}
-	if side(c, open, title, place, ui.Pose{Y: -t.Space(24), Fade: 1}, func() {
-		if heading(c, title, o.Close).Clicked() {
-			*open = false
-			root.SetChanged()
-		}
+	moved(open.Get, "TopSheet", sound.Open)
+	side(open, o.OnClose, title, func(back, panel ui.Element) {
+		back.Style(s.Justify(s.Start))
+		panel.BaseStyle(s.Padding(20), s.Gap(12)).Style(filled)
+	}, func() kit.From { return kit.From{Y: -96, Fade: 1} }, func() {
+		heading(title, o.Close, closer(open, o.OnClose))
 		content()
-	}) {
-		root.SetChanged()
-	}
-	if opened, _ := moved(root, *open, "TopSheet"); opened {
-		sound.Play(sound.Open)
-	}
-	return root
+	})
 }

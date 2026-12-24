@@ -5,87 +5,105 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // BacklogOptions word the list; Total takes issues and points.
 type BacklogOptions struct{ Title, Total string }
 
-// Backlog orders issues by drag; cue Drop.
-func Backlog(c *ui.Context, issues *[]Issue, o BacklogOptions) ui.Element {
-	if issues == nil || len(*issues) == 0 {
-		panic("project: Backlog needs issues")
-	}
-	def(&o.Title, "Backlog")
-	keys := make([]string, len(*issues))
-	points := 0
-	for i, issue := range *issues {
-		validIssue("Backlog", issue)
-		keys[i] = issue.Key
-		if issue.Points > math.MaxInt-points {
-			panic(fmt.Sprintf("project: Backlog %q points overflow", o.Title))
-		}
-		points += issue.Points
-	}
-	unique("Backlog", keys)
-	def(&o.Total, "%d issues · %d pts")
-	t := c.Theme()
-	root := card(c)
-	gridID := ui.Local(root, "gridID", func() *int { return new(int) })
-	moveKey, moveTo := "", -1
-	root.Children(func() {
-		kit.CardHead(c, "list-ordered", o.Title, func() {
-			kit.Chip(c, fmt.Sprintf(o.Total, len(*issues), points), t.TextMuted)
-		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(1))
-		list.Children(func() {
-			for i, issue := range *issues {
-				kind, kindInk := issueLook(t, issue.Type)
-				level, levelInk := priorityLook(t, issue.Priority)
-				c.Key(issue.Key)
-				row := ui.Row(c).FillWidth().MinHeight(t.Space(9)).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-					Focusable().Label(issue.Title).Cursor(ui.CursorGrab).Drag(backlogDrag{grid: *gridID, key: issue.Key}).
-					Transition(ui.ElementTransition{Animation: &ui.Snappy, Position: true})
-				d, over := ui.DragOver[backlogDrag](row)
-				over = over && d.key != issue.Key
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(0.7*unit(row.Hovered())).Mix(t.Accent.Alpha(0.12), unit(over)), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					glyph(c, "grip-vertical", 14).TextColor(t.TextMuted)
-					kit.Numeric(c, fmt.Sprint(i+1)).FontSize(t.Rem(0.7)).TextColor(t.TextMuted).Width(t.Space(4)).Shrink(0)
-					glyph(c, kind, 14).TextColor(kindInk)
-					ui.Text(c, issue.Key).Font("monospace").FontSize(t.Rem(0.7)).Bold().TextColor(t.TextMuted).Shrink(0)
-					ui.Text(c, issue.Title).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-					glyph(c, level, 14).TextColor(levelInk)
-					if issue.Points > 0 {
-						kit.Chip(c, fmt.Sprint(issue.Points), t.TextMuted)
-					}
-					if issue.Assignee != "" {
-						display.Avatar(c, issue.Assignee, nil).Size(t.Space(6), t.Space(6)).FontSize(t.Rem(0.6)).Tooltip(issue.Assignee)
-					}
-				})
-				if d, ok := ui.Drop[backlogDrag](row); ok && d.grid == *gridID {
-					moveKey, moveTo = d.key, i
-				}
-			}
-		})
-	})
-	if moveKey != "" {
-		from := slices.IndexFunc(*issues, func(i Issue) bool { return i.Key == moveKey })
-		if from >= 0 && from != moveTo {
-			issue := (*issues)[from]
-			*issues = slices.Insert(slices.Delete(*issues, from, from+1), moveTo, issue)
-			root.SetChanged()
-			sound.Play(sound.Drop)
-			kit.Log("Backlog", "moved", "from", from, "to", moveTo)
-		}
-	}
-	return root
-}
-
+// backlogDrag is an issue on its way within one backlog.
 type backlogDrag struct {
 	grid *int
 	key  string
+}
+
+var backlogLook = s.Of(filled, sliding, s.Cursor(s.CursorGrab), s.Background(s.Palette.SurfaceHover.Alpha(0)),
+	s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.7))))
+
+// Backlog orders issues by drag; cue Drop.
+func Backlog(issues *ui.Signal[[]Issue], o BacklogOptions) ui.Element {
+	const bad = "project: Backlog needs issues"
+	if issues == nil {
+		panic(bad)
+	}
+	def(&o.Title, "Backlog")
+	def(&o.Total, "%d issues · %d pts")
+	now := ui.NewMemoFunc(func() []Issue {
+		all := issues.Get()
+		if len(all) == 0 {
+			panic(bad)
+		}
+		keys, points := make([]string, len(all)), 0
+		for i, issue := range all {
+			validIssue("Backlog", issue)
+			keys[i] = issue.Key
+			if issue.Points > math.MaxInt-points {
+				panic(fmt.Sprintf("project: Backlog %q points overflow", o.Title))
+			}
+			points += issue.Points
+		}
+		unique("Backlog", keys)
+		return all
+	}, nil)
+	place := func(all []Issue, key string) int {
+		return slices.IndexFunc(all, func(issue Issue) bool { return issue.Key == key })
+	}
+	root, grid := card(), new(int)
+	drop := func(d backlogDrag, key string) {
+		all := slices.Clone(issues.Peek())
+		from, to := place(all, d.key), place(all, key)
+		if d.grid != grid || from < 0 || from == to {
+			return
+		}
+		issue := all[from]
+		issues.Set(slices.Insert(slices.Delete(all, from, from+1), to, issue))
+		root.SetChanged()
+		sound.Play(sound.Drop)
+		kit.Log("Backlog", "moved", "from", from, "to", to)
+	}
+	return root.Children(func() {
+		kit.CardHead("list-ordered", o.Title, func() {
+			kit.Chip(func() string {
+				points := 0
+				for _, issue := range now.Get() {
+					points += issue.Points
+				}
+				return fmt.Sprintf(o.Total, len(now.Get()), points)
+			}, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, func(issue Issue) string { return issue.Key }, func(key string, issue func() Issue) {
+				title, assignee, over := func() string { return issue().Title }, func() string { return issue().Assignee }, ui.NewSignal(false)
+				last := 0
+				row := ui.Box().BaseStyle(across, s.Gap(8), s.Padding(6, 8), s.MinHeight(36)).
+					Style(backlogLook, s.Radius(kit.Radius(1)), s.When(over, s.Background(s.Palette.Accent.Alpha(0.12)))).
+					Focusable().Label(title).Drag(backlogDrag{grid, key}).
+					OnDrop(func(d backlogDrag, _ ui.Point) { drop(d, key) }).
+					OnDragOver(func(d backlogDrag, in bool) { over.Set(in && d.key != key) })
+				arrive(row).Children(func() {
+					glyph("grip-vertical", 14).Style(muted)
+					kit.Numeric(func() string {
+						if i := place(now.Get(), key); i >= 0 {
+							last = i + 1
+						}
+						return fmt.Sprint(last)
+					}).BaseStyle(s.Width(16)).Style(rem(0.7), muted, kept)
+					glyph(func() string { mark, _ := issueLook(issue().Type); return mark }, 14).
+						Style(s.TextColor(func() s.Color { _, ink := issueLook(issue().Type); return ink }))
+					ui.Text(key).Style(s.Font("monospace"), rem(0.7), bold, muted, kept)
+					ui.Text(title).Style(rem(0.8), restLine)
+					glyph(func() string { mark, _ := priorityLook(issue().Priority); return mark }, 14).
+						Style(s.TextColor(func() s.Color { _, ink := priorityLook(issue().Priority); return ink }))
+					ui.Show(func() bool { return issue().Points > 0 }, func() {
+						kit.Chip(func() string { return fmt.Sprint(issue().Points) }, s.Palette.TextMuted)
+					})
+					ui.Show(func() bool { return assignee() != "" }, func() { face(assignee, 6, 0.6).Tooltip(assignee) })
+				})
+			})
+		})
+	})
 }

@@ -3,39 +3,29 @@ package overlay
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // InfoPopover is an "i" button opening a short text.
-func InfoPopover(c *ui.Context, label, text string, open *bool) ui.Element {
-	if label == "" || text == "" || open == nil {
+func InfoPopover[B ui.StringValue](label string, text B, open *ui.Signal[bool]) ui.Element {
+	if label == "" || blank(text) || open == nil {
 		panic(fmt.Sprintf("overlay: InfoPopover %q needs text and open", label))
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	root.Children(func() {
-		b := kit.Press(ui.ButtonBase(c).Label(label).Tooltip(label).Size(t.Space(7), t.Space(7)).Center().Radius(999)).Expanded(*open)
-		b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || b.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("info")).Size(16, 16).TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(*open)), ui.Snappy))
+	moved(open.Get, "InfoPopover", sound.Open)
+	root := ui.Box().Style(atStart)
+	changed := func() { root.SetChanged() }
+	return root.Children(func() {
+		b := square(label, 28).Style(hovered, round, s.When(open, s.Background(s.Palette.SurfaceHover))).OnClick(func() {
+			open.Set(!open.Peek())
+			changed()
+		}).Children(func() {
+			glyph("info").Style(snappy, s.TextColor(s.Palette.TextMuted), s.When(open, s.TextColor(s.Palette.Accent)))
 		})
-		if b.Clicked() {
-			*open = !*open
-			root.SetChanged()
-		}
-		if ui.PopoverBase(c, b, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1.5), 0, 0, 0).MaxWidth(t.Space(64)).Padding(t.Space(3)).Radius(t.Radius).Background(t.Background).
-				Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(0.5, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			ui.Text(c, text)
-		}).Dismissed() {
-			root.SetChanged()
-		}
+		ui.PopoverBase(b, bound(open, changed), func(panel ui.Element) {
+			pop(panel, 0.95, s.MaxWidth(256), s.Padding(12))
+			ui.Text(text)
+		}, below(6))
 	})
-	if opened, _ := moved(root, *open, "InfoPopover"); opened {
-		sound.Play(sound.Open)
-	}
-	return root
 }

@@ -3,18 +3,18 @@ package desktop
 import (
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
 // focusHolds clicks name, shows optional copy, then presses Space.
-func focusHolds(t *testing.T, what, name string, more *bool, hits *int, view func(c *ui.Context)) {
+func focusHolds(t *testing.T, what, name string, more func(), hits *int, view func()) {
 	t.Helper()
-	tt := ui.NewTester(padded(view), 520, 700)
-	settles(t, tt)
+	tt := show(t, view, 520, 700)
 	click(t, tt, name)
-	*more = true
+	more()
 	tt.Frame()
-	settles(t, tt)
+	uitest.Rests(t, tt, what)
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
 	if *hits != 2 {
@@ -23,35 +23,24 @@ func focusHolds(t *testing.T, what, name string, more *bool, hits *int, view fun
 }
 
 func TestActionsKeepFocus(t *testing.T) {
-	more, hits := false, 0
-	focusHolds(t, "ProgressWindow", "Cancel", &more, &hits, func(c *ui.Context) {
-		o := ProgressWindowOptions{}
-		if more {
-			o.Detail = "Exporting kiln logs to the studio drive"
-		}
-		if _, cancel := ProgressWindow(c, "Export", 3, 10, o); cancel.Clicked() {
-			hits++
-		}
+	hits, detail := 0, ui.NewSignal("")
+	hit := func() { hits++ }
+	focusHolds(t, "ProgressWindow", "Cancel", func() { detail.Set("Exporting kiln logs to the studio drive") }, &hits, func() {
+		ProgressWindow("Export", 3, 10, hit, ProgressWindowOptions{Detail: detail.Get})
 	})
-	more, hits = false, 0
-	focusHolds(t, "UpdatePrompt", "Install update", &more, &hits, func(c *ui.Context) {
-		var notes []string
-		if more {
-			notes = []string{"Faster kiln calendar"}
-		}
-		if _, install, _ := UpdatePrompt(c, "Glaze", "3.2", notes, UpdatePromptOptions{}); install.Clicked() {
-			hits++
-		}
+	hits = 0
+	notes := list[string]()
+	focusHolds(t, "UpdatePrompt", "Install update", func() { notes.Set([]string{"Faster kiln calendar"}) }, &hits, func() {
+		UpdatePrompt("Glaze", "3.2", notes, hit, nothing, UpdatePromptOptions{})
 	})
 }
 
 func TestStatusBarLongFactsWrap(t *testing.T) {
-	left := []StatusItem{{Icon: "cloud", Text: "Everything is synced to the studio", Tone: 1}}
-	right := []StatusItem{{Icon: "flame", Text: "Three firings scheduled for today", Tone: 2}}
-	tt := ui.NewTester(padded(within(320, func(c *ui.Context) { StatusBar(c, left, right) })), 520, 400)
-	settles(t, tt)
-	a := rectOf(t, tt, left[0].Text)
-	b := rectOf(t, tt, right[0].Text)
+	left := []StatusItem{{ID: "sync", Icon: "cloud", Text: "Everything is synced to the studio", Tone: 1}}
+	right := []StatusItem{{ID: "fire", Icon: "flame", Text: "Three firings scheduled for today", Tone: 2}}
+	tt := show(t, within(320, func() { StatusBar(left, right) }), 520, 400)
+	a := uitest.Find(t, tt, left[0].Text)
+	b := uitest.Find(t, tt, right[0].Text)
 	inside(t, "left fact", a, 10, 330)
 	inside(t, "right fact", b, 10, 330)
 	if a.Y < b.Y+b.H && b.Y < a.Y+a.H && a.X < b.X+b.W && b.X < a.X+a.W {
@@ -60,12 +49,32 @@ func TestStatusBarLongFactsWrap(t *testing.T) {
 }
 
 func TestWifiItemEmpty(t *testing.T) {
-	current := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { WifiItem(c, nil, &current, WifiItemOptions{}) }), 520, 500)
-	settles(t, tt)
+	current := ui.NewSignal("")
+	tt := show(t, func() { WifiItem([]Network(nil), current, WifiItemOptions{}) }, 520, 500)
 	click(t, tt, "Wi-Fi")
-	settles(t, tt)
+	uitest.Rests(t, tt, "menu")
 	if !exact(tt, "No networks found") {
 		t.Errorf("empty menu shows %q", tt.Texts())
+	}
+}
+
+func TestSpacingScales(t *testing.T) {
+	var c *ui.Context
+	tt := show(t, func() {
+		c = ui.Current()
+		TitleTabs([]string{"Kiln"}, ui.NewSignal("Kiln"), nothing, TitleTabsOptions{})
+		SnapLayouts(ui.NewSignal(Snap{Layout: -1}), SnapLayoutsOptions{})
+	}, 600, 600)
+	tab, zone := uitest.Find(t, tt, "Kiln"), uitest.Find(t, tt, "Layout 1, area 1")
+	theme := *ui.LightTheme()
+	theme.Spacing = 8
+	c.SetTheme(&theme)
+	tt.Frame()
+	uitest.Rests(t, tt, "spacing")
+	if r := uitest.Find(t, tt, "Kiln"); r.H <= tab.H {
+		t.Errorf("tab %v at 4, %v at 8", tab, r)
+	}
+	if r := uitest.Find(t, tt, "Layout 1, area 1"); r.H < zone.H*1.9 {
+		t.Errorf("zone %v at 4, %v at 8", zone, r)
 	}
 }

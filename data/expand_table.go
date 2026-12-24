@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,37 +17,34 @@ type ExpandTableOptions struct {
 }
 
 // ExpandTable rows open a springing detail row.
-func ExpandTable(c *ui.Context, label string, cols []Column, n int, open *ui.Selection[int], cell func(row, col int), detail func(row int), o ExpandTableOptions) ui.Element {
+func ExpandTable[T any, K comparable, V ui.ListValue[T]](label string, cols []Column, items V, key func(T) K, open *ui.Set[K], cell func(item T, col int), detail func(item T), o ExpandTableOptions) ui.Element {
 	columns("ExpandTable", label, cols)
-	if n < 0 || open == nil || cell == nil || detail == nil {
-		panic(fmt.Sprintf("data: ExpandTable %q needs a row count, open rows, cells and details", label))
+	name := who("ExpandTable", label)
+	bad := name + " needs a row count, open rows, cells and details"
+	if open == nil || cell == nil || detail == nil {
+		panic(bad)
 	}
+	f := follow(name, bad, items, key, nil)
 	def(&o.Expand, "Details for row %d")
-	t := c.Theme()
-	root := frame(c, label)
-	list := ui.Local(root, "list", func() ui.ListState { return ui.ListState{} })
-	root.Children(func() {
-		head(c, root, "ExpandTable", cols, nil, func() { ui.Box(c).Width(t.Space(6)).Shrink(0) })
-		body(c, root, list, n, o.Height, func(i int) {
-			shown := open.Has(i)
-			ui.Column(c).FillWidth().Children(func() {
-				line(c, hovered(c, false), cols, func() {
-					b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Expand, i+1)).Size(t.Space(6), t.Space(6)).Shrink(0).Center().
-						Radius(t.Radius)).Expanded(shown)
-					b.Children(func() { chevron(c, shown) })
-					if b.Clicked() {
-						toggle(open, i)
+	root := frame(label)
+	return root.Children(func() {
+		head(slots(cols), gap(24))
+		body(root, label, f, o.Height, func(it T) ui.Element {
+			k := key(it)
+			at, shown := f.place(k), func() bool { return open.Has(k) }
+			return ui.Column().Style(filled).Children(func() {
+				line(slots(cols), func() {
+					arrow(func() string { return fmt.Sprintf(o.Expand, at()+1) }, shown, func() {
+						open.Toggle(k)
 						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("ExpandTable", "toggled", "index", i, "open", !shown)
-					}
-				}, func(col int) { cell(i, col) })
-				if shown {
-					ui.Column(c).Key("detail").FillWidth().Clip().Padding(t.Space(3), t.Space(3), t.Space(3), t.Space(12)).
-						Background(t.Surface).Transition(spring).Children(func() { detail(i) })
-				}
+						kit.Log("ExpandTable", "toggled", "index", f.index(k), "open", open.PeekHas(k))
+					})
+				}, func(col int) { cell(it, col) }).Style(tinting)
+				ui.Show(shown, func() {
+					ui.Column().BaseStyle(s.Padding(12, 12, 12, 48)).Style(filled, springing, s.Background(s.Palette.Surface)).
+						Children(func() { detail(it) })
+				})
 			})
 		})
 	})
-	return root
 }

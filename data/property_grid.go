@@ -6,10 +6,11 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Property is a named *string, *bool or *float64.
+// Property names a signal of string, bool or float64.
 type Property struct {
 	Name  string
 	Value any
@@ -18,51 +19,50 @@ type Property struct {
 }
 
 // PropertyGrid edits typed properties, one row each.
-func PropertyGrid(c *ui.Context, label string, props []Property) ui.Element {
+func PropertyGrid(label string, props []Property) ui.Element {
+	name := who("PropertyGrid", label)
 	if label == "" || len(props) == 0 {
-		panic(fmt.Sprintf("data: PropertyGrid %q needs properties", label))
+		panic(name + " needs properties")
 	}
-	var names []string
 	for _, p := range props {
-		names = append(names, p.Name)
-		if v, ok := p.Value.(*float64); ok {
-			bad := !finite64(p.Min) || !finite64(p.Max) || !finite64(p.Step) || !finite64(*v) || p.Max <= p.Min || p.Step < 0
-			if bad || *v < p.Min || *v > p.Max {
-				panic(fmt.Sprintf("data: PropertyGrid %q number %q needs finite Min < Max, Step and value", label, p.Name))
-			}
+		if kit.IsNil(p.Value) {
+			panic(fmt.Sprintf("%s cannot edit %T", name, p.Value))
+		}
+		if v, ok := p.Value.(*ui.Signal[float64]); ok {
+			needs(fmt.Sprintf("%s number %q needs finite Min < Max, Step and value", name, p.Name), func() bool {
+				now := v.Get()
+				return finite64(p.Min) && finite64(p.Max) && finite64(p.Step) && finite64(now) && p.Max > p.Min && p.Step >= 0 &&
+					now >= p.Min && now <= p.Max
+			})
 		}
 	}
-	unique("PropertyGrid", label, names)
-	t := c.Theme()
-	root := frame(c, label)
-	root.Children(func() {
+	unique("PropertyGrid", label, props, func(p Property) string { return p.Name })
+	root := frame(label)
+	return root.Children(func() {
 		for i, p := range props {
-			c.Key(i)
-			row := hovered(c, false).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(3))
-			kit.Arrive(row, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*30*time.Millisecond).Children(func() {
-				kit.Muted(c, p.Name).Width(t.Space(36)).Shrink(0).SingleLine()
+			row := ui.Row().BaseStyle(rowBase, s.Padding(6, 12)).Style(filled, tinting)
+			kit.Arrive(row, kit.From{Y: 8, Fade: 1}, time.Duration(i)*30*time.Millisecond).Children(func() {
+				kit.Muted(p.Name).Style(s.Width(kit.Space(36)), kept, single)
 				var e ui.Element
 				switch v := p.Value.(type) {
-				case *string:
-					e = ui.TextInput(c, v).Label(p.Name).Grow(1)
-				case *bool:
-					e = ui.Switch(c, v).Label(p.Name)
-				case *float64:
+				case *ui.Signal[string]:
+					e = ui.TextInput(v).Label(p.Name).Style(rest)
+				case *ui.Signal[bool]:
+					e = ui.Switch(v, "").Label(p.Name)
+				case *ui.Signal[float64]:
 					step := p.Step
 					if step == 0 {
 						step = 1
 					}
-					e = ui.NumberInput(c, v, p.Min, p.Max, step).Label(p.Name).Grow(1)
+					e = ui.NumberInput(v, p.Min, p.Max, step).Label(p.Name).Style(rest)
 				default:
-					panic(fmt.Sprintf("data: PropertyGrid %q cannot edit %T", label, p.Value))
+					panic(fmt.Sprintf("%s cannot edit %T", name, p.Value))
 				}
-				if e.Changed() {
+				kit.OnChange(e, sound.Tick).OnChange(func() {
 					root.SetChanged()
-					sound.Play(sound.Tick)
 					kit.Log("PropertyGrid", "edited", "index", i)
-				}
+				})
 			})
 		}
 	})
-	return root
 }

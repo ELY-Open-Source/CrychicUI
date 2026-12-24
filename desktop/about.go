@@ -2,39 +2,38 @@ package desktop
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AboutOptions describe the app; Format words the version.
 type AboutOptions struct{ Icon, Version, Format, Copyright, Credits string }
 
+var aboutBase = s.Of(s.Gap(8), centered, s.Padding(24, 20))
+
 // About is an app's about window.
-func About(c *ui.Context, app string, o AboutOptions) ui.Element {
+func About(app string, o AboutOptions) ui.Element {
 	def(&o.Icon, "app-window")
 	def(&o.Format, "Version %s")
-	if strings.TrimSpace(app) == "" {
+	if blank(app) {
 		panic("desktop: About needs an app name")
 	}
-	t := c.Theme()
-	root := window(c).Role(ui.RoleGroup).Label(app)
-	return root.Children(func() {
-		titleBar(c, "", true, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(6), t.Space(5)).Children(func() {
-			icon := tile(c, o.Icon, t.Accent, t.Space(18)).Radius(t.Radius*3).Margin(0, 0, t.Space(2), 0)
-			kit.Arrive(icon, ui.Pose{Scale: 0.6, Rotate: -12, Fade: 1}, 0)
-			ui.Text(c, app).FontSize(t.Rem(1.2)).Bold().FillWidth().TextAlign(ui.Center).Wrap()
+	return window().Role(ui.RoleGroup).Label(app).Children(func() {
+		titleBar(always(""), always(true))
+		ui.Column().BaseStyle(aboutBase).Style(filled).Children(func() {
+			mark := tile(o.Icon, s.Palette.Accent, 18).Style(rounded(3), s.MarginBottom(kit.Space(2)))
+			kit.Arrive(mark, kit.From{Scale: 0.6, Fade: 1}, 0)
+			ui.Text(app).Style(rem(1.2), bold, filled, center)
 			if o.Version != "" {
-				ui.Text(c, fmt.Sprintf(o.Format, o.Version)).Font("monospace").FontSize(t.Rem(0.76)).TextColor(t.TextMuted).
-					FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
+				ui.Text(fmt.Sprintf(o.Format, o.Version)).Style(mono, rem(0.76), muted, fullLine, center)
 			}
 			if o.Credits != "" {
-				kit.Muted(c, o.Credits).FontSize(t.Rem(0.78)).FillWidth().MaxWidth(t.Space(80)).TextAlign(ui.Center).Wrap().Margin(t.Space(2), 0, 0, 0)
+				kit.Muted(o.Credits).BaseStyle(s.MaxWidth(320), s.Margin(8, 0, 0, 0)).Style(rem(0.78), filled, center)
 			}
 			if o.Copyright != "" {
-				ui.Text(c, o.Copyright).FontSize(t.Rem(0.68)).TextColor(t.TextMuted.Alpha(0.8)).FillWidth().TextAlign(ui.Center).Wrap()
+				ui.Text(o.Copyright).Style(rem(0.68), s.TextColor(s.Palette.TextMuted.Alpha(0.8)), filled, center)
 			}
 		})
 	})

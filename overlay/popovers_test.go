@@ -5,29 +5,23 @@ import (
 	"testing"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCalloutPopover(t *testing.T) {
-	th := ui.LightTheme()
-	open, changed := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		a := ui.ButtonBase(c).Label("Tip").Size(80, 32)
-		if a.Clicked() {
-			open = !open
-		}
-		if CalloutPopover(c, a, &open, feedback.ToneDanger, "Careful", "This cannot be undone.").Changed() {
-			changed++
-		}
+	open, changed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		CalloutPopover(toggle("Tip", open), open, feedback.ToneDanger, "Careful", "This cannot be undone.").OnChange(bump(&changed))
 	}, 500, 400)
-	before := baseline()
-	click(t, tt, "Tip")
-	settles(t, tt, "callout")
-	r := find(t, tt, "Careful")
-	edge := 0
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Tip")
+	uitest.Rests(t, tt, "callout")
+	r, edge := uitest.Find(t, tt, "Careful"), 0
 	for y := int(r.Y) + 4; y < int(r.Y+r.H)-4; y++ {
-		if p := tt.Image().RGBAAt(int(r.X)+2, y); p.R == th.Danger.R && p.G == th.Danger.G && p.B == th.Danger.B {
+		if is(tt, r.X+2, float32(y), ui.LightTheme().Danger) {
 			edge++
 		}
 	}
@@ -36,160 +30,151 @@ func TestCalloutPopover(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open || changed != 1 {
-		t.Errorf("Escape: open %v, changed %d", open, changed)
+	if open.Peek() || changed != 1 {
+		t.Errorf("Escape: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Open)
-	panics(t, "tone 9", func() {
-		render(func(c *ui.Context) { o := true; CalloutPopover(c, ui.Box(c), &o, 9, "x", "") })
-	})
+	uitest.Cues(t, before, sound.Open)
+	panics(t, "overlay: unknown tone", func() { CalloutPopover(ui.Box(), ui.NewSignal(true), 9, "x", "") })
 }
 
 func TestInfoPopover(t *testing.T) {
-	open := false
-	tt := ui.NewTester(func(c *ui.Context) { InfoPopover(c, "About tax", "Prices include VAT.", &open) }, 500, 400)
-	before := baseline()
-	click(t, tt, "About tax")
-	if !open || !tt.HasText("Prices include VAT.") {
-		t.Fatalf("open %v, %q", open, tt.Texts())
+	open, changed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() { InfoPopover("About tax", "Prices include VAT.", open).OnChange(bump(&changed)) }, 500, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "About tax")
+	if !open.Peek() || !tt.HasText("Prices include VAT.") {
+		t.Fatalf("open %v, %q", open.Peek(), tt.Texts())
 	}
-	settles(t, tt, "info")
-	click(t, tt, "About tax")
-	if open {
-		t.Error("second click did not close")
+	uitest.Rests(t, tt, "info")
+	uitest.Click(t, tt, "About tax")
+	if open.Peek() || changed != 2 {
+		t.Errorf("second click: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Open)
+	uitest.Cues(t, before, sound.Open)
 }
 
 func TestConfirmPopover(t *testing.T) {
-	open, yes := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		a := ui.ButtonBase(c).Label("Delete file").Size(120, 32)
-		if a.Clicked() {
-			open = !open
-		}
-		if _, y := ConfirmPopover(c, a, &open, ConfirmPopoverOptions{Question: "Delete it?"}); y.Clicked() {
-			yes++
-		}
+	open, yes := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		ConfirmPopover(toggle("Delete file", open), open, bump(&yes), ConfirmPopoverOptions{Question: "Delete it?"})
 	}, 500, 400)
-	before := baseline()
-	click(t, tt, "Delete file")
-	settles(t, tt, "confirm")
-	click(t, tt, "No")
-	if open || yes != 0 {
-		t.Fatalf("No: open %v, yes %d", open, yes)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Delete file")
+	uitest.Rests(t, tt, "confirm")
+	uitest.Click(t, tt, "No")
+	if open.Peek() || yes != 0 {
+		t.Fatalf("No: open %v, yes %d", open.Peek(), yes)
 	}
-	click(t, tt, "Delete file")
+	uitest.Click(t, tt, "Delete file")
 	if !tt.HasText("Delete it?") {
 		t.Fatalf("question %q", tt.Texts())
 	}
-	settles(t, tt, "confirm again")
-	click(t, tt, "Yes")
-	if open || yes != 1 {
-		t.Errorf("Yes: open %v, yes %d", open, yes)
+	uitest.Rests(t, tt, "confirm again")
+	uitest.Click(t, tt, "Yes")
+	if open.Peek() || yes != 1 {
+		t.Errorf("Yes: open %v, yes %d", open.Peek(), yes)
 	}
-	cues(t, before, sound.Tap, sound.Tap)
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
 }
 
 func TestSelectMenu(t *testing.T) {
-	chosen, open := -1, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		SelectMenu(c, "Color", []string{"Red", "Green", "Blue"}, &chosen, &open, SelectMenuOptions{})
+	chosen, open := ui.NewSignal(""), ui.NewSignal(false)
+	tt := uitest.Open(t, func() {
+		SelectMenu("Color", []string{"Red", "Green", "Blue"}, chosen, open, SelectMenuOptions{})
 	}, 500, 400)
 	if !tt.HasText("Select") {
 		t.Fatalf("placeholder %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Color")
-	settles(t, tt, "menu")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Color")
+	uitest.Rests(t, tt, "menu")
 	tt.Type("bl")
 	tt.Frame()
-	if _, ok := tt.Find("Red"); ok {
-		t.Fatalf("filter bl kept Red: %q", tt.Texts())
-	}
+	gone(t, tt, "Red")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if chosen != 2 || open || !tt.HasText("Blue") {
-		t.Errorf("Enter: chosen %d, open %v, %q", chosen, open, tt.Texts())
+	if chosen.Peek() != "Blue" || open.Peek() || !tt.HasText("Blue") {
+		t.Errorf("Enter: chosen %q, open %v, %q", chosen.Peek(), open.Peek(), tt.Texts())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }
 
 func TestMentionMenu(t *testing.T) {
-	text, chosen, open := "", -1, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		field := ui.TextInput(c, &text).Label("Message").Width(300)
-		if field.Changed() && strings.HasSuffix(text, "@") {
-			open = true
-		}
-		q := text[strings.LastIndex(text, "@")+1:]
-		MentionMenu(c, "People", field, q, []string{"Ada", "Adam", "Bob"}, &chosen, &open, MentionMenuOptions{})
+	text, chosen, open := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(false)
+	tt := uitest.Open(t, func() {
+		field := ui.TextInput(text).Label("Message").Style(s.Width(300)).OnChange(func() {
+			if strings.HasSuffix(text.Peek(), "@") {
+				open.Set(true)
+			}
+		})
+		query := func() string { return text.Get()[strings.LastIndex(text.Get(), "@")+1:] }
+		MentionMenu("People", field, query, []string{"Ada", "Adam", "Bob"}, chosen, open, MentionMenuOptions{})
 	}, 500, 400)
-	click(t, tt, "Message")
+	uitest.Click(t, tt, "Message")
 	tt.Type("hi @")
 	tt.Frame()
-	if !open || !tt.HasText("Bob") {
+	if !open.Peek() || !tt.HasText("Bob") {
 		t.Fatalf("@ did not open: %q", tt.Texts())
 	}
 	tt.Type("ad")
 	tt.Frame()
-	if _, ok := tt.Find("Bob"); ok {
-		t.Fatalf("filter kept Bob: %q", tt.Texts())
-	}
-	before := baseline()
+	gone(t, tt, "Bob")
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if chosen != 1 || open {
-		t.Fatalf("pick: chosen %d, open %v", chosen, open)
+	if chosen.Peek() != "Adam" || open.Peek() {
+		t.Fatalf("pick: chosen %q, open %v", chosen.Peek(), open.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 	tt.Type(" @")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open || !strings.HasSuffix(text, " @") {
-		t.Errorf("Escape: open %v, text %q", open, text)
+	if open.Peek() || !strings.HasSuffix(text.Peek(), " @") {
+		t.Errorf("Escape: open %v, text %q", open.Peek(), text.Peek())
 	}
 }
 
 func TestSlashMenu(t *testing.T) {
-	text, chosen, open := "", -1, false
-	commands := []MenuItem{{"Heading", "heading", ""}, {"Image", "image", ""}, {"Table", "table", ""}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		field := ui.TextInput(c, &text).Label("Note").Width(300)
-		if field.Changed() && strings.HasPrefix(text, "/") {
-			open = true
-		}
-		SlashMenu(c, "Blocks", field, strings.TrimPrefix(text, "/"), commands, &chosen, &open, SlashMenuOptions{})
+	text, chosen, open := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(false)
+	commands := []MenuItem{{"heading", "Heading", "heading", ""}, {"image", "Image", "image", ""}, {"table", "Table", "table", ""}}
+	tt := uitest.Open(t, func() {
+		field := ui.TextInput(text).Label("Note").Style(s.Width(300)).OnChange(func() {
+			if strings.HasPrefix(text.Peek(), "/") {
+				open.Set(true)
+			}
+		})
+		query := func() string { return strings.TrimPrefix(text.Get(), "/") }
+		SlashMenu("Blocks", field, query, commands, chosen, open, SlashMenuOptions{})
 	}, 500, 400)
-	click(t, tt, "Note")
+	uitest.Click(t, tt, "Note")
 	tt.Type("/ta")
 	tt.Frame()
-	r := find(t, tt, "Table")
+	r := uitest.Find(t, tt, "Table")
 	// A press sliding off a row keeps typing here.
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Move(r.X+r.W/2, r.Y-40)
-	tt.Release(r.X+r.W/2, r.Y-40)
+	tt.Press(middle(r), 0)
+	off := ui.Point{X: r.X + r.W/2, Y: r.Y - 40}
+	tt.MoveTo(off)
+	tt.Release(off)
 	tt.Frame()
 	tt.Type("b")
 	tt.Frame()
-	if text != "/tab" || !open {
-		t.Fatalf("slid-off press: text %q, open %v", text, open)
+	if text.Peek() != "/tab" || !open.Peek() {
+		t.Fatalf("slid-off press: text %q, open %v", text.Peek(), open.Peek())
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	before := baseline()
-	r = find(t, tt, "Table")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	before := uitest.Baseline()
+	tt.ClickAt(middle(uitest.Find(t, tt, "Table")))
 	tt.Frame()
-	if chosen != 2 || open {
-		t.Fatalf("click: chosen %d, open %v", chosen, open)
+	if chosen.Peek() != "table" || open.Peek() {
+		t.Fatalf("click: chosen %q, open %v", chosen.Peek(), open.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 	tt.Type("x")
 	tt.Frame()
-	if text != "/tax" {
-		t.Errorf("the field lost focus to the menu: %q", text)
+	if text.Peek() != "/tax" {
+		t.Errorf("the field lost focus to the menu: %q", text.Peek())
 	}
 }

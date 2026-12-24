@@ -3,44 +3,68 @@ package desktop
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	shortcutBase = s.Of(middle, s.Width(88), s.Padding(6))
+	// A selected icon does not light on hover.
+	shortcutLook = s.Of(eased, hovers(s.Palette.Border, 0.4), s.Checked(s.Background(s.Palette.Border.Alpha(0))))
+	pillLook     = s.Of(eased, center, s.MaxLines(2), s.Background(s.Palette.Accent.Alpha(0)), s.TextColor(s.Palette.Text))
+	pillOn       = s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+)
+
 // DesktopIcon selects on click; opening bumps opened; cue Open.
-func DesktopIcon(c *ui.Context, name, mark string, selected *bool, opened *int) ui.Element {
-	if strings.TrimSpace(name) == "" || mark == "" || selected == nil || opened == nil || *opened < 0 {
-		panic(fmt.Sprintf("desktop: DesktopIcon %q needs an icon, a selection and an open count of 0 or more", name))
+func DesktopIcon(name, mark string, selected *ui.Signal[bool], opened *ui.Signal[int]) ui.Element {
+	bad := fmt.Sprintf("desktop: DesktopIcon %q needs an icon, a selection and an open count of 0 or more", name)
+	if blank(name) || mark == "" || selected == nil || opened == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(name).Width(t.Space(22)).Padding(t.Space(1.5)).Radius(t.Radius).AlignItems(ui.Center)
-	kit.Arrive(b, ui.Pose{Scale: 0.85, Fade: 1}, 0)
-	on := *selected
-	b.Background(b.AnimateColor("bg", t.Border.Alpha(0.4*unit(b.Hovered() && !on)), ui.Snappy))
-	b.Children(func() {
-		ui.Column(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			ic := tile(c, mark, t.Accent, t.Space(12)).Radius(t.Radius * 1.5)
-			ic.Border(2, ic.AnimateColor("ring", t.Accent.Alpha(unit(on)), ui.Snappy))
-			label := ui.Text(c, name).FontSize(t.Rem(0.74)).TextAlign(ui.Center).MaxWidth(t.Space(19)).MaxLines(2).Padding(0, t.Space(1)).Radius(t.Radius * 0.5)
-			label.Background(label.AnimateColor("pill", t.Accent.Alpha(unit(on)), ui.Snappy)).TextColor(label.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(on)), ui.Snappy))
-		})
+	ui.Effect(func() {
+		if opened.Get() < 0 {
+			panic(bad)
+		}
 	})
-	open := b.DoubleClicked() || (on && b.Shortcut(0, ui.KeyEnter))
-	switch {
-	case open && *opened < math.MaxInt:
-		*selected = true
-		*opened++
+	b := ui.ButtonBase().BaseStyle(shortcutBase).Label(name).Checked(selected).Style(shortcutLook, rounded(1))
+	kit.Arrive(b, kit.From{Scale: 0.85, Fade: 1}, 0)
+	open := func() {
+		if opened.Peek() == math.MaxInt {
+			return
+		}
+		selected.Set(true)
+		opened.Set(opened.Peek() + 1)
 		b.SetChanged()
 		sound.Play(sound.Open)
 		kit.Log("DesktopIcon", "opened")
-	case b.Clicked() && !on:
-		*selected = true
+	}
+	b.OnClick(func() {
+		if selected.Peek() {
+			return
+		}
+		selected.Set(true)
 		b.SetChanged()
 		sound.Play(sound.Select)
 		kit.Log("DesktopIcon", "selected")
-	}
-	return b
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+			open()
+		}
+	}).OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyEnter || k.Mods != 0 || !selected.Peek() {
+			return false
+		}
+		open()
+		return true
+	})
+	return b.Children(func() {
+		ui.Column().BaseStyle(centered, s.Gap(4)).Children(func() {
+			tile(mark, s.Palette.Accent, 12).Style(rounded(1.5), eased, s.BorderWidth(2), s.BorderColor(s.Palette.Accent.Alpha(0)),
+				s.When(selected, s.BorderColor(s.Palette.Accent)))
+			ui.Text(name).BaseStyle(s.MaxWidth(76), s.Padding(0, 4)).Style(rem(0.74), pillLook, rounded(0.5), s.When(selected, pillOn))
+		})
+	})
 }

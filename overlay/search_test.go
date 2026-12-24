@@ -4,22 +4,23 @@ import (
 	"image"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCommandPalette(t *testing.T) {
-	commands := []MenuItem{{"Open file", "", "Ctrl O"}, {"Save file", "", ""}, {"Save all", "", ""}}
-	chosen, open := -1, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Text(c, "Editor")
-		CommandPalette(c, "Commands", commands, &chosen, &open, CommandPaletteOptions{})
+	commands := []MenuItem{{"open", "Open file", "", "Ctrl O"}, {"save", "Save file", "", ""}, {"all", "Save all", "", ""}}
+	chosen, open := ui.NewSignal(""), ui.NewSignal(false)
+	tt := uitest.Open(t, func() {
+		ui.Text("Editor")
+		CommandPalette("Commands", commands, chosen, open, CommandPaletteOptions{})
 	}, 600, 500)
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if !open || !tt.HasText("Open file") {
-		t.Fatalf("Cmd+K: open %v, %q", open, tt.Texts())
+	if !open.Peek() || !tt.HasText("Open file") {
+		t.Fatalf("Cmd+K: open %v, %q", open.Peek(), tt.Texts())
 	}
 	tt.Type("save")
 	tt.Frame()
@@ -29,17 +30,17 @@ func TestCommandPalette(t *testing.T) {
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if chosen != 2 || open {
-		t.Fatalf("chose %d, open %v", chosen, open)
+	if chosen.Peek() != "all" || open.Peek() {
+		t.Fatalf("chose %q, open %v", chosen.Peek(), open.Peek())
 	}
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if chosen != 0 {
-		t.Errorf("reopened palette kept its query or highlight: chose %d", chosen)
+	if chosen.Peek() != "open" {
+		t.Errorf("reopened palette kept its query or highlight: chose %q", chosen.Peek())
 	}
-	cues(t, before, sound.Open, sound.Select, sound.Open, sound.Select)
+	uitest.Cues(t, before, sound.Open, sound.Select, sound.Open, sound.Select)
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Type("zzz")
 	tt.Frame()
@@ -49,17 +50,15 @@ func TestCommandPalette(t *testing.T) {
 }
 
 func TestSpotlightSearch(t *testing.T) {
-	groups := []ResultGroup{{"Files", []string{"main.go", "notes.md"}}, {"People", []string{"Ada", "Alan"}}}
-	chosen, open, changed := [2]int{-1, -1}, true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SpotlightSearch(c, "Search", groups, &chosen, &open, SpotlightSearchOptions{}).Changed() {
-			changed++
-		}
+	groups := []ResultGroup{{"Files", []Result{{"main", "main.go"}, {"notes", "notes.md"}}}, {"People", []Result{{"ada", "Ada"}, {"alan", "Alan"}}}}
+	chosen, open, changed := ui.NewSignal(""), ui.NewSignal(true), 0
+	tt := uitest.Open(t, func() {
+		SpotlightSearch("Search", groups, chosen, open, SpotlightSearchOptions{OnAction: heard(&changed), OnClose: bump(&changed)})
 	}, 800, 600)
 	if !tt.HasText("Files") || !tt.HasText("People") {
 		t.Fatalf("groups %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Type("a")
 	tt.Frame()
 	if tt.HasText("notes.md") || !tt.HasText("main.go") {
@@ -70,42 +69,38 @@ func TestSpotlightSearch(t *testing.T) {
 	if tt.HasText("Files") || !tt.HasText("Ada") {
 		t.Fatalf("filter ad %q", tt.Texts())
 	}
-	click(t, tt, "Ada")
-	if chosen != [2]int{1, 0} || open || changed != 1 {
-		t.Errorf("chose %v, open %v, changed %d", chosen, open, changed)
+	uitest.Click(t, tt, "Ada")
+	if chosen.Peek() != "ada" || open.Peek() || changed != 1 {
+		t.Errorf("chose %q, open %v, changed %d", chosen.Peek(), open.Peek(), changed)
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }
 
 func TestLightbox(t *testing.T) {
-	imgs := []*ui.Bitmap{ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))), ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8)))}
-	at, open, changed := 0, true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Lightbox(c, "Photos", imgs, []string{"Beach", "Hills"}, &at, &open, LightboxOptions{}).Changed() {
-			changed++
-		}
+	img := func() *ui.Bitmap { return ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))) }
+	photos := []Photo{{"beach", img(), "Beach"}, {"hills", img(), "Hills"}}
+	at, open, changed := ui.NewSignal("beach"), ui.NewSignal(true), 0
+	tt := uitest.Open(t, func() {
+		Lightbox("Photos", photos, at, open, LightboxOptions{OnChange: bump(&changed), OnClose: bump(&changed)})
 	}, 800, 600)
-	before := baseline()
-	click(t, tt, "Next")
-	if at != 1 || !tt.FramePending() || !tt.HasText("Hills") {
-		t.Fatalf("next: at %d, %q", at, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Next")
+	if at.Peek() != "hills" || !tt.Animating() || !tt.HasText("Hills") {
+		t.Fatalf("next: at %q, %q", at.Peek(), tt.Texts())
 	}
-	settles(t, tt, "slide")
+	uitest.Rests(t, tt, "slide")
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if at != 0 {
-		t.Errorf("Left: at %d", at)
+	if at.Peek() != "beach" {
+		t.Errorf("Left: at %q", at.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open || changed != 3 {
-		t.Errorf("Escape: open %v, changed %d", open, changed)
+	if open.Peek() || changed != 3 {
+		t.Errorf("Escape: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Swipe, sound.Swipe)
-	panics(t, "short captions", func() {
-		render(func(c *ui.Context) {
-			a, o := 0, true
-			Lightbox(c, "x", imgs, []string{"one"}, &a, &o, LightboxOptions{})
-		})
+	uitest.Cues(t, before, sound.Swipe, sound.Swipe)
+	panics(t, `overlay: Lightbox "x" needs images, a caption each or none, a shown one and open`, func() {
+		Lightbox("x", []Photo{{"a", img(), "one"}, {"b", img(), ""}}, ui.NewSignal("a"), ui.NewSignal(true), LightboxOptions{})
 	})
 }

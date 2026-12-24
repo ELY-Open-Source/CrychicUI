@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,46 +13,52 @@ import (
 type ProjectCardOptions struct{ Members, One, Icon, Description, Due string }
 
 // ProjectCard shows name, members, and progress.
-func ProjectCard(c *ui.Context, name string, members []string, value float64, o ProjectCardOptions) ui.Element {
-	if name == "" || len(members) == 0 || value < 0 || value > 1 || !finite(value) {
-		panic(fmt.Sprintf("project: ProjectCard %q needs members and progress in [0,1]", name))
+func ProjectCard[M ui.ListValue[Person], V ui.FloatValue](name string, members M, value V, o ProjectCardOptions) ui.Element {
+	bad := fmt.Sprintf("project: ProjectCard %q needs members and progress in [0,1]", name)
+	read, level := kit.List[Person](members), num(value)
+	if name == "" || read == nil {
+		panic(bad)
 	}
-	unique("ProjectCard", members)
+	now := ui.NewMemoFunc(func() []Person {
+		all := read()
+		if len(all) == 0 {
+			panic(bad)
+		}
+		people("ProjectCard", all)
+		return all
+	}, nil)
+	share := ui.NewMemo(func() float64 {
+		v := level()
+		if v < 0 || v > 1 || !finite(v) {
+			panic(bad)
+		}
+		return v
+	})
 	def(&o.Members, "%d members")
 	def(&o.One, "1 member")
 	def(&o.Icon, "folder-kanban")
-	t := c.Theme()
-	ink := t.Accent
-	if value == 1 {
-		ink = t.Success
-	}
-	count := o.One
-	if len(members) > 1 {
-		count = fmt.Sprintf(o.Members, len(members))
-	}
-	root := kit.Lift(card(c).Gap(t.Space(3)).Padding(t.Space(3)))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Start).Children(func() {
-			tile(c, o.Icon, t.Accent)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, name).FontSize(t.Rem(0.9)).Bold().Wrap().FillWidth()
+	ink := reachedInk(func() bool { return share.Get() == 1 })
+	return kit.Lift(card(s.Gap(12), s.Padding(12))).Children(func() {
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(10)).Style(filled).Children(func() {
+			tile(o.Icon, always(s.Palette.Accent))
+			ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+				ui.Text(name).Style(rem(0.9), bold, filled)
 				if o.Description != "" {
-					kit.Muted(c, o.Description).FontSize(t.Rem(0.75)).Wrap().FillWidth()
+					kit.Muted(o.Description).Style(rem(0.75), filled)
 				}
 			})
-			kit.Chip(c, fmt.Sprintf("%d%%", percent(value)), ink)
+			kit.Chip(func() string { return fmt.Sprintf("%d%%", percent(share.Get())) }, ink)
 		})
-		progress(c, value, ink)
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			display.AvatarGroup(c, members, display.AvatarGroupOptions{Max: 4})
-			kit.Muted(c, count).FontSize(t.Rem(0.7)).Grow(1).MinWidth(0).SingleLine()
-			if o.Due != "" {
-				ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "calendar", 12)
-					ui.Text(c, o.Due).FontSize(t.Rem(0.7)).Shrink(0)
-				})
-			}
+		progress(name, share.Get, ink)
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			display.AvatarGroup(func() []display.AvatarGroupItem { return avatars(now.Get()) }, display.AvatarGroupOptions{Max: 4})
+			kit.Muted(func() string {
+				if n := len(now.Get()); n > 1 {
+					return fmt.Sprintf(o.Members, n)
+				}
+				return o.One
+			}).Style(rem(0.7), restLine)
+			due(func() string { return o.Due })
 		})
 	})
-	return root
 }

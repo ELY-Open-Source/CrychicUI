@@ -2,6 +2,7 @@ package overlay
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
@@ -15,24 +16,29 @@ type MentionMenuOptions struct {
 }
 
 // MentionMenu pops people matching query under the caller's field.
-func MentionMenu(c *ui.Context, label string, field ui.Element, query string, people []string, chosen *int, open *bool, o MentionMenuOptions) ui.Element {
-	if label == "" || len(people) == 0 || chosen == nil || open == nil || *chosen < -1 || *chosen >= len(people) {
-		panic(fmt.Sprintf("overlay: MentionMenu %q needs people, a choice or -1, and open", label))
+func MentionMenu[Q ui.StringValue](label string, field ui.Element, query Q, people []string, chosen *ui.Signal[string], open *ui.Signal[bool], o MentionMenuOptions) ui.Element {
+	name := fmt.Sprintf("overlay: MentionMenu %q", label)
+	if label == "" || len(people) == 0 || chosen == nil || open == nil {
+		panic(name + " needs people, a choice or -1, and open")
 	}
-	for _, p := range people {
-		if p == "" {
-			panic(fmt.Sprintf("overlay: MentionMenu %q people need names", label))
-		}
+	if slices.Contains(people, "") {
+		panic(name + " people need names")
 	}
+	nonNil("MentionMenu", "field", field)
+	nonNil("MentionMenu", "query", query)
+	identified(name, people)
+	oneOf(name+" needs people, a choice or -1, and open", people, chosen, true)
 	def(&o.Empty, "No one found")
-	root := ui.Box(c)
-	suggest(c, root, field, label, query, len(people), func(i int) string { return people[i] }, func(int) string { return "user" }, open,
-		func(i int) {
-			*chosen, *open = i, false
+	moved(open.Get, "MentionMenu")
+	root := ui.Box()
+	return root.Children(func() {
+		f := finding(str(query), open, texts(people, "user"))
+		f.suggest(field, label, o.Empty, open, func() { root.SetChanged() }, func(id string) {
+			chosen.Set(id)
+			open.Set(false)
 			root.SetChanged()
 			sound.Play(sound.Select)
-			kit.Log("MentionMenu", "chose", "index", i)
-		}, o.Empty)
-	moved(root, *open, "MentionMenu")
-	return root
+			kit.Log("MentionMenu", "chose", "index", slices.Index(people, id))
+		})
+	})
 }

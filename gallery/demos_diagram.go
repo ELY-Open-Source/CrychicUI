@@ -1,10 +1,11 @@
-//go:build demos_diagram
-
 package gallery
 
 import (
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/diagram"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,17 +26,15 @@ var diagramSamples = []struct{ name, source string }{
 		"  Cooling --> Loading: under 50°C\n  Firing --> Fault: thermocouple lost\n  Fault --> [*]"},
 }
 
-func demoDiagramMermaid(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(500).Gap(16)
-	at := ui.Local(root, "at", func() int { return 0 })
-	root.Children(func() {
-		names := make([]string, len(diagramSamples))
-		for i, s := range diagramSamples {
-			names[i] = s.name
-		}
-		if choice.Segments(c, "Diagram", names, at).Changed() {
-			log("drew the " + names[*at])
-		}
-		diagram.Mermaid(c, diagramSamples[*at].source, diagram.MermaidOptions{Label: names[*at]})
+func demoDiagramMermaid(log func(string)) {
+	names := make([]string, len(diagramSamples))
+	for i, d := range diagramSamples {
+		names[i] = d.name
+	}
+	at := ui.NewSignal(names[0])
+	source := func() string { return diagramSamples[slices.Index(names, at.Get())].source }
+	ui.Column().Style(s.Width(500), s.Gap(16)).Children(func() {
+		choice.Segments("Diagram", names, at).OnChange(func() { log("drew the " + at.Peek()) })
+		diagram.Mermaid(source, diagram.MermaidOptions{Label: at.Get})
 	})
 }

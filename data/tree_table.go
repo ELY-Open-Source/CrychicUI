@@ -5,12 +5,13 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TreeRow is cells with nested rows.
 type TreeRow struct {
+	ID       string
 	Cells    []string
 	Children []TreeRow
 }
@@ -23,73 +24,80 @@ type TreeTableOptions struct {
 	Height float32
 }
 
-// shownRow is a row in view, with depth and path.
+// shownRow is a row in view, with its depth.
 type shownRow struct {
-	row   *TreeRow
+	row   TreeRow
 	depth int
-	path  string
 }
 
-// TreeTable is an outline table; paths join with "/".
-func TreeTable(c *ui.Context, label string, cols []Column, rows []TreeRow, open *ui.Selection[string], o TreeTableOptions) ui.Element {
+// TreeTable is an outline table; open holds row IDs.
+func TreeTable[V ui.ListValue[TreeRow]](label string, cols []Column, rows V, open *ui.Set[string], o TreeTableOptions) ui.Element {
 	columns("TreeTable", label, cols)
-	if open == nil {
-		panic(fmt.Sprintf("data: TreeTable %q needs open rows", label))
+	name := who("TreeTable", label)
+	bad := name + " needs open rows"
+	read := kit.List[TreeRow](rows)
+	if read == nil || open == nil {
+		panic(bad)
 	}
 	def(&o.Expand, "Expand %s")
-	t := c.Theme()
-	var shown []shownRow
-	var walk func(rs []TreeRow, depth int, at string)
-	walk = func(rs []TreeRow, depth int, at string) {
+	var check func(rs []TreeRow)
+	check = func(rs []TreeRow) {
 		seen := map[string]bool{}
-		for i := range rs {
-			r := &rs[i]
-			name := ""
+		for _, r := range rs {
+			first := ""
 			if len(r.Cells) == len(cols) {
-				name = r.Cells[0]
+				first = r.Cells[0]
 			}
-			if name == "" || strings.Contains(name, "/") || seen[name] {
-				panic(fmt.Sprintf("data: TreeTable %q rows need a cell per column and unique first cells without /", label))
+			if first == "" || strings.Contains(first, "/") || seen[first] {
+				panic(name + " rows need a cell per column and unique first cells without /")
 			}
-			seen[name] = true
-			path := at + name
-			shown = append(shown, shownRow{r, depth, path})
-			if open.Has(path) {
-				walk(r.Children, depth+1, path+"/")
-			}
+			seen[first] = true
+			check(r.Children)
 		}
 	}
-	walk(rows, 0, "")
-	root := frame(c, label)
-	list := ui.Local(root, "list", func() ui.ListState { return ui.ListState{} })
-	list.Key = func(i int) any { return shown[i].path }
-	root.Children(func() {
-		head(c, root, "TreeTable", cols, nil, nil)
-		body(c, root, list, len(shown), o.Height, func(i int) {
-			s := shown[i]
-			line(c, hovered(c, false), cols, nil, func(col int) {
+	checked := ui.NewMemoFunc(func() []TreeRow {
+		now := read()
+		check(now)
+		allIDs(name, now, func(r TreeRow) string { return r.ID }, func(r TreeRow) []TreeRow { return r.Children })
+		return now
+	}, nil)
+	shown := func() []shownRow {
+		var out []shownRow
+		var walk func(rs []TreeRow, depth int)
+		walk = func(rs []TreeRow, depth int) {
+			for _, r := range rs {
+				out = append(out, shownRow{r, depth})
+				if open.Has(r.ID) {
+					walk(r.Children, depth+1)
+				}
+			}
+		}
+		walk(checked.Get(), 0)
+		return out
+	}
+	f := follow(name, bad, shown, func(r shownRow) string { return r.row.ID }, nil)
+	root := frame(label)
+	return root.Children(func() {
+		head(slots(cols), nil)
+		body(root, label, f, o.Height, func(r shownRow) ui.Element {
+			id := r.row.ID
+			return line(slots(cols), nil, func(col int) {
 				if col > 0 {
-					ui.Text(c, s.row.Cells[col]).SingleLine()
+					ui.Text(r.row.Cells[col]).Style(single)
 					return
 				}
-				ui.Box(c).Width(t.Space(4) * float32(s.depth)).Shrink(0)
-				if len(s.row.Children) == 0 {
-					ui.Box(c).Width(t.Space(6)).Shrink(0)
+				ui.Box().BaseStyle(s.Width(16 * float32(r.depth))).Style(kept)
+				if len(r.row.Children) == 0 {
+					ui.Box().BaseStyle(s.Width(24)).Style(kept)
 				} else {
-					on := open.Has(s.path)
-					b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Expand, s.row.Cells[0])).Size(t.Space(6), t.Space(6)).Shrink(0).
-						Center().Radius(t.Radius)).Expanded(on)
-					b.Children(func() { chevron(c, on) })
-					if b.Clicked() {
-						toggle(open, s.path)
+					arrow(fmt.Sprintf(o.Expand, r.row.Cells[0]), func() bool { return open.Has(id) }, func() {
+						open.Toggle(id)
 						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("TreeTable", "toggled", "depth", s.depth, "open", !on)
-					}
+						kit.Log("TreeTable", "toggled", "depth", r.depth, "open", open.PeekHas(id))
+					})
 				}
-				ui.Text(c, s.row.Cells[0]).SingleLine()
-			})
+				ui.Text(r.row.Cells[0]).Style(single)
+			}).Style(tinting)
 		})
 	})
-	return root
 }

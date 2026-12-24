@@ -1,152 +1,136 @@
-//go:build demos_data
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/data"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func demoAuditTrail(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		data.AuditTrail(c, "Changes", []data.Audit{{Who: "Grace Hopper", What: "Renamed the report", When: "2 min ago"},
-			{Who: "Alan Turing", What: "Shared it with the team", When: "1 hour ago"}, {Who: "Ada Lovelace", What: "Created the report", When: "Yesterday"}})
+func demoAuditTrail(func(string)) {
+	dataWide(520, 0, func() {
+		data.AuditTrail("Changes", []data.Audit{{ID: "3", Who: "Grace Hopper", What: "Renamed the report", When: "2 min ago"},
+			{ID: "2", Who: "Alan Turing", What: "Shared it with the team", When: "1 hour ago"}, {ID: "1", Who: "Ada Lovelace", What: "Created the report", When: "Yesterday"}})
 	})
 }
 
-func demoVersionList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	current := intState(root, "current", 2)
-	versions := []data.Version{{Name: "v1", When: "May 1", Note: "First draft"}, {Name: "v2", When: "May 3", Note: "Copy edits"}, {Name: "v3", When: "May 6", Note: "Final"}}
-	root.Children(func() {
-		if data.VersionList(c, "History", versions, current, data.VersionListOptions{}).Changed() {
-			log("restored " + versions[*current].Name)
-		}
+func demoVersionList(log func(string)) {
+	current := ui.NewSignal("v3")
+	versions := []data.Version{{ID: "v1", Name: "v1", When: "May 1", Note: "First draft"}, {ID: "v2", Name: "v2", When: "May 3", Note: "Copy edits"}, {ID: "v3", Name: "v3", When: "May 6", Note: "Final"}}
+	dataWide(480, 0, func() {
+		data.VersionList("History", versions, current, data.VersionListOptions{}).OnChange(func() { log("restored " + current.Peek()) })
 	})
 }
 
-func demoCSVPreview(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	header := flag(root, "header")
-	root.Children(func() {
-		if data.CSVPreview(c, "Import", "name,role,age\nAda,Analyst,36\nAlan,Engineer,41", header, data.CSVPreviewOptions{}).Changed() {
-			log(fmt.Sprintf("header %v", *header))
-		}
-	})
-}
-
-func demoColumnMapper(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	mapping := ui.Local(root, "mapping", func() []string { return []string{"Name", "", ""} })
-	root.Children(func() {
-		if data.ColumnMapper(c, "Columns", []string{"full_name", "job", "years"}, dataFields, mapping, data.ColumnMapperOptions{}).Changed() {
-			log(fmt.Sprintf("mapping %q", *mapping))
-		}
-	})
-}
-
-func demoExportMenu(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Width(420)
-	chosen := intState(root, "chosen", -1)
-	open := flag(root, "open")
-	exports := []data.Export{{Name: "Copy as CSV", Data: "name,age\nAda,36"}, {Name: "Copy as JSON", Data: `[{"name":"Ada","age":36}]`}}
-	root.Children(func() {
-		if data.ExportMenu(c, "Export", exports, chosen, open).Changed() {
-			log(fmt.Sprintf("open %v, chose %d", *open, *chosen))
-		}
-	})
-}
-
-func demoTableToolbar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(760)
-	query := ui.Local(root, "query", func() string { return "" })
-	d := ui.Local(root, "density", func() data.Density { return data.DensityDefault })
-	root.Children(func() {
-		bar, filters, columns := data.TableToolbar(c, "People", query, d, data.TableToolbarOptions{})
-		switch {
-		case filters.Clicked():
-			log("filters")
-		case columns.Clicked():
-			log("columns")
-		case bar.Changed():
-			log(fmt.Sprintf("query length %d, density %d", len([]rune(*query)), *d))
-		}
-	})
-}
-
-func demoPinnedTable(c *ui.Context, log func(string)) {
-	cols := []data.Column{{Title: "Name", Width: 150}}
-	for _, m := range []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"} {
-		cols = append(cols, data.Column{Title: m, Width: 80, End: true})
-	}
-	ui.Column(c).Width(520).Children(func() {
-		data.PinnedTable(c, "Sales", cols, 4, func(r, col int) {
-			if col == 0 {
-				ui.Text(c, dataPeople[r][0]).SingleLine()
-				return
-			}
-			ui.Text(c, strconv.Itoa((r+1)*col*7)).SingleLine()
+func demoCSVPreview(log func(string)) {
+	header := ui.NewSignal(false)
+	dataWide(520, 0, func() {
+		data.CSVPreview("Import", "name,role,age\nAda,Analyst,36\nAlan,Engineer,41", header, data.CSVPreviewOptions{}).OnChange(func() {
+			log(fmt.Sprintf("header %v", header.Peek()))
 		})
 	})
 }
 
-func demoTotalsRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480).Gap(12)
-	qty := ui.Local(root, "qty", func() int64 { return 12 })
-	cols := []data.Column{{Title: "Item"}, {Title: "Qty", Width: 80, End: true}, {Title: "Cost", Width: 80, End: true}}
-	root.Children(func() {
-		data.TotalsRow(c, "Totals", cols, []int64{*qty, *qty * 9}, data.TotalsRowOptions{})
-		if button.Outline(c, "Add one").Clicked() {
-			*qty++
-			log(fmt.Sprintf("qty %d", *qty))
-		}
+func demoColumnMapper(log func(string)) {
+	mapping := ui.NewSignalFunc([]string{"Name", "", ""}, slices.Equal[[]string])
+	dataWide(520, 0, func() {
+		data.ColumnMapper("Columns", []string{"full_name", "job", "years"}, dataFields, mapping, data.ColumnMapperOptions{}).OnChange(func() {
+			log(fmt.Sprintf("mapping %q", mapping.Peek()))
+		})
 	})
 }
 
-func demoHeatTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520).Gap(12)
-	shift := ui.Local(root, "shift", func() int { return 0 })
-	root.Children(func() {
-		var values [][]float64
+func demoExportMenu(log func(string)) {
+	open, chosen := ui.NewSignal(false), -1
+	exports := []data.Export{{ID: "csv", Name: "Copy as CSV", Data: "name,age\nAda,36"}, {ID: "json", Name: "Copy as JSON", Data: `[{"name":"Ada","age":36}]`}}
+	ui.Row().Style(s.Width(420)).Children(func() {
+		data.ExportMenu("Export", exports, func(id string) {
+			chosen = slices.IndexFunc(exports, func(e data.Export) bool { return e.ID == id })
+		}, open).OnChange(func() { log(fmt.Sprintf("open %v, chose %d", open.Peek(), chosen)) })
+	})
+}
+
+func demoTableToolbar(log func(string)) {
+	query, d := ui.NewSignal(""), ui.NewSignal(data.DensityDefault)
+	dataWide(760, 0, func() {
+		bar, _, _ := data.TableToolbar("People", query, d, data.TableToolbarOptions{OnFilters: func() { log("filters") }, OnColumns: func() { log("columns") }})
+		bar.OnChange(func() { log(fmt.Sprintf("query length %d, density %d", len([]rune(query.Peek())), d.Peek())) })
+	})
+}
+
+func demoPinnedTable(func(string)) {
+	cols := []data.Column{{Title: "Name", Width: 150}}
+	for _, m := range []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"} {
+		cols = append(cols, data.Column{Title: m, Width: 80, End: true})
+	}
+	dataWide(520, 0, func() {
+		data.PinnedTable("Sales", cols, []int{0, 1, 2, 3}, func(r int) int { return r }, func(r, col int) {
+			text := dataPeople[r][0]
+			if col > 0 {
+				text = strconv.Itoa((r + 1) * col * 7)
+			}
+			ui.Text(text).Style(s.SingleLine(true))
+		})
+	})
+}
+
+func demoTotalsRow(log func(string)) {
+	qty := ui.NewSignal(int64(12))
+	cols := []data.Column{{Title: "Item"}, {Title: "Qty", Width: 80, End: true}, {Title: "Cost", Width: 80, End: true}}
+	dataWide(480, 12, func() {
+		data.TotalsRow("Totals", cols, func() []int64 { return []int64{qty.Get(), qty.Get() * 9} }, data.TotalsRowOptions{})
+		button.Outline("Add one", func() {
+			qty.Set(qty.Peek() + 1)
+			log(fmt.Sprintf("qty %d", qty.Peek()))
+		})
+	})
+}
+
+func demoHeatTable(log func(string)) {
+	shift := ui.NewSignal(0)
+	values := func() [][]float64 {
+		var out [][]float64
 		for r := range 3 {
 			var row []float64
 			for col := range 4 {
-				row = append(row, float64((r*4+col+*shift)%12))
+				row = append(row, float64((r*4+col+shift.Get())%12))
 			}
-			values = append(values, row)
+			out = append(out, row)
 		}
-		data.HeatTable(c, "Load", []string{"Mon", "Tue", "Wed"}, []string{"6 AM", "Noon", "6 PM", "Midnight"}, values, data.HeatTableOptions{})
-		if button.Outline(c, "Shift").Clicked() {
-			*shift++
-			log(fmt.Sprintf("shift %d", *shift))
-		}
+		return out
+	}
+	dataWide(520, 12, func() {
+		data.HeatTable("Load", []string{"Mon", "Tue", "Wed"}, []string{"6 AM", "Noon", "6 PM", "Midnight"}, values, data.HeatTableOptions{})
+		button.Outline("Shift", func() {
+			shift.Set(shift.Peek() + 1)
+			log(fmt.Sprintf("shift %d", shift.Peek()))
+		})
 	})
 }
 
-func demoMatrix(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	marks := ui.Local(root, "marks", func() ui.Selection[[2]int] { return ui.Selection[[2]int]{} })
-	root.Children(func() {
-		if data.Matrix(c, "Access", []string{"Ada", "Alan", "Grace"}, []string{"Read", "Write", "Admin"}, marks, data.MatrixOptions{}).Changed() {
-			log(fmt.Sprintf("%d marks", marks.Len()))
-		}
+func demoMatrix(log func(string)) {
+	marks := ui.NewSet[data.Mark]()
+	dataWide(480, 0, func() {
+		data.Matrix("Access", []string{"Ada", "Alan", "Grace"}, []string{"Read", "Write", "Admin"}, marks, data.MatrixOptions{}).OnChange(func() {
+			log(fmt.Sprintf("%d marks", marks.PeekLen()))
+		})
 	})
 }
 
-func demoDiffList(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() {
-		data.DiffList(c, "Changes", []data.DiffItem{{Change: data.ChangeAdded, Text: "logo.svg"}, {Change: data.ChangeEdited, Text: "index.html"},
-			{Change: data.ChangeRemoved, Text: "old-logo.png"}, {Change: data.ChangeSame, Text: "styles.css"}}, data.DiffListOptions{})
+func demoDiffList(func(string)) {
+	dataWide(480, 0, func() {
+		data.DiffList("Changes", []data.DiffItem{{ID: "1", Change: data.ChangeAdded, Text: "logo.svg"}, {ID: "2", Change: data.ChangeEdited, Text: "index.html"},
+			{ID: "3", Change: data.ChangeRemoved, Text: "old-logo.png"}, {ID: "4", Change: data.ChangeSame, Text: "styles.css"}}, data.DiffListOptions{})
 	})
 }
 
-func demoInventory(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(620).Children(func() {
-		data.Inventory(c, "Stock", []data.Stock{{SKU: "BL-100", Name: "Bolts", Count: 12, Max: 100}, {SKU: "NT-200", Name: "Nuts", Count: 35, Max: 100},
+func demoInventory(func(string)) {
+	dataWide(620, 0, func() {
+		data.Inventory("Stock", []data.Stock{{SKU: "BL-100", Name: "Bolts", Count: 12, Max: 100}, {SKU: "NT-200", Name: "Nuts", Count: 35, Max: 100},
 			{SKU: "WS-300", Name: "Washers", Count: 88, Max: 100}}, data.InventoryOptions{})
 	})
 }

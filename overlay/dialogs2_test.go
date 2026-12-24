@@ -1,105 +1,90 @@
 package overlay
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestShortcutSheet(t *testing.T) {
 	groups := []ShortcutGroup{{"Edit", []Shortcut{{"Copy", []string{"Ctrl", "C"}}}}, {"View", []Shortcut{{"Zoom in", []string{"Ctrl", "+"}}}}}
-	open, changed := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if ShortcutSheet(c, "Shortcuts", groups, &open, ShortcutSheetOptions{}).Changed() {
-			changed++
-		}
-	}, 700, 500)
-	before := baseline()
-	open = true
-	tt.Frame()
-	settles(t, tt, "sheet")
+	open, closed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() { ShortcutSheet("Shortcuts", groups, open, ShortcutSheetOptions{OnClose: bump(&closed)}) }, 700, 500)
+	before := uitest.Baseline()
+	turn(tt, open, true)
+	uitest.Rests(t, tt, "sheet")
 	if !tt.HasText("Zoom in") || !tt.HasText("Ctrl") {
 		t.Fatalf("sheet %q", tt.Texts())
 	}
-	click(t, tt, "Close")
-	if open || changed != 1 {
-		t.Errorf("close: open %v, changed %d", open, changed)
+	uitest.Click(t, tt, "Close")
+	if open.Peek() || closed != 1 {
+		t.Errorf("close: open %v, closed %d", open.Peek(), closed)
 	}
-	cues(t, before, sound.Open, sound.Close)
-	panics(t, "no keys", func() {
-		render(func(c *ui.Context) {
-			o := true
-			ShortcutSheet(c, "x", []ShortcutGroup{{"A", []Shortcut{{"Copy", nil}}}}, &o, ShortcutSheetOptions{})
-		})
+	uitest.Cues(t, before, sound.Open, sound.Close)
+	panics(t, `overlay: ShortcutSheet "x" shortcuts need labels and keys`, func() {
+		ShortcutSheet("x", []ShortcutGroup{{"A", []Shortcut{{"Copy", nil}}}}, ui.NewSignal(true), ShortcutSheetOptions{})
 	})
 }
 
 func TestStepDialog(t *testing.T) {
-	step, open, changed := 0, true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if StepDialog(c, "Checkout", []string{"Name", "Plan", "Pay"}, &step, &open, func(i int) { ui.Text(c, fmt.Sprint("Page ", i)) },
-			StepDialogOptions{Count: "Paso %d de %d"}).Changed() {
-			changed++
-		}
+	step, open, changed := ui.NewSignal("name"), ui.NewSignal(true), 0
+	steps := []DialogStep{{"name", "Name"}, {"plan", "Plan"}, {"pay", "Pay"}}
+	tt := uitest.Open(t, func() {
+		StepDialog("Checkout", steps, step, open, func(id string) { ui.Text("Page " + id) },
+			StepDialogOptions{Count: "Paso %d de %d", OnChange: bump(&changed), OnAction: heard(&changed), OnClose: bump(&changed)})
 	}, 600, 500)
-	settles(t, tt, "dialog")
-	if !tt.HasText("Paso 1 de 3") || !tt.HasText("Page 0") {
+	uitest.Rests(t, tt, "dialog")
+	if !tt.HasText("Paso 1 de 3") || !tt.HasText("Page name") {
 		t.Fatalf("first step %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Back")
-	click(t, tt, "Next")
-	if step != 1 || !tt.FramePending() {
-		t.Fatalf("Next: step %d, sliding %v", step, tt.FramePending())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Back")
+	uitest.Click(t, tt, "Next")
+	if step.Peek() != "plan" || !tt.Animating() {
+		t.Fatalf("Next: step %s, sliding %v", step.Peek(), tt.Animating())
 	}
-	settles(t, tt, "slide")
-	click(t, tt, "Next")
-	settles(t, tt, "last")
-	click(t, tt, "Done")
-	if open || changed != 3 {
-		t.Errorf("Done: open %v, changed %d", open, changed)
+	uitest.Rests(t, tt, "slide")
+	uitest.Click(t, tt, "Next")
+	uitest.Rests(t, tt, "last")
+	uitest.Click(t, tt, "Done")
+	if open.Peek() || changed != 3 {
+		t.Errorf("Done: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick)
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick)
 }
 
 func TestRenameDialog(t *testing.T) {
-	name, open, changed := "report.pdf", false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if root, _ := RenameDialog(c, "Rename file", &name, &open, RenameDialogOptions{}); root.Changed() {
-			changed++
-		}
+	name, open, changed := ui.NewSignal("report.pdf"), ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		RenameDialog("Rename file", name, open, RenameDialogOptions{OnAction: heard(&changed), OnClose: bump(&changed)})
 	}, 600, 400)
-	open = true
-	tt.Frame()
+	turn(tt, open, true)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !open || name != "report.pdf" {
-		t.Fatalf("unchanged Enter: open %v, name %q", open, name)
+	if !open.Peek() || name.Peek() != "report.pdf" {
+		t.Fatalf("unchanged Enter: open %v, name %q", open.Peek(), name.Peek())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Type("notes")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if name != "notes.pdf" || open || changed != 1 {
-		t.Errorf("rename: name %q, open %v, changed %d", name, open, changed)
+	if name.Peek() != "notes.pdf" || open.Peek() || changed != 1 {
+		t.Errorf("rename: name %q, open %v, changed %d", name.Peek(), open.Peek(), changed)
 	}
-	cues(t, before, sound.Success)
+	uitest.Cues(t, before, sound.Success)
 }
 
 func TestSessionTimeout(t *testing.T) {
-	deadline, open, stays, changed := time.Now().Add(5*time.Second), true, 0, 0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		root, stay, _ := SessionTimeout(c, deadline, &open, SessionTimeoutOptions{})
-		if stay.Clicked() {
-			stays++
-		}
-		if root.Changed() {
-			changed++
-		}
+	var deadline *ui.Signal[time.Time]
+	open := ui.NewSignal(true)
+	var said []string
+	tt := uitest.Open(t, func() {
+		deadline = ui.NewSignal(ui.Current().Now().Add(5 * time.Second))
+		SessionTimeout(deadline.Get, open, SessionTimeoutOptions{OnAction: func(id string) { said = append(said, id) }})
 	}, 600, 400)
 	if !tt.HasText("You will be signed out in 5 s.") {
 		t.Fatalf("start %q", tt.Texts())
@@ -108,77 +93,82 @@ func TestSessionTimeout(t *testing.T) {
 	if !tt.HasText("You will be signed out in 4 s.") {
 		t.Fatalf("a second on %q", tt.Texts())
 	}
-	click(t, tt, "Stay signed in")
-	if open || stays != 1 {
-		t.Fatalf("stay: open %v, stays %d", open, stays)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Stay signed in")
+	if open.Peek() || len(said) != 1 || said[0] != "stay" {
+		t.Fatalf("stay: open %v, said %q", open.Peek(), said)
 	}
-	cues(t, before, sound.Warning, sound.Tap)
-	deadline, open = tt.Now().Add(2*time.Second), true
-	tt.Frame()
+	uitest.Rests(t, tt, "stayed")
+	deadline.Set(tt.Now().Add(2 * time.Second))
+	turn(tt, open, true)
 	tt.Advance(3 * time.Second)
-	if open || changed != 2 {
-		t.Errorf("expiry: open %v, changed %d", open, changed)
+	if open.Peek() || len(said) != 2 || said[1] != "expire" {
+		t.Errorf("expiry: open %v, said %q", open.Peek(), said)
 	}
-	panics(t, "no deadline", func() {
-		render(func(c *ui.Context) { o := true; SessionTimeout(c, time.Time{}, &o, SessionTimeoutOptions{}) })
+	uitest.Cues(t, before, sound.Tap, sound.Warning)
+	panics(t, "overlay: SessionTimeout needs a deadline and open", func() {
+		SessionTimeout(func() time.Time { return time.Time{} }, ui.NewSignal(true), SessionTimeoutOptions{})
 	})
 }
 
+func TestSessionTimeoutWarnsWhenOpenFromTheStart(t *testing.T) {
+	before := uitest.Baseline()
+	uitest.Open(t, func() {
+		at := ui.Current().Now().Add(time.Minute)
+		SessionTimeout(func() time.Time { return at }, ui.NewSignal(true), SessionTimeoutOptions{})
+	}, 600, 400)
+	uitest.Cues(t, before, sound.Warning)
+}
+
 func TestFeedbackWidget(t *testing.T) {
-	text, open, sent := "", false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).FillWidth().FillHeight().Justify(ui.End).Padding(16).Children(func() {
-			if _, send := FeedbackWidget(c, &text, &open, FeedbackWidgetOptions{}); send.Clicked() {
-				sent++
-			}
+	text, open, sent := ui.NewSignal(""), ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(16)).Children(func() {
+			FeedbackWidget(text, open, bump(&sent), FeedbackWidgetOptions{})
 		})
 	}, 600, 500)
-	before := baseline()
-	click(t, tt, "Feedback")
-	settles(t, tt, "form")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Feedback")
+	uitest.Rests(t, tt, "form")
 	tt.Type("Great")
 	tt.Frame()
-	click(t, tt, "Send")
-	if text != "Great" || sent != 1 || open {
-		t.Fatalf("send: text %q, sent %d, open %v", text, sent, open)
+	uitest.Click(t, tt, "Send")
+	if text.Peek() != "Great" || sent != 1 || open.Peek() {
+		t.Fatalf("send: text %q, sent %d, open %v", text.Peek(), sent, open.Peek())
 	}
-	cues(t, before, sound.Open, sound.Send)
-	text, open = "  ", true
-	tt.Frame()
-	settles(t, tt, "reopened")
-	click(t, tt, "Send")
-	if sent != 1 || !open {
-		t.Errorf("blank send: sent %d, open %v", sent, open)
+	uitest.Cues(t, before, sound.Open, sound.Send)
+	text.Set("  ")
+	turn(tt, open, true)
+	uitest.Rests(t, tt, "reopened")
+	uitest.Click(t, tt, "Send")
+	if sent != 1 || !open.Peek() {
+		t.Errorf("blank send: sent %d, open %v", sent, open.Peek())
 	}
 }
 
 func TestAskReportsCloses(t *testing.T) {
 	for _, rename := range []bool{false, true} {
-		value, open, changed := "report.pdf", false, 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			var root ui.Element
+		value, open, closed := ui.NewSignal("report.pdf"), ui.NewSignal(false), 0
+		tt := uitest.Open(t, func() {
 			if rename {
-				root, _ = RenameDialog(c, "Rename file", &value, &open, RenameDialogOptions{})
+				RenameDialog("Rename file", value, open, RenameDialogOptions{OnClose: bump(&closed)})
 			} else {
-				root, _ = PromptDialog(c, "Rename file", &value, &open, PromptDialogOptions{})
-			}
-			if root.Changed() {
-				changed++
+				PromptDialog("Rename file", value, open, PromptDialogOptions{OnClose: bump(&closed)})
 			}
 		}, 600, 400)
 		closes := []func(){
-			func() { click(t, tt, "Cancel") },
+			func() { uitest.Click(t, tt, "Cancel") },
 			func() { tt.Key(0, ui.KeyEscape); tt.Frame() },
-			func() { tt.ClickAt(5, 5); tt.Frame() },
+			func() { tt.ClickAt(ui.Point{X: 5, Y: 5}); tt.Frame() },
 		}
 		for i, shut := range closes {
-			open = true
-			tt.Frame()
-			settles(t, tt, "dialog")
+			turn(tt, open, true)
+			uitest.Rests(t, tt, "dialog")
 			shut()
-			if open || changed != i+1 || value != "report.pdf" {
-				t.Errorf("rename %v, close %d: open %v, changed %d, value %q", rename, i, open, changed, value)
+			if open.Peek() || closed != i+1 || value.Peek() != "report.pdf" {
+				t.Errorf("rename %v, close %d: open %v, closed %d, value %q", rename, i, open.Peek(), closed, value.Peek())
 			}
+			uitest.Rests(t, tt, "closed")
 		}
 	}
 }

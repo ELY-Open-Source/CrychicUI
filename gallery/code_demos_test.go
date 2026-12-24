@@ -1,5 +1,3 @@
-//go:build demos_code
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,7 +59,7 @@ func TestCodeDemosLog(t *testing.T) {
 				return err
 			}
 			tt.Key(0, ui.KeyHome)
-			tt.TypeKey(0, ui.KeyX, "x")
+			tt.Type("x")
 			return nil
 		}, "edited"},
 		"JSONFormat": {press("Format"), "action on"},
@@ -99,7 +98,7 @@ func TestCodeDemosLog(t *testing.T) {
 			if !ok {
 				return errNoText
 			}
-			tt.ClickAt(r.X+r.W/2, r.Y+r.H-6)
+			tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H - 6})
 			return nil
 		}, "at "},
 	}
@@ -120,7 +119,7 @@ func TestCodeDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

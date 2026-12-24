@@ -6,108 +6,143 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Lane is one Kanban column.
 type Lane struct {
-	Title string
-	Cards []Task
+	ID, Title string
+	Cards     []Task
 }
 
 // BoardOptions are the board labels; New titles added cards.
 type BoardOptions struct{ Add, New, Empty string }
 
+var (
+	laneInks = [...]s.Color{s.Palette.TextMuted, s.Palette.Accent, s.Palette.Warning, s.Palette.Success}
+	laneLook = s.Of(flexible, s.Basis(0), eased, s.Background(s.Palette.SurfaceHover.Alpha(0.5)), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0)))
+	laneOver = s.Of(s.Background(s.Palette.Accent.Alpha(0.1)), s.BorderColor(s.Palette.Accent.Alpha(0.5)))
+	// sliding eases a dragged row's place with its looks.
+	sliding = ui.Animate(&ui.Transition{Animation: ui.Snappy, Position: true, Pose: true, Colors: true})
+)
+
+// boardDrag is a card on its way within one board.
+type boardDrag struct {
+	grid *int
+	id   string
+}
+
 // Board adds draggable Kanban cards; cue Drop.
-func Board(c *ui.Context, lanes *[]Lane, o BoardOptions) ui.Element {
-	if lanes == nil || len(*lanes) == 0 {
-		panic("project: Board needs lanes")
+func Board(lanes *ui.Signal[[]Lane], o BoardOptions) ui.Element {
+	const bad = "project: Board needs lanes"
+	if lanes == nil {
+		panic(bad)
 	}
-	var titles, ids []string
-	for _, lane := range *lanes {
-		titles = append(titles, lane.Title)
-		for _, task := range lane.Cards {
-			validTask("Board", task)
-			ids = append(ids, task.ID)
+	laneID := func(lane Lane) string { return lane.ID }
+	now := ui.NewMemoFunc(func() []Lane {
+		all := lanes.Get()
+		if len(all) == 0 {
+			panic(bad)
 		}
-	}
-	unique("Board", titles)
-	unique("Board", ids)
+		var titles, ids []string
+		for _, lane := range all {
+			titles = append(titles, lane.Title)
+			for _, task := range lane.Cards {
+				validTask("Board", task)
+				ids = append(ids, task.ID)
+			}
+		}
+		unique("Board", titles)
+		unique("Board", ids)
+		kit.Unique(all, laneID, "project: Board")
+		return all
+	}, nil)
 	def(&o.Add, "Add card")
 	def(&o.New, "New card")
 	def(&o.Empty, "Drop cards here")
-	t := c.Theme()
-	heads := []ui.Color{t.TextMuted, t.Accent, t.Warning, t.Success}
-	root := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Start).Role(ui.RoleGroup)
-	gridID := ui.Local(root, "gridID", func() *int { return new(int) })
-	made := ui.Local(root, "made", func() int { return 0 })
-	addLane, moveID, toLane, before := -1, "", -1, ""
-	root.Children(func() {
-		for li, lane := range *lanes {
-			c.Key(lane.Title)
-			zone := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1.5)).Padding(t.Space(2)).Radius(t.Radius)
-			_, over := ui.DragOver[boardDrag](zone)
-			zone.Background(zone.AnimateColor("bg", t.SurfaceHover.Alpha(0.5).Mix(t.Accent.Alpha(0.1), unit(over)), ui.Snappy))
-			zone.Border(1, zone.AnimateColor("line", t.Border.Alpha(0).Mix(t.Accent.Alpha(0.5), unit(over)), ui.Snappy))
-			zone.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(1)).Children(func() {
-					ui.Box(c).Size(t.Space(2), t.Space(2)).Shrink(0).Radius(999).Background(heads[li%len(heads)])
-					ui.Text(c, lane.Title).FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
-					kit.Chip(c, fmt.Sprint(len(lane.Cards)), t.TextMuted)
-				})
-				// Cards share a parent only with cards.
-				cards := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				cards.Children(func() {
-					for ci, task := range lane.Cards {
-						c.Key(task.ID)
-						row := kit.Lift(kit.Card(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(2.5)).Focusable().Label(task.Title).
-							Cursor(ui.CursorGrab).Drag(boardDrag{grid: *gridID, id: task.ID}).
-							Transition(ui.ElementTransition{Animation: &ui.Snappy, Position: true}))
-						kit.Stagger(c, cards, row, ci).Children(func() { taskFace(c, task) })
-						if d, ok := ui.Drop[boardDrag](row); ok && d.grid == *gridID {
-							moveID, toLane, before = d.id, li, task.ID
-						}
-					}
-					if len(lane.Cards) == 0 {
-						ui.Box(c).FillWidth().Height(t.Space(14)).Center().Radius(t.Radius).Border(1, t.Border).
-							BorderStyle(ui.BorderDashed).Children(func() { kit.Muted(c, o.Empty).FontSize(t.Rem(0.7)) })
-					}
-				})
-				add := kit.Press(ui.ButtonBase(c).Label(o.Add).FillWidth().Padding(t.Space(1.5)).Radius(t.Radius))
-				add.Background(add.AnimateColor("bg", t.SurfaceHover.Alpha(unit(add.Hovered())), ui.Snappy))
-				add.TextColor(add.AnimateColor("ink", t.TextMuted.Mix(t.Text, unit(add.Hovered())), ui.Snappy))
-				add.Children(func() {
-					ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-						glyph(c, "plus", 14)
-						ui.Text(c, o.Add).FontSize(t.Rem(0.75)).Shrink(0)
-					})
-				})
-				if add.Clicked() {
-					addLane = li
-				}
-			})
-			if d, ok := ui.Drop[boardDrag](zone); ok && d.grid == *gridID && moveID == "" {
-				moveID, toLane, before = d.id, li, ""
-			}
+	root := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(8)).Style(filled).Role(ui.RoleGroup)
+	grid, made := new(int), 0
+	place := func(all []Lane, k string) int {
+		return slices.IndexFunc(all, func(lane Lane) bool { return lane.ID == k })
+	}
+	add := func(k string) {
+		all, id := copyLanes(lanes.Peek()), ""
+		for id == "" || slices.ContainsFunc(all, func(lane Lane) bool { return slices.ContainsFunc(lane.Cards, hasID(id)) }) {
+			made++
+			id = fmt.Sprint("new-", made)
 		}
-	})
-	if addLane >= 0 {
-		id := ""
-		for id == "" || slices.Contains(ids, id) {
-			*made++
-			id = fmt.Sprint("new-", *made)
-		}
-		(*lanes)[addLane].Cards = append((*lanes)[addLane].Cards, Task{ID: id, Title: o.New})
+		i := place(all, k)
+		all[i].Cards = append(all[i].Cards, Task{ID: id, Title: o.New})
+		lanes.Set(all)
 		root.SetChanged()
 		sound.Play(sound.Pop)
-		kit.Log("Board", "added", "lane", addLane)
+		kit.Log("Board", "added", "lane", i)
 	}
-	if moveID != "" && moveID != before && moveCard(*lanes, moveID, toLane, before) {
+	// drop puts a card before another, "" for last.
+	drop := func(d boardDrag, k, before string) {
+		if d.grid != grid || d.id == before {
+			return
+		}
+		all := copyLanes(lanes.Peek())
+		to := place(all, k)
+		if !moveCard(all, d.id, to, before) {
+			return
+		}
+		lanes.Set(all)
 		root.SetChanged()
 		sound.Play(sound.Drop)
-		kit.Log("Board", "moved", "lane", toLane)
+		kit.Log("Board", "moved", "lane", to)
 	}
-	return root
+	return root.Children(func() {
+		rows(now.Get, laneID, func(k string, lane func() Lane) {
+			over := ui.NewSignal(false)
+			zone := ui.Column().BaseStyle(s.Gap(6), s.Padding(8)).Style(laneLook, s.Radius(kit.Radius(1)), s.When(over, laneOver))
+			zone.OnDrop(func(d boardDrag, _ ui.Point) { drop(d, k, "") }).
+				OnDragOver(func(_ boardDrag, in bool) { over.Set(in) })
+			zone.Children(func() {
+				ui.Box().BaseStyle(across, s.Gap(8), s.Padding(2, 4)).Style(filled).Children(func() {
+					ui.Box().BaseStyle(s.Size(8)).Style(kept, s.Radius(999), s.Background(func() s.Color {
+						return laneInks[max(0, place(now.Get(), k))%len(laneInks)]
+					}))
+					ui.Text(func() string { return lane().Title }).Style(rem(0.8), bold, restLine)
+					kit.Chip(func() string { return fmt.Sprint(len(lane().Cards)) }, s.Palette.TextMuted)
+				})
+				// Cards share a parent only with cards.
+				ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+					arrive := kit.Stagger()
+					rows(func() []Task { return lane().Cards }, taskID, func(id string, task func() Task) {
+						row := kit.Card().BaseStyle(s.Gap(6), s.Padding(10)).Style(filled, sliding, s.Hover(s.Y(-2)), s.Cursor(s.CursorGrab)).
+							Focusable().Label(func() string { return task().Title }).Drag(boardDrag{grid, id}).
+							OnDrop(func(d boardDrag, _ ui.Point) { drop(d, k, id) })
+						arrive(row).Children(func() { taskFace(task) })
+					})
+					ui.Show(func() bool { return len(lane().Cards) == 0 }, func() {
+						ui.Box().BaseStyle(centered, s.Height(56)).Style(filled, s.Radius(kit.Radius(1)), s.BorderWidth(1),
+							s.BorderColor(s.Palette.Border), s.BorderStyle(s.Dashed)).Children(func() { kit.Muted(o.Empty).Style(rem(0.7)) })
+					})
+				})
+				kit.Press(ui.ButtonBase().BaseStyle(centered, s.Direction(s.Horizontal), s.Gap(4), s.Padding(6)).
+					Style(filled, muted, s.Radius(kit.Radius(1)), s.Background(s.Palette.SurfaceHover.Alpha(0)),
+						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)))).
+					Label(o.Add).OnClick(func() { add(k) }).Children(func() {
+					glyph("plus", 14)
+					ui.Text(o.Add).Style(rem(0.75), kept)
+				})
+			})
+		})
+	})
+}
+
+func hasID(id string) func(Task) bool { return func(t Task) bool { return t.ID == id } }
+
+// copyLanes copies the lanes and their card lists.
+func copyLanes(lanes []Lane) []Lane {
+	all := slices.Clone(lanes)
+	for i := range all {
+		all[i].Cards = slices.Clone(all[i].Cards)
+	}
+	return all
 }
 
 // moveCard moves card id before card before; false if unmoved.
@@ -115,20 +150,19 @@ func moveCard(lanes []Lane, id string, to int, before string) bool {
 	var task Task
 	from, was := -1, -1
 	for li := range lanes {
-		if i := slices.IndexFunc(lanes[li].Cards, func(t Task) bool { return t.ID == id }); i >= 0 {
+		if i := slices.IndexFunc(lanes[li].Cards, hasID(id)); i >= 0 {
 			task, from, was = lanes[li].Cards[i], li, i
 			lanes[li].Cards = slices.Delete(lanes[li].Cards, i, i+1)
 		}
 	}
-	at := slices.IndexFunc(lanes[to].Cards, func(t Task) bool { return t.ID == before })
+	// The app may remove a card while it is dragged.
+	if from < 0 {
+		return false
+	}
+	at := slices.IndexFunc(lanes[to].Cards, hasID(before))
 	if at < 0 {
 		at = len(lanes[to].Cards)
 	}
 	lanes[to].Cards = slices.Insert(lanes[to].Cards, at, task)
 	return from != to || was != at
-}
-
-type boardDrag struct {
-	grid *int
-	id   string
 }

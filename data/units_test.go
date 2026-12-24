@@ -3,8 +3,6 @@ package data
 import (
 	"slices"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestMove(t *testing.T) {
@@ -34,18 +32,16 @@ func TestLetters(t *testing.T) {
 }
 
 func TestMarked(t *testing.T) {
-	th := ui.LightTheme()
-	spans := marked(th, "Go is not GOLANG", "go")
 	var hits []string
-	for _, s := range spans {
-		if s.Background.A > 0 {
-			hits = append(hits, s.Text)
+	for _, r := range marked("Go is not GOLANG", "go") {
+		if r.hit {
+			hits = append(hits, r.text)
 		}
 	}
 	if !slices.Equal(hits, []string{"Go", "GO"}) {
 		t.Errorf("hits %q", hits)
 	}
-	if len(marked(th, "İstanbul straße", "STRASSE")) == 0 {
+	if len(marked("İstanbul straße", "STRASSE")) == 0 {
 		t.Error("no spans for unicode text")
 	}
 }

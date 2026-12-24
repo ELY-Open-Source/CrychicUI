@@ -2,96 +2,115 @@ package overlay
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TourStep is one stop of a Tour.
-type TourStep struct{ Title, Text string }
+type TourStep struct{ ID, Title, Text string }
 
 // TourOptions tune a Tour.
 type TourOptions struct {
 	Back, Next, Done string
+	// OnChange runs as the user turns to another step.
+	OnChange func()
+	// OnClose runs as the user ends it, with Done too.
+	OnClose func()
 }
 
 // Tour spotlights anchors in turn, a card under each.
-func Tour(c *ui.Context, label string, anchors []ui.Element, steps []TourStep, step *int, open *bool, o TourOptions) ui.Element {
-	if label == "" || len(steps) == 0 || len(anchors) != len(steps) || step == nil || open == nil || !valid(*step, len(steps)) {
-		panic(fmt.Sprintf("overlay: Tour %q needs an anchor per step, a step and open", label))
+func Tour(label string, anchors []ui.Element, steps []TourStep, step *ui.Signal[string], open *ui.Signal[bool], o TourOptions) {
+	bad := fmt.Sprintf("overlay: Tour %q needs an anchor per step, a step and open", label)
+	if label == "" || len(steps) == 0 || len(anchors) != len(steps) || step == nil || open == nil {
+		panic(bad)
 	}
-	for _, s := range steps {
-		if s.Title == "" {
-			panic(fmt.Sprintf("overlay: Tour %q steps need titles", label))
-		}
+	if slices.ContainsFunc(steps, func(p TourStep) bool { return p.Title == "" }) {
+		panic(fmt.Sprintf("overlay: Tour %q steps need titles", label))
 	}
+	for _, a := range anchors {
+		nonNil("Tour", "anchor", a)
+	}
+	ids := idsOf(steps, func(p TourStep) string { return p.ID })
+	identified(fmt.Sprintf("overlay: Tour %q", label), ids)
+	oneOf(bad, ids, step, false)
 	def(&o.Back, "Back")
 	def(&o.Next, "Next")
 	def(&o.Done, "Done")
-	t := c.Theme()
-	root := ui.Box(c)
-	shown, last := *step, len(steps)-1
-	move := func(to int) {
-		*step = to
-		root.SetChanged()
-		sound.Play(sound.Tick)
-		kit.Log("Tour", "step", "index", to)
-	}
-	shut := func() {
-		*open = false
-		root.SetChanged()
-	}
-	if *open {
-		target := anchors[shown]
-		r, pad := target.Bounds(), t.Space(2)
-		ui.Overlay(c, func() {
-			scrim := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Modal().Role(ui.RoleDialog).Label(label)
-			x, y := scrim.AnimateTo("x", r.X-pad, ui.Snappy), scrim.AnimateTo("y", r.Y-pad, ui.Snappy)
-			w, h := scrim.AnimateTo("w", r.W+2*pad, ui.Snappy), scrim.AnimateTo("h", r.H+2*pad, ui.Snappy)
-			dim := kit.Shade(0.5)
-			scrim.Draw(func(p *ui.Painter, b ui.Rect) {
-				p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: y - b.Y}, dim, 0)
-				p.Fill(ui.Rect{X: b.X, Y: y + h, W: b.W, H: b.Y + b.H - y - h}, dim, 0)
-				p.Fill(ui.Rect{X: b.X, Y: y, W: x - b.X, H: h}, dim, 0)
-				p.Fill(ui.Rect{X: x + w, Y: y, W: b.X + b.W - x - w, H: h}, dim, 0)
-			})
-			kit.Settle(c, scrim, []float32{r.X, r.Y, r.W, r.H}, func() []float32 {
-				b := target.Bounds()
-				return []float32{b.X, b.Y, b.W, b.H}
-			})
-			kit.Arrive(scrim, ui.Pose{Fade: 1}, 0).Children(func() {
-				// The card hangs off this, inside the modal's focus.
-				hole := ui.Box(c).Absolute().Left(r.X).Top(r.Y).Width(r.W).Height(r.H)
-				c.Key(shown)
-				card := ui.Column(c).AttachTo(hole, ui.AnchorBottom, ui.AnchorTop).Margin(t.Space(3), 0, 0, 0).Width(t.Space(72)).
-					Padding(t.Space(4)).Gap(t.Space(2)).Radius(t.Radius).Background(t.Background).Shadow(0, 8, 24, 0, kit.Shade(0.2))
-				kit.Arrive(card, ui.Pose{Y: t.Space(2), Fade: 1}, 0).Children(func() {
-					kit.Muted(c, fmt.Sprintf("%d / %d", shown+1, len(steps))).FontSize(t.Rem(0.8))
-					ui.Text(c, steps[shown].Title).Bold()
-					kit.Muted(c, steps[shown].Text)
-					ui.Row(c).FillWidth().Gap(t.Space(2)).Justify(ui.End).Children(func() {
-						if quiet(c.Key("back"), o.Back).Disabled(shown == 0).Clicked() {
-							move(shown - 1)
-						}
-						if shown < last {
-							if primary(c.Key("next"), o.Next, t.Accent, t.AccentText).Clicked() {
-								move(shown + 1)
-							}
-							return
-						}
-						if primary(c.Key("done"), o.Done, t.Accent, t.AccentText).Clicked() {
+	p := turning("Tour", ids, step, sound.Tick, o.OnChange)
+	shut := closer(open, o.OnClose)
+	moved(open.Get, "Tour")
+	ui.DialogBase(bound(open, o.OnClose), func(back, panel ui.Element) {
+		ignoreHeld(panel)
+		// The panel fills the window: no press is outside.
+		panel.Label(label).Style(over)
+		kit.Arrive(back, kit.From{Fade: 1}, 0)
+		target := spotlight(panel, func() ui.Element { return anchors[p.index()] })
+		ui.DynamicOn(p.index, func(i int) {
+			card := ui.Column().BaseStyle(s.Width(288), s.Padding(16), s.Gap(8))
+			card.Style(s.Position(s.Absolute), paper, shadow(8, 24, 0.2), s.Radius(kit.Radius(1)), under(card, target))
+			kit.Arrive(card, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+				kit.Muted(fmt.Sprintf("%d / %d", i+1, len(steps))).Style(s.FontSize(kit.Rem(0.8)))
+				ui.Text(steps[i].Title).Style(bold)
+				kit.Muted(steps[i].Text)
+				ui.Box().BaseStyle(atEnd).Style(filled).Children(func() {
+					p.buttons(o.Back, o.Next, func() {
+						primary(o.Done, accent, func() {
 							sound.Play(sound.Tick)
 							shut()
-						}
+						})
 					})
 				})
 			})
-			if scrim.OverlayShortcut(0, ui.KeyEscape) {
-				shut()
-			}
 		})
+	})
+}
+
+// spotlight dims scrim around the target; it returns its place.
+func spotlight(scrim ui.Element, target func() ui.Element) *ui.Signal[ui.Rect] {
+	hole := ui.NewSignal(ui.Untrack(target).Bounds())
+	type layout struct{ el, window ui.Size }
+	window := ui.Current().Size()
+	ui.WatchFunc(func() layout { return layout{target().Size().Get(), window.Get()} },
+		func(_, _ layout) { hole.Set(target().Bounds()) }, nil)
+	pad := kit.Space(2)
+	side := func(read func(r ui.Rect) float32, pads float32) *ui.Animated {
+		return ui.AnimateTo(func() float32 { return read(hole.Get()) + pads*pad() }, ui.Snappy)
 	}
-	moved(root, *open, "Tour")
-	return root
+	x, y := side(func(r ui.Rect) float32 { return r.X }, -1), side(func(r ui.Rect) float32 { return r.Y }, -1)
+	w, h := side(func(r ui.Rect) float32 { return r.W }, 2), side(func(r ui.Rect) float32 { return r.H }, 2)
+	dim := kit.Shade(0.5)
+	scrim.Draw(func(p *ui.Painter, b ui.Rect) {
+		x, y, w, h := x.Peek(), y.Peek(), w.Peek(), h.Peek()
+		p.Fill(ui.Rect{X: b.X, Y: b.Y, W: b.W, H: y - b.Y}, dim, 0)
+		p.Fill(ui.Rect{X: b.X, Y: y + h, W: b.W, H: b.Y + b.H - y - h}, dim, 0)
+		p.Fill(ui.Rect{X: b.X, Y: y, W: x - b.X, H: h}, dim, 0)
+		p.Fill(ui.Rect{X: x + w, Y: y, W: b.X + b.W - x - w, H: h}, dim, 0)
+	})
+	ui.Effect(func() {
+		for _, v := range []*ui.Animated{x, y, w, h} {
+			v.Get()
+		}
+		scrim.Repaint()
+	})
+	return hole
+}
+
+// under places card below target, or above without room.
+func under(card ui.Element, target *ui.Signal[ui.Rect]) s.Attr {
+	size, window, gap := card.Size(), ui.Current().Size(), kit.Space(3)
+	return s.Of(s.Left(func() float32 {
+		r, w := target.Get(), size.Get().Width
+		return max(4, min(r.X+r.W/2-w/2, window.Get().Width-w-4))
+	}), s.Top(func() float32 {
+		r, h, room := target.Get(), size.Get().Height, window.Get().Height
+		y := r.Y + r.H + gap()
+		if above := r.Y - gap() - h; y+h > room-4 && above >= 4 {
+			return above
+		}
+		return max(4, min(y, room-h-4))
+	}))
 }

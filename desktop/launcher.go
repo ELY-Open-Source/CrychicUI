@@ -2,86 +2,89 @@ package desktop
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// LaunchApp is an app in the launcher grid.
-type LaunchApp struct{ Name, Icon, Category string }
+// LaunchApp is an app in the grid; its ID lasts.
+type LaunchApp struct{ ID, Name, Icon, Category string }
+
+func launchID(a LaunchApp) string { return a.ID }
 
 // LauncherOptions word the search.
 type LauncherOptions struct{ Placeholder, Empty string }
 
+var (
+	launchBase  = s.Of(middle, s.Padding(8, 4))
+	seekBase    = s.Of(across, s.Gap(8), s.Padding(8, 12))
+	launchGrid  = s.Of(filled, s.Columns(s.Repeat(4, s.Fr(1))))
+	launcherPad = s.Of(s.Gap(16), s.Padding(20))
+)
+
 // Launcher is an app grid filtered by query; cue Select.
-func Launcher(c *ui.Context, apps []LaunchApp, query, picked *string, o LauncherOptions) ui.Element {
+func Launcher[V ui.ListValue[LaunchApp]](apps V, query, picked *ui.Signal[string], o LauncherOptions) ui.Element {
 	def(&o.Placeholder, "Search apps")
 	def(&o.Empty, "No apps match")
-	names := make([]string, len(apps))
-	for i, a := range apps {
-		if a.Icon == "" {
-			panic(fmt.Sprintf("desktop: Launcher app %q needs an icon", a.Name))
-		}
-		names[i] = a.Name
-	}
-	unique("Launcher", names)
 	if query == nil || picked == nil {
 		panic("desktop: Launcher needs a query and a picked app")
 	}
-	t := c.Theme()
-	root := window(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		frame := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(999).Background(t.SurfaceHover)
-		frame.Border(1, frame.AnimateColor("ring", t.SurfaceHover.Mix(t.Accent, unit(frame.FocusWithin())), ui.Snappy))
-		frame.Children(func() {
-			glyph(c, "search", 16).TextColor(t.TextMuted)
-			in := ui.TextInputBase(c, query).Label(o.Placeholder).Placeholder(o.Placeholder).FontSize(t.Rem(0.86)).Grow(1).MinWidth(0)
-			if in.Changed() {
-				root.SetChanged()
-				kit.Log("Launcher", "query", "runes", utf8.RuneCountInString(*query))
+	read := listed("Launcher", "apps", apps, func(all []LaunchApp) {
+		for _, a := range all {
+			if a.Icon == "" {
+				panic(fmt.Sprintf("desktop: Launcher app %q needs an icon", a.Name))
 			}
-		})
-		q := strings.TrimSpace(*query)
-		var shown []LaunchApp
-		for _, a := range apps {
-			lo, _ := kit.IndexFold(a.Name, q)
-			lc, _ := kit.IndexFold(a.Category, q)
-			if q == "" || lo >= 0 || lc >= 0 {
+		}
+		unique("Launcher", column(all, func(a LaunchApp) string { return a.Name }))
+		unique("Launcher", column(all, launchID))
+	})
+	found := ui.NewMemoFunc(func() (shown []LaunchApp) {
+		q := strings.TrimSpace(query.Get())
+		for _, a := range read() {
+			name, _ := kit.IndexFold(a.Name, q)
+			category, _ := kit.IndexFold(a.Category, q)
+			if q == "" || name >= 0 || category >= 0 {
 				shown = append(shown, a)
 			}
 		}
-		if len(shown) == 0 {
-			ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(8), 0).Children(func() {
-				kit.Arrive(glyph(c, "search-x", 24).TextColor(t.TextMuted), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-				kit.Muted(c, o.Empty).FontSize(t.Rem(0.84)).FillWidth().TextAlign(ui.Center).Wrap()
-			})
-			return
-		}
-		grid := ui.Grid(c).Columns(4).FillWidth().Gap(t.Space(2))
-		grid.Children(func() {
-			for i, a := range shown {
-				c.Key(strconv.Quote(a.Name))
-				on := a.Name == *picked
-				b := kit.Press(ui.ButtonBase(c).Label(a.Name).Checked(on).Padding(t.Space(2), t.Space(1)).Radius(t.Radius * 1.5).AlignItems(ui.Center))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-				kit.Stagger(c, grid, b, i).Children(func() {
-					ui.Column(c).Gap(t.Space(1.5)).AlignItems(ui.Center).MinWidth(0).Children(func() {
-						tile(c, a.Icon, t.Accent, t.Space(12)).Radius(t.Radius * 2)
-						ui.Text(c, a.Name).FontSize(t.Rem(0.74)).MinWidth(0).MaxWidth(t.Space(22)).TextAlign(ui.Center).SingleLine()
+		return shown
+	}, nil)
+	root := window(launcherPad).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(seekBase).Style(filled, pill, bar, framed, s.BorderColor(s.Palette.SurfaceHover)).Children(func() {
+			glyph("search", 16).Style(muted)
+			search(root, "Launcher", o.Placeholder, query, 0.86)
+		})
+		ui.Show(func() bool { return len(found.Get()) == 0 }, func() { empty("search-x", o.Empty) }, func() {
+			ui.Box().BaseStyle(s.Gap(8)).Style(launchGrid).Children(func() {
+				stagger := kit.Stagger()
+				each(found.Get, launchID, func(id string, app func() LaunchApp) {
+					stagger(launchTile(app, func() bool { return picked.Get() == id })).OnClick(func() {
+						if picked.Peek() == id {
+							return
+						}
+						picked.Set(id)
+						root.SetChanged()
+						sound.Play(sound.Select)
+						kit.Log("Launcher", "picked")
 					})
 				})
-				if b.Clicked() && !on {
-					*picked = a.Name
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("Launcher", "picked")
-				}
-			}
+			})
 		})
 	})
-	return root
+}
+
+func launchTile(app func() LaunchApp, on func() bool) ui.Element {
+	name := func() string { return app().Name }
+	b := kit.Press(ui.ButtonBase().BaseStyle(launchBase).Label(name).Checked(on).
+		Style(rounded(1.5), hovers(s.Palette.SurfaceHover, 1), checks))
+	return b.Children(func() {
+		ui.Column().BaseStyle(centered, s.Gap(6)).Style(s.MinWidth(0)).Children(func() {
+			tile(func() string { return app().Icon }, s.Palette.Accent, 12).Style(rounded(2))
+			ui.Text(name).BaseStyle(s.MaxWidth(88)).Style(rem(0.74), single, center)
+		})
+	})
 }

@@ -7,7 +7,9 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // MinimapOptions tune a Minimap.
@@ -22,118 +24,133 @@ const mapCols = 80
 // mapRun is one colored token of a minimap line.
 type mapRun struct {
 	line, col, n int
-	ink          ui.Color
+	token        token
 }
 
 // Minimap draws a file's tokens small under a viewport box.
-func Minimap(c *ui.Context, label, lang, code string, visible int, at *int, o MinimapOptions) ui.Element {
+func Minimap(label, lang, code string, visible int, at *ui.Signal[int], o MinimapOptions) ui.Element {
 	lines := linesOf(code)
 	n := len(lines)
-	if label == "" || code == "" || visible < 1 || visible > n || at == nil || *at < 0 || *at > n-visible {
-		panic(fmt.Sprintf("code: Minimap %q needs code, a window and a start, got %d of %d", label, deref(at), n))
+	bad := func(got int) string {
+		return fmt.Sprintf("code: Minimap %q needs code, a window and a start, got %d of %d", label, got, n)
 	}
-	t := c.Theme()
-	size("Minimap", &o.Height, t.Space(60))
-	root := kit.Press(ui.ButtonBase(c).Label(label).Width(t.Space(24)).Height(o.Height).Radius(t.Radius).Clip().
-		Background(t.Surface).Border(1, t.Border).Role(ui.RoleSlider).Range(0, float64(n-visible), float64(*at)))
-	height := ui.Local(root, "height", func() float32 { return o.Height })
-	pressY := ui.Local(root, "pressY", func() float32 { return -1 })
-	dragOffset := ui.Local(root, "dragOffset", func() float32 { return 0 })
-	kit.Settle(c, root, []float32{*height}, func() []float32 { return []float32{root.LayoutBounds().H} })
-	if got := root.LayoutBounds().H; got > 0 {
-		*height = got
+	if at == nil {
+		panic(bad(-1))
 	}
-	runs := mapRuns(c, lang, lines)
-	frac := root.AnimateTo("at", float32(*at)/float32(n), ui.Snappy)
-	span := float32(visible) / float32(n)
-	root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-		pad := t.Space(1.5)
-		lh := r.H / float32(n)
-		cw := (r.W - 2*pad) / mapCols
-		for _, run := range runs {
-			w := min(float32(run.n), float32(mapCols-run.col)) * cw
-			if w > 0 {
-				p.Fill(ui.Rect{X: r.X + pad + float32(run.col)*cw, Y: r.Y + float32(run.line)*lh + lh*0.15, W: w, H: max(lh*0.7, 1)}, run.ink.Alpha(0.7), 0)
-			}
+	if label == "" || code == "" || visible < 1 || visible > n {
+		panic(bad(at.Peek()))
+	}
+	checked(func() {
+		if v := at.Get(); v < 0 || v > n-visible {
+			panic(bad(v))
 		}
-		box := ui.Rect{X: r.X, Y: r.Y + r.H*frac, W: r.W, H: max(r.H*span, t.Space(2))}
-		p.Fill(box, t.Accent.Alpha(0.14), 0)
-		p.Stroke(box, t.Accent.Alpha(0.5), 0, 1)
-	}))
-	root.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-			*pressY = ev.Y
-		}
-		return false
 	})
-	if *pressY >= 0 {
-		if moved := clampAt(int(*pressY / *height * float32(n))-visible/2, n, visible); moved != *at {
-			*at = moved
-			root.SetChanged()
+	height := size("Minimap", o.Height, 60)
+	root := kit.Press(ui.ButtonBase().Label(label).Role(ui.RoleSlider).Range(0, float64(n-visible), func() float64 { return float64(at.Get()) })).
+		Style(fixed, clip, rounded(), s.Background(s.Palette.Surface), framed, s.Width(kit.Space(24)), s.Height(height))
+	drawMap(root, mapRuns(lang, lines), n, visible, at)
+	set := func(to int) bool {
+		if to = max(0, min(n-visible, to)); to == at.Peek() {
+			return false
 		}
-		*pressY = -1
-	}
-	if _, dy, held := root.Dragged(); held {
-		*dragOffset += dy * float32(n) / *height
-		steps := int(*dragOffset)
-		*dragOffset -= float32(steps)
-		if moved := clampAt(*at+steps, n, visible); moved != *at {
-			*at = moved
-			root.SetChanged()
-		}
-	} else {
-		*dragOffset = 0
-	}
-	released(root, "Minimap", float64(*at))
-	move := func(to int, event string) {
-		if to = clampAt(to, n, visible); to == *at {
-			return
-		}
-		*at = to
+		at.Set(to)
 		root.SetChanged()
-		sound.Play(sound.Tick)
-		kit.Log("Minimap", event, "at", *at)
+		return true
 	}
-	switch {
-	case root.Shortcut(0, ui.KeyDown), root.Shortcut(0, ui.KeyRight):
-		move(*at+1, "down")
-	case root.Shortcut(0, ui.KeyUp), root.Shortcut(0, ui.KeyLeft):
-		move(*at-1, "up")
-	case root.Shortcut(0, ui.KeyPageDown):
-		move(*at+visible, "pagedown")
-	case root.Shortcut(0, ui.KeyPageUp):
-		move(*at-visible, "pageup")
-	case root.Shortcut(0, ui.KeyHome):
-		move(0, "home")
-	case root.Shortcut(0, ui.KeyEnd):
-		move(n-visible, "end")
-	}
-	return root
+	// A press jumps, a drag steps, the release sounds.
+	var from, rest float32
+	held, moved := false, false
+	root.OnPointer(func(ev ui.PointerEvent) {
+		tall := root.LayoutBounds().H
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0 && tall > 0:
+			held, from, rest = true, ev.Window.Y, 0
+			moved = set(int(ev.Y/tall*float32(n)) - visible/2)
+		case ev.Kind == ui.PointerMove && held && tall > 0:
+			rest += (ev.Window.Y - from) * float32(n) / tall
+			from = ev.Window.Y
+			steps := int(rest)
+			rest -= float32(steps)
+			moved = set(at.Peek()+steps) || moved
+		case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+			if moved {
+				sound.Play(sound.Tick)
+				kit.Log("Minimap", "changed", "value", at.Peek())
+			}
+			held, moved = false, false
+		}
+	})
+	return root.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods != 0 {
+			return false
+		}
+		to, event := at.Peek(), ""
+		switch k.Key {
+		case ui.KeyDown, ui.KeyRight:
+			to, event = to+1, "down"
+		case ui.KeyUp, ui.KeyLeft:
+			to, event = to-1, "up"
+		case ui.KeyPageDown:
+			to, event = to+visible, "pagedown"
+		case ui.KeyPageUp:
+			to, event = to-visible, "pageup"
+		case ui.KeyHome:
+			to, event = 0, "home"
+		case ui.KeyEnd:
+			to, event = n-visible, "end"
+		default:
+			return false
+		}
+		if set(to) {
+			sound.Play(sound.Tick)
+			kit.Log("Minimap", event, "at", at.Peek())
+		}
+		return true
+	})
+}
+
+// drawMap paints the runs and the viewport box on root.
+func drawMap(root ui.Element, runs []mapRun, n, visible int, at *ui.Signal[int]) {
+	c := ui.Current()
+	frac := ui.AnimateTo(func() float32 { return float32(at.Get()) / float32(n) }, ui.Snappy)
+	span, space, radius := float32(visible)/float32(n), kit.Space(1), kit.Radius(1)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		kit.Inside(ui.Untrack(radius), func(p *ui.Painter, r ui.Rect) {
+			th, sp := editor.DefaultTheme(ui.Untrack(c.Theme)), ui.Untrack(space)
+			pad := 1.5 * sp
+			lh := r.H / float32(n)
+			cw := (r.W - 2*pad) / mapCols
+			for _, run := range runs {
+				if w := min(float32(run.n), float32(mapCols-run.col)) * cw; w > 0 {
+					p.Fill(ui.Rect{X: r.X + pad + float32(run.col)*cw, Y: r.Y + float32(run.line)*lh + lh*0.15, W: w, H: max(lh*0.7, 1)},
+						run.token.ink(th).Alpha(0.7), 0)
+				}
+			}
+			box := ui.Rect{X: r.X, Y: r.Y + r.H*frac.Peek(), W: r.W, H: max(r.H*span, 2*sp)}
+			p.Fill(box, s.Palette.Accent.Alpha(0.14), 0)
+			p.Border(box, s.Palette.Accent.Alpha(0.5), 1, 0)
+		})(p, r)
+	})
+	ui.Effect(func() {
+		c.Theme()
+		frac.Get()
+		root.Repaint()
+	})
 }
 
 // mapRuns cuts highlighted lines into colored non-blank runs.
-func mapRuns(c *ui.Context, lang string, lines []string) []mapRun {
-	h := newHighlighter(c, lang)
-	state := uint64(0)
+func mapRuns(lang string, lines []string) []mapRun {
 	var out []mapRun
-	for i, line := range lines {
-		var spans []ui.Span
-		spans, state = h.line(state, line)
+	for i, toks := range tokenize(lang, lines) {
 		col := 0
-		for _, s := range spans {
-			for _, word := range strings.SplitAfter(s.Text, " ") {
-				text := strings.TrimRight(word, " ")
-				if k := utf8.RuneCountInString(text); k > 0 && col < mapCols {
-					out = append(out, mapRun{line: i, col: col, n: k, ink: s.Color})
+		for _, tk := range toks {
+			for _, word := range strings.SplitAfter(tk.text, " ") {
+				if k := utf8.RuneCountInString(strings.TrimRight(word, " ")); k > 0 && col < mapCols {
+					out = append(out, mapRun{line: i, col: col, n: k, token: tk})
 				}
 				col += utf8.RuneCountInString(word)
 			}
 		}
 	}
 	return out
-}
-
-// clampAt keeps a viewport start inside the file.
-func clampAt(at, lines, visible int) int {
-	return max(0, min(lines-visible, at))
 }

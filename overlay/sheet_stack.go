@@ -1,71 +1,88 @@
 package overlay
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Sheet is one sheet of a SheetStack.
+type Sheet struct{ ID, Title string }
 
 // SheetStackOptions tune a SheetStack.
 type SheetStackOptions struct {
 	// Close names each sheet's close button.
 	Close string
+	// OnClose runs as the user closes the top sheet.
+	OnClose func()
 }
 
+var stacked = s.Of(ui.Animate(&ui.Transition{Animation: ui.Snappy, ExitDuration: 220 * time.Millisecond}), s.Exit(s.Y(400)))
+
 // SheetStack stacks depth sheets, lower ones scaled back.
-func SheetStack(c *ui.Context, titles []string, depth *int, page func(i int), o SheetStackOptions) ui.Element {
-	if len(titles) == 0 || depth == nil || page == nil || *depth < 0 || *depth > len(titles) {
-		panic("overlay: SheetStack needs titles, a depth 0..len(titles) and a page")
+func SheetStack(sheets []Sheet, depth *ui.Signal[int], page func(id string), o SheetStackOptions) {
+	const bad = "overlay: SheetStack needs titles, a depth 0..len(titles) and a page"
+	if len(sheets) == 0 || depth == nil || page == nil {
+		panic(bad)
 	}
-	for _, s := range titles {
-		if s == "" {
-			panic("overlay: SheetStack titles need text")
+	if slices.ContainsFunc(sheets, func(h Sheet) bool { return h.Title == "" }) {
+		panic("overlay: SheetStack titles need text")
+	}
+	identified("overlay: SheetStack", idsOf(sheets, sheetID))
+	ui.Effect(func() {
+		if d := depth.Get(); d < 0 || d > len(sheets) {
+			panic(bad)
 		}
-	}
+	})
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	last := ui.Local(root, "depth", func() int { return 0 })
+	ui.Watch(depth.Get, func(now, was int) {
+		switch {
+		case now > was:
+			sound.Play(sound.Open)
+		case now < was:
+			sound.Play(sound.Close)
+		default:
+			return
+		}
+		kit.Log("SheetStack", "depth", "count", now)
+	})
+	some := func() bool { return depth.Get() > 0 }
 	pop := func() {
-		*depth--
-		root.SetChanged()
+		depth.Set(depth.Peek() - 1)
+		call(o.OnClose)
 	}
-	if *depth > 0 {
-		ui.Overlay(c, func() {
-			back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Modal()
-			kit.Arrive(back.Background(kit.Shade(0.3)), ui.Pose{Fade: 1}, 0)
-			back.Children(func() {
-				for i := range *depth {
-					under := float32(*depth - 1 - i)
-					c.Key(i)
-					sheet := ui.Column(c).Absolute().Left(0).Right(0).Top(t.Space(16)).Bottom(0).Padding(t.Space(5)).Gap(t.Space(3)).
-						Radius(t.Radius*2).Background(t.Background).Shadow(0, -4, 24, 0, kit.Shade(0.2)).Role(ui.RoleDialog).Label(titles[i]).
-						TransformOrigin(0.5, 0).Disabled(under > 0).Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Exit: &ui.Motion{Y: t.Space(100)}})
-					s := 1 - 0.05*sheet.AnimateTo("scale", under, ui.Snappy)
-					sheet.Translate(0, -t.Space(3)*sheet.AnimateTo("lift", under, ui.Snappy)).Scale(s, s)
-					kit.Arrive(sheet, ui.Pose{Y: t.Space(100)}, 0).Children(func() {
-						if heading(c, titles[i], o.Close).Clicked() {
-							pop()
-						}
-						page(i)
-					})
-				}
-				if back.OverlayShortcut(0, ui.KeyEscape) {
-					pop()
-				}
+	shown := ui.NewSignal(depth.Peek() > 0)
+	ui.Watch(some, func(on, _ bool) { shown.Set(on) })
+	ui.Watch(shown.Get, func(on, _ bool) {
+		if !on && depth.Peek() > 0 {
+			// Escape closes the top sheet alone.
+			pop()
+			shown.Set(depth.Peek() > 0)
+		}
+	})
+	ui.DialogBase(shown, func(back, panel ui.Element) {
+		ignoreHeld(panel)
+		kit.Arrive(back.Style(s.Background(kit.Shade(0.3))), kit.From{Fade: 1}, 0)
+		panel.Style(over).Children(func() {
+			ui.For(func() []Sheet { return sheets[:depth.Get()] }, sheetID, func(h Sheet) {
+				i := slices.Index(sheets, h)
+				under := func() float32 { return float32(max(0, depth.Get()-1-i)) }
+				lift := kit.Space(3)
+				sheet := ui.Column().BaseStyle(s.Padding(20), s.Gap(12)).Style(over, stacked, paper, shadow(-4, 24, 0.2), s.Top(kit.Space(16)),
+					s.Radius(kit.Radius(2)), s.Origin(0.5, 0), s.Y(func() float32 { return -lift() * under() }),
+					s.Scale(func() float32 { return 1 - 0.05*under() }))
+				sheet.Role(ui.RoleDialog).Label(h.Title).Disabled(func() bool { return under() > 0 })
+				kit.Arrive(sheet, kit.From{Y: 400}, 0).Children(func() {
+					heading(h.Title, o.Close, pop)
+					page(h.ID)
+				})
 			})
 		})
-	}
-	switch {
-	case *depth > *last:
-		sound.Play(sound.Open)
-		kit.Log("SheetStack", "depth", "count", *depth)
-	case *depth < *last:
-		sound.Play(sound.Close)
-		kit.Log("SheetStack", "depth", "count", *depth)
-	}
-	*last = *depth
-	return root
+	})
 }
+
+func sheetID(h Sheet) string { return h.ID }

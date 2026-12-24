@@ -5,42 +5,32 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CalloutPopover is a popover edged in a tone.
-func CalloutPopover(c *ui.Context, anchor ui.Element, open *bool, tone feedback.Tone, title, text string) ui.Element {
+func CalloutPopover[B ui.StringValue](anchor ui.Element, open *ui.Signal[bool], tone feedback.Tone, title string, text B) ui.Element {
 	if open == nil || title == "" {
 		panic(fmt.Sprintf("overlay: CalloutPopover %q needs open", title))
 	}
-	t := c.Theme()
-	ink, glyph := toned(t, tone)
-	root := ui.Box(c)
-	if ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		panel.Margin(t.Space(2), 0, 0, 0).TransformOrigin(0.5, 0)
-		kit.Arrive(panel, ui.Pose{Scale: 0.92, Fade: 1}, 0)
-		ui.Row(c).Width(t.Space(76)).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).
-			Clip().Role(ui.RoleGroup).Label(title).Children(func() {
-			edge := ui.Box(c).Width(t.Space(1)).FillHeight().Background(ink)
-			kit.Arrive(edge, ui.Pose{Fade: 1}, 120*time.Millisecond)
-			ui.Column(c).Grow(1).Padding(t.Space(3), t.Space(4)).Gap(t.Space(1.5)).Children(func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(ink)
-					ui.Text(c, title).Bold()
-				})
-				if text != "" {
-					kit.Muted(c, text)
-				}
+	nonNil("CalloutPopover", "anchor", anchor)
+	nonNil("CalloutPopover", "text", text)
+	ink, name := toned(tone)
+	read := str(text)
+	moved(open.Get, "CalloutPopover", sound.Open)
+	ui.PopoverBase(anchor, bound(open, func() { anchor.SetChanged() }), func(panel ui.Element) {
+		pop(panel, 0.92, s.Direction(s.Horizontal), s.Width(304)).Role(ui.RoleGroup).Label(title).Style(s.Overflow(s.Clip))
+		kit.Arrive(ui.Box().BaseStyle(s.Width(4), s.NoShrink(true)).Style(s.Background(ink)), kit.From{Fade: 1}, 120*time.Millisecond)
+		ui.Column().BaseStyle(s.Padding(12, 16), s.Gap(6)).Style(growing).Children(func() {
+			ui.Box().BaseStyle(line, s.Gap(8)).Children(func() {
+				glyph(name).Style(s.TextColor(ink))
+				ui.Text(title).Style(bold)
 			})
+			ui.Show(func() bool { return read() != "" }, func() { kit.Muted(text) })
 		})
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	if opened, _ := moved(root, *open, "CalloutPopover"); opened {
-		sound.Play(sound.Open)
-	}
-	return root
+	}, below(8))
+	return anchor
 }

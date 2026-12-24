@@ -1,68 +1,66 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FacetOption is an option and its count.
 type FacetOption struct {
-	Label string
-	Count int
+	ID, Label string
+	Count     int
 }
 
 // Facet is a titled group of options.
 type Facet struct {
-	Title   string
-	Options []FacetOption
+	ID, Title string
+	Options   []FacetOption
 }
 
-// Facets checks options; chosen holds "title/label".
-func Facets(c *ui.Context, label string, facets []Facet, chosen *ui.Selection[string]) ui.Element {
-	if label == "" || len(facets) == 0 || chosen == nil {
-		panic(fmt.Sprintf("data: Facets %q needs facets and a choice", label))
+// Facets checks options; chosen holds option IDs.
+func Facets[V ui.ListValue[Facet]](label string, facets V, chosen *ui.Set[string]) ui.Element {
+	name := who("Facets", label)
+	bad := name + " needs facets and a choice"
+	if label == "" || chosen == nil {
+		panic(bad)
 	}
-	var titles []string
-	for _, f := range facets {
-		titles = append(titles, f.Title)
-		var names []string
-		for _, op := range f.Options {
-			if op.Count < 0 {
-				panic(fmt.Sprintf("data: Facets %q counts must not be negative", label))
-			}
-			names = append(names, op.Label)
-		}
-		named("Facets", label, names)
-	}
-	named("Facets", label, titles)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(4)).Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		for _, f := range facets {
-			c.Key(f.Title)
-			ui.Column(c).FillWidth().Gap(t.Space(1.5)).Children(func() {
-				kit.Muted(c, f.Title).Bold().FontSize(t.Rem(0.75))
-				for _, op := range f.Options {
-					key := f.Title + "/" + op.Label
-					on := chosen.Has(key)
-					c.Key(op.Label)
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						if checkbox(c, op.Label, &on, false).Changed() {
-							toggle(chosen, key)
-							root.SetChanged()
-							sound.Play(sound.Toggle)
-							kit.Log("Facets", "toggled", "on", on)
-						}
-						ui.Text(c, op.Label).Grow(1).SingleLine()
-						motion.RollingDigits(c, int64(op.Count)).FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-					})
+	optionID := func(op FacetOption) string { return op.ID }
+	f := some(name, bad, facets, func(f Facet) string { return f.ID }, func(all []Facet) {
+		var options []FacetOption
+		for _, f := range all {
+			for _, op := range f.Options {
+				if op.Count < 0 {
+					panic(name + " counts must not be negative")
 				}
-			})
+			}
+			named("Facets", label, f.Options, func(op FacetOption) string { return op.Label })
+			options = append(options, f.Options...)
 		}
+		named("Facets", label, all, func(f Facet) string { return f.Title })
+		withIDs(name, options, optionID)
+		kit.Unique(options, optionID, name)
 	})
-	return root
+	root := ui.Column().BaseStyle(s.Gap(16)).Style(filled).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		f.each(func(_ string, now func() Facet) {
+			ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+				kit.Muted(func() string { return now().Title }).Style(bold, rem(0.75))
+				options := owned(name, bad, func() []FacetOption { return now().Options }, optionID, nil)
+				options.each(func(id string, now func() FacetOption) {
+					text := func() string { return now().Label }
+					ui.Row().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+						checkbox(text, func() bool { return chosen.Has(id) }, nil, func() {
+							chosen.Toggle(id)
+							root.SetChanged()
+							kit.Log("Facets", "toggled", "on", chosen.PeekHas(id))
+						})
+						ui.Text(text).Style(restLine)
+						motion.RollingDigits(func() int64 { return int64(now().Count) }).Style(rem(0.75), muted)
+					})
+				})
+			})
+		})
+	})
 }

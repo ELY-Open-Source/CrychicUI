@@ -2,8 +2,10 @@ package data
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,52 +15,60 @@ type HeatTableOptions struct {
 	Format string
 }
 
+var warming = ui.Animate(&ui.Transition{Animation: ui.Smooth})
+
 // HeatTable tints cells by value; tints animate.
-func HeatTable(c *ui.Context, label string, rows, cols []string, values [][]float64, o HeatTableOptions) ui.Element {
-	if label == "" || len(rows) == 0 || len(cols) == 0 || len(values) != len(rows) {
-		panic(fmt.Sprintf("data: HeatTable %q needs rows, columns and a value row each", label))
+func HeatTable(label string, rows, cols []string, values func() [][]float64, o HeatTableOptions) ui.Element {
+	name := who("HeatTable", label)
+	bad := name + " needs rows, columns and a value row each"
+	if label == "" || len(rows) == 0 || len(cols) == 0 || values == nil {
+		panic(bad)
 	}
-	unique("HeatTable", label, rows)
-	unique("HeatTable", label, cols)
-	lo, hi := values[0][0], values[0][0]
-	for _, vs := range values {
-		if len(vs) != len(cols) {
-			panic(fmt.Sprintf("data: HeatTable %q rows need a value per column", label))
+	unique("HeatTable", label, rows, same)
+	unique("HeatTable", label, cols, same)
+	type heat struct {
+		values [][]float64
+		lo, hi float64
+	}
+	now := ui.NewMemoFunc(func() heat {
+		all := values()
+		if len(all) != len(rows) {
+			panic(bad)
 		}
-		for _, v := range vs {
-			if !finite64(v) {
-				panic(fmt.Sprintf("data: HeatTable %q values must be finite", label))
+		h := heat{all, math.Inf(1), math.Inf(-1)}
+		for _, vs := range all {
+			if len(vs) != len(cols) {
+				panic(name + " rows need a value per column")
 			}
-			lo, hi = min(lo, v), max(hi, v)
+			for _, v := range vs {
+				if !finite64(v) {
+					panic(name + " values must be finite")
+				}
+				h.lo, h.hi = min(h.lo, v), max(h.hi, v)
+			}
 		}
-	}
+		return h
+	}, nil)
+	ui.Untrack(now.Get)
 	def(&o.Format, "%g")
-	t := c.Theme()
-	w := t.Space(28)
-	root := frame(c, label)
-	return root.Children(func() {
-		ui.Row(c).FillWidth().Background(t.Surface).Padding(t.Space(2), t.Space(3)).Children(func() {
-			ui.Box(c).Width(w).Shrink(0)
-			for i, col := range cols {
-				c.Key(i)
-				kit.Muted(c, col).Bold().FontSize(t.Rem(0.8)).Grow(1).Basis(0).TextAlign(ui.Center).SingleLine()
-			}
-		})
-		for r, name := range rows {
-			c.Key(name)
-			ui.Row(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(0.5), t.Space(3)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).Width(w).Shrink(0).SingleLine()
-				for i, v := range values[r] {
-					c.Key(i)
-					k := float32(0.5)
-					if hi > lo {
-						k = float32((v - lo) / (hi - lo))
+	return table(label).Children(func() {
+		headed(cols)
+		for r, title := range rows {
+			ui.Box().BaseStyle(across, s.Gap(4), s.Padding(2, 12)).Style(filled).Role(ui.RoleRow).Children(func() {
+				ui.Text(title).Style(s.Width(kit.Space(28)), kept, single)
+				for i, col := range cols {
+					hot := func() float32 {
+						h := now.Get()
+						if h.hi == h.lo {
+							return 0.5
+						}
+						return float32((h.values[r][i] - h.lo) / (h.hi - h.lo))
 					}
-					cell := ui.Box(c).Grow(1).Basis(0).Center().Padding(t.Space(2), t.Space(1)).Radius(t.Radius / 2)
-					cell.Background(cell.AnimateColor("bg", t.Accent.Alpha(0.06+0.7*k), ui.Smooth)).
-						TextColor(cell.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(k > 0.5)), ui.Smooth)).
-						Label(fmt.Sprintf("%s, %s", name, cols[i])).Children(func() {
-						kit.Numeric(c, fmt.Sprintf(o.Format, v))
+					ui.Box().BaseStyle(across, s.Justify(s.Center), s.Padding(8, 4)).
+						Style(rest, warming, rounded(0.5), s.Background(func() s.Color { return s.Palette.Accent.Alpha(0.06 + 0.7*hot()) }),
+							s.When(func() bool { return hot() > 0.5 }, s.TextColor(s.Palette.AccentText))).
+						Role(ui.RoleCell).Label(title + ", " + col).Children(func() {
+						kit.Numeric(func() string { return fmt.Sprintf(o.Format, now.Get().values[r][i]) })
 					})
 				}
 			})

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,7 +18,7 @@ type GraphCommit struct {
 }
 
 // CommitGraph draws lanes, merges and dots beside commits.
-func CommitGraph(c *ui.Context, label string, commits []GraphCommit) ui.Element {
+func CommitGraph(label string, commits []GraphCommit) ui.Element {
 	if label == "" || len(commits) == 0 {
 		panic(fmt.Sprintf("code: CommitGraph %q needs a label and commits", label))
 	}
@@ -37,21 +38,19 @@ func CommitGraph(c *ui.Context, label string, commits []GraphCommit) ui.Element 
 			}
 		}
 	}
-	t := c.Theme()
-	inks := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger}
-	lane := t.Space(4)
-	h := t.Space(9)
-	root := ui.Column(c).FillWidth().Padding(t.Space(1), 0).Role(ui.RoleList).Label(label)
-	g := root.Keyframes("crychic.draw", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+	inks := []s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+	space := kit.Space(1)
+	drawn := ui.Keyframes([]ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+	root := ui.Column().BaseStyle(s.Of(down, s.Padding(4, 0))).Style(fill).Role(ui.RoleList).Label(label)
 	root.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-		x := func(l int) float32 { return r.X + t.Space(3) + float32(l)*lane }
-		y := func(i int) float32 { return r.Y + t.Space(1) + float32(i)*h + h/2 }
-		bottom := r.Y + r.H
+		sp := ui.Untrack(space)
+		h := (r.H - 2*sp) / float32(len(commits))
+		x := func(l int) float32 { return r.X + 3*sp + float32(l)*4*sp }
+		y := func(i int) float32 { return r.Y + sp + float32(i)*h + h/2 }
 		for i, k := range commits {
 			for _, par := range k.Parents {
-				j, ok := row[par]
-				to, pl := bottom, k.Lane
-				if ok {
+				to, pl := r.Y+r.H, k.Lane
+				if j, ok := row[par]; ok {
 					to, pl = y(j-1), commits[j-1].Lane
 				}
 				var path ui.Path
@@ -60,33 +59,35 @@ func CommitGraph(c *ui.Context, label string, commits []GraphCommit) ui.Element 
 					path.CubeTo(x(k.Lane), y(i)+h*0.6, x(pl), y(i)+h*0.4, x(pl), y(i)+h)
 				}
 				path.LineTo(x(pl), to)
-				p.StrokePath(path.Trim(0, g), 2, inks[pl%len(inks)].Alpha(0.7))
+				p.StrokePath(path.Trim(0, drawn.Peek()), 2, inks[pl%len(inks)].Alpha(0.7))
 			}
 		}
 		for i, k := range commits {
-			ink := inks[k.Lane%len(inks)]
-			rad := t.Space(1.25)
+			rad := 1.25 * sp
 			if len(k.Parents) > 1 {
-				rad = t.Space(1.75)
+				rad = 1.75 * sp
 			}
-			p.Fill(ui.Rect{X: x(k.Lane) - rad - 2, Y: y(i) - rad - 2, W: 2*rad + 4, H: 2*rad + 4}, t.Background, 999)
-			p.Fill(ui.Rect{X: x(k.Lane) - rad, Y: y(i) - rad, W: 2 * rad, H: 2 * rad}, ink, 999)
+			p.Fill(ui.Rect{X: x(k.Lane) - rad - 2, Y: y(i) - rad - 2, W: 2*rad + 4, H: 2*rad + 4}, s.Palette.Background, 999)
+			p.Fill(ui.Rect{X: x(k.Lane) - rad, Y: y(i) - rad, W: 2 * rad, H: 2 * rad}, inks[k.Lane%len(inks)], 999)
 		}
 	}))
+	ui.Effect(func() {
+		drawn.Get()
+		space()
+		root.Repaint()
+	})
+	base := s.Of(across, fixed, s.Height(36), s.Gap(8), s.Padding(0, 12, 0, 12+16*float32(lanes)))
 	return root.Children(func() {
-		for i, k := range commits {
-			c.Key(k.Hash)
-			item := ui.Row(c).FillWidth().Height(h).Gap(t.Space(2)).AlignItems(ui.Center).
-				Padding(0, t.Space(3), 0, t.Space(3)+float32(lanes)*lane).Role(ui.RoleListItem).Label(k.Message)
-			kit.Stagger(c, root, item, i).Children(func() {
-				ui.Text(c, short(k.Hash)).Font("monospace").FontSize(t.Rem(0.75)).TextColor(t.TextMuted).Shrink(0)
+		arrive := kit.Stagger()
+		for _, k := range commits {
+			arrive(ui.Row().BaseStyle(base).Style(fill).Role(ui.RoleListItem).Label(k.Message)).Children(func() {
+				ui.Text(short(k.Hash)).Style(mono, fixed, muted, font(0.75))
 				for _, ref := range k.Refs {
-					c.Key("ref." + ref)
-					kit.Chip(c, ref, inks[k.Lane%len(inks)])
+					kit.Chip(ref, inks[k.Lane%len(inks)])
 				}
-				ui.Text(c, k.Message).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(k.Message).Style(grows, single, font(0.85))
 				if k.Author != "" {
-					kit.Muted(c, k.Author).FontSize(t.Rem(0.75)).Shrink(0)
+					kit.Muted(k.Author).Style(fixed, font(0.75))
 				}
 			})
 		}

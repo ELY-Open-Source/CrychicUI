@@ -4,82 +4,85 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// anchor is a toggle button for a test overlay.
-func anchor(c *ui.Context, label string, open *bool) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Size(100, 32).Children(func() { ui.Text(c, label) })
-	if b.Clicked() {
-		*open = !*open
-	}
-	return b
-}
-
 func TestPopoverCardAndQuickView(t *testing.T) {
-	open, changed := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		a := anchor(c, "Info", &open)
-		if PopoverCard(c, a, &open, func() { ui.Text(c, "Details") }).Changed() {
-			changed++
-		}
+	open, changed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() {
+		PopoverCard(toggle("Info", open), open, func() { ui.Text("Details") }).OnChange(bump(&changed))
 	}, 600, 400)
-	before := baseline()
-	click(t, tt, "Info")
-	if !tt.HasText("Details") || !tt.FramePending() {
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Info")
+	if !tt.HasText("Details") || !tt.Animating() {
 		t.Fatalf("did not scale in: %q", tt.Texts())
 	}
-	settles(t, tt, "PopoverCard")
+	uitest.Rests(t, tt, "PopoverCard")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open || changed != 1 {
-		t.Errorf("Escape: open %v, changed %d", open, changed)
+	if open.Peek() || changed != 1 {
+		t.Errorf("Escape: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Open)
+	uitest.Cues(t, before, sound.Open)
 
-	open = false
-	tq := ui.NewTester(func(c *ui.Context) {
-		a := anchor(c, "Row 1", &open)
-		QuickView(c, a, "Invoice", &open, QuickViewOptions{}, func() { ui.Text(c, "Total") })
+	open = ui.NewSignal(false)
+	tq := uitest.Open(t, func() {
+		QuickView(toggle("Row 1", open), "Invoice", open, QuickViewOptions{}, func() { ui.Text("Total") })
 	}, 600, 400)
-	before = baseline()
-	click(t, tq, "Row 1")
+	before = uitest.Baseline()
+	uitest.Click(t, tq, "Row 1")
 	if !tq.HasText("Total") {
 		t.Fatalf("quick view %q", tq.Texts())
 	}
-	click(t, tq, "Close")
-	if open {
+	uitest.Click(t, tq, "Close")
+	if open.Peek() {
 		t.Error("quick view still open")
 	}
-	cues(t, before, sound.Open)
+	uitest.Cues(t, before, sound.Open)
+}
+
+func TestQuickViewCoversItsAnchor(t *testing.T) {
+	open := ui.NewSignal(true)
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Padding(180, 250)).Children(func() {
+			QuickView(toggle("Row 1", open), "Invoice", open, QuickViewOptions{}, func() { ui.Text("Total") })
+		})
+	}, 600, 400)
+	uitest.Rests(t, tt, "QuickView")
+	a, card := middle(uitest.Find(t, tt, "Row 1")), middle(uitest.Find(t, tt, "Invoice"))
+	if d := a.Y - card.Y; d < -2 || d > 2 {
+		t.Errorf("card centered at %+v, anchor at %+v", card, a)
+	}
 }
 
 func TestHoverCardAndRichTooltip(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		a := ui.Box(c).Label("Ada").Size(100, 32).Children(func() { ui.Text(c, "Ada") })
-		HoverCard(c, "Profile", a, func() { ui.Text(c, "Mathematician") })
+	tt := uitest.Open(t, func() {
+		a := ui.Box().Label("Ada").Style(s.Width(100), s.Height(32)).Children(func() { ui.Text("Ada") })
+		HoverCard("Profile", a, func() { ui.Text("Mathematician") })
 	}, 600, 400)
 	if tt.HasText("Mathematician") {
 		t.Fatal("shown before hover")
 	}
-	r := find(t, tt, "Ada")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	r := uitest.Find(t, tt, "Ada")
+	tt.MoveTo(middle(r))
 	tt.Frame()
-	if !tt.HasText("Mathematician") || !tt.FramePending() {
+	if !tt.HasText("Mathematician") || !tt.Animating() {
 		t.Fatalf("hover did not fade it in: %q", tt.Texts())
 	}
-	settles(t, tt, "HoverCard")
-	card := find(t, tt, "Profile")
+	uitest.Rests(t, tt, "HoverCard")
+	card := uitest.Find(t, tt, "Profile")
 	// Cross the gap in steps, a frame apart.
 	for _, y := range []float32{r.Y + r.H + 2, r.Y + r.H + 5, card.Y + card.H/2} {
-		tt.Move(card.X+card.W/2, y)
+		tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
 	if !tt.HasText("Mathematician") {
 		t.Fatal("left on its way into the card")
 	}
-	tt.Move(590, 390)
+	tt.MoveTo(ui.Point{X: 590, Y: 390})
 	tt.Frame()
 	if !tt.HasText("Mathematician") {
 		t.Fatal("went before its grace")
@@ -89,109 +92,102 @@ func TestHoverCardAndRichTooltip(t *testing.T) {
 		t.Error("stayed after the pointer left")
 	}
 
-	tr := ui.NewTester(func(c *ui.Context) {
-		a := ui.ButtonBase(c).Label("Share").Size(100, 32)
-		RichTooltip(c, a, "Share", "Send a link to others")
-	}, 600, 400)
-	r = find(t, tr, "Share")
-	tr.Move(r.X+r.W/2, r.Y+r.H/2)
+	tr := uitest.Open(t, func() { RichTooltip(block("Share", 100, 32), "Share", "Send a link to others") }, 600, 400)
+	tr.MoveTo(middle(uitest.Find(t, tr, "Share")))
 	tr.Advance(time.Second)
 	if !tr.HasText("Send a link to others") {
 		t.Fatalf("tip did not show: %q", tr.Texts())
 	}
-	tip, bg := find(t, tr, "Send a link to others"), ui.LightTheme().Background
-	if p := tr.Image().RGBAAt(int(tip.X)+1, int(tip.Y)+1); p.R == bg.R && p.G == bg.G && p.B == bg.B {
+	if tip := uitest.Find(t, tr, "Send a link to others"); is(tr, tip.X+1, tip.Y+1, ui.LightTheme().Background) {
 		t.Error("the tip text is not on the tip")
 	}
-	panics(t, "no text", func() { render(func(c *ui.Context) { RichTooltip(c, ui.Box(c), "x", "") }) })
+	panics(t, `overlay: RichTooltip "x" needs a title and text`, func() { RichTooltip(ui.Box(), "x", "") })
 }
 
 func TestCoachmark(t *testing.T) {
-	open, changed := true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		a := ui.ButtonBase(c).Label("Export").Size(100, 32)
-		if Coachmark(c, a, "New: export", "Save as PDF here.", &open, CoachmarkOptions{}).Changed() {
-			changed++
-		}
+	open, changed := ui.NewSignal(true), 0
+	tt := uitest.Open(t, func() {
+		Coachmark(block("Export", 100, 32), "New: export", "Save as PDF here.", open, CoachmarkOptions{}).OnChange(bump(&changed))
 	}, 600, 400)
-	if !tt.HasText("Save as PDF here.") || !tt.FramePending() {
+	if !tt.HasText("Save as PDF here.") || !tt.Animating() {
 		t.Fatalf("tip %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Got it")
-	if open || changed != 1 || tt.HasText("Save as PDF here.") {
-		t.Errorf("got it: open %v, changed %d", open, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Got it")
+	if open.Peek() || changed != 1 || tt.HasText("Save as PDF here.") {
+		t.Errorf("got it: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Close)
+	uitest.Cues(t, before, sound.Close)
 }
 
 func TestNotificationPanel(t *testing.T) {
-	open := false
-	groups := []NoticeGroup{{"Today", []Notice{{"Build passed", "main is green", true}, {"New comment", "On PR 12", true}}},
-		{"Earlier", []Notice{{"Deployed", "v1.2", false}}}}
-	tt := ui.NewTester(func(c *ui.Context) { NotificationPanel(c, "Notifications", groups, &open, NotificationPanelOptions{}) }, 600, 500)
+	open := ui.NewSignal(false)
+	groups := []NoticeGroup{
+		{"today", "Today", []Notice{{"build", "Build passed", "main is green", true}, {"comment", "New comment", "On PR 12", true}}},
+		{"earlier", "Earlier", []Notice{{"deploy", "Deployed", "v1.2", false}}}}
+	tt := uitest.Open(t, func() { NotificationPanel("Notifications", groups, open, NotificationPanelOptions{}) }, 600, 500)
 	if !tt.HasText("2") {
 		t.Fatalf("unread badge %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Notifications")
-	if !open || !tt.HasText("Earlier") || !tt.HasText("On PR 12") {
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Notifications")
+	if !open.Peek() || !tt.HasText("Earlier") || !tt.HasText("On PR 12") {
 		t.Fatalf("panel %q", tt.Texts())
 	}
-	cues(t, before, sound.Open)
-	none := false
-	shut := ui.NewTester(func(c *ui.Context) { NotificationPanel(c, "Bell", nil, &none, NotificationPanelOptions{}) }, 400, 300)
-	click(t, shut, "Bell")
+	uitest.Cues(t, before, sound.Open)
+	shut := uitest.Open(t, func() {
+		NotificationPanel("Bell", []NoticeGroup(nil), ui.NewSignal(false), NotificationPanelOptions{})
+	}, 400, 300)
+	uitest.Click(t, shut, "Bell")
 	if !shut.HasText("You're all caught up") {
 		t.Errorf("empty panel %q", shut.Texts())
 	}
 }
 
 func TestMenuAndContextMenu(t *testing.T) {
-	list := []MenuItem{{"Rename", "pencil", "F2"}, {"Delete", "trash-2", ""}}
-	chosen, open, changed := -1, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Menu(c, "Actions", list, &chosen, &open).Changed() {
-			changed++
-		}
-	}, 600, 400)
-	before := baseline()
-	click(t, tt, "Actions")
-	if !open || !tt.HasText("F2") {
+	list := []MenuItem{{"rename", "Rename", "pencil", "F2"}, {"delete", "Delete", "trash-2", ""}}
+	chosen, open, changed := ui.NewSignal(""), ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() { Menu("Actions", list, chosen, open).OnChange(bump(&changed)) }, 600, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Actions")
+	if !open.Peek() || !tt.HasText("F2") {
 		t.Fatalf("menu %q", tt.Texts())
 	}
-	click(t, tt, "Delete")
-	if chosen != 1 || open || changed != 2 {
-		t.Errorf("menu pick: chosen %d, open %v, changed %d", chosen, open, changed)
+	uitest.Click(t, tt, "Delete")
+	if chosen.Peek() != "delete" || open.Peek() || changed != 2 {
+		t.Errorf("menu pick: chosen %q, open %v, changed %d", chosen.Peek(), open.Peek(), changed)
 	}
-	cues(t, before, sound.Open, sound.Select)
+	uitest.Cues(t, before, sound.Open, sound.Select)
 
-	chosen, open = -1, false
-	tc := ui.NewTester(func(c *ui.Context) {
-		target := ui.ButtonBase(c).Label("File").Size(120, 40)
-		ContextMenu(c, "File actions", target, list, &chosen, &open)
+	chosen, open = ui.NewSignal(""), ui.NewSignal(false)
+	atChange := ""
+	tc := uitest.Open(t, func() {
+		ContextMenu("File actions", block("File", 120, 40), list, chosen, open).OnChange(func() { atChange = chosen.Peek() })
 	}, 600, 400)
-	before = baseline()
+	before = uitest.Baseline()
 	if err := tc.RightClick("File"); err != nil {
 		t.Fatal(err)
 	}
 	tc.Frame()
-	if !open || !tc.HasText("Rename") {
-		t.Fatalf("right click: open %v, %q", open, tc.Texts())
+	if !open.Peek() || !tc.HasText("Rename") {
+		t.Fatalf("right click: open %v, %q", open.Peek(), tc.Texts())
 	}
-	if tc.Menu() != nil {
-		t.Errorf("a system menu opened too: %q", tc.Menu())
+	if tc.SystemMenu() != nil {
+		t.Error("a system menu opened too")
 	}
-	click(t, tc, "Rename")
-	if chosen != 0 || open {
-		t.Errorf("context pick: chosen %d, open %v", chosen, open)
+	uitest.Click(t, tc, "Rename")
+	if chosen.Peek() != "rename" || open.Peek() || atChange != "rename" {
+		t.Errorf("context pick: chosen %q, open %v, OnChange saw %q", chosen.Peek(), open.Peek(), atChange)
 	}
-	tc.Key(0, ui.KeyTab)
+	uitest.Rests(t, tc, "picked")
+	if err := tc.Focus("File"); err != nil {
+		t.Fatal(err)
+	}
 	tc.Key(ui.Shift, ui.KeyF10)
 	tc.Frame()
-	if !open {
+	if !open.Peek() {
 		t.Error("Shift+F10 did not open the menu")
 	}
-	cues(t, before, sound.Open, sound.Select, sound.Open)
-	panics(t, "bad choice", func() { render(func(c *ui.Context) { ch, o := 2, false; Menu(c, "x", list, &ch, &o) }) })
+	uitest.Cues(t, before, sound.Open, sound.Select, sound.Open)
+	panics(t, `overlay: Menu "x" needs items and a choice or -1`, func() { Menu("x", list, ui.NewSignal("other"), ui.NewSignal(false)) })
 }

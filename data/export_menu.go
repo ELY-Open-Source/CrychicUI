@@ -1,44 +1,42 @@
 package data
 
 import (
-	"fmt"
-
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Export is a format name and the text it copies.
-type Export struct{ Name, Data string }
+type Export struct{ ID, Name, Data string }
 
 // ExportMenu opens formats; choosing one copies its data.
-func ExportMenu(c *ui.Context, label string, exports []Export, chosen *int, open *bool) ui.Element {
-	if label == "" || len(exports) == 0 || chosen == nil || open == nil || *chosen < -1 || *chosen >= len(exports) {
-		panic(fmt.Sprintf("data: ExportMenu %q needs exports, a choice or -1, and open", label))
+func ExportMenu[V ui.ListValue[Export]](label string, exports V, copied func(id string), open *ui.Signal[bool]) ui.Element {
+	name := who("ExportMenu", label)
+	bad := name + " needs exports, a choice or -1, and open"
+	if label == "" || copied == nil || open == nil {
+		panic(bad)
 	}
-	var actions []Action
-	var names []string
-	for _, e := range exports {
-		actions = append(actions, Action{Label: e.Name, Icon: "copy"})
-		names = append(names, e.Name)
-	}
-	unique("ExportMenu", label, names)
-	t := c.Theme()
-	root := ui.Box(c).Shrink(0)
-	root.Children(func() {
-		b := kit.Press(ui.ButtonBase(c).Label(label).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(3)).
-			Radius(t.Radius).Border(1, t.Border)).Expanded(*open)
-		b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || b.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("download")).Size(16, 16)
-			ui.Text(c, label)
-		})
-		menu(c, root, b, "ExportMenu", label, actions, open, func(i int) {
-			*chosen = i
-			c.WriteClipboard(exports[i].Data)
+	f := some(name, bad, exports, func(e Export) string { return e.ID }, func(all []Export) {
+		unique("ExportMenu", label, all, func(e Export) string { return e.Name })
+	})
+	c := ui.Current()
+	root := ui.Box().Style(kept)
+	return root.Children(func() {
+		b := labeled(label, "download").Style(edge, s.When(open, s.Background(s.Palette.SurfaceHover)))
+		menu(root, b, "ExportMenu", label, func() []Action {
+			var actions []Action
+			for _, e := range f.all() {
+				actions = append(actions, Action{e.ID, e.Name, "copy"})
+			}
+			return actions
+		}, open, func(id string) {
+			at := f.index(id)
+			text := ui.Untrack(f.all)[at].Data
+			c.WriteClipboard(text)
 			sound.Play(sound.Pop)
-			kit.Log("ExportMenu", "copied", "index", i, "bytes", len(exports[i].Data))
+			kit.Log("ExportMenu", "copied", "index", at, "bytes", len(text))
+			copied(id)
 		})
 	})
-	return root
 }

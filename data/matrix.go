@@ -4,9 +4,12 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Mark is a row and a column of a Matrix.
+type Mark struct{ Row, Col string }
 
 // MatrixOptions tune a Matrix.
 type MatrixOptions struct {
@@ -15,38 +18,27 @@ type MatrixOptions struct {
 }
 
 // Matrix marks row and column pairs with checks.
-func Matrix(c *ui.Context, label string, rows, cols []string, marks *ui.Selection[[2]int], o MatrixOptions) ui.Element {
+func Matrix(label string, rows, cols []string, marks *ui.Set[Mark], o MatrixOptions) ui.Element {
 	if label == "" || len(rows) == 0 || len(cols) == 0 || marks == nil {
-		panic(fmt.Sprintf("data: Matrix %q needs rows, columns and marks", label))
+		panic(who("Matrix", label) + " needs rows, columns and marks")
 	}
-	unique("Matrix", label, rows)
-	unique("Matrix", label, cols)
+	unique("Matrix", label, rows, same)
+	unique("Matrix", label, cols, same)
 	def(&o.Mark, "%s, %s")
-	t := c.Theme()
-	w := t.Space(28)
-	root := frame(c, label)
+	root := table(label)
 	return root.Children(func() {
-		ui.Row(c).FillWidth().Background(t.Surface).Padding(t.Space(2), t.Space(3)).Children(func() {
-			ui.Box(c).Width(w).Shrink(0)
-			for i, col := range cols {
-				c.Key(i)
-				kit.Muted(c, col).Bold().FontSize(t.Rem(0.8)).Grow(1).Basis(0).TextAlign(ui.Center).SingleLine()
-			}
-		})
+		headed(cols)
 		for r, name := range rows {
-			c.Key(name)
-			hovered(c, false).FillWidth().Padding(t.Space(2), t.Space(3)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).Width(w).Shrink(0).SingleLine()
+			ui.Box().BaseStyle(across, s.Padding(8, 12)).Style(filled, tinting).Role(ui.RoleRow).Children(func() {
+				ui.Text(name).Style(s.Width(kit.Space(28)), kept, single)
 				for i, col := range cols {
-					c.Key(i)
-					ui.Row(c).Grow(1).Basis(0).Justify(ui.Center).Children(func() {
-						on := marks.Has([2]int{r, i})
-						if checkbox(c, fmt.Sprintf(o.Mark, name, col), &on, false).Changed() {
-							toggle(marks, [2]int{r, i})
+					at := Mark{name, col}
+					ui.Row().BaseStyle(across, s.Justify(s.Center)).Style(rest).Role(ui.RoleCell).Children(func() {
+						checkbox(fmt.Sprintf(o.Mark, name, col), func() bool { return marks.Has(at) }, nil, func() {
+							marks.Toggle(at)
 							root.SetChanged()
-							sound.Play(sound.Toggle)
-							kit.Log("Matrix", "marked", "row", r, "column", i, "on", on)
-						}
+							kit.Log("Matrix", "marked", "row", r, "column", i, "on", marks.PeekHas(at))
+						})
 					})
 				}
 			})

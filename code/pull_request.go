@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -63,8 +63,18 @@ type PullRequestOptions struct {
 	Passing string
 }
 
+var (
+	prHead     = s.Of(flush, s.Gap(10), s.Padding(12))
+	prTile     = s.Of(middle, square(32))
+	prTitle    = s.Of(flush, s.Gap(8))
+	prBranches = s.Of(across, s.Wrap(true), s.Gap(6))
+	prFoot     = s.Of(across, s.Gap(12), s.Padding(8, 12))
+	branchPad  = s.Of(fixed, s.Padding(0, 6))
+	tallyBar   = s.Of(fixed, s.Size(80, s.Px(6)))
+)
+
 // PullRequest is a title, status, branches, checks and reviewers card.
-func PullRequest(c *ui.Context, pr PR, o PullRequestOptions) ui.Element {
+func PullRequest(pr PR, o PullRequestOptions) ui.Element {
 	if pr.Title == "" || pr.Author == "" || pr.Head == "" || pr.Base == "" || pr.Number < 1 || pr.State >= prStateCount ||
 		pr.Added < 0 || pr.Removed < 0 {
 		panic(fmt.Sprintf("code: PullRequest %q needs a number, author, branches, a known state and counts", pr.Title))
@@ -72,86 +82,108 @@ func PullRequest(c *ui.Context, pr PR, o PullRequestOptions) ui.Element {
 	for _, k := range pr.Checks {
 		checkOne("PullRequest", k)
 	}
-	for _, r := range pr.Reviewers {
+	reviewers := make([]display.AvatarGroupItem, len(pr.Reviewers))
+	for i, r := range pr.Reviewers {
 		if r == "" {
 			panic(fmt.Sprintf("code: PullRequest %q needs a name for every reviewer", pr.Title))
 		}
+		reviewers[i] = display.AvatarGroupItem{ID: strconv.Itoa(i), Name: r}
 	}
 	def(&o.Open, "Open")
 	def(&o.Merged, "Merged")
 	def(&o.Closed, "Closed")
 	def(&o.Passing, "%d of %d passing")
-	t := c.Theme()
-	name, glyph, ink := o.Open, "git-pull-request", t.Success
+	name, glyph, ink := o.Open, "git-pull-request", s.Palette.Success
 	switch pr.State {
 	case PRMerged:
-		name, glyph, ink = o.Merged, "git-merge", t.Accent
+		name, glyph, ink = o.Merged, "git-merge", s.Palette.Accent
 	case PRClosed:
-		name, glyph, ink = o.Closed, "git-pull-request-closed", t.Danger
+		name, glyph, ink = o.Closed, "git-pull-request-closed", s.Palette.Danger
 	}
-	root := kit.Card(c).FillWidth().Label(pr.Title)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(3)).Children(func() {
-			ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999).Background(ink.Alpha(0.12)).TextColor(ink).
-				Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-					ui.Text(c, pr.Title).Bold().Grow(1).MinWidth(0).Wrap()
-					kit.Muted(c, "#"+strconv.Itoa(pr.Number)).Shrink(0)
+	root := kit.Card().Style(fill).Label(pr.Title)
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Row().BaseStyle(prHead).Style(fill).Children(func() {
+			ui.Box().BaseStyle(prTile).Style(pill, s.AlignSelf(s.Start), s.Background(ink.Alpha(0.12)), s.TextColor(ink)).
+				Children(func() { ui.Icon(svg(glyph)).Style(square(16)) })
+			ui.Column().BaseStyle(packageText).Style(grows).Children(func() {
+				ui.Row().BaseStyle(prTitle).Style(fill).Children(func() {
+					ui.Text(pr.Title).Style(bold, grows)
+					kit.Muted("#" + strconv.Itoa(pr.Number)).Style(fixed)
 				})
-				ui.Row(c).Wrap().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					kit.Muted(c, pr.Author).FontSize(t.Rem(0.8)).Shrink(0)
-					branchChip(c, pr.Head)
-					ui.Icon(c, icon.Must("arrow-right")).Size(12, 12).TextColor(t.TextMuted)
-					branchChip(c, pr.Base)
+				ui.Row().BaseStyle(prBranches).Children(func() {
+					kit.Muted(pr.Author).Style(fixed, font(0.8))
+					branchChip(pr.Head)
+					ui.Icon(svg("arrow-right")).Style(square(12), muted)
+					branchChip(pr.Base)
 				})
 			})
-			kit.Chip(c, name, ink)
+			kit.Chip(name, ink).Style(s.AlignSelf(s.Start))
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Background(t.Surface).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		ui.Row().BaseStyle(prFoot).Style(fill, s.Background(s.Palette.Surface), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			if len(pr.Checks) > 0 {
-				checkTally(c, pr.Checks, o.Passing)
+				checkTally(func() []Check { return pr.Checks }, o.Passing)
 			}
-			ui.Box(c).Grow(1)
-			kit.Numeric(c, "+"+strconv.Itoa(pr.Added)).FontSize(t.Rem(0.75)).Bold().TextColor(t.Success).Shrink(0)
-			kit.Numeric(c, "−"+strconv.Itoa(pr.Removed)).FontSize(t.Rem(0.75)).Bold().TextColor(t.Danger).Shrink(0)
-			if len(pr.Reviewers) > 0 {
-				display.AvatarGroup(c, pr.Reviewers, display.AvatarGroupOptions{})
+			ui.Box().Style(s.Grow(1))
+			kit.Numeric("+"+strconv.Itoa(pr.Added)).Style(bold, fixed, s.TextColor(s.Palette.Success), font(0.75))
+			kit.Numeric("−"+strconv.Itoa(pr.Removed)).Style(bold, fixed, s.TextColor(s.Palette.Danger), font(0.75))
+			if len(reviewers) > 0 {
+				display.AvatarGroup(reviewers, display.AvatarGroupOptions{})
 			}
 		})
 	})
 }
 
 // branchChip is a branch name in a mono pill.
-func branchChip(c *ui.Context, name string) {
-	t := c.Theme()
-	ui.Text(c, name).Font("monospace").FontSize(t.Rem(0.75)).TextColor(t.Accent).Shrink(0).
-		Padding(0, t.Space(1.5)).Radius(t.Radius).Background(t.Accent.Alpha(0.1))
+func branchChip(name string) {
+	ui.Text(name).BaseStyle(branchPad).Style(mono, rounded(), accentTint, font(0.75))
 }
 
-// checkTally is a state bar and passing count; pending pulses.
-func checkTally(c *ui.Context, checks []Check, format string) {
-	t := c.Theme()
-	var n [checkStateCount]int
-	for _, k := range checks {
-		n[k.State]++
+// checkTally shows a state bar, returned, and a count.
+func checkTally(checks func() []Check, format string) ui.Element {
+	count := func() (n [checkStateCount]int, all int) {
+		now := checks()
+		for _, k := range now {
+			n[k.State]++
+		}
+		return n, len(now)
 	}
-	bar := ui.Box(c).Size(t.Space(20), t.Space(1.5)).Shrink(0).Radius(999).Background(t.Border)
-	pulse := float32(1)
-	if n[CheckPending] > 0 {
-		pulse = 0.45 + 0.55*float32(1-2*abs(bar.Loop("pulse", 1200*time.Millisecond, ui.Linear)-0.5))
-	}
-	inks := [checkStateCount]ui.Color{CheckPending: t.Warning.Alpha(pulse), CheckPass: t.Success, CheckFail: t.Danger}
+	var pulse *ui.Animated
+	bar := ui.Box().BaseStyle(tallyBar).Style(pill, s.Background(s.Palette.Border))
 	bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
+		var n [checkStateCount]int
+		all := 0
+		ui.Untrack(func() bool { n, all = count(); return true })
+		inks := [checkStateCount]s.Color{CheckPending: s.Palette.Warning, CheckPass: s.Palette.Success, CheckFail: s.Palette.Danger}
+		if pulse != nil {
+			inks[CheckPending] = s.Palette.Warning.Alpha(0.45 + 0.55*(1-2*abs(pulse.Peek()-0.5)))
+		}
 		x := r.X
-		for _, s := range []CheckState{CheckPass, CheckFail, CheckPending} {
-			if w := r.W * float32(n[s]) / float32(len(checks)); w > 0 {
-				p.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, inks[s], 0)
+		for _, st := range []CheckState{CheckPass, CheckFail, CheckPending} {
+			if w := r.W * float32(n[st]) / float32(all); w > 0 {
+				p.Fill(ui.Rect{X: x, Y: r.Y, W: w, H: r.H}, inks[st], 0)
 				x += w
 			}
 		}
 	}))
-	kit.Muted(c, fmt.Sprintf(format, n[CheckPass], len(checks))).FontSize(t.Rem(0.75)).Shrink(0)
+	// Only a pending check has a running loop.
+	ui.Show(func() bool { n, _ := count(); return n[CheckPending] > 0 }, func() {
+		pulse = ui.Loop(1200*time.Millisecond, ui.Linear)
+		ui.OnCleanup(func() { pulse = nil })
+		ui.Effect(func() {
+			pulse.Get()
+			bar.Repaint()
+		})
+	})
+	kit.Muted(func() string {
+		n, all := count()
+		return fmt.Sprintf(format, n[CheckPass], all)
+	}).Style(fixed, font(0.75))
+	return bar
+}
+
+func abs(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

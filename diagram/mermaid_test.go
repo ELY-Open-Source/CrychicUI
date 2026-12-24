@@ -12,19 +12,23 @@ import (
 	"time"
 
 	pele "github.com/Broderick-Westrope/pele-go"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const flow = "flowchart LR\n  accTitle: Order flow\n  Cart[Cart] --> Pay{Paid?}\n  Pay -- yes --> Ship([Ship order])\n" +
 	"  Pay -- no --> Cart\n  style Ship fill:#0a7,stroke:#064,color:#fff"
 
-// show opens a window holding one Mermaid of *src.
-func show(src *string, o MermaidOptions, w int, theme *ui.Theme) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
+// show opens a window holding one Mermaid of src.
+func show(t *testing.T, src *ui.Signal[string], o MermaidOptions, w float32, theme *ui.Theme) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, func() {
 		if theme != nil {
-			*theme = *c.Theme()
+			c := ui.Current()
+			ui.Effect(func() { *theme = *c.Theme() })
 		}
-		Mermaid(c, *src, o)
+		Mermaid(src, o)
 	}, w, 400)
 	tt.Advance(time.Second)
 	return tt
@@ -49,9 +53,9 @@ func picture(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 	return info.Bounds
 }
 
-func at(img *image.RGBA, x, y float32) ui.Color {
+func at(img *image.RGBA, x, y float32) s.Color {
 	c := img.RGBAAt(int(x), int(y))
-	return ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
+	return channels(c.R, c.G, c.B, c.A)
 }
 
 // spots finds where Pele's SVG puts each node and arrowhead.
@@ -84,14 +88,14 @@ func spots(t *testing.T, theme *ui.Theme) (nodes map[string][2]float32, heads []
 }
 
 func TestMermaidDrawsWherePeleDraws(t *testing.T) {
-	src, theme := flow, ui.Theme{}
-	tt := show(&src, MermaidOptions{}, 700, &theme)
+	src, theme := ui.NewSignal(flow), ui.Theme{}
+	tt := show(t, src, MermaidOptions{}, 700, &theme)
 	nodes, heads, w := spots(t, &theme)
 	if box := picture(t, tt, "Order flow"); box.X != 0 || box.Y != 0 || box.W != w {
 		t.Fatalf("picture %+v, want Pele's width %v at the corner", box, w)
 	}
 	img := tt.Image()
-	for id, fill := range map[string]ui.Color{"Cart": theme.Surface, "Pay": theme.Surface, "Ship": ui.Hex("#00aa77")} {
+	for id, fill := range map[string]s.Color{"Cart": theme.Surface, "Pay": theme.Surface, "Ship": s.Hex("#00aa77")} {
 		spot := nodes[id]
 		if got := at(img, spot[0], spot[1]-14); got != fill {
 			t.Errorf("node %s draws %+v, want %+v", id, got, fill)
@@ -128,8 +132,8 @@ func ink(img *image.RGBA, x, y, w, h float32) int {
 }
 
 func TestMermaidFitsItsWidth(t *testing.T) {
-	src, theme := flow, ui.Theme{}
-	tt := show(&src, MermaidOptions{}, 260, &theme)
+	src, theme := ui.NewSignal(flow), ui.Theme{}
+	tt := show(t, src, MermaidOptions{}, 260, &theme)
 	nodes, _, w := spots(t, &theme)
 	sc, err := render(flow, themed(&theme), theme.Rem(1), theme.Font)
 	if err != nil {
@@ -140,15 +144,15 @@ func TestMermaidFitsItsWidth(t *testing.T) {
 		t.Fatalf("picture %+v, want 260 x %v of a scene %v wide", box, want, w)
 	}
 	k := 260 / w
-	if got := at(tt.Image(), nodes["Ship"][0]*k, (nodes["Ship"][1]-14)*k); got != ui.Hex("#00aa77") {
+	if got := at(tt.Image(), nodes["Ship"][0]*k, (nodes["Ship"][1]-14)*k); got != s.Hex("#00aa77") {
 		t.Errorf("shrunk node draws %+v", got)
 	}
 }
 
 func TestMermaidFollowsThemeAndTextScale(t *testing.T) {
 	count := logged(t)
-	src, theme := flow, ui.Theme{}
-	tt := show(&src, MermaidOptions{}, 900, &theme)
+	src, theme := ui.NewSignal(flow), ui.Theme{}
+	tt := show(t, src, MermaidOptions{}, 900, &theme)
 	for range 5 {
 		tt.Frame()
 	}
@@ -170,15 +174,15 @@ func TestMermaidFollowsThemeAndTextScale(t *testing.T) {
 	if grown := picture(t, tt, "Order flow"); grown.W <= size.W || count("Mermaid drew") != 3 {
 		t.Errorf("text scale 1.5: width %v from %v, drew %d", grown.W, size.W, count("Mermaid drew"))
 	}
-	if tt.FramePending() {
+	if tt.Animating() || tt.FrameRequested() {
 		t.Error("still moving")
 	}
 }
 
 func TestMermaidShowsPelesError(t *testing.T) {
 	count := logged(t)
-	src := "flowchart LR\n  Cart -->"
-	tt := show(&src, MermaidOptions{}, 500, nil)
+	src := ui.NewSignal("flowchart LR\n  Cart -->")
+	tt := show(t, src, MermaidOptions{}, 500, nil)
 	for range 3 {
 		tt.Frame()
 	}
@@ -198,14 +202,14 @@ func TestMermaidShowsPelesError(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleImage, "Diagram"); ok {
 		t.Error("a failed diagram still draws")
 	}
-	src = "flowchart LR\n  Cart --> Pay"
+	src.Set("flowchart LR\n  Cart --> Pay")
 	tt.Frame()
 	tt.Advance(time.Second)
 	picture(t, tt, "Diagram")
 	if tt.HasText("Diagram failed") || count("Mermaid drew") != 1 {
 		t.Errorf("after the fix: texts %q, drew %d", tt.Texts(), count("Mermaid drew"))
 	}
-	src = "no such diagram"
+	src.Set("no such diagram")
 	tt.Frame()
 	if !tt.HasText("No diagram type detected for the given text.") {
 		t.Errorf("texts %q", tt.Texts())
@@ -213,12 +217,73 @@ func TestMermaidShowsPelesError(t *testing.T) {
 }
 
 func TestMermaidLabels(t *testing.T) {
-	src := flow
-	picture(t, show(&src, MermaidOptions{Label: "Checkout"}, 500, nil), "Checkout")
-	src = "pie\n  \"Tea\" : 3\n  \"Coffee\" : 5"
-	picture(t, show(&src, MermaidOptions{}, 500, nil), "Diagram")
-	src = "not a diagram"
-	if tt := show(&src, MermaidOptions{Failed: "图表出错"}, 500, nil); !tt.HasText("图表出错") {
+	src := ui.NewSignal(flow)
+	picture(t, show(t, src, MermaidOptions{Label: func() string { return "Checkout" }}, 500, nil), "Checkout")
+	src = ui.NewSignal("pie\n  \"Tea\" : 3\n  \"Coffee\" : 5")
+	picture(t, show(t, src, MermaidOptions{}, 500, nil), "Diagram")
+	src = ui.NewSignal("not a diagram")
+	if tt := show(t, src, MermaidOptions{Failed: "图表出错"}, 500, nil); !tt.HasText("图表出错") {
 		t.Errorf("texts %q", tt.Texts())
 	}
+}
+
+func TestMermaidFollowsItsSourceAndLabel(t *testing.T) {
+	src, name := ui.NewSignal("flowchart LR\n  Cart --> Pay\n  style Cart fill:#f00"), ui.NewSignal("First")
+	tt := show(t, src, MermaidOptions{Label: name.Get}, 500, nil)
+	box := picture(t, tt, "First")
+	red := func() int {
+		n, img := 0, tt.Image()
+		for y := range img.Rect.Dy() {
+			for x := range img.Rect.Dx() {
+				if at(img, float32(x), float32(y)) == s.RGB(255, 0, 0) {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if red() == 0 {
+		t.Fatal("no red node")
+	}
+	src.Set("flowchart LR\n  Cart --> Pay\n  style Cart fill:#0f0")
+	name.Set("Second")
+	tt.Frame()
+	if got := picture(t, tt, "Second"); got != box || red() != 0 {
+		t.Errorf("picture %+v with %d red pixels, want %+v repainted", got, red(), box)
+	}
+	src.Set("flowchart LR\n  Cart --> Pay --> Ship")
+	tt.Frame()
+	if got := picture(t, tt, "Second"); got.W <= box.W {
+		t.Errorf("longer diagram %v wide from %v", got.W, box.W)
+	}
+}
+
+func TestMermaidKeepsItsSizeAtAnotherSpacing(t *testing.T) {
+	count := logged(t)
+	var c *ui.Context
+	tt := uitest.Open(t, func() {
+		c = ui.Current()
+		Mermaid(flow, MermaidOptions{})
+	}, 700, 400)
+	tt.Advance(time.Second)
+	box := picture(t, tt, "Order flow")
+	roomy := *ui.LightTheme()
+	roomy.Spacing = 8
+	c.SetTheme(&roomy)
+	tt.Frame()
+	first := count("Mermaid drew")
+	roomier := roomy
+	roomier.Spacing = 12
+	c.SetTheme(&roomier)
+	tt.Frame()
+	if got := picture(t, tt, "Order flow"); got != box || count("Mermaid drew") != first {
+		t.Errorf("picture %+v, want %+v; drew %d times, want %d", got, box, count("Mermaid drew"), first)
+	}
+}
+
+func TestMermaidNeedsASource(t *testing.T) {
+	uitest.Panics(t, "diagram: Mermaid requires non-nil source", func() {
+		var src *ui.Signal[string]
+		uitest.Open(t, func() { Mermaid(src, MermaidOptions{}) }, 100, 100)
+	})
 }

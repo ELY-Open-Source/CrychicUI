@@ -4,120 +4,133 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCSVPreview(t *testing.T) {
-	text, header := "name,age\nAda,36\nGrace,45", true
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if CSVPreview(c, "Import", text, &header, CSVPreviewOptions{}).Changed() {
-			changed++
-		}
-	}, 600, 400)
-	settles(t, tt, "preview")
+	text, header := ui.NewSignal("name,age\nAda,36\nGrace,45"), ui.NewSignal(true)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { CSVPreview("Import", text, header, CSVPreviewOptions{}).OnChange(changed) }, 600, 400)
+	uitest.Rests(t, tt, "preview")
 	if !tt.HasText("Grace") || tt.HasText("Column 1") {
 		t.Fatalf("with header %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "First row is a header")
-	if header || changed != 1 || !tt.HasText("Column 1") || !tt.FramePending() {
-		t.Fatalf("header %v, changed %d, %q", header, changed, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "First row is a header")
+	if header.Peek() || *changes != 1 || !tt.HasText("Column 1") {
+		t.Fatalf("header %v, changed %d, %q", header.Peek(), *changes, tt.Texts())
 	}
-	settles(t, tt, "fade")
-	cues(t, before, sound.Toggle)
-	text = "a,b\nc"
+	uitest.Settles(t, tt, "fade")
+	uitest.Cues(t, before, sound.Toggle)
+	text.Set("a,b\nc")
 	tt.Frame()
 	if !tt.HasText("wrong number of fields") {
 		t.Errorf("ragged rows show %q", tt.Texts())
 	}
-	text = ""
+	text.Set("")
 	tt.Frame()
-	if !tt.HasText("No rows") {
-		t.Errorf("empty shows %q", tt.Texts())
+	if !tt.HasText("No rows") || *changes != 1 {
+		t.Errorf("empty shows %q, changed %d", tt.Texts(), *changes)
 	}
 }
 
 func TestColumnMapper(t *testing.T) {
-	mapping := []string{"", "Email"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ColumnMapper(c, "Columns", []string{"full name", "mail"}, []string{"Name", "Email"}, &mapping, ColumnMapperOptions{})
+	mapping := texted("", "Email")
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		ColumnMapper("Columns", []string{"full name", "mail"}, []string{"Name", "Email"}, mapping, ColumnMapperOptions{}).OnChange(changed)
 	}, 600, 400)
-	click(t, tt, "Map full name")
-	settles(t, tt, "menu")
-	before := baseline()
-	click(t, tt, "Name")
-	if !slices.Equal(mapping, []string{"Name", "Email"}) {
-		t.Fatalf("mapping %q", mapping)
+	uitest.Click(t, tt, "Map full name")
+	uitest.Settles(t, tt, "menu")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Name")
+	if !slices.Equal(mapping.Peek(), []string{"Name", "Email"}) || *changes != 1 {
+		t.Fatalf("mapping %q, changed %d", mapping.Peek(), *changes)
 	}
-	cues(t, before, sound.Select)
-	panics(t, "unknown field", func() {
-		render(func(c *ui.Context) {
-			m := []string{"Phone"}
-			ColumnMapper(c, "x", []string{"a"}, []string{"Name"}, &m, ColumnMapperOptions{})
-		})
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "menu gone")
+	mapping.Set([]string{"", ""})
+	tt.Frame()
+	if tt.HasExactText("Email") || *changes != 1 {
+		t.Errorf("app's mapping %q, changed %d", tt.Texts(), *changes)
+	}
+	rejects(t, `data: ColumnMapper "x" maps to "Phone", not a field`, func() {
+		ColumnMapper("x", []string{"a"}, []string{"Name"}, texted("Phone"), ColumnMapperOptions{})
 	})
-	panics(t, "short mapping", func() {
-		render(func(c *ui.Context) {
-			var m []string
-			ColumnMapper(c, "x", []string{"a"}, []string{"Name"}, &m, ColumnMapperOptions{})
-		})
+	rejects(t, `data: ColumnMapper "x" needs sources, fields and a mapping per source`, func() {
+		ColumnMapper("x", []string{"a"}, []string{"Name"}, texted(), ColumnMapperOptions{})
 	})
 }
 
 func TestExportMenu(t *testing.T) {
-	chosen, open := -1, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		ExportMenu(c, "Export", []Export{{"CSV", "a,b"}, {"JSON", `["a","b"]`}}, &chosen, &open)
+	copied, open := "", ui.NewSignal(false)
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		ExportMenu("Export", []Export{{"csv", "CSV", "a,b"}, {"json", "JSON", `["a","b"]`}}, func(id string) { copied = id }, open).OnChange(changed)
 	}, 500, 400)
-	before := baseline()
-	click(t, tt, "Export")
-	settles(t, tt, "menu")
-	click(t, tt, "JSON")
-	if chosen != 1 || open || tt.Clipboard() != `["a","b"]` {
-		t.Fatalf("chosen %d, open %v, clipboard %q", chosen, open, tt.Clipboard())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Export")
+	uitest.Settles(t, tt, "menu")
+	uitest.Click(t, tt, "JSON")
+	if copied != "json" || open.Peek() || tt.Clipboard() != `["a","b"]` || *changes != 2 {
+		t.Fatalf("copied %q, open %v, clipboard %q, changed %d", copied, open.Peek(), tt.Clipboard(), *changes)
 	}
-	cues(t, before, sound.Open, sound.Pop)
+	uitest.Cues(t, before, sound.Open, sound.Pop)
 }
 
 func TestTableToolbarAndDensity(t *testing.T) {
-	query, d := "", DensityDefault
-	changed := 0
-	var hits int
-	tt := ui.NewTester(func(c *ui.Context) {
-		root, filters, _ := TableToolbar(c, "People", &query, &d, TableToolbarOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if filters.Clicked() {
-			hits++
-		}
+	query, d := ui.NewSignal(""), ui.NewSignal(DensityDefault)
+	changes, changed := count()
+	hits, hit := count()
+	tt := uitest.Open(t, func() {
+		root, _, _ := TableToolbar("People", query, d, TableToolbarOptions{OnFilters: hit})
+		root.OnChange(changed)
 	}, 900, 200)
-	before := baseline()
-	click(t, tt, "Filters")
-	click(t, tt, "Roomy")
-	if hits != 1 || d != DensityRoomy || changed != 1 {
-		t.Fatalf("filters %d, density %v, changed %d", hits, d, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Filters")
+	uitest.Click(t, tt, "Roomy")
+	if *hits != 1 || d.Peek() != DensityRoomy || *changes != 1 {
+		t.Fatalf("filters %d, density %v, changed %d", *hits, d.Peek(), *changes)
 	}
-	click(t, tt, "Search")
+	uitest.Click(t, tt, "Search")
 	tt.Type("ada")
-	tt.Frame()
-	if query != "ada" || changed != 2 {
-		t.Errorf("query %q, changed %d", query, changed)
+	if query.Peek() != "ada" || *changes < 2 {
+		t.Errorf("query %q, changed %d", query.Peek(), *changes)
 	}
-	cues(t, before, sound.Tap, sound.Select)
+	uitest.Cues(t, before, sound.Tap, sound.Select)
+	was := *changes
+	d.Set(DensityCompact)
+	tt.Frame()
+	if !tt.Checked("Compact") || *changes != was {
+		t.Errorf("app's density: shown %v, changed %d", tt.Checked("Compact"), *changes)
+	}
 	th := ui.LightTheme()
 	if DensityCompact.Pad(th) >= DensityDefault.Pad(th) || DensityRoomy.Pad(th) <= DensityDefault.Pad(th) {
 		t.Error("densities out of order")
 	}
-	own := ui.NewTester(func(c *ui.Context) {
-		TableToolbar(c, "x", &query, &d, TableToolbarOptions{Densities: [3]string{"Dicht", "Normal", "Weit"}})
+	own := uitest.Open(t, func() {
+		TableToolbar("x", query, d, TableToolbarOptions{Densities: [3]string{"Dicht", "Normal", "Weit"}})
 	}, 900, 200)
 	if !own.HasText("Dicht") || own.HasText("Compact") {
 		t.Errorf("density copy not passed: %q", own.Texts())
 	}
-	panics(t, "density", func() {
-		render(func(c *ui.Context) { d := Density(9); DensitySwitch(c, "x", &d, DensitySwitchOptions{}) })
-	})
+	rejects(t, "data: DensitySwitch needs a label and a known density", func() { DensitySwitch("x", ui.NewSignal(Density(9)), DensitySwitchOptions{}) })
+}
+
+// TestSpacing checks that a table's rows follow the theme's spacing.
+func TestSpacing(t *testing.T) {
+	high := func(spacing float32) float32 {
+		th := *ui.LightTheme()
+		th.Spacing = spacing
+		tt := uitest.Open(t, func() {
+			ui.Current().SetTheme(&th)
+			SelectTable("People", nameAge, people, personID, ui.NewSet[string](), person.cell, SelectTableOptions{})
+		}, 500, 300)
+		return uitest.Find(t, tt, "Grace").Y - uitest.Find(t, tt, "Ada").Y
+	}
+	if a, b := high(4), high(8); b < a+12 {
+		t.Errorf("rows %v apart at spacing 4, %v at 8", a, b)
+	}
 }

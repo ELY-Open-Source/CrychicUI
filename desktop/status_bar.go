@@ -2,51 +2,56 @@ package desktop
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // StatusItem is a fact; Tone: muted, good, warning, bad.
 type StatusItem struct {
-	Icon, Text string
-	Tone       int
+	// ID stays the same for the life of a fact.
+	ID, Icon, Text string
+	Tone           int
 }
 
+func statusID(it StatusItem) string { return it.ID }
+
+var (
+	statusBase = s.Of(across, s.Gap(12), s.Padding(4, 12))
+	statusLook = s.Of(filled, s.Wrap(true), bar, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+)
+
 // StatusBar is a window's status bar, items left and right.
-func StatusBar(c *ui.Context, left, right []StatusItem) ui.Element {
-	for _, it := range append(append([]StatusItem{}, left...), right...) {
-		if strings.TrimSpace(it.Text) == "" || it.Tone < 0 || it.Tone > 3 {
-			panic(fmt.Sprintf("desktop: StatusBar item %q needs text and tone 0 to 3", it.Text))
-		}
-	}
-	t := c.Theme()
-	inks := [4]ui.Color{t.TextMuted, t.Success, t.Warning, t.Danger}
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(3)).
-		Background(t.SurfaceHover).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Role(ui.RoleStatus)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	// Facts never shrink; a full line wraps.
-	fact := func(side, i int, it StatusItem) {
-		c.Key([2]int{side, i})
-		ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if it.Icon != "" {
-				glyph(c, it.Icon, 12).TextColor(inks[it.Tone])
-			} else if it.Tone > 0 {
-				ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Shrink(0).Radius(999).Background(inks[it.Tone])
+func StatusBar[L, R ui.ListValue[StatusItem]](left L, right R) ui.Element {
+	check := func(all []StatusItem) {
+		for _, it := range all {
+			if blank(it.Text) || it.Tone < 0 || it.Tone > 3 {
+				panic(fmt.Sprintf("desktop: StatusBar item %q needs text and tone 0 to 3", it.Text))
 			}
-			ui.Text(c, it.Text).FontSize(t.Rem(0.7)).TextColor(t.TextMuted).Shrink(0).MaxWidth(t.Space(40)).SingleLine().
-				ContentTransition(ui.ContentTransition{})
-		})
+		}
+		unique("StatusBar", column(all, statusID))
 	}
-	return root.Children(func() {
-		for i, it := range left {
-			fact(0, i, it)
-		}
-		c.Key("spacer")
-		ui.Box(c).Grow(1)
-		for i, it := range right {
-			fact(1, i, it)
-		}
+	start, end := listed("StatusBar", "left", left, check), listed("StatusBar", "right", right, check)
+	root := ui.Box().BaseStyle(statusBase).Style(statusLook).Role(ui.RoleStatus)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		each(start, statusID, statusFact)
+		ui.Box().Style(s.Grow(1))
+		each(end, statusID, statusFact)
+	})
+}
+
+// statusFact never shrinks; a full line wraps.
+func statusFact(_ string, item func() StatusItem) {
+	ink := func() s.Color {
+		return [...]s.Color{s.Palette.TextMuted, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}[item().Tone]
+	}
+	ui.Row().BaseStyle(across, s.Gap(4)).Style(kept).Children(func() {
+		ui.Show(func() bool { return item().Icon != "" }, func() {
+			glyph(func() string { return item().Icon }, 12).Style(s.TextColor(ink))
+		}, func() {
+			ui.Box().BaseStyle(size(1.5, 1.5)).Style(kept, pill, s.Background(ink)).Hidden(func() bool { return item().Tone == 0 })
+		})
+		kit.Muted(func() string { return item().Text }).ContentTransition(fades).BaseStyle(s.MaxWidth(160)).Style(rem(0.7), hugging)
 	})
 }

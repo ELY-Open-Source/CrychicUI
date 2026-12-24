@@ -1,18 +1,28 @@
-//go:build demos_data
-
 package gallery
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestDataDemosLog(t *testing.T) {
 	type step func(*ui.Tester) error
 	click := func(l string) step { return func(tt *ui.Tester) error { return tt.Click(l) } }
+	check := func(l string) step {
+		return func(tt *ui.Tester) error {
+			box, ok := tt.AccessByRole(ui.RoleCheckBox, l)
+			if !ok {
+				return fmt.Errorf("no checkbox %q", l)
+			}
+			tt.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
+			return nil
+		}
+	}
 	key := func(mods ui.Modifiers, k ui.Key) step {
 		return func(tt *ui.Tester) error { tt.Key(mods, k); return nil }
 	}
@@ -37,7 +47,7 @@ func TestDataDemosLog(t *testing.T) {
 		"KVTable":       {[]step{click("Copy Host")}, "copied"},
 		"PropertyGrid":  {[]step{key(0, ui.KeyTab), key(0, ui.KeyTab), key(0, ui.KeySpace)}, "visible false"},
 		"Spreadsheet":   {[]step{key(0, ui.KeyTab), key(0, ui.KeyRight)}, "cell [1 2]"},
-		"ColumnPicker":  {[]step{click("Role")}, "1 hidden, first Name"},
+		"ColumnPicker":  {[]step{check("Role")}, "1 hidden, first Name"},
 		"FilterBuilder": {[]step{click("Add filter")}, "2 rules"},
 		"QueryBuilder":  {[]step{click("Any")}, "any true, 1 rules, 1 groups"},
 		"Facets":        {[]step{click("Acme")}, "1 chosen"},
@@ -50,7 +60,7 @@ func TestDataDemosLog(t *testing.T) {
 		"LogList":       {[]step{click("Add a line")}, "3 lines"},
 		"Feed":          {[]step{click("New post")}, "2 posts"},
 		"MasterDetail":  {[]step{click("Alan Turing")}, "chose 1"},
-		"Kanban":        {[]step{key(0, ui.KeyTab), key(ui.Alt, ui.KeyRight)}, "lanes [1 2 1]"},
+		"Kanban":        {[]step{key(0, ui.KeyTab), key(0, ui.KeyTab), key(ui.Alt, ui.KeyRight)}, "lanes [1 2 1]"},
 		"AccordionList": {[]step{click("Returns")}, "open 1"},
 		"TagCloud":      {[]step{click("wasm")}, "chose wasm"},
 		"DataCards":     {[]step{click("Alan Turing")}, "chose 1"},
@@ -72,7 +82,7 @@ func TestDataDemosLog(t *testing.T) {
 		}
 		delete(runs, e.Name)
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		for _, s := range run.steps {
 			if err := s(tt); err != nil {
@@ -91,7 +101,7 @@ func TestDataDemosLog(t *testing.T) {
 
 func TestBulkBarDemoLogsSelection(t *testing.T) {
 	var logs []string
-	tt := ui.NewTester(func(c *ui.Context) { demoBulkBar(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+	tt := uitest.Open(t, func() { demoBulkBar(func(s string) { logs = append(logs, s) }) }, 900, 700)
 	tt.Advance(time.Second)
 	if err := tt.Click("Select row 1"); err != nil {
 		t.Fatal(err)

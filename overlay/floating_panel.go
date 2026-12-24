@@ -3,9 +3,9 @@ package overlay
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,49 +16,61 @@ type FloatingPanelOptions struct {
 }
 
 // FloatingPanel drags anywhere and springs back inside.
-func FloatingPanel(c *ui.Context, title string, at *ui.Point, o FloatingPanelOptions, content func()) ui.Element {
-	if title == "" || at == nil || content == nil || !finite(at.X) || !finite(at.Y) || !finite(o.Height) || o.Height < 0 {
-		panic(fmt.Sprintf("overlay: FloatingPanel %q needs a finite place, height and content", title))
+func FloatingPanel(title string, at *ui.Signal[ui.Point], o FloatingPanelOptions, content func()) ui.Element {
+	bad := fmt.Sprintf("overlay: FloatingPanel %q needs a finite place, height and content", title)
+	if title == "" || at == nil || content == nil || !finite(o.Height) || o.Height < 0 {
+		panic(bad)
 	}
-	t := c.Theme()
-	h := o.Height
-	if h == 0 {
-		h = t.Space(80)
-	}
-	root := ui.Box(c).FillWidth().Height(h).Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
-	held := ui.Local(root, "held", func() bool { return false })
-	start := ui.Local(root, "start", func() ui.Point { return *at })
-	root.Children(func() {
-		panel := ui.Column(c).Absolute().Left(0).Top(0).Width(t.Space(60)).Padding(t.Space(3)).Gap(t.Space(2)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).Role(ui.RoleGroup).Label(title)
-		room := func() []float32 {
-			a, s := root.LayoutBounds(), panel.LayoutBounds()
-			return []float32{a.W, max(0, a.W-s.W), max(0, a.H-s.H)}
+	ui.Effect(func() {
+		if p := at.Get(); !finite(p.X) || !finite(p.Y) {
+			panic(bad)
 		}
-		used := room()
-		kit.Settle(c, root, used, room)
-		drag := ui.DraggableOptions{Animation: ui.Bouncy}
-		if used[0] > 0 {
-			drag.Bounds = &ui.Rect{W: used[1], H: used[2]}
-		}
-		panel.Draggable(at, drag).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icon.Must("grip-horizontal")).Size(16, 16).TextColor(t.TextMuted)
-				ui.Text(c, title).Bold().SingleLine()
+	})
+	root := area(o.Height)
+	return root.Children(func() {
+		panel := ui.Column().BaseStyle(s.Width(240), s.Padding(12), s.Gap(8)).Style(corner, popped, s.Radius(kit.Radius(1)))
+		// No bounds hold it until both are laid out.
+		room, rest, held := &ui.Rect{W: 1e6, H: 1e6}, at.Peek(), false
+		space, size := root.Size(), panel.Size()
+		ui.Watch(func() ui.Rect {
+			a, p := space.Get(), size.Get()
+			if a.Width == 0 || p.Width == 0 {
+				return *room
+			}
+			return ui.Rect{W: max(0, a.Width-p.Width), H: max(0, a.Height-p.Height)}
+		}, func(r, _ ui.Rect) {
+			*room = r
+			p := at.Peek()
+			at.Set(ui.Point{X: min(max(p.X, 0), r.W), Y: min(max(p.Y, 0), r.H)})
+		})
+		panel.Role(ui.RoleGroup).Label(title).Draggable(at, ui.DraggableOptions{Animation: ui.Bouncy, Bounds: room,
+			OnDragEnd: func(ui.Point) { held = true },
+			OnSettle: func(p ui.Point) {
+				moved := held && p != rest
+				held, rest = false, p
+				if moved {
+					root.SetChanged()
+					sound.Play(sound.Drop)
+					kit.Log("FloatingPanel", "moved")
+				}
+			}})
+		panel.Children(func() {
+			ui.Box().BaseStyle(line, s.Gap(8)).Style(filled).Children(func() {
+				glyph("grip-horizontal").Style(s.TextColor(s.Palette.TextMuted))
+				ui.Text(title).Style(bold, single)
 			})
 			content()
 		})
-		if _, _, down := panel.Dragged(); down && !*held {
-			*held, *start = true, *at
-		}
-		if *held && kit.Resting(panel) {
-			*held = false
-			if *at != *start {
-				root.SetChanged()
-				sound.Play(sound.Drop)
-				kit.Log("FloatingPanel", "moved")
-			}
-		}
 	})
+}
+
+var corner = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0))
+
+// area is where a draggable moves; 0 means the default.
+func area(height float32) ui.Element {
+	root := ui.Box().BaseStyle(s.Height(320)).Style(filled, edged, s.Background(s.Palette.Surface), s.Radius(kit.Radius(1)))
+	if height > 0 {
+		root.Style(s.Height(height))
+	}
 	return root
 }

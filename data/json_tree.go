@@ -2,10 +2,12 @@ package data
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,53 +20,54 @@ type JSONTreeOptions struct {
 // pointer escapes a key as a JSON Pointer token.
 var pointer = strings.NewReplacer("~", "~0", "/", "~1")
 
+// jsonNode is a value at its JSON Pointer.
+type jsonNode struct {
+	key, path string
+	value     any
+}
+
+// kids are a container's nodes, nil for a scalar.
+func (n jsonNode) kids() []jsonNode {
+	at := func(key string, v any) jsonNode { return jsonNode{key, n.path + "/" + pointer.Replace(key), v} }
+	switch v := n.value.(type) {
+	case map[string]any:
+		out := []jsonNode{}
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			out = append(out, at(k, v[k]))
+		}
+		return out
+	case []any:
+		out := []jsonNode{}
+		for i, it := range v {
+			out = append(out, at(strconv.Itoa(i), it))
+		}
+		return out
+	}
+	return nil
+}
+
 // JSONTree shows decoded JSON colored by type; open holds pointers.
-func JSONTree(c *ui.Context, label string, value any, open *ui.Selection[string], o JSONTreeOptions) ui.Element {
-	if label == "" || open == nil {
-		panic(fmt.Sprintf("data: JSONTree %q needs open paths", label))
+func JSONTree(label string, value func() any, open *ui.Set[string], o JSONTreeOptions) ui.Element {
+	if label == "" || value == nil || open == nil {
+		panic(who("JSONTree", label) + " needs open paths")
 	}
 	def(&o.Expand, "Expand %s")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Role(ui.RoleTree).Label(label)
-	var node func(key string, v any, path string, depth int)
-	node = func(key string, v any, path string, depth int) {
-		var keys []string
-		var at func(k string) any
-		switch v := v.(type) {
-		case map[string]any:
-			for k := range v {
-				keys = append(keys, k)
-			}
-			slices.Sort(keys)
-			at = func(k string) any { return v[k] }
-		case []any:
-			for i := range v {
-				keys = append(keys, strconv.Itoa(i))
-			}
-			at = func(k string) any { i, _ := strconv.Atoi(k); return v[i] }
-		}
-		c.Key(path)
-		ui.Column(c).FillWidth().Children(func() {
-			branch(c, root, "JSONTree", fmt.Sprintf(o.Expand, key), path, depth, at != nil, open, func() {
-				ui.Text(c, key).Bold().SingleLine()
-				shown, ink := scalar(t, v)
-				if at != nil {
-					shown, ink = fmt.Sprintf("{%d}", len(keys)), t.TextMuted
-					if _, ok := v.([]any); ok {
-						shown = fmt.Sprintf("[%d]", len(keys))
+	root := ui.Column().Style(filled)
+	return root.Children(func() {
+		ui.TreeBase(func() []jsonNode { return []jsonNode{{"$", "$", value()}} }, func(n jsonNode) string { return n.path }, jsonNode.kids,
+			func(n jsonNode, r ui.TreeRow) {
+				treeRow(r.Depth(), func() {
+					treeArrow(root, "JSONTree", fmt.Sprintf(o.Expand, n.key), r)
+					ui.Text(n.key).Style(bold, single)
+					shown, ink := scalar(n.value)
+					switch v := n.value.(type) {
+					case map[string]any:
+						shown = fmt.Sprintf("{%d}", len(v))
+					case []any:
+						shown = fmt.Sprintf("[%d]", len(v))
 					}
-				}
-				ui.Text(c, shown).TextColor(ink).SingleLine()
-			})
-			if at != nil {
-				kids(c, open.Has(path), func() {
-					for _, k := range keys {
-						node(k, at(k), path+"/"+pointer.Replace(k), depth+1)
-					}
+					ui.Text(shown).Style(s.TextColor(ink), single)
 				})
-			}
-		})
-	}
-	root.Children(func() { node("$", value, "$", 0) })
-	return root
+			}).Expanded(open).RowLabel(func(n jsonNode) string { return n.key }).MoveAnimation(ui.Snappy).Label(label).Style(filled)
+	})
 }

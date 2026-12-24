@@ -1,9 +1,8 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,6 +19,7 @@ const (
 
 // LogLine is a leveled, timed message.
 type LogLine struct {
+	ID         string
 	Level      Level
 	Time, Text string
 }
@@ -32,42 +32,38 @@ type LogListOptions struct {
 	Levels [4]string
 }
 
+var levelInk = [4]s.Color{s.Palette.TextMuted, s.Palette.Accent, s.Palette.Warning, s.Palette.Danger}
+
 // LogList follows leveled lines; new ones fade in.
-func LogList(c *ui.Context, label string, lines []LogLine, o LogListOptions) ui.Element {
+func LogList[V ui.ListValue[LogLine]](label string, lines V, o LogListOptions) ui.Element {
 	if label == "" {
 		panic("data: LogList needs a label")
 	}
-	for _, l := range lines {
-		if l.Level > LevelError {
-			panic(fmt.Sprintf("data: LogList %q has an unknown level", label))
+	name := who("LogList", label)
+	f := owned(name, "data: LogList needs a label", lines, func(l LogLine) string { return l.ID }, func(all []LogLine) {
+		for _, l := range all {
+			if l.Level > LevelError {
+				panic(name + " has an unknown level")
+			}
 		}
-	}
+	})
 	for i, n := range [4]string{"DEBUG", "INFO", "WARN", "ERROR"} {
 		def(&o.Levels[i], n)
 	}
-	t := c.Theme()
-	ink := [4]ui.Color{t.TextMuted, t.Accent, t.Warning, t.Danger}
-	root := frame(c, label).Height(height(c, o.Height))
-	list := ui.Local(root, "list", func() ui.ListState { return ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth} })
-	seen := ui.Local(root, "seen", func() int { return 0 })
-	from := *seen
-	*seen = len(lines)
-	root.Children(func() {
-		ui.List(c, list, len(lines), func(i int) {
-			l := lines[i]
-			row := ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(1), t.Space(3)).FontFeatures("tnum")
-			if *ui.Local(row, "fresh", func() bool { return i >= from }) {
-				kit.Arrive(row, ui.Pose{Fade: 1}, 0)
-			}
-			row.Children(func() {
-				kit.Muted(c, l.Time).Shrink(0).SingleLine()
-				ui.Text(c, o.Levels[l.Level]).Bold().TextColor(ink[l.Level]).Width(t.Space(12)).Shrink(0).SingleLine()
-				ui.Text(c, l.Text).Grow(1)
-			})
-		}).Label(label).Grow(1)
+	young := newcomers(f)
+	ui.Watch(func() int { return len(f.all()) }, func(now, was int) {
+		if now > was && was > 0 {
+			kit.Log("LogList", "appended", "count", now-was)
+		}
 	})
-	if len(lines) > from && from > 0 {
-		kit.Log("LogList", "appended", "count", len(lines)-from)
-	}
-	return root
+	return frame(label).Style(tall(o.Height)).Children(func() {
+		ui.List(f.all, f.key, func(l LogLine, _ ui.ListRow) {
+			row := ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Gap(8), s.Padding(4, 12)).Style(filled, s.FontFeatures("tnum"))
+			young.arrive(l.ID, row, kit.From{Fade: 1}).Children(func() {
+				kit.Muted(l.Time).Style(kept, single)
+				ui.Text(o.Levels[l.Level]).Style(bold, s.TextColor(levelInk[l.Level]), s.Width(kit.Space(12)), kept, single)
+				ui.Text(l.Text).Style(rest)
+			})
+		}).FollowEnd().FollowAnimation(ui.Smooth).Label(label).Style(filled, s.Grow(1), rounded(1)).Focusable().FocusRingOffset(-2)
+	})
 }

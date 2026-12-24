@@ -6,11 +6,12 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // LineHighlight shows numbered code with marked lines that pulse once.
-func LineHighlight(c *ui.Context, lang, code string, marked []int) ui.Element {
+func LineHighlight(lang, code string, marked []int) ui.Element {
 	if code == "" {
 		panic("code: LineHighlight needs code")
 	}
@@ -23,19 +24,18 @@ func LineHighlight(c *ui.Context, lang, code string, marked []int) ui.Element {
 		seen[m] = true
 	}
 	order := slices.Sorted(slices.Values(marked))
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Clip().Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Role(ui.RoleGroup).Label(lang)
-	kit.Arrive(root, ui.Pose{Fade: 1}, 0)
-	return root.Children(func() {
-		codeBody(c, lang, code, true, func(i int, row ui.Element) {
+	root := ui.Column().Style(surface, rounded()).Role(ui.RoleGroup).Label(lang)
+	return kit.Arrive(root, kit.From{Fade: 1}, 0).Children(func() {
+		codeBody(lang, code, true, func(i int, row ui.Element) {
 			if !seen[i+1] {
 				return
 			}
 			k := slices.Index(order, i+1)
-			pulse := row.Keyframes("crychic.pulse", []ui.Keyframe{{Value: 1}, {At: 900 * time.Millisecond, Value: 0, Ease: ui.EaseOut}},
+			pulse := ui.Keyframes([]ui.Keyframe{{Value: 1}, {At: 900 * time.Millisecond, Value: 0, Ease: ui.EaseOut}},
 				ui.KeyframeOptions{Delay: time.Duration(k) * 90 * time.Millisecond})
-			row.Background(t.Warning.Alpha(0.12 + 0.3*pulse)).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, t.Warning, 0)
+			row.Style(s.Background(func() s.Color { return s.Palette.Warning.Alpha(0.12 + 0.3*pulse.Get()) }))
+			row.Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, s.Palette.Warning, 0)
 			})
 		}, nil)
 	})

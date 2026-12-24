@@ -1,127 +1,140 @@
 package data
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Lane is a titled column of cards.
 type Lane struct {
-	Title string
-	Cards []string
+	ID, Title string
+	Cards     []string
 }
 
+func laneID(l Lane) string { return l.ID }
+
 type kanbanDrag struct {
-	id   uint64
+	of   *int
 	card string
 }
 
+var (
+	laneLook   = s.Of(snappy, s.Background(s.Palette.Accent.Alpha(0)))
+	kanbanCard = s.Of(filled, raised, edge, s.Background(s.Palette.Background), s.Cursor(s.CursorGrab), s.Enter(s.Scale(0.96)))
+)
+
 // Kanban drags cards between lanes; Alt+arrows move them.
-func Kanban(c *ui.Context, label string, lanes *[]Lane) ui.Element {
-	if label == "" || lanes == nil || len(*lanes) == 0 {
-		panic(fmt.Sprintf("data: Kanban %q needs lanes", label))
+func Kanban(label string, lanes *ui.Signal[[]Lane]) ui.Element {
+	name := who("Kanban", label)
+	bad := name + " needs lanes"
+	if label == "" || lanes == nil {
+		panic(bad)
 	}
-	var titles, cards []string
-	for _, l := range *lanes {
-		titles = append(titles, l.Title)
-		cards = append(cards, l.Cards...)
-	}
-	unique("Kanban", label, titles)
-	if len(cards) > 0 {
-		unique("Kanban", label, cards)
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	id := root.ID()
-	moved := ui.Local(root, "moved", func() string { return "" })
-	move := func(card string, lane, at int) {
-		from, i := 0, 0
-		for l, ln := range *lanes {
-			if k := slices.Index(ln.Cards, card); k >= 0 {
-				from, i = l, k
-			}
+	f := some(name, bad, lanes, laneID, func(all []Lane) {
+		var cards []string
+		for _, l := range all {
+			cards = append(cards, l.Cards...)
 		}
-		next := slices.Clone(*lanes)
-		for l := range next {
-			next[l].Cards = slices.Clone(next[l].Cards)
+		unique("Kanban", label, all, func(l Lane) string { return l.Title })
+		unique("Kanban", label, cards, same)
+	})
+	c, of, moved := ui.Current(), new(int), ""
+	root := ui.Column().Style(filled).Role(ui.RoleGroup).Label(label)
+	// place puts card before card at of a lane.
+	place := func(card string, lane, at int) {
+		next := slices.Clone(lanes.Peek())
+		from := slices.IndexFunc(next, func(l Lane) bool { return slices.Contains(l.Cards, card) })
+		if from < 0 {
+			return
 		}
-		next[from].Cards = slices.Delete(next[from].Cards, i, i+1)
+		i := slices.Index(next[from].Cards, card)
 		if from == lane && at > i {
 			at--
 		}
+		next[from].Cards = slices.Delete(slices.Clone(next[from].Cards), i, i+1)
 		at = min(max(at, 0), len(next[lane].Cards))
 		if from == lane && at == i {
 			return
 		}
-		next[lane].Cards = slices.Insert(next[lane].Cards, at, card)
-		*lanes = next
+		next[lane].Cards = slices.Insert(slices.Clone(next[lane].Cards), at, card)
+		lanes.Set(next)
 		root.SetChanged()
 		sound.Play(sound.Drop)
 		kit.Log("Kanban", "moved", "lane", lane, "to", at)
 	}
-	side := 1
-	if c.Direction() == ui.RightToLeft {
-		side = -1
-	}
-	slide := func(card string) ui.ElementTransition {
-		return ui.ElementTransition{Animation: &ui.Snappy, Enter: &ui.Motion{Scale: 0.96}, Position: true, Match: kanbanDrag{id, card}}
-	}
-	var cols []func()
-	for li, ln := range *lanes {
-		cols = append(cols, func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				ui.Text(c, ln.Title).Bold().Grow(1)
-				kit.Numeric(c, fmt.Sprint(len(ln.Cards))).TextColor(t.TextMuted)
-			})
-			zone := ui.Column(c).FillWidth().MinHeight(t.Space(16)).Padding(0, 0, t.Space(8), 0).Gap(t.Space(2)).Radius(t.Radius).Role(ui.RoleList).Label(ln.Title)
-			_, over := ui.DragOver[kanbanDrag](zone)
-			zone.Background(zone.AnimateColor("bg", t.Accent.Alpha(0.08*unit(over)), ui.Snappy))
-			took := false
-			zone.Children(func() {
-				for ci, card := range ln.Cards {
-					c.Key(card)
-					b := ui.Box(c).FillWidth().Padding(t.Space(2.5), t.Space(3)).Radius(t.Radius).Background(t.Background).
-						Border(1, t.Border).Shadow(0, 1, 3, 0, kit.Shade(0.06)).Focusable().Label(card).
-						Cursor(ui.CursorGrab).Drag(kanbanDrag{id, card}).Transition(slide(card))
-					if *moved == card {
-						b.AutoFocus()
-						*moved = ""
-					}
-					if b.Dragging() {
-						b.Opacity(0.4)
-					}
-					b.Children(func() { ui.Text(c, card) })
-					if d, ok := ui.Drop[kanbanDrag](b); ok && d.id == id {
-						took = true
-						move(d.card, li, ci)
-					}
-					step := func(lane, at int) {
-						if lane >= 0 && lane < len(*lanes) {
-							*moved = card
-							move(card, lane, at)
-						}
-					}
-					switch {
-					case b.Shortcut(ui.Alt, ui.KeyUp):
-						step(li, ci-1)
-					case b.Shortcut(ui.Alt, ui.KeyDown):
-						step(li, ci+2)
-					case b.Shortcut(ui.Alt, ui.KeyLeft):
-						step(li-side, ci)
-					case b.Shortcut(ui.Alt, ui.KeyRight):
-						step(li+side, ci)
-					}
-				}
-			})
-			if d, ok := ui.Drop[kanbanDrag](zone); ok && d.id == id && !took {
-				move(d.card, li, len(ln.Cards))
+	cardRow := func(card, lane string, at func() int) {
+		lifted := ui.NewSignal(false)
+		slide := ui.Animate(&ui.Transition{Animation: ui.Snappy, Match: kanbanDrag{of, card}})
+		b := ui.Box().BaseStyle(s.Padding(10, 12)).Style(kanbanCard, slide, rounded(1), s.When(lifted, s.Opacity(0.4))).
+			Focusable().Label(card).Role(ui.RoleListItem)
+		if moved == card {
+			b.AutoFocus()
+			moved = ""
+		}
+		b.Drag(kanbanDrag{of, card}).OnDragging(lifted.Set)
+		b.OnDrop(func(d kanbanDrag, _ ui.Point) {
+			if d.of == of {
+				place(d.card, f.index(lane), ui.Untrack(at))
 			}
 		})
+		// aside moves by lanes, mirrored right to left.
+		aside := func(by int) {
+			if ui.Untrack(c.Direction) == ui.RightToLeft {
+				by = -by
+			}
+			if to := f.index(lane) + by; valid(to, len(lanes.Peek())) {
+				moved = card
+				place(card, to, ui.Untrack(at))
+			}
+		}
+		b.OnShortcut(ui.Alt, ui.KeyUp, func() { place(card, f.index(lane), ui.Untrack(at)-1) }).
+			OnShortcut(ui.Alt, ui.KeyDown, func() { place(card, f.index(lane), ui.Untrack(at)+2) }).
+			OnShortcut(ui.Alt, ui.KeyLeft, func() { aside(-1) }).
+			OnShortcut(ui.Alt, ui.KeyRight, func() { aside(1) }).
+			Children(func() { ui.Text(card) })
 	}
-	return root.Children(func() { layout.Board(c, cols) })
+	ids := ui.NewMemoFunc(func() []string {
+		var out []string
+		for _, l := range f.all() {
+			out = append(out, l.ID)
+		}
+		return out
+	}, slices.Equal[[]string])
+	return root.Children(func() {
+		layout.Board(ids, same, func(id string) {
+			var last Lane
+			now := func() Lane {
+				if i, ok := f.places()[id]; ok {
+					last = f.all()[i]
+				}
+				return last
+			}
+			title := func() string { return now().Title }
+			cards := func() []string { return now().Cards }
+			ui.Row().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+				ui.Text(title).Style(bold, rest)
+				kit.Numeric(func() string { return strconv.Itoa(len(cards())) }).Style(muted)
+			})
+			over := ui.NewSignal(false)
+			zone := ui.Column().BaseStyle(s.Gap(8), s.Padding(0, 0, 32, 0), s.MinHeight(64)).
+				Style(filled, laneLook, rounded(1), s.When(over, s.Background(s.Palette.Accent.Alpha(0.08)))).Role(ui.RoleList).Label(title)
+			zone.OnDragOver(func(d kanbanDrag, in bool) { over.Set(in && d.of == of) })
+			zone.OnDrop(func(d kanbanDrag, _ ui.Point) {
+				if d.of == of {
+					place(d.card, f.index(id), len(ui.Untrack(cards)))
+				}
+			})
+			zone.Children(func() {
+				ui.For(cards, same, func(card string) {
+					cardRow(card, id, func() int { return slices.Index(cards(), card) })
+				})
+			})
+		})
+	})
 }

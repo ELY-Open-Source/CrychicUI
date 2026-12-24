@@ -5,11 +5,12 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Prop is one named value an Inspector lists.
-type Prop struct{ Name, Value string }
+type Prop struct{ ID, Name, Value string }
 
 // InspectorOptions tune an Inspector.
 type InspectorOptions struct {
@@ -18,47 +19,48 @@ type InspectorOptions struct {
 }
 
 // Inspector is a right panel of properties; it slides in.
-func Inspector(c *ui.Context, title string, props []Prop, open *bool, o InspectorOptions) ui.Element {
+func Inspector[V ui.ListValue[Prop]](title string, props V, open *ui.Signal[bool], o InspectorOptions) ui.Element {
+	name := fmt.Sprintf("overlay: Inspector %q", title)
 	if title == "" || open == nil {
-		panic(fmt.Sprintf("overlay: Inspector %q needs open", title))
-	}
-	for _, p := range props {
-		if p.Name == "" {
-			panic(fmt.Sprintf("overlay: Inspector %q props need names", title))
-		}
+		panic(name + " needs open")
 	}
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	from := t.Space(72)
-	if c.Direction() == ui.RightToLeft {
-		from = -from
-	}
-	if *open {
-		ui.Overlay(c, func() {
-			panel := ui.Column(c).Absolute().Top(0).Bottom(0).End(0).Width(t.Space(72)).Padding(t.Space(4)).Gap(t.Space(3)).
-				Background(t.Background).Border(1, t.Border).Role(ui.RoleDialog).Label(title)
-			kit.Arrive(panel, ui.Pose{X: from}, 0).Children(func() {
-				if heading(c, title, o.Close).Clicked() {
-					*open = false
-					root.SetChanged()
-				}
-				for i, p := range props {
-					c.Key(i)
-					ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(1.5), 0).Children(func() {
-						kit.Muted(c, p.Name).Width(t.Space(24)).Shrink(0)
-						ui.Text(c, p.Value).Grow(1)
-					})
-				}
-			})
-			if panel.OverlayShortcut(0, ui.KeyEscape) {
-				*open = false
-				root.SetChanged()
+	read, id := kit.List[Prop](props), func(p Prop) string { return p.ID }
+	list := ui.NewMemoFunc(func() []Prop {
+		if read == nil {
+			return nil
+		}
+		all := read()
+		for _, p := range all {
+			if p.Name == "" {
+				panic(name + " props need names")
 			}
+		}
+		identified(name, idsOf(all, id))
+		return all
+	}, nil)
+	// It checks props while closed too.
+	ui.Effect(func() { list.Get() })
+	moved(open.Get, "Inspector", sound.Open)
+	from := fromEnd(288)
+	root := ui.Box()
+	return root.Children(func() {
+		shut := closer(open, func() { root.SetChanged() })
+		ui.Show(open, func() {
+			ui.Overlay(func() {
+				panel := ui.Column().BaseStyle(s.Width(288), s.Padding(16), s.Gap(12)).
+					Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.InsetEnd(0), paper, edged)
+				panel.Role(ui.RoleDialog).Label(title).OverlayShortcut(0, ui.KeyEscape, shut)
+				kit.Arrive(panel, from(), 0).Children(func() {
+					heading(title, o.Close, shut)
+					ui.For(list, id, func(p Prop) {
+						ui.Box().BaseStyle(line, s.Gap(12), s.Padding(6, 0)).Style(filled).Children(func() {
+							kit.Muted(p.Name).BaseStyle(s.Width(96), s.NoShrink(true))
+							ui.Text(p.Value).Style(growing)
+						})
+					})
+				})
+			})
 		})
-	}
-	if opened, _ := moved(root, *open, "Inspector"); opened {
-		sound.Play(sound.Open)
-	}
-	return root
+	})
 }

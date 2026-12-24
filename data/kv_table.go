@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,53 +20,47 @@ type KVTableOptions struct {
 }
 
 // KVTable lists keys and values to copy.
-func KVTable(c *ui.Context, label string, pairs []Pair, o KVTableOptions) ui.Element {
-	if label == "" || len(pairs) == 0 {
-		panic(fmt.Sprintf("data: KVTable %q needs pairs", label))
+func KVTable[V ui.ListValue[Pair]](label string, pairs V, o KVTableOptions) ui.Element {
+	name := who("KVTable", label)
+	bad := name + " needs pairs"
+	if label == "" {
+		panic(bad)
 	}
-	var keys []string
-	for _, p := range pairs {
-		keys = append(keys, p.Key)
+	key := func(p Pair) string { return p.Key }
+	f := follow(name, bad, pairs, key, func(all []Pair) { unique("KVTable", label, all, key) })
+	if len(ui.Untrack(f.all)) == 0 {
+		panic(bad)
 	}
-	unique("KVTable", label, keys)
 	def(&o.Copy, "Copy %s")
-	t := c.Theme()
-	root := frame(c, label)
-	copied := ui.Local(root, "copied", func() int { return -1 })
-	at := ui.Local(root, "at", func() time.Time { return time.Time{} })
-	now := c.Now()
-	if *copied >= 0 {
-		if left := at.Add(1500 * time.Millisecond).Sub(now); left > 0 {
-			c.After(left)
-		} else {
-			*copied = -1
-		}
-	}
-	root.Children(func() {
-		for i, p := range pairs {
-			c.Key(i)
-			hovered(c, false).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Children(func() {
-				kit.Muted(c, p.Key).Width(t.Space(36)).Shrink(0).SingleLine()
-				ui.Text(c, p.Value).Grow(1).SingleLine()
-				name := fmt.Sprintf(o.Copy, p.Key)
-				b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(7), t.Space(7)).Shrink(0).Center().Radius(t.Radius))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-					glyph, ink := "copy", t.TextMuted
-					if *copied == i {
-						glyph, ink = "check", t.Success
-					}
-					ui.Icon(c, icon.Must(glyph)).Size(16, 16).TextColor(ink).ContentTransition(ui.ContentTransition{})
-				})
-				if b.Clicked() {
+	c := ui.Current()
+	copied := ui.NewSignal("")
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	root := frame(label)
+	return root.Children(func() {
+		f.rows(func(p Pair) {
+			done := func() bool { return copied.Get() == p.Key }
+			ui.Row().BaseStyle(rowBase, s.Padding(8, 12)).Style(filled, tinting).Children(func() {
+				kit.Muted(p.Key).Style(s.Width(kit.Space(36)), kept, single)
+				ui.Text(p.Value).Style(restLine)
+				tip := fmt.Sprintf(o.Copy, p.Key)
+				b := square(tip, 28, func() {
+					swapping(func() string {
+						if done() {
+							return "check"
+						}
+						return "copy"
+					}).Style(muted, s.When(done, s.TextColor(s.Palette.Success)))
+				}).Tooltip(tip).Style(lights)
+				kit.OnClick(b, sound.Pop, func() {
 					c.WriteClipboard(p.Value)
-					*copied, *at = i, now
-					c.After(1500 * time.Millisecond)
+					copied.Set(p.Key)
+					stop()
+					stop = c.After(1500*time.Millisecond, func() { copied.Set("") })
 					root.SetChanged()
-					sound.Play(sound.Pop)
-					kit.Log("KVTable", "copied", "index", i)
-				}
+					kit.Log("KVTable", "copied", "index", f.index(p.Key))
+				})
 			})
-		}
+		})
 	})
-	return root
 }

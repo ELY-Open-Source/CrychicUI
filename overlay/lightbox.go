@@ -2,93 +2,104 @@ package overlay
 
 import (
 	"fmt"
+	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Photo is one image of a Lightbox.
+type Photo struct {
+	ID      string
+	Image   *ui.Bitmap
+	Caption string
+}
 
 // LightboxOptions tune a Lightbox.
 type LightboxOptions struct {
 	Back, Forth, Close string
+	// OnChange runs as the user turns to another image.
+	OnChange func()
+	// OnClose runs as the user closes it.
+	OnClose func()
 }
 
 // Lightbox shows images over a dark backdrop with arrows.
-func Lightbox(c *ui.Context, label string, images []*ui.Bitmap, captions []string, at *int, open *bool, o LightboxOptions) ui.Element {
-	if label == "" || len(images) == 0 || at == nil || open == nil || !valid(*at, len(images)) || (captions != nil && len(captions) != len(images)) {
-		panic(fmt.Sprintf("overlay: Lightbox %q needs images, a caption each or none, a shown one and open", label))
-	}
-	for _, img := range images {
-		if img == nil {
+func Lightbox(label string, photos []Photo, at *ui.Signal[string], open *ui.Signal[bool], o LightboxOptions) {
+	bad := fmt.Sprintf("overlay: Lightbox %q needs images, a caption each or none, a shown one and open", label)
+	captions := 0
+	for _, p := range photos {
+		if p.Image == nil {
 			panic(fmt.Sprintf("overlay: Lightbox %q images must not be nil", label))
 		}
+		if p.Caption != "" {
+			captions++
+		}
 	}
+	if label == "" || len(photos) == 0 || at == nil || open == nil || captions != 0 && captions != len(photos) {
+		panic(bad)
+	}
+	ids := idsOf(photos, func(p Photo) string { return p.ID })
+	identified(fmt.Sprintf("overlay: Lightbox %q", label), ids)
+	oneOf(bad, ids, at, false)
 	def(&o.Back, "Previous")
 	def(&o.Forth, "Next")
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	shown, last := *at, len(images)-1
-	back, forth := "chevron-left", "chevron-right"
-	prev, next := ui.KeyLeft, ui.KeyRight
-	if c.Direction() == ui.RightToLeft {
-		back, forth, prev, next = forth, back, next, prev
-	}
-	ink := lighter(t.Text, t.Background)
-	turn := func(to int) {
-		*at = to
-		root.SetChanged()
-		sound.Play(sound.Swipe)
-		kit.Log("Lightbox", "shown", "index", to)
-	}
-	shut := func() {
-		*open = false
-		root.SetChanged()
-	}
-	arrow := func(name, glyph string, off bool) bool {
-		b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(11), t.Space(11)).Shrink(0).Center().Radius(999)).Disabled(off)
-		b.Background(b.AnimateColor("bg", ink.Alpha(0.12+0.12*unit(b.Hovered())), ui.Snappy)).TextColor(ink).
-			Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16) })
-		return b.Clicked()
-	}
-	if *open {
-		ui.Overlay(c, func() {
-			scrim := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).
-				Gap(t.Space(3)).Padding(t.Space(4)).Modal().Role(ui.RoleDialog).Label(label)
-			kit.Arrive(scrim.Background(kit.Shade(0.88)), ui.Pose{Fade: 1}, 0).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-					if arrow(o.Close, "x", false) {
-						shut()
-					}
-				})
-				ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					if arrow(o.Back, back, shown == 0) {
-						turn(shown - 1)
-					}
-					ui.Box(c).Grow(1).MaxWidth(t.Space(140)).Children(func() {
-						kit.Slide(c, shown, func() {
-							ui.Image(c, images[shown]).FillWidth().AspectRatio(1.4)
-						})
-					})
-					if arrow(o.Forth, forth, shown == last) {
-						turn(shown + 1)
-					}
-				})
-				if captions != nil {
-					ui.Text(c, captions[shown]).TextColor(ink).ContentTransition(ui.ContentTransition{})
-				}
-			})
-			switch {
-			case scrim.OverlayShortcut(0, ui.KeyEscape):
-				shut()
-			case scrim.OverlayShortcut(0, prev) && shown > 0:
-				turn(shown - 1)
-			case scrim.OverlayShortcut(0, next) && shown < last:
-				turn(shown + 1)
+	c, ink := ui.Current(), lighter()
+	p := turning("Lightbox", ids, at, sound.Swipe, o.OnChange)
+	shut := closer(open, o.OnClose)
+	step := func(by int) func() {
+		return func() {
+			if i := p.index() + by; valid(i, len(ids)) {
+				p.turn(ids[i])
 			}
-		})
+		}
 	}
-	moved(root, *open, "Lightbox")
-	return root
+	moved(open.Get, "Lightbox")
+	ui.DialogBase(bound(open, o.OnClose), func(back, panel ui.Element) {
+		ignoreHeld(panel)
+		kit.Arrive(back.Style(s.Background(kit.Shade(0.88))), kit.From{Fade: 1}, 0)
+		panel.Label(label).BaseStyle(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(16)).Style(filled, s.Height(s.Fill))
+		names, keys := []string{"chevron-left", "chevron-right"}, []ui.Key{ui.KeyLeft, ui.KeyRight}
+		if ui.Untrack(c.Direction) == ui.RightToLeft {
+			slices.Reverse(names)
+			slices.Reverse(keys)
+		}
+		panel.OverlayShortcut(0, keys[0], step(-1)).OverlayShortcut(0, keys[1], step(1))
+		ui.Box().BaseStyle(atEnd).Style(filled).Children(func() { arrow(o.Close, "x", ink, shut) })
+		ui.Box().BaseStyle(line, s.Justify(s.Center), s.Gap(12)).Style(filled).Children(func() {
+			var prev, next ui.Element
+			// A button that turns off hands its focus on.
+			prev = arrow(o.Back, names[0], ink, func() {
+				if p.index() == 1 {
+					next.Focus()
+				}
+				step(-1)()
+			}).Disabled(func() bool { return p.index() == 0 })
+			ui.Box().BaseStyle(s.MaxWidth(560)).Style(growing).Children(func() {
+				kit.Slide(p.index, func(i int) {
+					ui.Image(photos[i].Image).Style(filled, s.AspectRatio(1.4))
+				}).Style(filled)
+			})
+			next = arrow(o.Forth, names[1], ink, func() {
+				if p.index() == p.last()-1 {
+					prev.Focus()
+				}
+				step(1)()
+			}).Disabled(func() bool { return p.index() == p.last() })
+		})
+		if captions > 0 {
+			ui.Text(func() string { return photos[p.index()].Caption }).ContentTransition(ui.ContentTransition{}).Style(s.TextColor(ink))
+		}
+	})
+}
+
+// arrow is a round button in ink on dark.
+func arrow(name, glyphName string, ink func() s.Color, fn func()) ui.Element {
+	return square(name, 44).Style(round, s.Dynamic(func() s.Attr {
+		k := ink()
+		return s.Of(s.TextColor(k), s.Background(k.Alpha(0.12)), s.Hover(s.Background(k.Alpha(0.24))))
+	})).OnClick(fn).Children(func() { glyph(glyphName) })
 }

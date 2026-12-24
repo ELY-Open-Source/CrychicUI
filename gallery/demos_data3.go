@@ -1,5 +1,3 @@
-//go:build demos_data
-
 package gallery
 
 import (
@@ -8,6 +6,8 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/data"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,172 +43,157 @@ var dataEntries2 = []Entry{
 
 func init() { register(dataEntries2...) }
 
-func demoEmptyTable(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	root.Children(func() {
-		if _, act := data.EmptyTable(c, "People", dataCols, "No people yet.", "Add person", data.EmptyTableOptions{Icon: "users"}); act.Clicked() {
-			log("add person")
-		}
+func demoEmptyTable(log func(string)) {
+	dataWide(520, 0, func() {
+		data.EmptyTable("People", dataCols, "No people yet.", "Add person", func() { log("add person") }, data.EmptyTableOptions{Icon: "users"})
 	})
 }
 
-func demoLoadingTable(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() { data.LoadingTable(c, "People", dataCols, 4) })
+func demoLoadingTable(func(string)) {
+	dataWide(520, 0, func() { data.LoadingTable("People", dataCols, 4) })
 }
 
-func demoStatList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	visits := ui.Local(root, "visits", func() int64 { return 1280 })
-	root.Children(func() {
-		data.StatList(c, "Today", []data.Stat{{Label: "Visits", Value: *visits}, {Label: "Orders", Value: 42, Unit: "paid"}})
-		if button.Outline(c, "Add a visit").Clicked() {
-			*visits++
-			log(fmt.Sprintf("visits %d", *visits))
-		}
+func demoStatList(log func(string)) {
+	visits := ui.NewSignal(int64(1280))
+	dataWide(420, 12, func() {
+		data.StatList("Today", func() []data.Stat {
+			return []data.Stat{{ID: "visits", Label: "Visits", Value: visits.Get()}, {ID: "orders", Label: "Orders", Value: 42, Unit: "paid"}}
+		})
+		button.Outline("Add a visit", func() {
+			visits.Set(visits.Peek() + 1)
+			log(fmt.Sprintf("visits %d", visits.Peek()))
+		})
 	})
 }
 
-func demoRankList(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(560).Children(func() {
-		data.RankList(c, "Top pages", []data.Ranked{{Label: "/pricing", Value: 4210}, {Label: "/docs", Value: 3120}, {Label: "/blog", Value: 1800}, {Label: "/about", Value: 640}}, data.RankListOptions{})
+func demoRankList(func(string)) {
+	dataWide(560, 0, func() {
+		data.RankList("Top pages", []data.Ranked{{ID: "pricing", Label: "/pricing", Value: 4210}, {ID: "docs", Label: "/docs", Value: 3120},
+			{ID: "blog", Label: "/blog", Value: 1800}, {ID: "about", Label: "/about", Value: 640}}, data.RankListOptions{})
 	})
 }
 
-func demoTimelineList(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		data.TimelineList(c, "History", []data.Moment{{Date: "Mar 2", Title: "Founded", Text: "Two people in a garage."},
-			{Date: "Jun 9", Title: "First release", Text: "Version 1.0 ships."}, {Date: "Oct 21", Title: "Ten thousand users"}})
+func demoTimelineList(func(string)) {
+	dataWide(520, 0, func() {
+		data.TimelineList("History", []data.Moment{{ID: "1", Date: "Mar 2", Title: "Founded", Text: "Two people in a garage."},
+			{ID: "2", Date: "Jun 9", Title: "First release", Text: "Version 1.0 ships."}, {ID: "3", Date: "Oct 21", Title: "Ten thousand users"}})
 	})
 }
 
-func demoLogList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(560).Gap(12)
-	lines := ui.Local(root, "lines", func() []data.LogLine {
-		return []data.LogLine{{Level: data.LevelInfo, Time: "09:00:01", Text: "server started"}, {Level: data.LevelDebug, Time: "09:00:02", Text: "cache warm"}}
-	})
-	root.Children(func() {
-		data.LogList(c, "Server log", *lines, data.LogListOptions{Height: 220})
-		if button.Outline(c, "Add a line").Clicked() {
-			n := len(*lines)
-			*lines = append(*lines, data.LogLine{Level: data.Level(n % 4), Time: fmt.Sprintf("09:00:%02d", n+1), Text: fmt.Sprintf("event %d", n)})
-			log(fmt.Sprintf("%d lines", len(*lines)))
-		}
+func demoLogList(log func(string)) {
+	lines := ui.NewSignalFunc([]data.LogLine{{ID: "0", Level: data.LevelInfo, Time: "09:00:01", Text: "server started"},
+		{ID: "1", Level: data.LevelDebug, Time: "09:00:02", Text: "cache warm"}}, nil)
+	dataWide(560, 12, func() {
+		data.LogList("Server log", lines, data.LogListOptions{Height: 220})
+		button.Outline("Add a line", func() {
+			n := len(lines.Peek())
+			lines.Set(append(slices.Clone(lines.Peek()), data.LogLine{ID: fmt.Sprint(n), Level: data.Level(n % 4), Time: fmt.Sprintf("09:00:%02d", n+1), Text: fmt.Sprintf("event %d", n)}))
+			log(fmt.Sprintf("%d lines", n+1))
+		})
 	})
 }
 
-func demoFeed(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480).Gap(12)
-	posts := ui.Local(root, "posts", func() []data.Post { return []data.Post{{ID: "1", Title: "Welcome", Text: "Your feed starts here."}} })
-	root.Children(func() {
-		if button.Outline(c, "New post").Clicked() {
-			n := len(*posts) + 1
-			*posts = append([]data.Post{{ID: fmt.Sprint(n), Title: fmt.Sprintf("Post %d", n), Text: "Fresh from the server."}}, *posts...)
+func demoFeed(log func(string)) {
+	posts := ui.NewSignalFunc([]data.Post{{ID: "1", Title: "Welcome", Text: "Your feed starts here."}}, nil)
+	dataWide(480, 12, func() {
+		button.Outline("New post", func() {
+			n := len(posts.Peek()) + 1
+			posts.Set(append([]data.Post{{ID: fmt.Sprint(n), Title: fmt.Sprintf("Post %d", n), Text: "Fresh from the server."}}, posts.Peek()...))
 			log(fmt.Sprintf("%d posts", n))
-		}
-		data.Feed(c, "News", *posts)
+		})
+		data.Feed("News", posts)
 	})
 }
 
-func demoMasterDetail(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(620)
-	chosen := intState(root, "chosen", -1)
-	root.Children(func() {
-		names := []string{dataPeople[0][0], dataPeople[1][0], dataPeople[2][0]}
-		if data.MasterDetail(c, "People", names, chosen, func(i int) {
-			ui.Text(c, dataPeople[i][0]).Bold()
-			ui.Text(c, dataPeople[i][1])
-		}, data.MasterDetailOptions{}).Changed() {
-			log(fmt.Sprintf("chose %d", *chosen))
-		}
+func demoMasterDetail(log func(string)) {
+	chosen := ui.NewSignal("")
+	names := []string{dataPeople[0][0], dataPeople[1][0], dataPeople[2][0]}
+	dataWide(620, 0, func() {
+		data.MasterDetail("People", names, chosen, func(name string) {
+			ui.Text(name).Style(s.FontWeight(s.Bold))
+			ui.Text(dataPeople[personAt(name)][1])
+		}, data.MasterDetailOptions{}).OnChange(func() { log(fmt.Sprintf("chose %d", slices.Index(names, chosen.Peek()))) })
 	})
 }
 
-func demoKanban(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(760)
-	lanes := ui.Local(root, "lanes", func() []data.Lane {
-		return []data.Lane{{Title: "To do", Cards: []string{"Write brief", "Sketch logo"}}, {Title: "Doing", Cards: []string{"Build site"}}, {Title: "Done", Cards: []string{"Kickoff"}}}
-	})
-	root.Children(func() {
-		if data.Kanban(c, "Launch", lanes).Changed() {
+func demoKanban(log func(string)) {
+	lanes := ui.NewSignalFunc([]data.Lane{{ID: "todo", Title: "To do", Cards: []string{"Write brief", "Sketch logo"}},
+		{ID: "doing", Title: "Doing", Cards: []string{"Build site"}}, {ID: "done", Title: "Done", Cards: []string{"Kickoff"}}}, nil)
+	dataWide(760, 0, func() {
+		data.Kanban("Launch", lanes).OnChange(func() {
 			var counts []int
-			for _, l := range *lanes {
+			for _, l := range lanes.Peek() {
 				counts = append(counts, len(l.Cards))
 			}
 			log(fmt.Sprintf("lanes %v", counts))
-		}
-	})
-}
-
-func demoAccordionList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	open := intState(root, "open", -1)
-	answers := []string{"Orders ship in two days.", "Returns are free for thirty days.", "Write to help@example.com."}
-	root.Children(func() {
-		if data.AccordionList(c, "FAQ", []string{"Shipping", "Returns", "Support"}, open, func(i int) { ui.Text(c, answers[i]) }).Changed() {
-			log(fmt.Sprintf("open %d", *open))
-		}
-	})
-}
-
-func demoTagCloud(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	chosen := intState(root, "chosen", -1)
-	tags := []data.Tag{{Text: "go", Weight: 40}, {Text: "rust", Weight: 22}, {Text: "wasm", Weight: 30}, {Text: "ui", Weight: 35}, {Text: "audio", Weight: 9}, {Text: "motion", Weight: 18}, {Text: "tests", Weight: 12}}
-	root.Children(func() {
-		if data.TagCloud(c, "Topics", tags, chosen).Changed() {
-			log("chose " + tags[*chosen].Text)
-		}
-	})
-}
-
-func demoDataCards(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(720)
-	chosen := intState(root, "chosen", -1)
-	var entries []data.Entry
-	for _, p := range dataPeople[:3] {
-		entries = append(entries, data.Entry{Title: p[0], Fields: []data.Pair{{Key: "Role", Value: p[1]}, {Key: "Age", Value: p[2]}}})
-	}
-	root.Children(func() {
-		if data.DataCards(c, "People", entries, chosen).Changed() {
-			log(fmt.Sprintf("chose %d", *chosen))
-		}
-	})
-}
-
-func demoRecordView(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() {
-		data.RecordView(c, "Order 1042", []data.Section{
-			{Title: "Buyer", Fields: []data.Pair{{Key: "Name", Value: "Ada Lovelace"}, {Key: "Email", Value: "ada@example.com"}}},
-			{Title: "Payment", Fields: []data.Pair{{Key: "Card", Value: "•••• 4242"}, {Key: "Total", Value: "$84.00"}}},
 		})
 	})
 }
 
-func demoDensitySwitch(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	d := ui.Local(root, "density", func() data.Density { return data.DensityDefault })
-	t := c.Theme()
-	root.Children(func() {
-		if data.DensitySwitch(c, "Rows", d, data.DensitySwitchOptions{}).Changed() {
-			log(fmt.Sprintf("density %d", *d))
-		}
-		ui.Column(c).FillWidth().Radius(t.Radius).Border(1, t.Border).Dividers(1, t.Border).Children(func() {
-			for i, p := range dataPeople[:3] {
-				c.Key(i)
-				row := ui.Row(c).FillWidth()
-				row.Padding(row.AnimateTo("pad", d.Pad(t), ui.Snappy), 12).Children(func() { ui.Text(c, p[0]) })
+func demoAccordionList(log func(string)) {
+	open, titles := ui.NewSignal(""), []string{"Shipping", "Returns", "Support"}
+	answers := []string{"Orders ship in two days.", "Returns are free for thirty days.", "Write to help@example.com."}
+	dataWide(480, 0, func() {
+		data.AccordionList("FAQ", titles, open, func(title string) { ui.Text(answers[slices.Index(titles, title)]) }).OnChange(func() {
+			log(fmt.Sprintf("open %d", slices.Index(titles, open.Peek())))
+		})
+	})
+}
+
+func demoTagCloud(log func(string)) {
+	chosen := ui.NewSignal("")
+	var tags []data.Tag
+	for _, t := range []data.Tag{{Text: "go", Weight: 40}, {Text: "rust", Weight: 22}, {Text: "wasm", Weight: 30}, {Text: "ui", Weight: 35}, {Text: "audio", Weight: 9}, {Text: "motion", Weight: 18}, {Text: "tests", Weight: 12}} {
+		tags = append(tags, data.Tag{ID: t.Text, Text: t.Text, Weight: t.Weight})
+	}
+	dataWide(480, 0, func() {
+		data.TagCloud("Topics", tags, chosen).OnChange(func() { log("chose " + chosen.Peek()) })
+	})
+}
+
+func demoDataCards(log func(string)) {
+	chosen := ui.NewSignal("")
+	var entries []data.Entry
+	for _, p := range dataPeople[:3] {
+		entries = append(entries, data.Entry{ID: p[0], Title: p[0], Fields: []data.Pair{{Key: "Role", Value: p[1]}, {Key: "Age", Value: p[2]}}})
+	}
+	dataWide(720, 0, func() {
+		data.DataCards("People", entries, chosen).OnChange(func() { log(fmt.Sprintf("chose %d", personAt(chosen.Peek()))) })
+	})
+}
+
+func demoRecordView(func(string)) {
+	dataWide(480, 0, func() {
+		data.RecordView("Order 1042", []data.Section{
+			{ID: "buyer", Title: "Buyer", Fields: []data.Pair{{Key: "Name", Value: "Ada Lovelace"}, {Key: "Email", Value: "ada@example.com"}}},
+			{ID: "payment", Title: "Payment", Fields: []data.Pair{{Key: "Card", Value: "•••• 4242"}, {Key: "Total", Value: "$84.00"}}},
+		})
+	})
+}
+
+func demoDensitySwitch(log func(string)) {
+	c, d := ui.Current(), ui.NewSignal(data.DensityDefault)
+	pad := func() float32 { return d.Get().Pad(c.Theme()) }
+	dataWide(420, 12, func() {
+		data.DensitySwitch("Rows", d, data.DensitySwitchOptions{}).OnChange(func() { log(fmt.Sprintf("density %d", d.Peek())) })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(1), s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
+			Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+			for _, p := range dataPeople[:3] {
+				ui.Row().Style(s.Width(s.Fill), ui.Animate(&ui.Transition{Animation: ui.Snappy}), s.PaddingX(12), s.PaddingY(pad)).
+					Children(func() { ui.Text(p[0]) })
 			}
 		})
 	})
 }
 
-func demoPaginated(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	page := intState(root, "page", 0)
-	rows := slices.Repeat(dataPeople, 5)
-	root.Children(func() {
-		if data.Paginated(c, "People", dataCols, len(rows), personCell(c, rows), page, data.PaginatedOptions{Size: 5}).Changed() {
-			log(fmt.Sprintf("page %d", *page+1))
-		}
+func demoPaginated(log func(string)) {
+	page := ui.NewSignal(0)
+	rows := make([]int, 5*len(dataPeople))
+	for i := range rows {
+		rows[i] = i
+	}
+	dataWide(520, 0, func() {
+		data.Paginated("People", dataCols, rows, func(i int) int { return i }, func(i, col int) { personCell(dataPeople[i%len(dataPeople)], col) },
+			page, data.PaginatedOptions{Size: 5}).OnChange(func() { log(fmt.Sprintf("page %d", page.Peek()+1)) })
 	})
 }

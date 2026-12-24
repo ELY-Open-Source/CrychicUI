@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,42 +13,39 @@ import (
 type MilestoneOptions struct{ Date, Percent, Done string }
 
 // Milestone shows a diamond with date and progress.
-func Milestone(c *ui.Context, title, date string, value float64, o MilestoneOptions) ui.Element {
-	if title == "" || date == "" || value < 0 || value > 1 || !finite(value) {
-		panic(fmt.Sprintf("project: Milestone %q has invalid data", title))
-	}
+func Milestone[V ui.FloatValue](title, date string, value V, o MilestoneOptions) ui.Element {
+	read := num(value)
+	share := ui.NewMemo(func() float64 {
+		v := read()
+		if title == "" || date == "" || v < 0 || v > 1 || !finite(v) {
+			panic(fmt.Sprintf("project: Milestone %q has invalid data", title))
+		}
+		return v
+	})
 	def(&o.Date, "Due %s")
 	def(&o.Percent, "%d%%")
 	def(&o.Done, "Reached")
-	t := c.Theme()
-	reached := value == 1
-	ink := t.Accent
-	if reached {
-		ink = t.Success
-	}
-	root := card(c).Gap(t.Space(2.5)).Padding(t.Space(3))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Children(func() {
-				gem := ui.Box(c).Size(t.Space(5.5), t.Space(5.5)).Rotate(45).Radius(t.Space(1)).
-					Background(root.AnimateColor("gem", ink, ui.Snappy))
-				kit.Arrive(gem, ui.Pose{Scale: 0.4, Rotate: -90, Fade: 1}, 0)
+	reached := func() bool { return share.Get() == 1 }
+	ink := reachedInk(reached)
+	return card(s.Gap(10), s.Padding(12)).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Children(func() {
+			turnIn(ui.Box().BaseStyle(centered, s.Size(32)).Style(kept), 0.4, -90).Children(func() {
+				ui.Box().BaseStyle(s.Size(22)).Style(s.Rotate(45), s.Radius(kit.Space(1)), eased, s.Background(ink))
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, title).FontSize(t.Rem(0.9)).Bold().SingleLine().MinWidth(0)
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "flag", 12)
-					ui.Text(c, fmt.Sprintf(o.Date, date)).FontSize(t.Rem(0.75)).Shrink(0)
+			ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+				ui.Text(title).Style(rem(0.9), bold, s.SingleLine(true), s.MinWidth(0))
+				ui.Box().BaseStyle(across, s.Gap(6)).Style(muted).Children(func() {
+					glyph("flag", 12)
+					ui.Text(fmt.Sprintf(o.Date, date)).Style(rem(0.75), kept)
 				})
 			})
-			if reached {
-				c.Key("done")
-				kit.Arrive(kit.Chip(c, o.Done, t.Success), ui.Pose{Scale: 0.8, Fade: 1}, 0)
-			} else {
-				kit.Numeric(c, fmt.Sprintf(o.Percent, int(math.Floor(value*100)))).FontSize(t.Rem(1)).Bold().TextColor(ink)
-			}
+			ui.Show(reached, func() {
+				kit.Arrive(kit.Chip(o.Done, s.Palette.Success), kit.From{Scale: 0.8, Fade: 1}, 0)
+			}, func() {
+				kit.Numeric(func() string { return fmt.Sprintf(o.Percent, int(math.Floor(share.Get()*100))) }).
+					Style(rem(1), bold, s.TextColor(s.Palette.Accent))
+			})
 		})
-		progress(c, value, ink)
+		progress(title, share.Get, ink)
 	})
-	return root
 }

@@ -1,5 +1,3 @@
-//go:build demos_desktop
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,7 +74,7 @@ func TestDesktopDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 900)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 900)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -110,7 +109,7 @@ func TestDesktopSecondaryLogs(t *testing.T) {
 				continue
 			}
 			var logs []string
-			tt := ui.NewTester(func(ctx *ui.Context) { e.Demo(ctx, func(s string) { logs = append(logs, s) }) }, 900, 900)
+			tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 900)
 			tt.Advance(2 * time.Second)
 			for _, p := range c.press {
 				if err := tt.Click(p); err != nil {
@@ -130,7 +129,7 @@ func TestDesktopEventLogs(t *testing.T) {
 		for _, e := range Entries() {
 			if e.Category == "desktop" && e.Name == name {
 				var logs []string
-				tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 900)
+				tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 900)
 				tt.Advance(2 * time.Second)
 				do(tt)
 				tt.Frame()
@@ -172,9 +171,7 @@ func TestDesktopEventLogs(t *testing.T) {
 			t.Fatal("no Sound slider")
 		}
 		// The slider row sits just below its label.
-		x, y := r.X+r.W/2, r.Y+r.H+14
-		tt.Press(x, y)
-		tt.Release(x, y)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H + 14})
 	})
 	if !strings.Contains(got, "sound ") || strings.Contains(got, "sound 60%") {
 		t.Errorf("ControlCenter slider logs %q", got)

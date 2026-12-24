@@ -4,41 +4,48 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TerminalWindowOptions set the prompt that marks typed lines.
 type TerminalWindowOptions struct{ Prompt string }
 
+var (
+	screenLook  = s.Of(filled, s.Overflow(s.Scroll), s.Background(s.Palette.Text))
+	linesBase   = s.Of(s.Gap(2), s.Padding(12, 16))
+	promptSpan  = s.Of(s.TextColor(s.Palette.Success), bold)
+	commandSpan = s.Of(s.TextColor(s.Palette.Background), s.FontWeight(s.Semibold))
+	outputSpan  = s.TextColor(s.Palette.Background.Alpha(0.72))
+)
+
 // TerminalWindow is a terminal window with a blinking caret.
-func TerminalWindow(c *ui.Context, title string, lines []string, o TerminalWindowOptions) ui.Element {
+func TerminalWindow[T ui.StringValue, V ui.ListValue[string]](title T, output V, o TerminalWindowOptions) ui.Element {
 	def(&o.Prompt, "$")
-	if strings.TrimSpace(title) == "" {
+	name := words(title)
+	if blank(ui.Untrack(name)) {
 		panic("desktop: TerminalWindow needs a title")
 	}
-	t := c.Theme()
-	bg, fg := t.Text, t.Background
-	root := window(c).Role(ui.RoleGroup).Label(title)
-	return root.Children(func() {
-		titleBar(c, title, true, nil)
-		view := ui.Scroll(c).FillWidth().MaxHeight(t.Space(64)).Background(bg)
-		view.Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(3), t.Space(4)).Children(func() {
-				for i, line := range lines {
-					c.Key(i)
-					if cmd, ok := strings.CutPrefix(line, o.Prompt+" "); ok {
-						ui.RichText(c, ui.Span{Text: o.Prompt + " ", Color: t.Success, Weight: 700}, ui.Span{Text: cmd, Color: fg, Weight: 600}).
-							Font("monospace").FontSize(t.Rem(0.78)).LineHeight(1.5).FillWidth().Wrap()
-						continue
-					}
-					ui.Text(c, line).Font("monospace").FontSize(t.Rem(0.78)).LineHeight(1.5).TextColor(fg.Alpha(0.72)).FillWidth().Wrap()
-				}
-				c.Key("caret")
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, o.Prompt).Font("monospace").FontSize(t.Rem(0.78)).Bold().TextColor(t.Success)
-					caret := ui.Box(c).Size(t.Space(2), t.Space(4))
-					blink := caret.Loop("blink", 1100*time.Millisecond, ui.Linear)
-					caret.Background(fg.Alpha(unit(blink < 0.5)))
+	read := listed("TerminalWindow", "lines", output, func([]string) {})
+	return window().Role(ui.RoleGroup).Label(name).Children(func() {
+		titleBar(name, always(true))
+		screen := ui.ScrollView().BaseStyle(s.MaxHeight(256)).Style(screenLook).Focusable().FocusRingOffset(-2).Label(name)
+		screen.Children(func() {
+			ui.Column().BaseStyle(linesBase).Style(filled).Children(func() {
+				lines(read, func(line func() string) {
+					ui.Spans(func() []ui.Span {
+						if cmd, ok := strings.CutPrefix(line(), o.Prompt+" "); ok {
+							return []ui.Span{{Text: o.Prompt + " ", Style: promptSpan}, {Text: cmd, Style: commandSpan}}
+						}
+						return []ui.Span{{Text: line(), Style: outputSpan}}
+					}).Style(mono, rem(0.78), s.LineHeight(1.5), filled)
+				})
+				ui.Row().BaseStyle(across, s.Gap(6)).Children(func() {
+					ui.Text(o.Prompt).Style(mono, rem(0.78), promptSpan)
+					blink := ui.Loop(1100*time.Millisecond, ui.Linear)
+					lit := ui.NewMemo(func() bool { return blink.Get() < 0.5 })
+					ui.Box().BaseStyle(size(2, 4)).Style(s.Background(s.Palette.Background.Alpha(0)),
+						s.When(lit, s.Background(s.Palette.Background)))
 				})
 			})
 		})

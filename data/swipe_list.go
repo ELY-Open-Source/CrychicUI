@@ -1,76 +1,73 @@
 package data
 
 import (
-	"fmt"
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	swipeSide = s.Of(across, s.Padding(0, 16))
+	swipeRow  = s.Of(ui.Animate(&ui.Transition{Animation: ui.Snappy}), s.Overflow(s.Clip), s.Exit(s.Collapse(true)))
+)
+
 // SwipeList rows swipe right to archive, left to delete.
-func SwipeList(c *ui.Context, label string, items, archived *[]string) ui.Element {
+func SwipeList(label string, items, archived *ui.Signal[[]string]) ui.Element {
+	bad := who("SwipeList", label) + " needs items and an archive"
 	if label == "" || items == nil || archived == nil {
-		panic(fmt.Sprintf("data: SwipeList %q needs items and an archive", label))
+		panic(bad)
 	}
-	unique("SwipeList", label, *items)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1)).Role(ui.RoleList).Label(label)
+	f := texts("SwipeList", label, bad, items)
+	root := ui.Column().BaseStyle(s.Gap(4)).Style(filled).Role(ui.RoleList).Label(label)
 	drop := func(it string, keep bool) {
-		*items = slices.DeleteFunc(slices.Clone(*items), func(s string) bool { return s == it })
-		root.SetChanged()
+		items.Set(without(items.Peek(), same, it))
 		if keep {
-			*archived = append(*archived, it)
+			archived.Set(append(slices.Clone(archived.Peek()), it))
 			sound.Play(sound.Swipe)
 		} else {
 			sound.Play(sound.Delete)
 		}
+		root.SetChanged()
 		kit.Log("SwipeList", "removed", "archived", keep)
 	}
-	gone := ui.ElementTransition{Animation: &ui.Snappy, Exit: &ui.Motion{Collapse: true}}
-	// Rows fill the list; exiting rows must not be measured.
-	w := root.LayoutBounds().W
-	kit.Settle(c, root, []float32{w}, func() []float32 { return []float32{root.LayoutBounds().W} })
-	root.Children(func() {
-		for _, it := range slices.Clone(*items) {
-			c.Key(it)
-			row := ui.Grid(c).Columns(1).FillWidth().Clip().Radius(t.Radius).Transition(gone)
-			drag := ui.Local(row, "drag", func() ui.Point { return ui.Point{} })
-			row.Children(func() {
-				ui.Row(c).ColumnStart(1).RowStart(1).FillWidth().FillHeight().Children(func() {
-					ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Padding(0, t.Space(4)).Background(t.Success).Children(func() {
-						ui.Icon(c, icon.Must("archive")).Size(16, 16).TextColor(t.AccentText)
+	// Rows fill the list, so its width is theirs.
+	wide := func() float32 { return root.LayoutBounds().W }
+	return root.Children(func() {
+		f.rows(func(it string) {
+			ui.Box().Style(filled, swipeRow, rounded(1)).Role(ui.RoleListItem).Children(func() {
+				ui.Box().BaseStyle(s.Direction(s.Horizontal)).Style(s.Position(s.Absolute), s.Insets(0)).Children(func() {
+					ui.Box().BaseStyle(swipeSide).Style(rest, s.Background(s.Palette.Success)).Children(func() {
+						glyph("archive").Style(s.TextColor(s.Palette.AccentText))
 					})
-					ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Justify(ui.End).Padding(0, t.Space(4)).Background(t.Danger).Children(func() {
-						ui.Icon(c, icon.Must("trash-2")).Size(16, 16).TextColor(t.AccentText)
+					ui.Box().BaseStyle(swipeSide, s.Justify(s.End)).Style(rest, s.Background(s.Palette.Danger)).Children(func() {
+						glyph("trash-2").Style(s.TextColor(s.Palette.AccentText))
 					})
 				})
-				front := ui.Row(c).ColumnStart(1).RowStart(1).FillWidth().Focusable().Label(it).Padding(t.Space(3)).Background(t.Background).
-					Border(1, t.Border).Radius(t.Radius).Draggable(drag, ui.DraggableOptions{Axis: ui.Horizontal, Animation: ui.Snappy,
+				front := ui.Row().BaseStyle(across, s.Padding(12)).Style(filled, edge, rounded(1), s.Background(s.Palette.Background)).
+					Focusable().Label(it)
+				front.Draggable(nil, ui.DraggableOptions{Axis: s.Horizontal, Animation: ui.Snappy,
 					Snap: func(p ui.Point) ui.Point {
-						switch {
+						switch w := wide(); {
 						case w > 0 && p.X > w/2:
 							return ui.Point{X: w}
 						case w > 0 && p.X < -w/2:
 							return ui.Point{X: -w}
 						}
 						return ui.Point{}
+					},
+					OnSettle: func(at ui.Point) {
+						if w := wide(); w > 0 && (at.X >= w || at.X <= -w) {
+							drop(it, at.X > 0)
+						}
 					}})
-				front.Children(func() { ui.Text(c, it).SingleLine() })
-				switch {
-				case front.Shortcut(ui.Shift, ui.KeyDelete):
-					drop(it, true)
-				case front.Shortcut(0, ui.KeyDelete), front.Shortcut(0, ui.KeyBackspace):
-					drop(it, false)
-				case w > 0 && kit.Resting(front) && drag.X >= w:
-					drop(it, true)
-				case w > 0 && kit.Resting(front) && drag.X <= -w:
-					drop(it, false)
-				}
+				front.OnShortcut(ui.Shift, ui.KeyDelete, func() { drop(it, true) }).
+					OnShortcut(0, ui.KeyDelete, func() { drop(it, false) }).
+					OnShortcut(0, ui.KeyBackspace, func() { drop(it, false) }).
+					Children(func() { ui.Text(it).Style(single) })
 			})
-		}
+		})
 	})
-	return root
 }

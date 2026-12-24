@@ -2,9 +2,11 @@ package project
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,78 +16,117 @@ type StickyNote struct {
 	X, Y     float64
 }
 
+var (
+	noteBase = s.Of(s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(144), s.Padding(10))
+	noteLook = s.Of(s.Position(s.Absolute), eased, s.BorderWidth(1), s.Cursor(s.CursorGrab), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)}))
+	noteHeld = s.Of(s.Scale(1.03), s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: kit.Shade(0.14)}))
+)
+
 // Whiteboard drags sticky notes on a canvas; cue Drop.
-func Whiteboard(c *ui.Context, notes *[]StickyNote) ui.Element {
-	if notes == nil || len(*notes) == 0 {
-		panic("project: Whiteboard needs notes")
+func Whiteboard(notes *ui.Signal[[]StickyNote]) ui.Element {
+	const bad = "project: Whiteboard needs notes"
+	if notes == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(*notes))
-	for i, note := range *notes {
-		ids[i] = note.ID
-	}
-	unique("Whiteboard", ids)
-	t := c.Theme()
-	root := ui.Box(c).FillWidth().Height(t.Space(80)).Radius(t.Radius).Clip().Background(t.Surface).Border(1, t.Border)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	step := t.Space(5)
-	root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-		dot := t.Space(0.25)
-		for y := r.Y + step; y < r.Y+r.H; y += step {
-			for x := r.X + step; x < r.X+r.W; x += step {
-				p.Fill(ui.Rect{X: x - dot, Y: y - dot, W: 2 * dot, H: 2 * dot}, t.Border, dot)
-			}
+	id := func(note StickyNote) string { return note.ID }
+	now := ui.NewMemoFunc(func() []StickyNote {
+		all := notes.Get()
+		if len(all) == 0 {
+			panic(bad)
 		}
-	}))
-	root.Children(func() {
-		for i, note := range *notes {
-			if note.ID == "" || note.Text == "" || note.X < 0 || note.X > 1 || note.Y < 0 || note.Y > 1 || !finite(note.X) || !finite(note.Y) {
+		ids := make([]string, len(all))
+		for i, note := range all {
+			ids[i] = note.ID
+		}
+		unique("Whiteboard", ids)
+		for _, note := range all {
+			if note.Text == "" || note.X < 0 || note.X > 1 || note.Y < 0 || note.Y > 1 || !finite(note.X) || !finite(note.Y) {
 				panic(fmt.Sprintf("project: Whiteboard has an invalid note %q", note.ID))
 			}
-			c.Key(note.ID)
-			ink := labelInk(t, note.ID)
-			card := ui.ButtonBase(c).Absolute().Width(t.Space(36)).Padding(t.Space(2.5)).Radius(t.Space(1)).
-				Background(t.Background.Mix(ink, 0.16)).Border(1, ink.Alpha(0.35)).Cursor(ui.CursorGrab).Focusable().Label(note.Text)
-			room := func() []float32 {
-				a, s := root.LayoutBounds(), card.LayoutBounds()
-				return []float32{a.W, a.H, max(0, a.W-s.W), max(0, a.H-s.H)}
-			}
-			used := room()
-			kit.Settle(c, card, used, room)
-			xLimit, yLimit := 1.0, 1.0
-			if used[0] > 0 {
-				xLimit = float64(used[2]) / float64(used[0])
-			}
-			if used[1] > 0 {
-				yLimit = float64(used[3]) / float64(used[1])
-			}
-			(*notes)[i].X = max(0, min(xLimit, (*notes)[i].X))
-			(*notes)[i].Y = max(0, min(yLimit, (*notes)[i].Y))
-			card.Left(float32((*notes)[i].X) * used[0]).Top(float32((*notes)[i].Y) * used[1])
-			dx, dy, held := card.Dragged()
-			lift := card.AnimateTo("lift", unit(held), ui.Snappy)
-			card.AnimatePose(ui.Pose{Scale: 1 + 0.03*unit(held)}, ui.Snappy)
-			card.Shadow(0, 1+3*lift, 3+9*lift, 0, kit.Shade(0.06+0.08*lift))
-			card.Children(func() { ui.Text(c, note.Text).FontSize(t.Rem(0.8)).Wrap().FillWidth() })
-			moved := ui.Local(card, "moved", func() bool { return false })
-			if held {
-				if used[0] > 0 && used[1] > 0 && (dx != 0 || dy != 0) {
-					x := max(0, min(xLimit, (*notes)[i].X+float64(dx)/float64(used[0])))
-					y := max(0, min(yLimit, (*notes)[i].Y+float64(dy)/float64(used[1])))
-					if x != (*notes)[i].X || y != (*notes)[i].Y {
-						(*notes)[i].X, (*notes)[i].Y = x, y
-						root.SetChanged()
-						*moved = true
-					}
+		}
+		return all
+	}, nil)
+	root := ui.Box().BaseStyle(s.Height(320)).Style(filled, s.Radius(kit.Radius(1)), s.Overflow(s.Clip),
+		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0)
+	c := ui.Current()
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		step, dot := r.H/16, r.H/320
+		p.Clip(r, min(c.Theme().Radius, r.W/2, r.H/2), func() {
+			for y := r.Y + step; y < r.Y+r.H; y += step {
+				for x := r.X + step; x < r.X+r.W; x += step {
+					p.Fill(ui.Rect{X: x - dot, Y: y - dot, W: 2 * dot, H: 2 * dot}, s.Palette.Border, dot)
 				}
-			} else if *moved {
-				*moved = false
-				sound.Play(sound.Drop)
-				kit.Log("Whiteboard", "moved", "id", note.ID)
 			}
+		})
+	})
+	move := func(k string, x, y float64) {
+		all := slices.Clone(notes.Peek())
+		if i := slices.IndexFunc(all, func(note StickyNote) bool { return note.ID == k }); i >= 0 {
+			all[i].X, all[i].Y = x, y
+			notes.Set(all)
+			root.SetChanged()
+		}
+	}
+	return root.Children(func() {
+		rows(now.Get, id, func(k string, note func() StickyNote) {
+			stickyNote(root, note, func(x, y float64) { move(k, x, y) })
+		})
+	})
+}
+
+// reach is the furthest share a note may start at.
+func reach(room, size float32) float64 {
+	if room <= 0 {
+		return 1
+	}
+	return float64(max(0, room-size) / room)
+}
+
+// stickyNote stays inside board, as stored or dragged.
+func stickyNote(board ui.Element, note func() StickyNote, move func(x, y float64)) {
+	ink, held := func() s.Color { return labelInk(note().ID) }, ui.NewSignal(false)
+	card := ui.ButtonBase().BaseStyle(noteBase).Style(noteLook, s.Radius(kit.Space(1)), s.Background(tinted(ink, 0.16)),
+		s.BorderColor(func() s.Color { return ink().Alpha(0.35) }), s.When(held, noteHeld)).Label(func() string { return note().Text })
+	card.Style(s.Left(func() float32 {
+		room := board.Size().Get().Width
+		return float32(min(reach(room, card.Size().Get().Width), note().X)) * room
+	}), s.Top(func() float32 {
+		room := board.Size().Get().Height
+		return float32(min(reach(room, card.Size().Get().Height), note().Y)) * room
+	}))
+	var at ui.Point
+	moved := false
+	card.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button == 0 {
+				held.Set(true)
+				at, moved = ev.Window, false
+			}
+		case ui.PointerMove:
+			room, size := board.LayoutBounds(), card.LayoutBounds()
+			if !held.Peek() || room.W <= 0 || room.H <= 0 {
+				return
+			}
+			// The note moves under the pointer: measure in the window.
+			dx, dy := ev.Window.X-at.X, ev.Window.Y-at.Y
+			at = ev.Window
+			farX, farY := reach(room.W, size.W), reach(room.H, size.H)
+			fromX, fromY := min(farX, note().X), min(farY, note().Y)
+			x := max(0, min(farX, fromX+float64(dx/room.W)))
+			y := max(0, min(farY, fromY+float64(dy/room.H)))
+			if x != fromX || y != fromY {
+				move(x, y)
+				moved = true
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if held.Peek() && moved {
+				sound.Play(sound.Drop)
+				kit.Log("Whiteboard", "moved", "id", note().ID)
+			}
+			held.Set(false)
 		}
 	})
-	kit.Settle(c, root, []float32{root.LayoutBounds().W, root.LayoutBounds().H}, func() []float32 {
-		return []float32{root.LayoutBounds().W, root.LayoutBounds().H}
-	})
-	return root
+	card.Children(func() { ui.Text(func() string { return note().Text }).Style(rem(0.8), filled) })
 }

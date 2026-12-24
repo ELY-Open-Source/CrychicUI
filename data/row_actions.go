@@ -1,30 +1,27 @@
 package data
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // RowActions is a "…" button opening actions.
-func RowActions(c *ui.Context, label string, actions []Action, chosen *int, open *bool) ui.Element {
+func RowActions(label string, actions []Action, act func(id string), open *ui.Signal[bool]) ui.Element {
 	actionsValid("RowActions", actions)
-	if label == "" || chosen == nil || open == nil || *chosen < -1 || *chosen >= len(actions) {
+	if label == "" || act == nil || open == nil {
 		panic("data: RowActions needs a label, a choice and open")
 	}
-	t := c.Theme()
-	root := ui.Box(c).Shrink(0)
-	root.Children(func() {
-		b := kit.Press(ui.ButtonBase(c).Label(label).Tooltip(label).Size(t.Space(8), t.Space(8)).Center().Radius(t.Radius)).Expanded(*open)
-		b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || b.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("ellipsis")).Size(16, 16)
-		})
-		menu(c, root, b, "RowActions", label, actions, open, func(i int) {
-			*chosen = i
+	root := ui.Box().Style(kept)
+	return root.Children(func() {
+		b := square(label, 32, func() { glyph("ellipsis") }).Tooltip(label).Style(lights, s.When(open, s.Background(s.Palette.SurfaceHover)))
+		menu(root, b, "RowActions", label, func() []Action { return actions }, open, func(id string) {
 			sound.Play(sound.Select)
-			kit.Log("RowActions", "chose", "index", i)
+			kit.Log("RowActions", "chose", "index", slices.IndexFunc(actions, func(a Action) bool { return a.ID == id }))
+			act(id)
 		})
 	})
-	return root
 }

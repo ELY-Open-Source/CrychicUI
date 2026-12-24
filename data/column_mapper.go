@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,51 +19,66 @@ type ColumnMapperOptions struct {
 }
 
 // ColumnMapper maps source columns to fields; "" skips one.
-func ColumnMapper(c *ui.Context, label string, sources, fields []string, mapping *[]string, o ColumnMapperOptions) ui.Element {
-	if label == "" || len(sources) == 0 || len(fields) == 0 || mapping == nil || len(*mapping) != len(sources) {
-		panic(fmt.Sprintf("data: ColumnMapper %q needs sources, fields and a mapping per source", label))
+func ColumnMapper(label string, sources, fields []string, mapping *ui.Signal[[]string], o ColumnMapperOptions) ui.Element {
+	name := who("ColumnMapper", label)
+	bad := name + " needs sources, fields and a mapping per source"
+	if label == "" || len(sources) == 0 || len(fields) == 0 || mapping == nil {
+		panic(bad)
 	}
-	unique("ColumnMapper", label, sources)
-	unique("ColumnMapper", label, fields)
+	needs(bad, func() bool { return len(mapping.Get()) == len(sources) })
+	unique("ColumnMapper", label, sources, same)
+	unique("ColumnMapper", label, fields, same)
 	def(&o.Skip, "Skip")
 	def(&o.Map, "Map %s")
 	if slices.Contains(fields, o.Skip) {
-		panic(fmt.Sprintf("data: ColumnMapper %q fields cannot include %q", label, o.Skip))
+		panic(fmt.Sprintf("%s fields cannot include %q", name, o.Skip))
 	}
-	for _, m := range *mapping {
-		if m != "" && !slices.Contains(fields, m) {
-			panic(fmt.Sprintf("data: ColumnMapper %q maps to %q, not a field", label, m))
+	check := func() {
+		for _, m := range mapping.Get() {
+			if m != "" && !slices.Contains(fields, m) {
+				panic(fmt.Sprintf("%s maps to %q, not a field", name, m))
+			}
 		}
 	}
-	t := c.Theme()
+	ui.Untrack(func() bool { check(); return true })
+	ui.Effect(check)
 	options := append([]string{o.Skip}, fields...)
-	root := frame(c, label).Dividers(1, t.Border)
+	root := ruledFrame(label)
 	return root.Children(func() {
 		for i, src := range sources {
-			c.Key(src)
-			mapped := (*mapping)[i] != ""
-			ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Children(func() {
-				ui.Text(c, src).Grow(1).SingleLine()
-				arrow := ui.Icon(c, icon.Must("arrow-right")).Size(16, 16)
-				arrow.TextColor(arrow.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(mapped)), ui.Snappy))
-				pick := (*mapping)[i]
-				if pick == "" {
-					pick = o.Skip
+			field := func() string {
+				if now := mapping.Get(); i < len(now) {
+					return now[i]
 				}
-				if choice.Dropdown(c, fmt.Sprintf(o.Map, src), options, &pick).Width(t.Space(44)).Changed() {
-					(*mapping)[i] = pick
-					if pick == o.Skip {
-						(*mapping)[i] = ""
+				return ""
+			}
+			pick := mirror(func() string {
+				if to := field(); to != "" {
+					return to
+				}
+				return o.Skip
+			})
+			ui.Row().BaseStyle(rowBase, s.Padding(8, 12)).Style(filled).Children(func() {
+				ui.Text(src).Style(restLine)
+				glyph("arrow-right").Style(muted, snappy, s.When(func() bool { return field() != "" }, s.TextColor(s.Palette.Accent)))
+				tip := fmt.Sprintf(o.Map, src)
+				choice.Dropdown(tip, options, pick).Style(s.Width(kit.Space(44))).OnChange(func() {
+					to := pick.Peek()
+					if to == o.Skip {
+						to = ""
 					}
+					next := slices.Clone(mapping.Peek())
+					next[i] = to
+					mapping.Set(next)
 					root.SetChanged()
 					n := 0
-					for _, m := range *mapping {
+					for _, m := range next {
 						if m != "" {
 							n++
 						}
 					}
 					kit.Log("ColumnMapper", "mapped", "index", i, "mapped", n)
-				}
+				})
 			})
 		}
 	})

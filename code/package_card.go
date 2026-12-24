@@ -3,9 +3,19 @@ package code
 import (
 	"fmt"
 
+	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	packageHead = s.Of(flush, s.Gap(10))
+	packageTile = s.Of(middle, square(40))
+	packageText = s.Of(down, s.Gap(4))
+	statsBase   = s.Of(across, s.Gap(16))
+	installBase = s.Of(across, s.Gap(8), s.Padding(4, 4, 4, 12))
 )
 
 // Package is a published package.
@@ -21,39 +31,38 @@ type PackageCardOptions struct {
 	Install string
 	// Download words the count, "%s" taking it compacted.
 	Download string
+	// OnCopy runs once the command is on the clipboard.
+	OnCopy func()
 }
 
 // PackageCard shows a package, stats and install copy; cue Pop.
-func PackageCard(c *ui.Context, p Package, o PackageCardOptions) (root, copy ui.Element) {
+func PackageCard(p Package, o PackageCardOptions) ui.Element {
 	if p.Name == "" || p.Version == "" || p.Downloads < 0 {
 		panic(fmt.Sprintf("code: PackageCard %q needs a name, a version and downloads", p.Name))
 	}
 	def(&o.Copy, "Copy install")
 	def(&o.Install, "go get %s@%s")
 	def(&o.Download, "%s downloads")
-	t := c.Theme()
 	cmd := fmt.Sprintf(o.Install, p.Name, p.Version)
-	root = kit.Card(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Label(p.Name)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).Children(func() {
-			ui.Box(c).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(t.Radius).Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).
-				Children(func() { ui.Icon(c, iconPackage).Size(20, 20) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, p.Name).Font("monospace").FontSize(t.Rem(0.9)).Bold().Grow(1).MinWidth(0).SingleLine()
-					kit.Chip(c, p.Version, t.Accent)
+	root := kit.Card().Style(fill, s.Gap(kit.Space(3)), s.Padding(kit.Space(3))).Label(p.Name)
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Row().BaseStyle(packageHead).Style(fill).Children(func() {
+			ui.Box().BaseStyle(packageTile).Style(rounded(), tinted, s.AlignSelf(s.Start)).Children(func() { ui.Icon(iconPackage).Style(square(20)) })
+			ui.Column().BaseStyle(packageText).Style(grows).Children(func() {
+				ui.Row().BaseStyle(snippetHead).Style(fill).Children(func() {
+					ui.Text(p.Name).Style(mono, bold, grows, single, font(0.9))
+					kit.Chip(p.Version, s.Palette.Accent)
 				})
 				if p.Description != "" {
-					kit.Muted(c, p.Description).FontSize(t.Rem(0.85)).Wrap()
+					kit.Muted(p.Description).Style(font(0.85))
 				}
 			})
 		})
-		ui.Row(c).Gap(t.Space(4)).AlignItems(ui.Center).Children(func() {
+		ui.Row().BaseStyle(statsBase).Children(func() {
 			stat := func(glyph, text string) {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(14, 14)
-					ui.Text(c, text).FontSize(t.Rem(0.8)).Shrink(0)
+				ui.Row().BaseStyle(sideFace).Style(muted).Children(func() {
+					ui.Icon(icon.Must(glyph)).Style(square(14))
+					ui.Text(text).Style(fixed, font(0.8))
 				})
 			}
 			stat("download", fmt.Sprintf(o.Download, compact(p.Downloads)))
@@ -61,15 +70,10 @@ func PackageCard(c *ui.Context, p Package, o PackageCardOptions) (root, copy ui.
 				stat("scale", p.License)
 			}
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(3)).
-			Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Children(func() {
-			ui.Text(c, "$").Font("monospace").FontSize(t.Rem(0.8)).Bold().TextColor(t.Success)
-			ui.Text(c, cmd).Font("monospace").FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-			copy = copyButton(c, o.Copy, cmd)
+		ui.Row().BaseStyle(installBase).Style(fill, rounded(), s.Background(s.Palette.Surface), framed).Children(func() {
+			ui.Text("$").Style(mono, bold, s.TextColor(s.Palette.Success), font(0.8))
+			ui.Text(cmd).Style(mono, grows, single, font(0.8))
+			button.CopyButton(o.Copy, cmd, copied(o.OnCopy, func() { kit.Log("PackageCard", "copied") }))
 		})
 	})
-	if copy.Clicked() {
-		kit.Log("PackageCard", "copied")
-	}
-	return root, copy
 }

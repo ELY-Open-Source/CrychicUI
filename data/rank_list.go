@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Ranked is a label and a value, zero or more.
 type Ranked struct {
-	Label string
-	Value float64
+	ID, Label string
+	Value     float64
 }
 
 // RankListOptions tune a RankList.
@@ -22,37 +23,43 @@ type RankListOptions struct {
 }
 
 // RankList ranks rows with bars by value; bars grow.
-func RankList(c *ui.Context, label string, items []Ranked, o RankListOptions) ui.Element {
-	if label == "" || len(items) == 0 {
-		panic(fmt.Sprintf("data: RankList %q needs items", label))
+func RankList[V ui.ListValue[Ranked]](label string, items V, o RankListOptions) ui.Element {
+	name := who("RankList", label)
+	bad := name + " needs items"
+	if label == "" {
+		panic(bad)
 	}
-	var names []string
-	top := 0.0
-	for _, it := range items {
-		if !finite64(it.Value) || it.Value < 0 {
-			panic(fmt.Sprintf("data: RankList %q values must be finite and not negative", label))
-		}
-		names = append(names, it.Label)
-		top = max(top, it.Value)
-	}
-	unique("RankList", label, names)
-	def(&o.Format, "%g")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Role(ui.RoleList).Label(label)
-	return root.Children(func() {
-		for i, it := range items {
-			c.Key(it.Label)
-			frac := float32(0)
-			if top > 0 {
-				frac = float32(it.Value / top)
+	f := some(name, bad, items, func(r Ranked) string { return r.ID }, func(all []Ranked) {
+		for _, r := range all {
+			if !finite64(r.Value) || r.Value < 0 {
+				panic(name + " values must be finite and not negative")
 			}
-			row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center)
-			kit.Arrive(row, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				kit.Numeric(c, strconv.Itoa(i+1)).TextColor(t.TextMuted).Width(t.Space(5)).Shrink(0)
-				ui.Text(c, it.Label).Width(t.Space(28)).Shrink(0).SingleLine()
-				bar(c, it.Label, frac, t.Accent)
-				kit.Numeric(c, fmt.Sprintf(o.Format, it.Value)).Width(t.Space(14)).Shrink(0).TextAlign(ui.End)
-			})
 		}
+		unique("RankList", label, all, func(r Ranked) string { return r.Label })
+	})
+	def(&o.Format, "%g")
+	top := ui.NewMemo(func() float64 {
+		most := 0.0
+		for _, r := range f.all() {
+			most = max(most, r.Value)
+		}
+		return most
+	})
+	return ui.Column().BaseStyle(s.Gap(8)).Style(filled).Role(ui.RoleList).Label(label).Children(func() {
+		f.each(func(id string, now func() Ranked) {
+			place, title := f.place(id), func() string { return now().Label }
+			row := ui.Row().BaseStyle(rowBase).Style(filled).Role(ui.RoleListItem)
+			kit.Arrive(row, kit.From{Y: 8, Fade: 1}, f.after(id, 40*time.Millisecond)).Children(func() {
+				kit.Numeric(func() string { return strconv.Itoa(place() + 1) }).Style(muted, s.Width(kit.Space(5)), kept)
+				ui.Text(title).Style(s.Width(kit.Space(28)), kept, single)
+				bar(title, func() float64 {
+					if top.Get() == 0 {
+						return 0
+					}
+					return now().Value / top.Get()
+				}, func() s.Color { return s.Palette.Accent })
+				kit.Numeric(func() string { return fmt.Sprintf(o.Format, now().Value) }).Style(s.Width(kit.Space(14)), kept, s.TextAlign(s.End))
+			})
+		})
 	})
 }

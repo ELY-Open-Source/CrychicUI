@@ -6,12 +6,8 @@ import "github.com/egoist/mygo/ui"
 type BrightnessHUDOptions struct{ Label string }
 
 // BrightnessHUD shows brightness, fading after a change.
-func BrightnessHUD(c *ui.Context, level float32, o BrightnessHUDOptions) ui.Element {
+func BrightnessHUD[V ui.FloatValue](level V, o BrightnessHUDOptions) ui.Element {
 	def(&o.Label, "Brightness")
-	share("BrightnessHUD", o.Label, level)
-	mark := "sun-medium"
-	if level < 0.5 {
-		mark = "sun"
-	}
-	return hud(c, o.Label, mark, level)
+	at := shared("BrightnessHUD", o.Label, level)
+	return hud(o.Label, pick(func() bool { return at.Get() < 0.5 }, "sun", "sun-medium"), at)
 }

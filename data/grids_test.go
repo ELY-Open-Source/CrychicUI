@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,142 +17,150 @@ func TestPinnedTable(t *testing.T) {
 	for i := range 6 {
 		cols = append(cols, Column{Title: fmt.Sprintf("C%d", i), Width: 120})
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		PinnedTable(c, "Wide", cols, 3, func(r, col int) { ui.Text(c, fmt.Sprintf("r%dc%d", r, col)) })
+	key := func(i int) int { return i }
+	tt := uitest.Open(t, func() {
+		PinnedTable("Wide", cols, []int{0, 1, 2}, key, func(r, col int) { ui.Text(fmt.Sprintf("r%dc%d", r, col)) })
 	}, 400, 300)
-	pin, far := find(t, tt, "r1c0"), find(t, tt, "r1c1")
-	tt.Scroll(far.X, far.Y, 300, 0)
+	pin, far := uitest.Find(t, tt, "r1c0"), uitest.Find(t, tt, "r1c1")
+	tt.Scroll(ui.Point{X: far.X, Y: far.Y}, 300, 0)
 	tt.Frame()
-	if p := find(t, tt, "r1c0"); p.X != pin.X {
+	if p := uitest.Find(t, tt, "r1c0"); p.X != pin.X {
 		t.Errorf("pinned cell moved from %v to %v", pin.X, p.X)
 	}
 	if f, ok := tt.Find("r1c1"); ok && f.W > 0 && f.X >= far.X {
 		t.Errorf("rest did not scroll: %v then %v", far, f)
 	}
-	if a, b := find(t, tt, "r2c0"), find(t, tt, "r2c5"); a.Y != b.Y {
+	if a, b := uitest.Find(t, tt, "r2c0"), uitest.Find(t, tt, "r2c5"); a.Y != b.Y {
 		t.Errorf("row 2 misaligned: %v and %v", a.Y, b.Y)
 	}
-	panics(t, "unsized", func() {
-		render(func(c *ui.Context) { PinnedTable(c, "x", []Column{{Title: "a"}, {Title: "b"}}, 1, func(int, int) {}) })
-	})
+	rejects(t, `data: PinnedTable "x" columns need widths`, func() { PinnedTable("x", nameAge, []int{1}, key, func(int, int) {}) })
 }
 
 func TestTotalsRow(t *testing.T) {
-	sums := []int64{10, 7}
-	tt := ui.NewTester(func(c *ui.Context) {
-		TotalsRow(c, "Totals", []Column{{Title: "Item"}, {Title: "Qty"}, {Title: "Cost"}}, sums, TotalsRowOptions{})
+	sums := ui.NewSignalFunc([]int64{10, 7}, nil)
+	tt := uitest.Open(t, func() {
+		TotalsRow("Totals", []Column{{Title: "Item"}, {Title: "Qty"}, {Title: "Cost"}}, sums.Get, TotalsRowOptions{})
 	}, 500, 100)
 	if !tt.HasText("Total") || !tt.HasText("10") {
 		t.Fatalf("shows %q", tt.Texts())
 	}
-	sums = []int64{11, 7}
+	uitest.Rests(t, tt, "sums")
+	sums.Set([]int64{11, 7})
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("sum did not roll")
+	uitest.Settles(t, tt, "roll")
+	if !tt.HasText("11") {
+		t.Errorf("shows %q", tt.Texts())
 	}
-	settles(t, tt, "roll")
-	panics(t, "count", func() {
-		render(func(c *ui.Context) { TotalsRow(c, "x", []Column{{Title: "a"}}, []int64{1}, TotalsRowOptions{}) })
+	rejects(t, `data: TotalsRow "x" needs a sum per column after the first`, func() {
+		TotalsRow("x", nameAge[:1], func() []int64 { return []int64{1} }, TotalsRowOptions{})
 	})
 }
 
 func TestHeatTable(t *testing.T) {
+	values := ui.NewSignalFunc([][]float64{{0, 10}}, nil)
+	tt := uitest.Open(t, func() { HeatTable("Load", []string{"Mon"}, []string{"AM", "PM"}, values.Get, HeatTableOptions{}) }, 500, 200)
+	uitest.Rests(t, tt, "heat")
 	th := ui.LightTheme()
-	values := [][]float64{{0, 10}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		HeatTable(c, "Load", []string{"Mon"}, []string{"AM", "PM"}, values, HeatTableOptions{})
-	}, 500, 200)
-	settles(t, tt, "heat")
-	am, pm := find(t, tt, "Mon, AM"), find(t, tt, "Mon, PM")
-	hot := th.Background.Mix(th.Accent, 0.76)
+	hot := th.Resolve(s.Palette.Background).Mix(th.Resolve(s.Palette.Accent), 0.76)
+	am, pm := uitest.Find(t, tt, "Mon, AM"), uitest.Find(t, tt, "Mon, PM")
 	if tinted(tt, am, hot) || !tinted(tt, pm, hot) {
 		t.Errorf("the high cell is not the hot one")
 	}
-	values = [][]float64{{10, 0}}
+	values.Set([][]float64{{10, 0}})
 	tt.Frame()
 	if tinted(tt, am, hot) {
 		t.Error("tint jumped instead of animating")
 	}
-	settles(t, tt, "tint")
+	uitest.Settles(t, tt, "tint")
 	if !tinted(tt, am, hot) {
 		t.Error("AM did not heat")
 	}
-	panics(t, "NaN", func() {
-		render(func(c *ui.Context) {
-			HeatTable(c, "x", []string{"a"}, []string{"b"}, [][]float64{{math.NaN()}}, HeatTableOptions{})
-		})
+	rejects(t, `data: HeatTable "x" values must be finite`, func() {
+		HeatTable("x", []string{"a"}, []string{"b"}, func() [][]float64 { return [][]float64{{math.NaN()}} }, HeatTableOptions{})
 	})
 }
 
 func TestMatrix(t *testing.T) {
-	var marks ui.Selection[[2]int]
-	tt := ui.NewTester(func(c *ui.Context) {
-		Matrix(c, "Access", []string{"Ada", "Grace"}, []string{"Read", "Write"}, &marks, MatrixOptions{})
+	marks := ui.NewSet[Mark]()
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		Matrix("Access", []string{"Ada", "Grace"}, []string{"Read", "Write"}, marks, MatrixOptions{}).OnChange(changed)
 	}, 500, 300)
-	before := baseline()
-	click(t, tt, "Grace, Write")
-	if !marks.Has([2]int{1, 1}) || marks.Len() != 1 {
-		t.Fatalf("marks %v", marks)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Grace, Write")
+	if !marks.PeekHas(Mark{"Grace", "Write"}) || marks.PeekLen() != 1 {
+		t.Fatalf("marks %v", marks.PeekKeys())
 	}
-	click(t, tt, "Grace, Write")
-	if marks.Len() != 0 {
-		t.Errorf("mark stayed")
+	uitest.Click(t, tt, "Grace, Write")
+	if marks.PeekLen() != 0 || *changes != 2 {
+		t.Errorf("marks %v, changed %d", marks.PeekKeys(), *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle)
+	marks.Add(Mark{"Ada", "Read"})
+	tt.Frame()
+	if !tt.Checked("Ada, Read") || *changes != 2 {
+		t.Errorf("app's mark: shown %v, changed %d", tt.Checked("Ada, Read"), *changes)
+	}
 }
 
 func TestPaginated(t *testing.T) {
-	page := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		Paginated(c, "People", who, 25, func(r, col int) { ui.Text(c, fmt.Sprintf("p%d-%d", r, col)) }, &page, PaginatedOptions{})
-	}, 500, 600)
+	var rows []int
+	for i := range 25 {
+		rows = append(rows, i)
+	}
+	key, cell := func(i int) int { return i }, func(r, col int) { ui.Text(fmt.Sprintf("p%d-%d", r, col)) }
+	page := ui.NewSignal(0)
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Paginated("People", nameAge, rows, key, cell, page, PaginatedOptions{}).OnChange(changed) }, 500, 600)
 	if !tt.HasText("p9-0") || tt.HasText("p10-0") || !tt.HasText("Page 1 of 3") {
 		t.Fatalf("page 1 %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Next page")
-	th := ui.LightTheme()
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Next page")
 	// The old page shows first; both fade by 50 ms.
 	tt.Advance(50 * time.Millisecond)
-	if page != 1 || tinted(tt, find(t, tt, "p10-0"), th.Text) {
-		t.Fatalf("page %d did not fade in: %q", page, tt.Texts())
+	if page.Peek() != 1 || tinted(tt, uitest.Find(t, tt, "p10-0"), s.Palette.Text) {
+		t.Fatalf("page %d did not fade in: %q", page.Peek(), tt.Texts())
 	}
-	settles(t, tt, "fade")
-	if !tinted(tt, find(t, tt, "p10-0"), th.Text) {
+	uitest.Settles(t, tt, "fade")
+	if !tinted(tt, uitest.Find(t, tt, "p10-0"), s.Palette.Text) {
 		t.Fatal("page 2 never showed")
 	}
-	click(t, tt, "Next page")
-	click(t, tt, "Next page")
-	if page != 2 || !tt.HasText("p24-0") {
-		t.Errorf("last page %d", page)
+	uitest.Click(t, tt, "Next page")
+	if !tt.Focused("Previous page") {
+		t.Error("the last step lost the focus")
 	}
-	cues(t, before, sound.Tick, sound.Tick)
-	panics(t, "page", func() {
-		render(func(c *ui.Context) { p := 3; Paginated(c, "x", who, 25, func(int, int) {}, &p, PaginatedOptions{}) })
-	})
+	uitest.Click(t, tt, "Next page")
+	if page.Peek() != 2 || !tt.HasText("p24-0") || *changes != 2 {
+		t.Errorf("last page %d, changed %d", page.Peek(), *changes)
+	}
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	page.Set(0)
+	tt.Frame()
+	if !tt.HasText("p0-0") || *changes != 2 {
+		t.Errorf("app's page %q, changed %d", tt.Texts(), *changes)
+	}
+	const bad = `data: Paginated "x" page 3 is not among 3`
+	rejects(t, bad, func() { Paginated("x", nameAge, rows, key, cell, ui.NewSignal(3), PaginatedOptions{}) })
+	at := ui.NewSignal(0)
+	later(t, bad, func() { Paginated("x", nameAge, rows, key, cell, at, PaginatedOptions{}) }, func() { at.Set(3) })
 }
 
 func TestDiffListAndInventory(t *testing.T) {
-	th := ui.LightTheme()
-	tt := ui.NewTester(func(c *ui.Context) {
-		DiffList(c, "Changes", []DiffItem{{ChangeAdded, "logo.svg"}, {ChangeRemoved, "old.png"}}, DiffListOptions{})
-		Inventory(c, "Stock", []Stock{{"A-1", "Bolts", 2, 100}, {"A-2", "Nuts", 90, 100}}, InventoryOptions{})
+	tt := uitest.Open(t, func() {
+		DiffList("Changes", []DiffItem{{"1", ChangeAdded, "logo.svg"}, {"2", ChangeRemoved, "old.png"}}, DiffListOptions{})
+		Inventory("Stock", []Stock{{"A-1", "Bolts", 2, 100}, {"A-2", "Nuts", 90, 100}}, InventoryOptions{})
 	}, 700, 400)
-	settles(t, tt, "lists")
+	uitest.Settles(t, tt, "lists")
 	if !tt.HasText("logo.svg") || !tt.HasText("2 / 100") {
 		t.Fatalf("shows %q", tt.Texts())
 	}
-	if !tinted(tt, find(t, tt, "Added"), th.Success) {
+	if !tinted(tt, uitest.Find(t, tt, "Added"), s.Palette.Success) {
 		t.Error("added mark is not green")
 	}
-	b, n := find(t, tt, "Bolts"), find(t, tt, "Nuts")
-	if band(tt, b.Y-4, b.Y+b.H+4, th.Danger) == 0 || band(tt, n.Y-4, n.Y+n.H+4, th.Success) == 0 {
+	if band(tt, uitest.Find(t, tt, "Bolts"), s.Palette.Danger) == 0 || band(tt, uitest.Find(t, tt, "Nuts"), s.Palette.Success) == 0 {
 		t.Error("stock bars are not colored by level")
 	}
-	panics(t, "over", func() {
-		render(func(c *ui.Context) { Inventory(c, "x", []Stock{{"a", "b", 5, 4}}, InventoryOptions{}) })
-	})
-	panics(t, "kind", func() {
-		render(func(c *ui.Context) { DiffList(c, "x", []DiffItem{{9, "a"}}, DiffListOptions{}) })
-	})
+	rejects(t, `data: Inventory "x" counts need 0 to a positive Max`, func() { Inventory("x", []Stock{{"a", "b", 5, 4}}, InventoryOptions{}) })
+	rejects(t, `data: DiffList "x" items need text and a known change`, func() { DiffList("x", []DiffItem{{"1", 9, "a"}}, DiffListOptions{}) })
 }

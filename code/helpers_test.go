@@ -2,54 +2,25 @@ package code
 
 import (
 	"bytes"
-	"image/color"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// open shows view 10 DIP in, at rest.
+func open(t *testing.T, w, h float32, view func()) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, uitest.Padded(view), w, h)
+	uitest.Rests(t, tt, "view")
+	return tt
 }
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
+// rejects checks that building view panics with want.
+func rejects(t *testing.T, want string, view func()) {
 	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
-}
-
-func click(t *testing.T, tt *ui.Tester, s string) {
-	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
-	}
-	tt.Frame()
-}
-
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
-}
-
-func render(view func(c *ui.Context)) { ui.Render(view, 500, 400, 1) }
-
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
+	uitest.Panics(t, want, func() { ui.Render(view, 500, 400, 1) })
 }
 
 // moves reports whether the frame changes over d.
@@ -59,36 +30,37 @@ func moves(tt *ui.Tester, d time.Duration) bool {
 	return !bytes.Equal(a, tt.Image().Pix)
 }
 
-// baseline fills Recent with Warning, which code never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
+// shows checks that every text is shown.
+func shows(t *testing.T, tt *ui.Tester, texts ...string) {
 	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
+	for _, s := range texts {
+		if !tt.HasText(s) {
+			t.Errorf("%q not shown in %q", s, tt.Texts())
 		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
 	}
 }
 
-func near(a, b uint8) bool { return a-b < 24 || b-a < 24 }
-
-// at reports whether the pixel there is near c.
-func at(tt *ui.Tester, x, y float32, c color.RGBA) bool {
-	p := tt.Image().RGBAAt(int(x), int(y))
-	return near(p.R, c.R) && near(p.G, c.G) && near(p.B, c.B)
+// hides checks that no text is shown.
+func hides(t *testing.T, tt *ui.Tester, texts ...string) {
+	t.Helper()
+	for _, s := range texts {
+		if tt.HasText(s) {
+			t.Errorf("%q still shown in %q", s, tt.Texts())
+		}
+	}
 }
 
-func rgba(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+// outside checks an app change: new look, no OnChange.
+func outside(t *testing.T, tt *ui.Tester, changed *int, set func()) {
+	t.Helper()
+	was := *changed
+	before := bytes.Clone(tt.Image().Pix)
+	set()
+	tt.Advance(2 * time.Second)
+	if *changed != was {
+		t.Errorf("the app's own change fired OnChange %d times", *changed-was)
+	}
+	if bytes.Equal(before, tt.Image().Pix) {
+		t.Error("the app's own change does not show")
+	}
+}

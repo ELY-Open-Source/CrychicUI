@@ -4,75 +4,60 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestTimelineStationaryTrack(t *testing.T) {
-	tasks := []TimelineTask{{Title: "Task", Start: 0.1, End: 0.11}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Timeline(c, &tasks, TimelineOptions{}) }), 700, 220)
-	settles(t, tt)
-	r, _ := tt.Find("Task")
-	before := baseline()
-	x, y := r.X+r.W+50, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Release(x, y)
+	tasks := list(TimelineTask{ID: "a", Title: "Task", Start: 0.1, End: 0.11})
+	tt := open(t, func() { Timeline(tasks, TimelineOptions{}) }, 700, 220)
+	before := uitest.Baseline()
+	at := onTrack(uitest.Find(t, tt, "Task"), 50)
+	tt.PressButton(at, 0, 1)
+	tt.ReleaseButton(at, 0)
 	tt.Frame()
-	if tasks[0].End != 0.11 {
-		t.Errorf("stationary press resized to %v", tasks[0].End)
+	if tasks.Peek()[0].End != 0.11 {
+		t.Errorf("stationary press resized to %v", tasks.Peek()[0].End)
 	}
-	cues(t, before)
+	uitest.Cues(t, before)
 }
 
 func TestBoardDuplicateSourceIndex(t *testing.T) {
-	lanes := []Lane{{Title: "A", Cards: []Task{{ID: "f1", Title: "Fix"}, {ID: "o", Title: "Other"}, {ID: "f3", Title: "Fix"}}}, {Title: "B"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Board(c, &lanes, BoardOptions{}) }), 700, 400)
-	settles(t, tt)
-	var r ui.Rect
-	first, _ := tt.Find("Fix")
-	other, _ := tt.Find("Other")
-	r = other
-	r.Y = other.Y + (other.Y - first.Y)
-	zone, _ := tt.Find("B")
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Move(zone.X+zone.W/2, zone.Y+zone.H+20)
-	tt.Release(zone.X+zone.W/2, zone.Y+zone.H+20)
-	tt.Frame()
-	if len(lanes[0].Cards) != 2 || lanes[0].Cards[0].ID != "f1" || lanes[0].Cards[1].ID != "o" || lanes[1].Cards[0].ID != "f3" {
-		t.Errorf("wrong duplicate removed: %v", lanes[0].Cards)
+	lanes := list(Lane{ID: "a", Title: "A", Cards: []Task{{ID: "f1", Title: "Fix"}, {ID: "o", Title: "Other"}, {ID: "f3", Title: "Fix"}}},
+		Lane{ID: "b", Title: "B"})
+	tt := open(t, func() { Board(lanes, BoardOptions{}) }, 700, 400)
+	first, other := uitest.Find(t, tt, "Fix"), uitest.Find(t, tt, "Other")
+	third := other
+	third.Y = other.Y + (other.Y - first.Y)
+	drag(tt, center(third), below(uitest.Find(t, tt, "B")))
+	now := lanes.Peek()
+	if len(now[0].Cards) != 2 || now[0].Cards[0].ID != "f1" || now[0].Cards[1].ID != "o" || len(now[1].Cards) != 1 || now[1].Cards[0].ID != "f3" {
+		t.Errorf("wrong duplicate removed: %v", now)
 	}
 }
 
 func TestSprintHeaderNextChange(t *testing.T) {
-	now := time.Now()
-	midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
-	start, end := now.Add(-24*time.Hour), midnight.AddDate(0, 0, 1).Add(time.Hour)
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SprintHeader(c, "Sprint 1", start, end, SprintHeaderOptions{})
-	}), 500, 180)
-	tt.Frame()
-	if !tt.HasText("2 days left") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	tt.Advance(midnight.Sub(now) + time.Minute)
-	if !tt.HasText("1 day left") {
-		t.Errorf("after midnight: texts %q", tt.Texts())
-	}
+	midnight := time.Date(epoch.Year(), epoch.Month(), epoch.Day()+1, 0, 0, 0, 0, epoch.Location())
+	start, end := epoch.Add(-24*time.Hour), midnight.AddDate(0, 0, 1).Add(time.Hour)
+	tt := fresh(t, func() { SprintHeader("Sprint 1", start, end, SprintHeaderOptions{}) }, 500, 180)
+	has(t, tt, "2 days left")
+	tt.Advance(midnight.Sub(epoch) + time.Minute)
+	has(t, tt, "1 day left")
 }
 
 func TestTimeTrackerResume(t *testing.T) {
-	running, total := false, time.Duration(0)
-	tt := ui.NewTester(padded(func(c *ui.Context) { TimeTracker(c, &running, &total, TimeTrackerOptions{}) }), 500, 180)
-	settles(t, tt)
+	running, total := ui.NewSignal(false), ui.NewSignal(time.Duration(0))
+	tt := open(t, func() { TimeTracker(running, total, TimeTrackerOptions{}) }, 500, 180)
 	click(t, tt, "Start")
 	tt.Advance(100 * time.Millisecond)
 	click(t, tt, "Stop")
-	previous := total
+	previous := total.Peek()
 	tt.Advance(time.Second)
-	running = true
+	running.Set(true)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	click(t, tt, "Stop")
-	if total > previous+time.Second {
-		t.Errorf("resumed total %v previous %v", total, previous)
+	if total.Peek() <= previous || total.Peek() > previous+time.Second {
+		t.Errorf("resumed total %v previous %v", total.Peek(), previous)
 	}
 }

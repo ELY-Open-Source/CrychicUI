@@ -2,10 +2,12 @@ package overlay
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,16 +27,17 @@ type EmojiPickerOptions struct {
 }
 
 // EmojiPicker is a searchable grid of emoji by group.
-func EmojiPicker(c *ui.Context, label string, groups []EmojiGroup, chosen *string, o EmojiPickerOptions) ui.Element {
+func EmojiPicker(label string, groups []EmojiGroup, chosen *ui.Signal[string], o EmojiPickerOptions) ui.Element {
 	if label == "" || len(groups) == 0 || chosen == nil {
 		panic(fmt.Sprintf("overlay: EmojiPicker %q needs groups and a choice", label))
 	}
-	names, titles := map[string]bool{}, map[string]bool{}
+	names, sets := map[string]bool{}, map[string][]Emoji{}
+	var titles []string
 	for _, g := range groups {
-		if g.Title == "" || titles[g.Title] || len(g.Emoji) == 0 {
+		if g.Title == "" || sets[g.Title] != nil || len(g.Emoji) == 0 {
 			panic(fmt.Sprintf("overlay: EmojiPicker %q groups need unique titles and emoji", label))
 		}
-		titles[g.Title] = true
+		titles, sets[g.Title] = append(titles, g.Title), g.Emoji
 		for _, e := range g.Emoji {
 			if e.Char == "" || e.Name == "" || names[e.Name] {
 				panic(fmt.Sprintf("overlay: EmojiPicker %q emoji need a character and a unique name", label))
@@ -43,58 +46,48 @@ func EmojiPicker(c *ui.Context, label string, groups []EmojiGroup, chosen *strin
 		}
 	}
 	def(&o.Empty, "No emoji found")
-	t := c.Theme()
-	root := ui.Column(c).Width(t.Space(80)).Gap(t.Space(2))
-	query := ui.Local(root, "query", func() string { return "" })
-	shown := *chosen
-	root.Children(func() {
-		ui.SearchField(c, query).Label(label).FillWidth()
-		q := strings.ToLower(strings.TrimSpace(*query))
-		ui.Scroll(c).FillWidth().MaxHeight(t.Space(64)).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				found := false
-				for g, grp := range groups {
-					var hits []Emoji
-					for _, e := range grp.Emoji {
-						if strings.Contains(strings.ToLower(e.Name), q) {
-							hits = append(hits, e)
-						}
-					}
-					if len(hits) == 0 {
-						continue
-					}
-					found = true
-					c.Key(grp.Title)
-					ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-						kit.Muted(c, grp.Title).Bold().FontSize(t.Rem(0.75))
-						ui.Row(c).Wrap().Gap(t.Space(0.5)).FocusGroup(ui.Horizontal).Children(func() {
-							for _, e := range hits {
-								c.Key(e.Name)
-								b := kit.Press(ui.ButtonBase(c).Label(e.Name).Tooltip(e.Name).Size(t.Space(9), t.Space(9)).Center().Radius(t.Radius))
-								bg := t.SurfaceHover.Alpha(unit(b.Hovered()))
-								if e.Char == shown {
-									bg = t.Accent.Alpha(0.16)
-								}
-								b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-									glyph := ui.Text(c, e.Char).FontSize(t.Rem(1.3))
-									s := 1 + 0.2*glyph.AnimateTo("grow", unit(b.Hovered()), ui.Bouncy)
-									glyph.Scale(s, s)
-								})
-								if b.Clicked() {
-									*chosen = e.Char
+	query := ui.NewSignal("")
+	hits := func(title string) []Emoji {
+		q := strings.ToLower(strings.TrimSpace(query.Get()))
+		return slices.DeleteFunc(slices.Clone(sets[title]), func(e Emoji) bool { return !strings.Contains(strings.ToLower(e.Name), q) })
+	}
+	found := func() []string {
+		return slices.DeleteFunc(slices.Clone(titles), func(t string) bool { return len(hits(t)) == 0 })
+	}
+	root := ui.Column().BaseStyle(s.Width(320), s.Gap(8))
+	return root.Children(func() {
+		ui.SearchField(query).Label(label).Style(filled)
+		ui.Column().BaseStyle(s.MaxHeight(256), s.Gap(8)).Style(filled, s.Overflow(s.Scroll)).Children(func() {
+			ui.For(found, same, func(title string) {
+				ui.Column().BaseStyle(s.Gap(4), s.NoShrink(true)).Style(filled).Children(func() {
+					kit.Muted(title).Style(bold, s.FontSize(kit.Rem(0.75)))
+					ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Wrap(true), s.Gap(2)).FocusGroup(ui.Horizontal).Children(func() {
+						ui.For(func() []Emoji { return hits(title) }, func(e Emoji) string { return e.Name }, func(e Emoji) {
+							emoji(e, chosen, func() {
+								if chosen.Peek() != e.Char {
+									chosen.Set(e.Char)
 									root.SetChanged()
-									sound.Play(sound.Select)
-									kit.Log("EmojiPicker", "chose", "group", g)
 								}
-							}
+								sound.Play(sound.Select)
+								kit.Log("EmojiPicker", "chose", "group", slices.Index(titles, title))
+							})
 						})
 					})
-				}
-				if !found {
-					kit.Muted(c, o.Empty).Padding(t.Space(3)).Key("empty").Transition(kit.Enter)
-				}
+				})
+			})
+			ui.Show(func() bool { return len(found()) == 0 }, func() {
+				kit.Muted(o.Empty).BaseStyle(s.Padding(12)).Style(kit.Enter)
 			})
 		})
 	})
-	return root
+}
+
+var bouncy = ui.Animate(&ui.Transition{Animation: ui.Bouncy})
+
+func emoji(e Emoji, chosen *ui.Signal[string], pick func()) {
+	on := s.Background(s.Palette.Accent.Alpha(0.16))
+	square(e.Name, 36).Group().Style(hovered, s.Radius(kit.Radius(1)), s.When(func() bool { return chosen.Get() == e.Char }, on, s.Hover(on))).
+		OnClick(pick).Children(func() {
+		ui.Text(e.Char).Style(bouncy, s.FontSize(kit.Rem(1.3)), s.GroupHover(s.Scale(1.2)))
+	})
 }

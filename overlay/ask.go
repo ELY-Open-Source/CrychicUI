@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,49 +15,42 @@ import (
 type asking struct {
 	component, title, label, cancel, submit string
 	// rename selects the name's stem and needs a change.
-	rename bool
+	rename   bool
+	onAction func(id string)
+	onClose  func()
 }
 
 // ask is a one-line dialog submitting a draft.
-func ask(c *ui.Context, a asking, value *string, open *bool) (root, send ui.Element) {
-	t := c.Theme()
-	root = ui.Box(c)
-	draft := ui.Local(root, "draft", func() string { return *value })
-	was := ui.Local(root, "was", func() bool { return false })
-	opening := *open && !*was
-	if opening {
-		*draft = *value
-	}
-	*was = *open
-	if dialog(c, open, t.Space(100), func() {
-		ui.Text(c, a.title).Bold().FontSize(t.Rem(1.1))
-		field := ui.TextInput(c, draft).Label(a.label).FillWidth().AutoFocus()
-		if opening && a.rename {
-			end := utf8.RuneCountInString(*draft)
-			if dot := strings.LastIndex(*draft, "."); dot > 0 {
-				end = utf8.RuneCountInString((*draft)[:dot])
-			}
-			field.SetTextSelection(0, end)
+func ask(a asking, value *ui.Signal[string], open *ui.Signal[bool]) {
+	moved(open.Get, a.component)
+	dialog(open, a.onClose, a.title, 400, func() {
+		draft := ui.NewSignal(value.Peek())
+		ok := func() bool {
+			return strings.TrimSpace(draft.Get()) != "" && (!a.rename || draft.Get() != value.Get())
 		}
-		ok := strings.TrimSpace(*draft) != "" && (!a.rename || *draft != *value)
-		submitted := false
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Justify(ui.End).Children(func() {
-			if button.Ghost(c, a.cancel).Clicked() {
-				*open = false
-				root.SetChanged()
+		submit := func() {
+			if !ok() {
+				return
 			}
-			send = primary(c, a.submit, t.Accent, t.AccentText).Disabled(!ok)
-			submitted = ok && (send.Clicked() || field.Submitted())
-		})
-		if submitted {
-			*value, *open = *draft, false
-			root.SetChanged()
+			value.Set(draft.Peek())
+			open.Set(false)
 			sound.Play(sound.Success)
-			kit.Log(a.component, "submitted", "length", len(*value))
+			kit.Log(a.component, "submitted", "length", len(value.Peek()))
+			tell(a.onAction, "submit")
 		}
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	moved(root, *open, a.component)
-	return root, send
+		ui.Text(a.title).Style(bold, s.FontSize(kit.Rem(1.1)))
+		field := ui.TextInput(draft).OnSubmit(submit)
+		ignoreHeld(field.Label(a.label).Style(filled).AutoFocus())
+		if a.rename {
+			name := draft.Peek()
+			if dot := strings.LastIndex(name, "."); dot > 0 {
+				name = name[:dot]
+			}
+			field.SetTextSelection(0, utf8.RuneCountInString(name))
+		}
+		ui.Box().BaseStyle(atEnd).Style(filled).Children(func() {
+			button.Ghost(a.cancel, closer(open, a.onClose))
+			primary(a.submit, accent, submit).Disabled(func() bool { return !ok() })
+		})
+	})
 }

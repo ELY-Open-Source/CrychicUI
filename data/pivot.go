@@ -2,7 +2,6 @@ package data
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
@@ -22,69 +21,87 @@ type PivotOptions struct {
 	Total, Format string
 }
 
+// pivotTable is records summed by row and column.
+type pivotTable struct {
+	rows, cols []string
+	sums       map[[2]string]float64
+}
+
+// total sums row ("" all) over col ("" all).
+func (p pivotTable) total(row, col string) float64 {
+	sum := 0.0
+	for _, r := range p.rows {
+		for _, c := range p.cols {
+			if (row == "" || r == row) && (col == "" || c == col) {
+				sum += p.sums[[2]string{r, c}]
+			}
+		}
+	}
+	return sum
+}
+
 // Pivot sums records by row and column.
-func Pivot(c *ui.Context, label string, records []Record, o PivotOptions) ui.Element {
-	if label == "" || len(records) == 0 {
-		panic(fmt.Sprintf("data: Pivot %q needs records", label))
+func Pivot[V ui.ListValue[Record]](label string, records V, o PivotOptions) ui.Element {
+	name := who("Pivot", label)
+	read := kit.List[Record](records)
+	if label == "" || read == nil || len(ui.Untrack(read)) == 0 {
+		panic(name + " needs records")
 	}
 	def(&o.Total, "Total")
 	def(&o.Format, "%.0f")
-	var rows, cols []string
-	sums := map[[2]string]float64{}
-	for _, r := range records {
-		if r.Row == "" || r.Col == "" || math.IsNaN(r.Value) || math.IsInf(r.Value, 0) {
-			panic(fmt.Sprintf("data: Pivot %q records need a row, a column and a finite value", label))
-		}
-		if !slices.Contains(rows, r.Row) {
-			rows = append(rows, r.Row)
-		}
-		if !slices.Contains(cols, r.Col) {
-			cols = append(cols, r.Col)
-		}
-		sums[[2]string{r.Row, r.Col}] += r.Value
-	}
-	t := c.Theme()
-	heads := []Column{{Title: label, Width: t.Space(32)}}
-	for _, col := range cols {
-		heads = append(heads, Column{Title: col, End: true})
-	}
-	heads = append(heads, Column{Title: o.Total, End: true})
-	// total sums row ("" all) over col (-1 all).
-	total := func(row string, col int) float64 {
-		s := 0.0
-		for _, r := range rows {
-			for j, name := range cols {
-				if (row == "" || r == row) && (col < 0 || j == col) {
-					s += sums[[2]string{r, name}]
-				}
+	now := ui.NewMemoFunc(func() pivotTable {
+		p := pivotTable{sums: map[[2]string]float64{}}
+		for _, r := range read() {
+			if r.Row == "" || r.Col == "" || !finite64(r.Value) {
+				panic(name + " records need a row, a column and a finite value")
 			}
+			if !slices.Contains(p.rows, r.Row) {
+				p.rows = append(p.rows, r.Row)
+			}
+			if !slices.Contains(p.cols, r.Col) {
+				p.cols = append(p.cols, r.Col)
+			}
+			p.sums[[2]string{r.Row, r.Col}] += r.Value
 		}
-		return s
-	}
-	root := frame(c, label)
-	root.Children(func() {
-		head(c, root, "Pivot", heads, nil, nil)
-		for r, name := range append(slices.Clone(rows), "") {
-			c.Key(r)
-			line(c, hovered(c, false), heads, nil, func(col int) {
-				text := ""
-				switch {
-				case col == 0 && name == "":
-					text = o.Total
-				case col == 0:
-					text = name
-				case col == len(heads)-1:
-					text = fmt.Sprintf(o.Format, total(name, -1))
-				default:
-					text = fmt.Sprintf(o.Format, total(name, col-1))
+		return p
+	}, nil)
+	// Sums change in place; new rows or columns remake it.
+	return table(label).Children(func() {
+		ui.DynamicOn(func() string { return fmt.Sprintf("%q %q", now.Get().rows, now.Get().cols) }, func(string) {
+			at := now.Peek()
+			cols := []slot{{Column{Title: label}, 32}}
+			for _, col := range at.cols {
+				cols = append(cols, slot{Column: Column{Title: col, End: true}})
+			}
+			cols = append(cols, slot{Column: Column{Title: o.Total, End: true}})
+			ui.Column().Style(filled).Children(func() {
+				head(cols, nil)
+				for r, row := range append(slices.Clone(at.rows), "") {
+					line(cols, nil, func(col int) {
+						cell := func() string {
+							of := ""
+							if col > 0 && col <= len(at.cols) {
+								of = at.cols[col-1]
+							}
+							return fmt.Sprintf(o.Format, now.Get().total(row, of))
+						}
+						var text ui.Element
+						switch {
+						case col > 0:
+							text = ui.Text(cell)
+						case row == "":
+							text = ui.Text(o.Total)
+						default:
+							text = ui.Text(row)
+						}
+						text.Style(single)
+						if row == "" || col == len(cols)-1 {
+							text.Style(bold)
+						}
+						kit.Arrive(text, kit.From{Fade: 1}, time.Duration(r+col)*25*time.Millisecond)
+					}).Style(tinting)
 				}
-				cell := ui.Text(c, text).SingleLine()
-				if name == "" || col == len(heads)-1 {
-					cell.Bold()
-				}
-				kit.Arrive(cell, ui.Pose{Fade: 1}, time.Duration(r+col)*25*time.Millisecond)
 			})
-		}
+		})
 	})
-	return root
 }

@@ -2,60 +2,84 @@ package desktop
 
 import (
 	"fmt"
-	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// PrefTab is a preferences pane's name and icon.
-type PrefTab struct{ Name, Icon string }
+// PrefTab is a preferences pane; its ID lasts.
+type PrefTab struct{ ID, Name, Icon string }
+
+func prefID(t PrefTab) string { return t.ID }
+
+var (
+	prefsBase = s.Of(across, s.Gap(4), s.Padding(0, 12, 8, 12))
+	prefBase  = s.Of(middle, s.Padding(6, 10))
+	prefLook  = s.Of(kept, muted, hovers(s.Palette.Border, 0.5), s.Checked(s.Background(s.Palette.Border), s.TextColor(s.Palette.Accent)))
+)
 
 // Preferences is a window of icon tabs; cue Select.
-func Preferences(c *ui.Context, tabs []PrefTab, picked *int, body func()) ui.Element {
-	names := make([]string, len(tabs))
-	for i, tb := range tabs {
-		if tb.Icon == "" {
-			panic(fmt.Sprintf("desktop: Preferences tab %q needs an icon", tb.Name))
+func Preferences[V ui.ListValue[PrefTab]](tabs V, picked *ui.Signal[string], body func(tab string)) ui.Element {
+	bad := func(n int) string {
+		return fmt.Sprintf("desktop: Preferences needs tabs, a picked one and a body, got %d tabs", n)
+	}
+	read := listed("Preferences", "tabs", tabs, func(all []PrefTab) {
+		for _, tb := range all {
+			if tb.Icon == "" {
+				panic(fmt.Sprintf("desktop: Preferences tab %q needs an icon", tb.Name))
+			}
 		}
-		names[i] = tb.Name
+		unique("Preferences", column(all, func(tb PrefTab) string { return tb.Name }))
+		unique("Preferences", column(all, prefID))
+	})
+	if picked == nil || body == nil {
+		panic(bad(len(ui.Untrack(read))))
 	}
-	unique("Preferences", names)
-	if len(tabs) == 0 || picked == nil || *picked < 0 || *picked >= len(tabs) || body == nil {
-		panic(fmt.Sprintf("desktop: Preferences needs tabs, a picked one and a body, got %d tabs", len(tabs)))
-	}
-	t := c.Theme()
-	root := window(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Column(c).FillWidth().Background(t.SurfaceHover).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			titleBar(c, tabs[*picked].Name, true, nil)
-			ui.ScrollHorizontal(c).FillWidth().Role(ui.RoleTabList).Children(func() {
-				ui.Row(c).Gap(t.Space(1)).Padding(0, t.Space(3), t.Space(2), t.Space(3)).Children(func() {
-					for i, tb := range tabs {
-						c.Key(strconv.Quote(tb.Name))
-						on := i == *picked
-						b := kit.Press(ui.ButtonBase(c).Label(tb.Name).Role(ui.RoleTab).Checked(on).Shrink(0).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius))
-						b.Background(b.AnimateColor("bg", t.Border.Alpha(0.5*unit(b.Hovered())).Mix(t.Border, unit(on)), ui.Snappy))
-						ink := t.TextMuted.Mix(t.Accent, unit(on))
-						b.Children(func() {
-							ui.Column(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-								glyph(c, tb.Icon, 20).TextColor(b.AnimateColor("ink", ink, ui.Snappy))
-								ui.Text(c, tb.Name).FontSize(t.Rem(0.7)).TextColor(t.Text.Mix(t.Accent, unit(on))).Shrink(0).MaxWidth(t.Space(24)).SingleLine()
-							})
-						})
-						if b.Clicked() && !on {
-							*picked = i
+	ui.Effect(func() {
+		if all := read(); place(all, prefID, picked.Get()) < 0 {
+			panic(bad(len(all)))
+		}
+	})
+	root := window().Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Column().Style(filled, bar, under).Children(func() {
+			titleBar(func() string {
+				tab, _ := find(read(), prefID, picked.Get())
+				return tab.Name
+			}, always(true))
+			ui.ScrollView().Style(filled, s.Direction(s.Horizontal), s.Overflow(s.ScrollX)).Role(ui.RoleTabList).Children(func() {
+				ui.Row().BaseStyle(prefsBase).Children(func() {
+					each(read, prefID, func(id string, tab func() PrefTab) {
+						prefTab(tab, func() bool { return picked.Get() == id }).OnClick(func() {
+							if picked.Peek() == id {
+								return
+							}
+							picked.Set(id)
 							root.SetChanged()
 							sound.Play(sound.Select)
-							kit.Log("Preferences", "pane", "index", i)
-						}
-					}
+							kit.Log("Preferences", "pane", "index", place(ui.Untrack(read), prefID, id))
+						})
+					})
 				})
 			})
 		})
-		c.Key(strconv.Quote(tabs[*picked].Name))
-		kit.Arrive(ui.Column(c).FillWidth().Padding(t.Space(5)), ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(body)
+		ui.DynamicOn(picked.Get, func(id string) {
+			pane := ui.Column().BaseStyle(s.Padding(20)).Style(filled)
+			kit.Arrive(pane, kit.From{Y: 4, Fade: 1}, 0).Children(func() { body(id) })
+		})
 	})
-	return root
+}
+
+func prefTab(tab func() PrefTab, on func() bool) ui.Element {
+	name := func() string { return tab().Name }
+	b := kit.Press(ui.ButtonBase().BaseStyle(prefBase).Label(name).Role(ui.RoleTab).Checked(on).Style(prefLook, rounded(1)))
+	return b.Children(func() {
+		ui.Column().BaseStyle(centered, s.Gap(4)).Children(func() {
+			glyph(func() string { return tab().Icon }, 20)
+			ui.Text(name).BaseStyle(s.MaxWidth(96)).
+				Style(rem(0.7), hugging, s.TextColor(s.Palette.Text), s.When(on, s.TextColor(s.Palette.Accent)))
+		})
+	})
 }

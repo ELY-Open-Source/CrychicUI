@@ -4,9 +4,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,33 +16,38 @@ type DropOverlayOptions struct {
 	Text string
 }
 
-// DropOverlay veils content while files drag over it.
-func DropOverlay(c *ui.Context, files *[]string, o DropOverlayOptions, content func()) ui.Element {
-	root := ui.Box(c)
-	return dropOverlay(c, root, files, o, content, root.FileDragOver(), root.DroppedFiles())
-}
+// bob lifts the arrow and lets it down again.
+var bob = []ui.Keyframe{{}, {At: 600 * time.Millisecond, Value: -4, Ease: ui.EaseInOut}, {At: 1200 * time.Millisecond, Ease: ui.EaseInOut}}
 
-// dropOverlay builds DropOverlay from what the window reports.
-func dropOverlay(c *ui.Context, root ui.Element, files *[]string, o DropOverlayOptions, content func(), over bool, got []string) ui.Element {
+// DropOverlay veils content while files drag over it.
+func DropOverlay(files *ui.Signal[[]string], o DropOverlayOptions, content func()) ui.Element {
 	if files == nil || content == nil {
 		panic("overlay: DropOverlay needs files and content")
 	}
 	def(&o.Text, "Drop files here")
-	t := c.Theme()
-	if len(got) > 0 {
-		*files = slices.Clone(got)
+	c, dragged := ui.Current(), ui.NewSignal(false)
+	root := ui.Box()
+	root.OnFileDragOver(dragged.Set).OnFileDrop(func(got []string) {
+		if len(got) == 0 {
+			return
+		}
+		files.Set(slices.Clone(got))
 		root.SetChanged()
 		sound.Play(sound.Drop)
 		kit.Log("DropOverlay", "dropped", "count", len(got))
+	})
+	moved(dragged.Get, "DropOverlay")
+	faint := func() s.Color {
+		t := c.Theme()
+		return t.Resolve(t.Background).Mix(t.Resolve(t.Accent), 0.1)
 	}
-	cover(c, root, over, 0, content, func() {
-		ui.Column(c).FillWidth().FillHeight().Center().Gap(t.Space(2)).Padding(t.Space(4)).Radius(t.Radius).
-			Background(t.Background.Mix(t.Accent, 0.1)).Border(1, t.Accent).Children(func() {
-			up := ui.Icon(c, icon.Must("upload")).Size(16, 16).TextColor(t.Accent)
-			up.Translate(0, -t.Space(1)*up.Loop("bob", 1200*time.Millisecond, ui.Bounce(ui.EaseInOut)))
-			ui.Text(c, o.Text).Bold().TextColor(t.Accent)
+	return root.Children(func() {
+		cover(dragged.Get, sharp, content, func() {
+			ui.Column().BaseStyle(veilBase).Style(filled, s.Height(s.Fill), s.Radius(kit.Radius(1)), s.Background(faint), s.BorderWidth(1),
+				s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Accent)).Children(func() {
+				glyph("upload").Style(ui.LivePose(ui.AnimatedPose{Y: ui.Keyframes(bob, ui.KeyframeOptions{Repeat: ui.RepeatForever})}))
+				ui.Text(o.Text).Style(bold)
+			})
 		})
 	})
-	moved(root, over, "DropOverlay")
-	return root
 }

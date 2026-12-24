@@ -4,76 +4,95 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // WorkloadPerson is a load; 1 is full capacity.
 type WorkloadPerson struct {
-	Name, Role string
-	Load       float64
+	ID, Name, Role string
+	Load           float64
 }
 
 // WorkloadOptions word the card.
 type WorkloadOptions struct{ Title, Over, Balanced string }
 
 // Workload shows people with load bars.
-func Workload(c *ui.Context, people []WorkloadPerson, o WorkloadOptions) ui.Element {
+func Workload[V ui.ListValue[WorkloadPerson]](team V, o WorkloadOptions) ui.Element {
 	def(&o.Title, "Workload")
 	def(&o.Over, "%d over capacity")
 	def(&o.Balanced, "Balanced")
-	if len(people) == 0 {
-		panic(fmt.Sprintf("project: Workload %q needs people", o.Title))
+	bad := fmt.Sprintf("project: Workload %q needs people", o.Title)
+	read := kit.List[WorkloadPerson](team)
+	if read == nil {
+		panic(bad)
 	}
-	names := make([]string, len(people))
-	over := 0
-	for i, person := range people {
-		if person.Load < 0 || person.Load > 2 || !finite(person.Load) {
-			panic(fmt.Sprintf("project: Workload %q has load %v for %q", o.Title, person.Load, person.Name))
+	id := func(p WorkloadPerson) string { return p.ID }
+	now := ui.NewMemoFunc(func() []WorkloadPerson {
+		all := read()
+		if len(all) == 0 {
+			panic(bad)
 		}
-		names[i] = person.Name
-		if person.Load > 1 {
-			over++
-		}
-	}
-	unique("Workload", names)
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "gauge", o.Title, func() {
-			if over > 0 {
-				kit.Chip(c, fmt.Sprintf(o.Over, over), t.Danger)
-			} else {
-				kit.Chip(c, o.Balanced, t.Success)
+		names := make([]string, len(all))
+		for i, p := range all {
+			if p.Load < 0 || p.Load > 2 || !finite(p.Load) {
+				panic(fmt.Sprintf("project: Workload %q has load %v for %q", o.Title, p.Load, p.Name))
 			}
-		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, person := range people {
-				c.Key(person.Name)
-				ink := t.Accent
-				switch {
-				case person.Load > 1:
-					ink = t.Danger
-				case person.Load >= 0.85:
-					ink = t.Warning
+			names[i] = p.Name
+		}
+		unique("Workload", names)
+		kit.Unique(all, id, fmt.Sprintf("project: Workload %q", o.Title))
+		return all
+	}, nil)
+	over := func() (n int) {
+		for _, p := range now.Get() {
+			if p.Load > 1 {
+				n++
+			}
+		}
+		return n
+	}
+	return card().Children(func() {
+		kit.CardHead("gauge", o.Title, func() {
+			kit.Chip(func() string {
+				if n := over(); n > 0 {
+					return fmt.Sprintf(o.Over, n)
 				}
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center)
-				kit.Stagger(c, list, row, i).Children(func() {
-					display.Avatar(c, person.Name, nil).Size(t.Space(8), t.Space(8)).FontSize(t.Rem(0.65))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, person.Name).FontSize(t.Rem(0.8)).Bold().MinWidth(0).SingleLine()
-							kit.Muted(c, person.Role).FontSize(t.Rem(0.7)).Grow(1).MinWidth(0).SingleLine()
-							kit.Numeric(c, fmt.Sprintf("%.0f%%", math.Round(person.Load*100))).FontSize(t.Rem(0.75)).Bold().
-								TextColor(row.AnimateColor("ink", ink, ui.Snappy)).Shrink(0)
+				return o.Balanced
+			}, func() s.Color {
+				if over() > 0 {
+					return s.Palette.Danger
+				}
+				return s.Palette.Success
+			})
+		})
+		ui.Column().BaseStyle(s.Gap(12), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(_ string, person func() WorkloadPerson) {
+				name, load := func() string { return person().Name }, func() float64 { return person().Load }
+				ink := func() s.Color {
+					switch v := load(); {
+					case v > 1:
+						return s.Palette.Danger
+					case v >= 0.85:
+						return s.Palette.Warning
+					}
+					return s.Palette.Accent
+				}
+				arrive(ui.Box().BaseStyle(across, s.Gap(10)).Style(filled)).Children(func() {
+					face(name, 8, 0.65)
+					ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+						ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+							ui.Text(name).Style(rem(0.8), bold, s.MinWidth(0), s.SingleLine(true))
+							kit.Muted(func() string { return person().Role }).Style(rem(0.7), restLine)
+							kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", math.Round(load()*100)) }).
+								Style(rem(0.75), bold, kept, eased, s.TextColor(ink))
 						})
-						progress(c, min(1, person.Load), ink)
+						progress(name, func() float64 { return min(1, load()) }, ink)
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
 }

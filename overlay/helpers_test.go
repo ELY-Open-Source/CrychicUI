@@ -1,71 +1,52 @@
 package overlay
 
 import (
-	"slices"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
+// bump returns a func that counts its calls into n.
+func bump(n *int) func() { return func() { *n++ } }
+
+// heard counts the IDs reported into n.
+func heard(n *int) func(string) { return func(string) { *n++ } }
+
+// panics checks that view panics with the whole text.
+func panics(t *testing.T, text string, view func()) {
 	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
+	uitest.Panics(t, text, func() { ui.NewTester(view, 400, 600) })
 }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
-	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
-	}
+func middle(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
+
+// block is a labeled button of a fixed size.
+func block(label string, w, h float32) ui.Element {
+	return ui.ButtonBase().Label(label).Style(s.Width(w), s.Height(h))
+}
+
+// toggle is a button turning open for a test overlay.
+func toggle(label string, open *ui.Signal[bool]) ui.Element {
+	return block(label, 100, 32).OnClick(func() { open.Set(!open.Peek()) }).Children(func() { ui.Text(label) })
+}
+
+// turn sets open from the app and draws a frame.
+func turn(tt *ui.Tester, open *ui.Signal[bool], on bool) {
+	open.Set(on)
 	tt.Frame()
 }
 
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
+// is reports whether the pixel there has color c.
+func is(tt *ui.Tester, x, y float32, c s.Color) bool {
+	p := tt.Image().RGBAAt(int(x), int(y))
+	return p.R == c.R && p.G == c.G && p.B == c.B
 }
 
-func render(view func(c *ui.Context)) { ui.Render(view, 400, 600, 1) }
-
-func settles(t *testing.T, tt *ui.Tester, what string) {
+func gone(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
-}
-
-// baseline fills Recent with Notify, which overlay never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Notify)
-	}
-	return sound.Recent()
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Notify {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
+	if _, ok := tt.Find(name); ok {
+		t.Fatalf("%q still shown in %q", name, tt.Texts())
 	}
 }

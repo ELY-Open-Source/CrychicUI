@@ -5,92 +5,66 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
-}
-
-func settles(t *testing.T, tt *ui.Tester) {
+// show opens view, padded, and waits for its arrival.
+func show(t *testing.T, view func(), width, height float32) *ui.Tester {
 	t.Helper()
-	tt.Advance(2 * time.Second)
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	uitest.Settles(t, tt, "arrival")
+	return tt
 }
 
+// click clicks name and lets the change rest.
 func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, name)
 	tt.Frame()
-}
-
-// baseline fills history with Warning, which desktop never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
-
-// heard lists cues played since baseline.
-func heard(before []sound.Cue) []sound.Cue {
-	after := sound.Recent()
-	if len(before) != 32 || slices.Equal(before, after) {
-		return nil
-	}
-	i := 0
-	for i < len(after) && after[i] == sound.Warning {
-		i++
-	}
-	return after[i:]
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	if got := heard(before); !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
 }
 
 func exact(tt *ui.Tester, s string) bool { return slices.Contains(tt.Texts(), s) }
 
-func panics(t *testing.T, want string, view func(c *ui.Context)) {
+// panics checks that building view panics with want inside.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
 	defer func() {
+		t.Helper()
 		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
 			t.Errorf("panic %v, want %q", r, want)
 		}
 	}()
-	ui.Render(view, 600, 600, 1)
+	ui.NewTester(view, 600, 600).Close()
 }
 
-func rectOf(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+// refuses checks that a later bad value panics too.
+func refuses(t *testing.T, want string, set func()) {
 	t.Helper()
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("%q missing: %q", name, tt.Texts())
-	}
-	return r
+	defer func() {
+		t.Helper()
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
+			t.Errorf("later panic %v, want %q", r, want)
+		}
+	}()
+	set()
 }
 
 // swapUnderPress presses name, reorders, then releases there.
 func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
 	t.Helper()
-	r := rectOf(t, tt, name)
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	at := uitest.Find(t, tt, name).Center()
+	tt.Press(at, 0)
 	reorder()
 	tt.Frame()
-	tt.Release(x, y)
+	tt.Release(at)
 	tt.Frame()
 }
 
-func within(w float32, view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Width(w).Children(func() { view(c) }) }
+func within(w float32, view func()) func() {
+	return func() { ui.Column().Style(s.Width(w)).Children(view) }
 }
 
 // inside fails when r leaves left..right.
@@ -100,3 +74,15 @@ func inside(t *testing.T, name string, r ui.Rect, left, right float32) {
 		t.Errorf("%s spans %.1f..%.1f, outside %.1f..%.1f", name, r.X, r.X+r.W, left, right)
 	}
 }
+
+// checked tells whether name shows as checked.
+func checked(t *testing.T, tt *ui.Tester, name string, want bool) {
+	t.Helper()
+	if got := tt.Checked(name); got != want {
+		t.Errorf("%q checked %v, want %v", name, got, want)
+	}
+}
+
+func list[T any](items ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(items, nil) }
+
+func nothing() {}

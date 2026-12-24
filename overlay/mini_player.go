@@ -2,11 +2,10 @@ package overlay
 
 import (
 	"fmt"
-	"math"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,46 +15,53 @@ type MiniPlayerOptions struct {
 }
 
 // MiniPlayer is a floating play bar with progress.
-func MiniPlayer(c *ui.Context, title, artist string, playing *bool, progress float32, o MiniPlayerOptions) ui.Element {
-	if title == "" || playing == nil || math.IsNaN(float64(progress)) || progress < 0 || progress > 1 {
-		panic(fmt.Sprintf("overlay: MiniPlayer %q needs playing and progress in 0..1", title))
+func MiniPlayer[T, A ui.StringValue, P ui.FloatValue](title T, artist A, playing *ui.Signal[bool], progress P, o MiniPlayerOptions) ui.Element {
+	bad := func() string {
+		return fmt.Sprintf("overlay: MiniPlayer %q needs playing and progress in 0..1", current(title))
 	}
+	if blank(title) || playing == nil || kit.IsNil(progress) {
+		panic(bad())
+	}
+	nonNil("MiniPlayer", "artist", artist)
 	def(&o.Play, "Play")
 	def(&o.Pause, "Pause")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().MaxWidth(t.Space(110)).Radius(t.Radius*1.5).Background(t.Background).Border(1, t.Border).
-		Shadow(0, 8, 24, 0, kit.Shade(0.16)).Clip().Role(ui.RoleGroup).Label(title)
-	kit.Arrive(root, ui.Pose{Y: t.Space(6), Fade: 1}, 0).Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Children(func() {
-			ui.Box(c).Size(t.Space(10), t.Space(10)).Center().Radius(t.Radius).Background(t.Accent.Alpha(0.12)).Children(func() {
-				ui.Icon(c, icon.Must("music")).Size(16, 16).TextColor(t.Accent)
-			})
-			ui.Column(c).Grow(1).Children(func() {
-				ui.Text(c, title).Bold().SingleLine()
-				if artist != "" {
-					kit.Muted(c, artist).FontSize(t.Rem(0.8)).SingleLine()
-				}
-			})
-			name, glyph := o.Play, "play"
-			if *playing {
-				name, glyph = o.Pause, "pause"
+	read, by := num(progress), str(artist)
+	done := func() float32 {
+		p := read()
+		if !(p >= 0 && p <= 1) {
+			panic(bad())
+		}
+		return float32(p)
+	}
+	// Only a followed progress has anywhere to move.
+	if follow[float64](progress) != nil {
+		done = ui.AnimateTo(done, ui.Smooth).Get
+	}
+	pick := func(off, on string) func() string {
+		return func() string {
+			if playing.Get() {
+				return on
 			}
-			b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(10), t.Space(10)).Center().Radius(999))
-			b.Background(b.AnimateColor("bg", t.Accent.Mix(t.AccentText, 0.12*unit(b.Hovered())), ui.Snappy)).TextColor(t.AccentText).
-				Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-				})
-			if b.Clicked() {
-				*playing = !*playing
+			return off
+		}
+	}
+	root := ui.Column().BaseStyle(s.MaxWidth(440)).Style(filled, popped, s.Radius(kit.Radius(1.5)), s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(title)
+	return kit.Arrive(root, kit.From{Y: 24, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(line, s.Gap(12), s.Padding(8, 12)).Style(filled).Children(func() {
+			badge("music", 40, s.Radius(kit.Radius(1)))
+			ui.Column().Style(growing).Children(func() {
+				ui.Text(title).Style(bold, single)
+				ui.Show(func() bool { return by() != "" }, func() { kit.Muted(artist).Style(single, s.FontSize(kit.Rem(0.8))) })
+			})
+			square(pick(o.Play, o.Pause), 40).Style(round, inked(accent)).OnClick(func() {
+				playing.Set(!playing.Peek())
 				root.SetChanged()
 				sound.Play(sound.Toggle)
-				kit.Log("MiniPlayer", "playing", *playing)
-			}
+				kit.Log("MiniPlayer", "playing", playing.Peek())
+			}).Children(func() { swapping(pick("play", "pause")) })
 		})
-		ui.Box(c).FillWidth().Height(t.Space(0.5)).Background(t.Border).Children(func() {
-			bar := ui.Box(c).FillHeight().Background(t.Accent)
-			bar.WidthPercent(100 * bar.AnimateTo("p", progress, ui.Smooth))
+		ui.Box().BaseStyle(s.Height(2)).Style(filled, s.Background(s.Palette.Border)).Children(func() {
+			ui.Box().Style(s.Height(s.Fill), s.Background(s.Palette.Accent), s.Width(func() s.Length { return s.Percent(100 * done()) }))
 		})
 	})
-	return root
 }

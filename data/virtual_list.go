@@ -1,10 +1,9 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,24 +14,28 @@ type VirtualListOptions struct {
 }
 
 // VirtualList builds rows in view; chosen may be nil.
-func VirtualList(c *ui.Context, label string, n int, chosen *int, row func(i int), o VirtualListOptions) ui.Element {
-	if label == "" || n < 0 || row == nil || (chosen != nil && (*chosen < -1 || *chosen >= n)) {
-		panic(fmt.Sprintf("data: VirtualList %q needs a row count, rows and a choice in range", label))
+func VirtualList[T any, K comparable, V ui.ListValue[T]](label string, items V, key func(T) K, chosen *ui.Signal[K], row func(item T), o VirtualListOptions) ui.Element {
+	name := who("VirtualList", label)
+	bad := name + " needs a row count, rows and a choice in range"
+	if label == "" || row == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Height(height(c, o.Height))
-	list := ui.Local(root, "list", func() ui.ListState { return ui.ListState{} })
-	list.Selected, list.RoundRows = chosen, true
-	root.Children(func() {
-		l := ui.List(c, list, n, func(i int) {
-			r := ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(3))
-			kit.Arrive(r, ui.Pose{Y: t.Space(2), Fade: 1}, 0).Children(func() { row(i) })
-		}).Label(label).Grow(1)
-		if l.Changed() {
+	f := follow(name, bad, items, key, nil)
+	root := ui.Column().Style(filled, tall(o.Height))
+	young := newcomers(f)
+	return root.Children(func() {
+		l := ui.List(f.all, key, func(it T, _ ui.ListRow) {
+			r := ui.Row().BaseStyle(across, s.Padding(8, 12)).Style(filled)
+			young.arrive(key(it), r, kit.From{Y: 8, Fade: 1}).Children(func() { row(it) })
+		}).Label(label).Style(filled, s.Grow(1)).RowStyle(roundRow())
+		if chosen == nil {
+			l.Focusable()
+			return
+		}
+		l.Select(chosen).OnChange(func() {
 			root.SetChanged()
 			sound.Play(sound.Select)
-			kit.Log("VirtualList", "chose", "index", *chosen)
-		}
+			kit.Log("VirtualList", "chose", "index", f.index(chosen.Peek()))
+		})
 	})
-	return root
 }

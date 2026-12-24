@@ -1,37 +1,32 @@
-//go:build demos_data
-
 package gallery
 
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/data"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func demoCheckTree(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	checked := ui.Local(root, "checked", func() ui.Selection[string] { return ui.Selection[string]{} })
-	nodes := []data.Node{{Label: "Notifications", Children: []data.Node{{Label: "Email"}, {Label: "Push"}, {Label: "SMS"}}},
-		{Label: "Privacy", Children: []data.Node{{Label: "Show profile"}, {Label: "Share usage"}}}}
-	root.Children(func() {
-		if data.CheckTree(c, "Settings", nodes, checked).Changed() {
-			log(fmt.Sprint(checked.Len(), " checked"))
-		}
+func demoCheckTree(log func(string)) {
+	checked := ui.NewSet[string]()
+	nodes := []data.Node{{ID: "notify", Label: "Notifications", Children: []data.Node{{ID: "email", Label: "Email"}, {ID: "push", Label: "Push"}, {ID: "sms", Label: "SMS"}}},
+		{ID: "privacy", Label: "Privacy", Children: []data.Node{{ID: "profile", Label: "Show profile"}, {ID: "usage", Label: "Share usage"}}}}
+	dataWide(360, 0, func() {
+		data.CheckTree("Settings", nodes, checked).OnChange(func() { log(fmt.Sprint(checked.PeekLen(), " checked")) })
 	})
 }
 
-func demoDirTree(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	open := ui.Local(root, "open", func() ui.Selection[string] { return ui.Selection[string]{} })
-	chosen := ui.Local(root, "chosen", func() string { return "" })
-	dirs := []data.Dir{{Name: "Documents", Count: 128, Children: []data.Dir{{Name: "Invoices", Count: 42}, {Name: "Letters", Count: 9}}},
-		{Name: "Pictures", Count: 2048, Children: []data.Dir{{Name: "2025", Count: 860}}}, {Name: "Music", Count: 311}}
-	root.Children(func() {
-		if data.DirTree(c, "Folders", dirs, open, chosen, data.DirTreeOptions{}).Changed() {
-			log(fmt.Sprintf("chose %q, %d open", *chosen, open.Len()))
-		}
+func demoDirTree(log func(string)) {
+	open, chosen := ui.NewSet[string](), ui.NewSignal("")
+	dirs := []data.Dir{{ID: "Documents", Name: "Documents", Count: 128, Children: []data.Dir{{ID: "Documents/Invoices", Name: "Invoices", Count: 42}, {ID: "Documents/Letters", Name: "Letters", Count: 9}}},
+		{ID: "Pictures", Name: "Pictures", Count: 2048, Children: []data.Dir{{ID: "Pictures/2025", Name: "2025", Count: 860}}}, {ID: "Music", Name: "Music", Count: 311}}
+	dataWide(360, 0, func() {
+		data.DirTree("Folders", dirs, open, chosen, data.DirTreeOptions{}).OnChange(func() {
+			log(fmt.Sprintf("chose %q, %d open", chosen.Peek(), open.PeekLen()))
+		})
 	})
 }
 
@@ -43,170 +38,136 @@ var demoJSON = func() any {
 	return v
 }()
 
-func demoJSONTree(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	open := ui.Local(root, "open", func() ui.Selection[string] { s := ui.Selection[string]{}; s.Add("$"); return s })
-	root.Children(func() {
-		if data.JSONTree(c, "Response", demoJSON, open, data.JSONTreeOptions{}).Changed() {
-			log(fmt.Sprint(open.Len(), " open"))
-		}
+func demoJSONTree(log func(string)) {
+	open := ui.NewSet("$")
+	dataWide(380, 0, func() {
+		data.JSONTree("Response", func() any { return demoJSON }, open, data.JSONTreeOptions{}).OnChange(func() {
+			log(fmt.Sprint(open.PeekLen(), " open"))
+		})
 	})
 }
 
-func demoKVTable(c *ui.Context, log func(string)) {
+func demoKVTable(log func(string)) {
 	pairs := []data.Pair{{Key: "Host", Value: "api.crychic.dev"}, {Key: "Region", Value: "eu-west-1"}, {Key: "Token", Value: "pk_live_42"}}
-	ui.Column(c).Width(460).Children(func() {
-		if data.KVTable(c, "Connection", pairs, data.KVTableOptions{}).Changed() {
-			log("copied")
-		}
+	dataWide(460, 0, func() {
+		data.KVTable("Connection", pairs, data.KVTableOptions{}).OnChange(func() { log("copied") })
 	})
 }
 
-func demoPropertyGrid(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	name := ui.Local(root, "name", func() string { return "Header" })
-	visible := ui.Local(root, "visible", func() bool { return true })
-	opacity := ui.Local(root, "opacity", func() float64 { return 80 })
-	root.Children(func() {
-		if data.PropertyGrid(c, "Layer", []data.Property{{Name: "Name", Value: name}, {Name: "Visible", Value: visible},
-			{Name: "Opacity", Value: opacity, Min: 0, Max: 100, Step: 5}}).Changed() {
-			log(fmt.Sprintf("visible %v, opacity %.0f, name %d characters", *visible, *opacity, len(*name)))
-		}
+func demoPropertyGrid(log func(string)) {
+	name, visible, opacity := ui.NewSignal("Header"), ui.NewSignal(true), ui.NewSignal(80.0)
+	dataWide(460, 0, func() {
+		data.PropertyGrid("Layer", []data.Property{{Name: "Name", Value: name}, {Name: "Visible", Value: visible},
+			{Name: "Opacity", Value: opacity, Min: 0, Max: 100, Step: 5}}).OnChange(func() {
+			log(fmt.Sprintf("visible %v, opacity %.0f, name %d characters", visible.Peek(), opacity.Peek(), len(name.Peek())))
+		})
 	})
 }
 
-func demoPivot(c *ui.Context, log func(string)) {
+func demoPivot(func(string)) {
 	records := []data.Record{{Row: "North", Col: "Q1", Value: 120}, {Row: "North", Col: "Q2", Value: 140}, {Row: "South", Col: "Q1", Value: 90},
 		{Row: "South", Col: "Q2", Value: 110}, {Row: "West", Col: "Q1", Value: 75}, {Row: "West", Col: "Q2", Value: 95}}
-	ui.Column(c).Width(460).Children(func() { data.Pivot(c, "Region", records, data.PivotOptions{}) })
+	dataWide(460, 0, func() { data.Pivot("Region", records, data.PivotOptions{}) })
 }
 
-func demoCompareTable(c *ui.Context, log func(string)) {
-	features := []data.Feature{{Name: "Projects", Has: []bool{true, true, true}}, {Name: "Shared boards", Has: []bool{false, true, true}},
-		{Name: "SSO", Has: []bool{false, false, true}}, {Name: "Audit log", Has: []bool{false, false, true}}}
-	ui.Column(c).Width(500).Children(func() {
-		data.CompareTable(c, "Feature", []string{"Free", "Team", "Business"}, features, data.CompareTableOptions{})
+func demoCompareTable(func(string)) {
+	features := []data.Feature{{ID: "projects", Name: "Projects", Has: []bool{true, true, true}}, {ID: "boards", Name: "Shared boards", Has: []bool{false, true, true}},
+		{ID: "sso", Name: "SSO", Has: []bool{false, false, true}}, {ID: "audit", Name: "Audit log", Has: []bool{false, false, true}}}
+	dataWide(500, 0, func() {
+		data.CompareTable("Feature", []string{"Free", "Team", "Business"}, features, data.CompareTableOptions{})
 	})
 }
 
-func demoDiffTable(c *ui.Context, log func(string)) {
+func demoDiffTable(func(string)) {
 	cols := []data.Column{{Title: "Setting"}, {Title: "Value"}}
-	rows := []data.DiffRow{{Cells: []string{"region", "eu-west-1"}}, {Change: data.ChangeEdited, Cells: []string{"replicas", "5"}, Before: []string{"replicas", "3"}},
-		{Change: data.ChangeAdded, Cells: []string{"cache", "on"}}, {Change: data.ChangeRemoved, Cells: []string{"debug", "true"}}}
-	ui.Column(c).Width(460).Children(func() { data.DiffTable(c, "Deploy", cols, rows, data.DiffTableOptions{}) })
+	rows := []data.DiffRow{{ID: "region", Cells: []string{"region", "eu-west-1"}}, {ID: "replicas", Change: data.ChangeEdited, Cells: []string{"replicas", "5"}, Before: []string{"replicas", "3"}},
+		{ID: "cache", Change: data.ChangeAdded, Cells: []string{"cache", "on"}}, {ID: "debug", Change: data.ChangeRemoved, Cells: []string{"debug", "true"}}}
+	dataWide(460, 0, func() { data.DiffTable("Deploy", cols, rows, data.DiffTableOptions{}) })
 }
 
-func demoSpreadsheet(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	cells := ui.Local(root, "cells", func() [][]string {
-		return [][]string{{"Item", "Qty", "Price"}, {"Pens", "12", "1.50"}, {"Paper", "3", "4.20"}, {"Ink", "2", "9.90"}}
-	})
-	at := ui.Local(root, "at", func() [2]int { return [2]int{1, 1} })
-	root.Children(func() {
-		if data.Spreadsheet(c, "Order", *cells, at).Changed() {
-			log(fmt.Sprint("cell ", *at))
-		}
-	})
+func demoSpreadsheet(log func(string)) {
+	cells := ui.NewSignalFunc([]data.Line{{ID: "head", Cells: []string{"Item", "Qty", "Price"}}, {ID: "pens", Cells: []string{"Pens", "12", "1.50"}},
+		{ID: "paper", Cells: []string{"Paper", "3", "4.20"}}, {ID: "ink", Cells: []string{"Ink", "2", "9.90"}}}, nil)
+	at := ui.NewSignal(data.Cell{Row: "pens", Col: 1})
+	data.Spreadsheet("Order", cells, at).OnChange(func() { log(fmt.Sprint("cell ", lineAt(cells.Peek(), at.Peek()))) })
 }
 
-func demoColumnPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	order := ui.Local(root, "order", func() []string { return []string{"Name", "Role", "Age", "Team", "Started"} })
-	hidden := ui.Local(root, "hidden", func() ui.Selection[string] { return ui.Selection[string]{} })
-	root.Children(func() {
-		if data.ColumnPicker(c, "Columns", order, hidden).Changed() {
-			log(fmt.Sprintf("%d hidden, first %s", hidden.Len(), (*order)[0]))
-		}
+func demoColumnPicker(log func(string)) {
+	order := ui.NewSignalFunc([]string{"Name", "Role", "Age", "Team", "Started"}, slices.Equal[[]string])
+	hidden := ui.NewSet[string]()
+	data.ColumnPicker("Columns", order, hidden).OnChange(func() {
+		log(fmt.Sprintf("%d hidden, first %s", hidden.PeekLen(), order.Peek()[0]))
 	})
 }
 
-func demoFilterBuilder(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(560)
-	rules := ui.Local(root, "rules", func() []data.Rule { return []data.Rule{{Field: "Role", Op: "is", Value: "Engineer"}} })
-	root.Children(func() {
-		if data.FilterBuilder(c, "Filters", dataFields, dataOps, rules, data.FilterBuilderOptions{}).Changed() {
-			log(fmt.Sprint(len(*rules), " rules"))
-		}
+func demoFilterBuilder(log func(string)) {
+	rules := ui.NewSignalFunc([]data.Rule{{ID: "role", Field: "Role", Op: "is", Value: "Engineer"}}, nil)
+	dataWide(560, 0, func() {
+		data.FilterBuilder("Filters", dataFields, dataOps, rules, data.FilterBuilderOptions{}).OnChange(func() {
+			log(fmt.Sprint(len(rules.Peek()), " rules"))
+		})
 	})
 }
 
-func demoQueryBuilder(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(540)
-	q := ui.Local(root, "query", func() data.Query {
-		return data.Query{Rules: []data.Rule{{Field: "Age", Op: "is not", Value: "30"}},
-			Groups: []data.Query{{Any: true, Rules: []data.Rule{{Field: "Role", Op: "is", Value: "Admiral"}}}}}
-	})
-	root.Children(func() {
-		if data.QueryBuilder(c, "Query", dataFields, dataOps, q, data.QueryBuilderOptions{}).Changed() {
-			log(fmt.Sprintf("any %v, %d rules, %d groups", q.Any, len(q.Rules), len(q.Groups)))
-		}
+func demoQueryBuilder(log func(string)) {
+	q := ui.NewSignalFunc(data.Query{Rules: []data.Rule{{ID: "age", Field: "Age", Op: "is not", Value: "30"}},
+		Groups: []data.Query{{ID: "admirals", Any: true, Rules: []data.Rule{{ID: "role", Field: "Role", Op: "is", Value: "Admiral"}}}}}, nil)
+	dataWide(540, 0, func() {
+		data.QueryBuilder("Query", dataFields, dataOps, q, data.QueryBuilderOptions{}).OnChange(func() {
+			now := q.Peek()
+			log(fmt.Sprintf("any %v, %d rules, %d groups", now.Any, len(now.Rules), len(now.Groups)))
+		})
 	})
 }
 
-func demoFacets(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(260)
-	chosen := ui.Local(root, "chosen", func() ui.Selection[string] { return ui.Selection[string]{} })
-	facets := []data.Facet{{Title: "Brand", Options: []data.FacetOption{{Label: "Acme", Count: 24}, {Label: "Globex", Count: 9}}},
-		{Title: "Size", Options: []data.FacetOption{{Label: "S", Count: 12}, {Label: "M", Count: 31}, {Label: "L", Count: 7}}}}
-	root.Children(func() {
-		if data.Facets(c, "Filters", facets, chosen).Changed() {
-			log(fmt.Sprint(chosen.Len(), " chosen"))
-		}
+func demoFacets(log func(string)) {
+	chosen := ui.NewSet[string]()
+	facets := []data.Facet{{ID: "brand", Title: "Brand", Options: []data.FacetOption{{ID: "acme", Label: "Acme", Count: 24}, {ID: "globex", Label: "Globex", Count: 9}}},
+		{ID: "size", Title: "Size", Options: []data.FacetOption{{ID: "s", Label: "S", Count: 12}, {ID: "m", Label: "M", Count: 31}, {ID: "l", Label: "L", Count: 7}}}}
+	dataWide(260, 0, func() {
+		data.Facets("Filters", facets, chosen).OnChange(func() { log(fmt.Sprint(chosen.PeekLen(), " chosen")) })
 	})
 }
 
-func demoResults(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	results := []data.Result{{Title: "Go tour", Snippet: "A tour of the Go language, step by step."},
-		{Title: "Effective Go", Snippet: "Tips for writing clear, idiomatic Go code."}, {Title: "Learn Rust", Snippet: "Ownership and borrowing."}}
-	root.Children(func() {
-		if data.Results(c, "Search", "go", results, chosen, data.ResultsOptions{}).Changed() {
-			log("opened " + results[*chosen].Title)
-		}
+func demoResults(log func(string)) {
+	chosen := ui.NewSignal("")
+	results := []data.Result{{ID: "Go tour", Title: "Go tour", Snippet: "A tour of the Go language, step by step."},
+		{ID: "Effective Go", Title: "Effective Go", Snippet: "Tips for writing clear, idiomatic Go code."}, {ID: "Learn Rust", Title: "Learn Rust", Snippet: "Ownership and borrowing."}}
+	dataWide(460, 0, func() {
+		data.Results("Search", "go", results, chosen, data.ResultsOptions{}).OnChange(func() { log("opened " + chosen.Peek()) })
 	})
 }
 
-func demoTableFooter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	page := ui.Local(root, "page", func() int { return 0 })
-	size := ui.Local(root, "size", func() int { return 10 })
-	root.Children(func() {
-		if data.TableFooter(c, 128, page, size, data.TableFooterOptions{}).Changed() {
-			log(fmt.Sprintf("page %d, %d per page", *page+1, *size))
-		}
+func demoTableFooter(log func(string)) {
+	page, size := ui.NewSignal(0), ui.NewSignal(10)
+	dataWide(520, 0, func() {
+		data.TableFooter(func() int { return 128 }, page, size, data.TableFooterOptions{}).OnChange(func() {
+			log(fmt.Sprintf("page %d, %d per page", page.Peek()+1, size.Peek()))
+		})
 	})
 }
 
-func demoBulkBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520).Gap(12)
-	chosen := ui.Local(root, "chosen", func() ui.Selection[int] { return ui.Selection[int]{} })
-	pick := ui.Local(root, "pick", func() int { return -1 })
-	actions := []data.Action{{Label: "Archive", Icon: "archive"}, {Label: "Delete", Icon: "trash-2"}}
-	root.Children(func() {
-		if data.SelectTable(c, "People", dataCols, 3, chosen, personCell(c, dataPeople), data.SelectTableOptions{}).Changed() {
-			log(fmt.Sprintf("selected %d", chosen.Len()))
-		}
-		r, clear := data.BulkBar(c, chosen.Len(), actions, pick, data.BulkBarOptions{})
-		switch {
-		case clear.Clicked():
+func demoBulkBar(log func(string)) {
+	chosen := ui.NewSet[string]()
+	actions := []data.Action{{ID: "Archive", Label: "Archive", Icon: "archive"}, {ID: "Delete", Label: "Delete", Icon: "trash-2"}}
+	dataWide(520, 12, func() {
+		data.SelectTable("People", dataCols, dataPeople[:3], personName, chosen, personCell, data.SelectTableOptions{}).OnChange(func() {
+			log(fmt.Sprintf("selected %d", chosen.PeekLen()))
+		})
+		data.BulkBar(chosen.Len, actions, func(id string) { log(fmt.Sprintf("%s %d", id, chosen.PeekLen())) }, data.BulkBarOptions{OnClear: func() {
 			chosen.Clear()
 			log("cleared")
-		case r.Changed():
-			log(fmt.Sprintf("%s %d", actions[*pick].Label, chosen.Len()))
-		}
+		}})
 	})
 }
 
-func demoRowActions(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Width(420).Gap(8).AlignItems(ui.Center)
-	open := flag(root, "open")
-	chosen := ui.Local(root, "chosen", func() int { return -1 })
-	actions := []data.Action{{Label: "Rename", Icon: "pencil"}, {Label: "Duplicate", Icon: "copy"}, {Label: "Delete", Icon: "trash-2"}}
-	root.Children(func() {
-		ui.Text(c, "Quarterly report.pdf").Grow(1)
-		if data.RowActions(c, "More actions", actions, chosen, open).Changed() {
-			log(fmt.Sprintf("open %v, chose %d", *open, *chosen))
-		}
+func demoRowActions(log func(string)) {
+	open, chosen := ui.NewSignal(false), -1
+	actions := []data.Action{{ID: "rename", Label: "Rename", Icon: "pencil"}, {ID: "copy", Label: "Duplicate", Icon: "copy"}, {ID: "delete", Label: "Delete", Icon: "trash-2"}}
+	ui.Row().Style(s.Width(420), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("Quarterly report.pdf").Style(s.Grow(1))
+		data.RowActions("More actions", actions, func(id string) {
+			chosen = slices.IndexFunc(actions, func(a data.Action) bool { return a.ID == id })
+		}, open).OnChange(func() { log(fmt.Sprintf("open %v, chose %d", open.Peek(), chosen)) })
 	})
 }

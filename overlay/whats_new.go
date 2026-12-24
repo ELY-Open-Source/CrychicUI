@@ -7,21 +7,27 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Feature is one page of a WhatsNew.
-type Feature struct{ Icon, Title, Text string }
+type Feature struct{ ID, Icon, Title, Text string }
 
 // WhatsNewOptions tune a WhatsNew.
 type WhatsNewOptions struct {
 	Back, Next, Done string
+	// OnChange runs as the user turns the page.
+	OnChange func()
+	// OnClose runs as the user closes it, with Done too.
+	OnClose func()
 }
 
 // WhatsNew pages through new features in a modal.
-func WhatsNew(c *ui.Context, title string, features []Feature, page *int, open *bool, o WhatsNewOptions) ui.Element {
-	if title == "" || len(features) == 0 || page == nil || open == nil || !valid(*page, len(features)) {
-		panic(fmt.Sprintf("overlay: WhatsNew %q needs features, a page and open", title))
+func WhatsNew(title string, features []Feature, page *ui.Signal[string], open *ui.Signal[bool], o WhatsNewOptions) {
+	bad := fmt.Sprintf("overlay: WhatsNew %q needs features, a page and open", title)
+	if title == "" || len(features) == 0 || page == nil || open == nil {
+		panic(bad)
 	}
 	for _, f := range features {
 		if f.Title == "" {
@@ -29,56 +35,39 @@ func WhatsNew(c *ui.Context, title string, features []Feature, page *int, open *
 		}
 		icon.Must(f.Icon)
 	}
+	ids := idsOf(features, func(f Feature) string { return f.ID })
+	identified(fmt.Sprintf("overlay: WhatsNew %q", title), ids)
+	oneOf(bad, ids, page, false)
 	def(&o.Back, "Back")
 	def(&o.Next, "Next")
 	def(&o.Done, "Done")
-	t := c.Theme()
-	root := ui.Box(c)
-	shown, last := *page, len(features)-1
-	turn := func(to int) {
-		*page = to
-		root.SetChanged()
-		sound.Play(sound.Swipe)
-		kit.Log("WhatsNew", "page", "index", to)
-	}
-	if dialog(c, open, t.Space(110), func() {
-		kit.Muted(c, title).Bold().FontSize(t.Rem(0.8))
-		kit.Slide(c, shown, func() {
-			f := features[shown]
-			ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(2), 0).Children(func() {
-				ui.Box(c).Size(t.Space(12), t.Space(12)).Center().Radius(t.Radius).Background(t.Accent.Alpha(0.12)).Children(func() {
-					ui.Icon(c, icon.Must(f.Icon)).Size(16, 16).TextColor(t.Accent)
-				})
-				ui.Text(c, f.Title).Bold().FontSize(t.Rem(1.2))
-				kit.Muted(c, f.Text)
+	p := turning("WhatsNew", ids, page, sound.Swipe, o.OnChange)
+	moved(open.Get, "WhatsNew")
+	dialog(open, o.OnClose, title, 440, func() {
+		kit.Muted(title).Style(bold, s.FontSize(kit.Rem(0.8)))
+		kit.Slide(p.index, func(i int) {
+			f := features[i]
+			ui.Column().BaseStyle(s.Gap(8), s.Padding(8, 0)).Style(filled).Children(func() {
+				badge(f.Icon, 48, s.Radius(kit.Radius(1)), atStart)
+				ui.Text(f.Title).Style(bold, s.FontSize(kit.Rem(1.2)))
+				kit.Muted(f.Text)
 			})
-		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).Gap(t.Space(1.5)).Children(func() {
+		}).Style(filled)
+		ui.Box().BaseStyle(line, s.Gap(8)).Style(filled).Children(func() {
+			ui.Box().BaseStyle(line, s.Gap(6)).Style(growing).Children(func() {
+				sized := ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Size: true})
+				short, long := kit.Space(2), kit.Space(6)
 				for i := range features {
-					c.Key(i)
-					dot := ui.Box(c)
-					k := dot.AnimateTo("on", unit(i == shown), ui.Snappy)
-					dot.Size(t.Space(2)+k*t.Space(4), t.Space(2)).Radius(999).Background(t.Border.Mix(t.Accent, k))
+					on := func() bool { return i == p.index() }
+					ui.Box().BaseStyle(s.Height(8)).Style(sized, round, lit(on), s.Width(func() float32 {
+						if on() {
+							return long()
+						}
+						return short()
+					}))
 				}
 			})
-			if quiet(c.Key("back"), o.Back).Disabled(shown == 0).Clicked() {
-				turn(shown - 1)
-			}
-			if shown < last {
-				if primary(c.Key("next"), o.Next, t.Accent, t.AccentText).Clicked() {
-					turn(shown + 1)
-				}
-				return
-			}
-			if button.Solid(c.Key("done"), o.Done).Clicked() {
-				*open = false
-				root.SetChanged()
-			}
+			p.buttons(o.Back, o.Next, func() { button.Solid(o.Done, closer(open, o.OnClose)) })
 		})
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	moved(root, *open, "WhatsNew")
-	return root
+	})
 }

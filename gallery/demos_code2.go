@@ -1,9 +1,8 @@
-//go:build demos_code
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -45,133 +44,109 @@ var billingChecks = []code.Check{
 	{Name: "e2e", State: code.CheckFail, Duration: 242 * time.Second},
 }
 
-func demoCodeBreadcrumb(c *ui.Context, log func(string)) {
-	parts := []string{"billing", "internal", "invoice", "close.go", "Close"}
-	root := ui.Column(c).Width(520)
-	at := intState(root, "at", 4)
-	root.Children(func() {
-		if code.Breadcrumb(c, "Path", parts, at).Changed() {
-			log("at " + parts[*at])
+func demoCodeBreadcrumb(log func(string)) {
+	var parts []code.PathPart
+	for _, name := range []string{"billing", "internal", "invoice", "close.go", "Close"} {
+		parts = append(parts, code.PathPart{ID: name, Name: name})
+	}
+	at := ui.NewSignal("Close")
+	codeSlot(520, func() { code.Breadcrumb("Path", parts, at).OnChange(func() { log("at " + at.Peek()) }) })
+}
+
+// searched logs a search's typing and its new choices apart.
+func searched(root, field ui.Element, query, chosen *ui.Signal[string], log func(string)) {
+	field.OnChange(func() { log(fmt.Sprintf("query %d chars", utf8.RuneCountInString(query.Peek()))) })
+	last := chosen.Peek()
+	root.OnChange(func() {
+		if now := chosen.Peek(); now != last {
+			last = now
+			log("selected " + now)
 		}
 	})
 }
 
-func demoCodeSymbolSearch(c *ui.Context, log func(string)) {
+func demoCodeSymbolSearch(log func(string)) {
 	symbols := []code.Symbol{
-		{Kind: code.SymType, Name: "Invoice", Line: 10},
-		{Kind: code.SymType, Name: "InvoiceLine", Line: 17},
-		{Kind: code.SymFunc, Name: "Close", Line: 24},
-		{Kind: code.SymFunc, Name: "sendInvoice", Line: 36},
-		{Kind: code.SymFunc, Name: "Price", Line: 52},
-		{Kind: code.SymVar, Name: "ledger", Line: 7},
-		{Kind: code.SymConst, Name: "defaultTerms", Line: 4},
+		{ID: "Invoice", Kind: code.SymType, Name: "Invoice", Line: 10},
+		{ID: "InvoiceLine", Kind: code.SymType, Name: "InvoiceLine", Line: 17},
+		{ID: "Close", Kind: code.SymFunc, Name: "Close", Line: 24},
+		{ID: "sendInvoice", Kind: code.SymFunc, Name: "sendInvoice", Line: 36},
+		{ID: "Price", Kind: code.SymFunc, Name: "Price", Line: 52},
+		{ID: "ledger", Kind: code.SymVar, Name: "ledger", Line: 7},
+		{ID: "defaultTerms", Kind: code.SymConst, Name: "defaultTerms", Line: 4},
 	}
-	root := ui.Column(c).Width(420)
-	query, chosen := textState(root, "query", "inv"), intState(root, "chosen", -1)
-	root.Children(func() {
-		r, field := code.SymbolSearch(c, "Symbols", symbols, query, chosen, code.SymbolSearchOptions{})
-		if field.Changed() {
-			log(fmt.Sprintf("query %d chars", utf8.RuneCountInString(*query)))
-		} else if r.Changed() {
-			log("selected " + symbols[*chosen].Name)
-		}
+	query, chosen := ui.NewSignal("inv"), ui.NewSignal("")
+	codeSlot(420, func() {
+		root, field := code.SymbolSearch("Symbols", symbols, query, chosen, code.SymbolSearchOptions{})
+		searched(root, field, query, chosen, log)
 	})
 }
 
-func demoRegexTester(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	pattern := textState(root, "pattern", `INV-\d{4}`)
-	text := textState(root, "text", "Paid INV-0042 and INV-0043; INV-12 is a typo.\nRefund INV-0007 on Friday.")
-	root.Children(func() {
-		if code.RegexTester(c, "Invoice numbers", pattern, text, code.RegexTesterOptions{}).Changed() {
-			log("edited")
-		}
+func demoRegexTester(log func(string)) {
+	pattern := ui.NewSignal(`INV-\d{4}`)
+	text := ui.NewSignal("Paid INV-0042 and INV-0043; INV-12 is a typo.\nRefund INV-0007 on Friday.")
+	codeSlot(480, func() {
+		code.RegexTester("Invoice numbers", pattern, text, code.RegexTesterOptions{}).OnChange(func() { log("edited") })
 	})
 }
 
-func demoJSONFormat(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	text := textState(root, "text", `{"invoice":"INV-0042","seats":14,"total":{"amount":12600,"currency":"EUR"},"paid":true}`)
-	root.Children(func() {
-		r, _, _ := code.JSONFormat(c, "invoice.json", text, code.JSONFormatOptions{})
-		if r.Changed() {
-			log(fmt.Sprintf("action on %d runes", utf8.RuneCountInString(*text)))
-		}
+func demoJSONFormat(log func(string)) {
+	text := ui.NewSignal(`{"invoice":"INV-0042","seats":14,"total":{"amount":12600,"currency":"EUR"},"paid":true}`)
+	codeSlot(480, func() {
+		code.JSONFormat("invoice.json", text, code.JSONFormatOptions{}).OnChange(func() {
+			log(fmt.Sprintf("action on %d runes", utf8.RuneCountInString(text.Peek())))
+		})
 	})
 }
 
-func demoBase64Tool(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	text := textState(root, "text", "ws_8f2k:invoice-2026-10")
-	encode := boolState(root, "encode", true)
-	root.Children(func() {
-		r, cp := code.Base64Tool(c, "Base64", text, encode, code.Base64ToolOptions{})
-		switch {
-		case cp.Clicked():
-			log("copied")
-		case r.Changed():
-			log(fmt.Sprintf("encode %v", *encode))
-		}
+func demoBase64Tool(log func(string)) {
+	text, encode := ui.NewSignal("ws_8f2k:invoice-2026-10"), ui.NewSignal(true)
+	codeSlot(480, func() {
+		code.Base64Tool("Base64", text, encode, code.Base64ToolOptions{OnCopy: func() { log("copied") }}).
+			OnChange(func() { log(fmt.Sprintf("encode %v", encode.Peek())) })
 	})
 }
 
-func demoHashTool(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	text := textState(root, "text", "billing-v2.4.1.tar.gz")
-	root.Children(func() {
-		r, cp := code.HashTool(c, "SHA-256", text, code.HashToolOptions{})
-		switch {
-		case cp.Clicked():
-			log("copied digest")
-		case r.Changed():
-			log("edited")
-		}
+func demoHashTool(log func(string)) {
+	text := ui.NewSignal("billing-v2.4.1.tar.gz")
+	codeSlot(480, func() {
+		code.HashTool("SHA-256", text, code.HashToolOptions{OnCopy: func() { log("copied digest") }}).OnChange(func() { log("edited") })
 	})
 }
 
-func demoUnixTime(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	epoch := int64State(root, "epoch", 1761292800)
-	root.Children(func() {
-		if r, _ := code.UnixTime(c, "Unix time", epoch, code.UnixTimeOptions{}); r.Changed() {
-			log(fmt.Sprintf("epoch %d", *epoch))
-		}
+func demoUnixTime(log func(string)) {
+	epoch := ui.NewSignal(int64(1761292800))
+	codeSlot(480, func() {
+		code.UnixTime("Unix time", epoch, code.UnixTimeOptions{}).OnChange(func() { log(fmt.Sprintf("epoch %d", epoch.Peek())) })
 	})
 }
 
-func demoCodeCommit(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	at := ui.Local(root, "at", func() time.Time { return c.Now().Add(-3 * time.Hour) })
-	root.Children(func() {
-		if _, cp := code.Commit(c, "8fa0fc3e1b2d", "Close invoices on the 1st of each month", "Mei Chen", *at, code.CommitOptions{}); cp.Clicked() {
-			log("copied hash")
-		}
+func demoCodeCommit(log func(string)) {
+	at := ui.Current().Now().Add(-3 * time.Hour)
+	codeSlot(520, func() {
+		code.Commit("8fa0fc3e1b2d", "Close invoices on the 1st of each month", "Mei Chen", at,
+			code.CommitOptions{OnCopy: func() { log("copied hash") }})
 	})
 }
 
-func demoBranchPicker(c *ui.Context, log func(string)) {
+func demoBranchPicker(log func(string)) {
 	branches := []code.Branch{
-		{Name: "main"},
-		{Name: "feature/eu-vat", Ahead: 3},
-		{Name: "fix/rounding", Ahead: 1, Behind: 4},
-		{Name: "release/2.4", Behind: 12},
-		{Name: "chore/deps", Ahead: 2},
+		{ID: "main", Name: "main"},
+		{ID: "feature/eu-vat", Name: "feature/eu-vat", Ahead: 3},
+		{ID: "fix/rounding", Name: "fix/rounding", Ahead: 1, Behind: 4},
+		{ID: "release/2.4", Name: "release/2.4", Behind: 12},
+		{ID: "chore/deps", Name: "chore/deps", Ahead: 2},
 	}
-	root := ui.Column(c).Width(420)
-	current, query := intState(root, "current", 0), textState(root, "query", "")
-	root.Children(func() {
-		r, field := code.BranchPicker(c, "Branches", branches, current, query, code.BranchPickerOptions{})
-		if field.Changed() {
-			log(fmt.Sprintf("query %d chars", utf8.RuneCountInString(*query)))
-		} else if r.Changed() {
-			log("selected " + branches[*current].Name)
-		}
+	current, query := ui.NewSignal("main"), ui.NewSignal("")
+	codeSlot(420, func() {
+		root, field := code.BranchPicker("Branches", branches, current, query, code.BranchPickerOptions{})
+		searched(root, field, query, current, log)
 	})
 }
 
-func demoPullRequest(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		code.PullRequest(c, code.PR{
+func demoPullRequest(func(string)) {
+	codeSlot(520, func() {
+		code.PullRequest(code.PR{
 			Number: 1842, Title: "Charge VAT for EU workspaces", Author: "Ana Reyes", Head: "feature/eu-vat", Base: "main",
 			State: code.PROpen, Added: 248, Removed: 61, Checks: billingChecks,
 			Reviewers: []string{"Kai Mori", "Mei Chen", "Lena Fischer"},
@@ -179,13 +154,12 @@ func demoPullRequest(c *ui.Context, log func(string)) {
 	})
 }
 
-func demoCodeChecks(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() { code.Checks(c, "CI · feature/eu-vat", billingChecks, code.ChecksOptions{}) })
+func demoCodeChecks(func(string)) {
+	codeSlot(480, func() { code.Checks("CI · feature/eu-vat", billingChecks, code.ChecksOptions{}) })
 }
 
-func demoBlame(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	now := ui.Local(root, "now", func() time.Time { return c.Now() })
+func demoBlame(func(string)) {
+	now := ui.Current().Now()
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
 	lines := []code.BlameLine{
 		{Author: "Mei Chen", Text: "// Close totals the month and sends the invoice.", At: ago(41 * 24 * time.Hour)},
@@ -199,12 +173,12 @@ func demoBlame(c *ui.Context, log func(string)) {
 		{Author: "Mei Chen", Text: "\treturn inv, send(ctx, inv, 30*time.Second)", At: ago(41 * 24 * time.Hour)},
 		{Author: "Mei Chen", Text: "}", At: ago(41 * 24 * time.Hour)},
 	}
-	root.Children(func() { code.Blame(c, "invoice.go", lines, code.BlameOptions{Lang: "go"}) })
+	codeSlot(520, func() { code.Blame("invoice.go", lines, code.BlameOptions{Lang: "go"}) })
 }
 
-func demoCommitGraph(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		code.CommitGraph(c, "History", []code.GraphCommit{
+func demoCommitGraph(func(string)) {
+	codeSlot(520, func() {
+		code.CommitGraph("History", []code.GraphCommit{
 			{Hash: "4d8da0d9", Message: "Merge feature/eu-vat", Author: "Ana Reyes", Lane: 0, Parents: []string{"35b918c2", "80637aa1"}, Refs: []string{"main"}},
 			{Hash: "80637aa1", Message: "Charge VAT on EU invoices", Author: "Kai Mori", Lane: 1, Parents: []string{"5465e35b"}, Refs: []string{"feature/eu-vat"}},
 			{Hash: "35b918c2", Message: "Round totals to cents", Author: "Mei Chen", Lane: 0, Parents: []string{"8fa0fc3e"}},
@@ -215,17 +189,17 @@ func demoCommitGraph(c *ui.Context, log func(string)) {
 	})
 }
 
-func demoCodeLanguage(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() {
-		code.Language(c, "Languages", []code.LangShare{
+func demoCodeLanguage(func(string)) {
+	codeSlot(480, func() {
+		code.Language("Languages", []code.LangShare{
 			{Name: "Go", Share: 0.68}, {Name: "TypeScript", Share: 0.17}, {Name: "Shell", Share: 0.08}, {Name: "CSS", Share: 0.04}, {Name: "Markdown", Share: 0.03},
 		})
 	})
 }
 
-func demoKeyTable(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() {
-		code.KeyTable(c, "Shortcuts", []code.KeyGroup{
+func demoKeyTable(func(string)) {
+	codeSlot(480, func() {
+		code.KeyTable("Shortcuts", []code.KeyGroup{
 			{Name: "Editor", Shortcuts: []code.Shortcut{
 				{Keys: "Ctrl+S", Action: "Save the file"},
 				{Keys: "Ctrl+Shift+P", Action: "Open the command palette"},
@@ -240,7 +214,7 @@ func demoKeyTable(c *ui.Context, log func(string)) {
 	})
 }
 
-func demoCodeConsole(c *ui.Context, log func(string)) {
+func demoCodeConsole(log func(string)) {
 	entries := []code.LogEntry{
 		{Level: code.LevelLog, Text: "billing listening on :8080", Source: "main.go:31"},
 		{Level: code.LevelLog, Text: "closed 214 invoices for October", Source: "invoice.go:42"},
@@ -248,43 +222,32 @@ func demoCodeConsole(c *ui.Context, log func(string)) {
 		{Level: code.LevelLog, Text: "sent 214 invoice emails", Source: "mail.go:17"},
 		{Level: code.LevelError, Text: "stripe: card_declined for ws_8f2k", Source: "charge.go:63"},
 	}
-	root := ui.Column(c).Width(520)
-	filter := intState(root, "filter", 7)
-	root.Children(func() {
-		if code.Console(c, "Console", entries, filter, code.ConsoleOptions{}).Changed() {
-			log(fmt.Sprintf("filter %d", *filter))
-		}
+	filter := ui.NewSignal(7)
+	codeSlot(520, func() {
+		code.Console("Console", entries, filter, code.ConsoleOptions{}).OnChange(func() { log(fmt.Sprintf("filter %d", filter.Peek())) })
 	})
 }
 
-func demoREPL(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	history := ui.Local(root, "history", func() []code.REPLLine {
-		return []code.REPLLine{{In: "12600 * 0.19", Out: "2394"}, {In: "(12600 + 2394) / 14", Out: "1071"}}
-	})
-	draft := textState(root, "draft", "")
-	root.Children(func() {
-		if r, _ := code.REPL(c, "Calculator", history, draft, code.REPLOptions{}); r.Changed() {
-			log(fmt.Sprintf("%d lines", len(*history)))
-		}
+func demoREPL(log func(string)) {
+	history := ui.NewSignalFunc([]code.REPLLine{{In: "12600 * 0.19", Out: "2394"}, {In: "(12600 + 2394) / 14", Out: "1071"}},
+		slices.Equal[[]code.REPLLine])
+	draft := ui.NewSignal("")
+	codeSlot(480, func() {
+		code.REPL("Calculator", history, draft, code.REPLOptions{}).OnChange(func() { log(fmt.Sprintf("%d lines", len(history.Peek()))) })
 	})
 }
 
-func demoPackageCard(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() {
-		_, cp := code.PackageCard(c, code.Package{
+func demoPackageCard(log func(string)) {
+	codeSlot(480, func() {
+		code.PackageCard(code.Package{
 			Name: "github.com/egoist/mygo", Version: "v0.5.5", License: "MIT", Downloads: 12400,
 			Description: "Native UI for Go: one codebase for desktop, mobile and the web.",
-		}, code.PackageCardOptions{})
-		if cp.Clicked() {
-			log("copied install")
-		}
+		}, code.PackageCardOptions{OnCopy: func() { log("copied install") }})
 	})
 }
 
-func demoEnv(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	shown := boolState(root, "shown", false)
+func demoEnv(log func(string)) {
+	shown := ui.NewSignal(false)
 	vars := []code.EnvVar{
 		{Key: "DATABASE_URL", Value: "postgres://billing@db.internal:5432/billing"},
 		{Key: "STRIPE_SECRET_KEY", Value: "sk_test_sample_9f2c"},
@@ -292,10 +255,10 @@ func demoEnv(c *ui.Context, log func(string)) {
 		{Key: "MAX_RETRIES", Value: "5"},
 		{Key: "LOG_LEVEL", Value: "info"},
 	}
-	root.Children(func() {
-		if code.Env(c, ".env.production", vars, shown, code.EnvOptions{}).Changed() {
-			log("values " + map[bool]string{true: "shown", false: "hidden"}[*shown])
-		}
+	codeSlot(480, func() {
+		code.Env(".env.production", vars, shown, code.EnvOptions{}).OnChange(func() {
+			log("values " + map[bool]string{true: "shown", false: "hidden"}[shown.Peek()])
+		})
 	})
 }
 
@@ -311,27 +274,14 @@ func main() {
 }
 `
 
-func demoPlayground(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	st := ui.Local(root, "editor", func() *editor.State {
-		buf := editor.NewBuffer(playgroundSource)
-		buf.SetLanguage(editor.LanguageFor("main.go"))
-		return &editor.State{Buffer: buf}
+func demoPlayground(log func(string)) {
+	st, output := &editor.State{Buffer: goBuffer(playgroundSource)}, ui.NewSignal("")
+	codeSlot(520, func() {
+		code.Playground("main.go", st, output, func(src string) {
+			output.Set("Invoice INV-0042\nSeats 14\nTotal €126.00\n\nProgram exited.")
+			log(fmt.Sprintf("ran %d runes", utf8.RuneCountInString(src)))
+		}, code.PlaygroundOptions{Height: 220, OutputHeight: 130}).OnChange(func() {
+			log(fmt.Sprintf("edited, %d lines", st.Buffer.LineCount()))
+		})
 	})
-	output := textState(root, "output", "")
-	root.Children(func() {
-		r, run := code.Playground(c, "main.go", *st, output, func(src string) {
-			*output = "Invoice INV-0042\nSeats 14\nTotal €126.00\n\nProgram exited."
-		}, code.PlaygroundOptions{Height: 220, OutputHeight: 130})
-		switch {
-		case run.Clicked():
-			log(fmt.Sprintf("ran %d runes", utf8.RuneCountInString((*st).Buffer.String())))
-		case r.Changed():
-			log(fmt.Sprintf("edited, %d lines", (*st).Buffer.LineCount()))
-		}
-	})
-}
-
-func int64State(root ui.Element, key string, initial int64) *int64 {
-	return ui.Local(root, key, func() int64 { return initial })
 }

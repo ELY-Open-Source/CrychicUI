@@ -1,41 +1,42 @@
 package data
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Audit is who did what, and when.
-type Audit struct{ Who, What, When string }
+type Audit struct{ ID, Who, What, When string }
 
 // AuditTrail lists changes by person; rows stagger in.
-func AuditTrail(c *ui.Context, label string, audits []Audit) ui.Element {
-	if label == "" || len(audits) == 0 {
-		panic(fmt.Sprintf("data: AuditTrail %q needs audits", label))
+func AuditTrail[V ui.ListValue[Audit]](label string, audits V) ui.Element {
+	name := who("AuditTrail", label)
+	bad := name + " needs audits"
+	if label == "" {
+		panic(bad)
 	}
-	for _, a := range audits {
-		if a.Who == "" || a.What == "" {
-			panic(fmt.Sprintf("data: AuditTrail %q audits need who and what", label))
+	f := some(name, bad, audits, func(a Audit) string { return a.ID }, func(all []Audit) {
+		for _, a := range all {
+			if a.Who == "" || a.What == "" {
+				panic(name + " audits need who and what")
+			}
 		}
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3)).Role(ui.RoleList).Label(label)
-	return root.Children(func() {
-		for i, a := range audits {
-			c.Key(i)
-			row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center)
-			kit.Arrive(row, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*40*time.Millisecond).Children(func() {
-				display.Avatar(c, a.Who, nil)
-				ui.Column(c).Grow(1).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, a.Who).Bold()
-					ui.Text(c, a.What)
+	})
+	return ui.Column().BaseStyle(s.Gap(12)).Style(filled).Role(ui.RoleList).Label(label).Children(func() {
+		f.rows(func(a Audit) {
+			row := ui.Row().BaseStyle(rowBase).Style(filled).Role(ui.RoleListItem)
+			kit.Arrive(row, kit.From{Y: 8, Fade: 1}, f.after(a.ID, 40*time.Millisecond)).Children(func() {
+				display.Avatar(a.Who, nil)
+				ui.Column().BaseStyle(stackBase).Style(rest).Children(func() {
+					ui.Text(a.Who).Style(bold)
+					ui.Text(a.What)
 				})
-				kit.Muted(c, a.When).Shrink(0)
+				kit.Muted(a.When).Style(kept)
 			})
-		}
+		})
 	})
 }

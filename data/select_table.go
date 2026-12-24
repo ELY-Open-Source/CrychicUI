@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,49 +17,51 @@ type SelectTableOptions struct {
 }
 
 // SelectTable is a table with row checks.
-func SelectTable(c *ui.Context, label string, cols []Column, n int, chosen *ui.Selection[int], cell func(row, col int), o SelectTableOptions) ui.Element {
+func SelectTable[T any, K comparable, V ui.ListValue[T]](label string, cols []Column, items V, key func(T) K, chosen *ui.Set[K], cell func(item T, col int), o SelectTableOptions) ui.Element {
 	columns("SelectTable", label, cols)
-	if n < 0 || chosen == nil || cell == nil {
-		panic(fmt.Sprintf("data: SelectTable %q needs a row count, a selection and cells", label))
+	name := who("SelectTable", label)
+	bad := name + " needs a row count, a selection and cells"
+	if chosen == nil || cell == nil {
+		panic(bad)
 	}
+	f := follow(name, bad, items, key, nil)
 	def(&o.All, "Select all")
 	def(&o.Row, "Select row %d")
-	root := frame(c, label)
-	list := ui.Local(root, "list", func() ui.ListState { return ui.ListState{} })
-	count := 0
-	for i := range n {
-		if chosen.Has(i) {
-			count++
-		}
-	}
+	root := frame(label)
 	changed := func(event string, args ...any) {
 		root.SetChanged()
-		sound.Play(sound.Toggle)
 		kit.Log("SelectTable", event, args...)
 	}
-	root.Children(func() {
-		head(c, root, "SelectTable", cols, nil, func() {
-			all := n > 0 && count == n
-			if checkbox(c, o.All, &all, count > 0 && count < n).Changed() {
-				for i := range n {
-					if all {
-						chosen.Add(i)
-					} else {
-						chosen.Remove(i)
-					}
-				}
-				changed("all", "on", all)
+	count := ui.NewMemo(func() int {
+		n := 0
+		for _, it := range f.all() {
+			if chosen.Has(key(it)) {
+				n++
 			}
-		})
-		body(c, root, list, n, o.Height, func(i int) {
-			on := chosen.Has(i)
-			line(c, hovered(c, on), cols, func() {
-				if checkbox(c, fmt.Sprintf(o.Row, i+1), &on, false).Changed() {
-					toggle(chosen, i)
-					changed("row", "index", i, "on", on)
+		}
+		return n
+	})
+	all := func() bool { return count.Get() > 0 && count.Get() == len(f.all()) }
+	return root.Children(func() {
+		head(slots(cols), func() {
+			checkbox(o.All, all, func() bool { return count.Get() > 0 && count.Get() < len(f.all()) }, func() {
+				on := !ui.Untrack(all)
+				rows := ui.Untrack(f.all)
+				for _, it := range rows {
+					chosen.Set(key(it), on)
 				}
-			}, func(col int) { cell(i, col) })
+				changed("all", "on", on)
+			})
+		})
+		body(root, label, f, o.Height, func(it T) ui.Element {
+			k := key(it)
+			at, on := f.place(k), func() bool { return chosen.Has(k) }
+			return line(slots(cols), func() {
+				checkbox(func() string { return fmt.Sprintf(o.Row, at()+1) }, on, nil, func() {
+					chosen.Toggle(k)
+					changed("row", "index", f.index(k), "on", chosen.PeekHas(k))
+				})
+			}, func(col int) { cell(it, col) }).Style(tinting, s.When(on, selected))
 		})
 	})
-	return root
 }

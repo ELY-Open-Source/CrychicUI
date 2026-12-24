@@ -1,5 +1,3 @@
-//go:build demos_project
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/project"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,6 +35,9 @@ var projectEntries = []Entry{
 
 func init() { register(projectEntries...) }
 
+// projectWide lays a project demo out n DIP wide.
+func projectWide(n float32, view func()) { ui.Column().Style(s.Width(n)).Children(view) }
+
 func demoProjectTask() project.Task {
 	return project.Task{ID: "ATL-142", Title: "Offline sync for saved trips", Assignee: "Maya Chen", Due: "Oct 30", Labels: []string{"Mobile", "Sync"}}
 }
@@ -50,234 +52,204 @@ func demoProjectIssues() []project.Issue {
 	}
 }
 
-func demoProjectBoard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	lanes := ui.Local(root, "lanes", func() []project.Lane {
-		return []project.Lane{
-			{Title: "To do", Cards: []project.Task{
-				{ID: "ATL-147", Title: "Dark mode for the trip planner", Assignee: "Priya Nair", Labels: []string{"Design"}},
-				{ID: "ATL-139", Title: "Migrate push tokens", Due: "Nov 2", Labels: []string{"Backend"}},
-			}},
-			{Title: "In progress", Cards: []project.Task{demoProjectTask()}},
-			{Title: "Done", Cards: []project.Task{{ID: "ATL-128", Title: "New onboarding screens", Assignee: "Sofia Rossi", Labels: []string{"Design"}, Done: true}}},
-		}
-	})
-	root.Children(func() {
-		if project.Board(c, lanes, project.BoardOptions{}).Changed() {
+func demoProjectBoard(log func(string)) {
+	lanes := ui.NewSignalFunc([]project.Lane{
+		{ID: "todo", Title: "To do", Cards: []project.Task{
+			{ID: "ATL-147", Title: "Dark mode for the trip planner", Assignee: "Priya Nair", Labels: []string{"Design"}},
+			{ID: "ATL-139", Title: "Migrate push tokens", Due: "Nov 2", Labels: []string{"Backend"}},
+		}},
+		{ID: "doing", Title: "In progress", Cards: []project.Task{demoProjectTask()}},
+		{ID: "done", Title: "Done", Cards: []project.Task{{ID: "ATL-128", Title: "New onboarding screens", Assignee: "Sofia Rossi", Labels: []string{"Design"}, Done: true}}},
+	}, nil)
+	projectWide(520, func() {
+		project.Board(lanes, project.BoardOptions{}).OnChange(func() {
 			counts := []int{}
-			for _, lane := range *lanes {
+			for _, lane := range lanes.Peek() {
 				counts = append(counts, len(lane.Cards))
 			}
 			log(fmt.Sprint("cards ", counts))
-		}
+		})
 	})
 }
 
-func demoTaskCard(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(320).Children(func() { project.TaskCard(c, demoProjectTask()) })
+func demoTaskCard(log func(string)) {
+	projectWide(320, func() { project.TaskCard(demoProjectTask) })
 }
 
-func demoTaskRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440).Gap(4)
-	done, shipped := boolState(root, "done", false), boolState(root, "shipped", true)
-	root.Children(func() {
-		if project.TaskRow(c, demoProjectTask(), done).Changed() {
-			log(fmt.Sprint("done ", *done))
-		}
-		if project.TaskRow(c, project.Task{ID: "ATL-128", Title: "New onboarding screens", Assignee: "Sofia Rossi", Due: "Oct 20"}, shipped).Changed() {
-			log(fmt.Sprint("shipped ", *shipped))
-		}
+func demoTaskRow(log func(string)) {
+	done, shipped := ui.NewSignal(false), ui.NewSignal(true)
+	ui.Column().Style(s.Width(440), s.Gap(4)).Children(func() {
+		project.TaskRow(demoProjectTask, done).OnChange(func() { log(fmt.Sprint("done ", done.Peek())) })
+		project.TaskRow(func() project.Task {
+			return project.Task{ID: "ATL-128", Title: "New onboarding screens", Assignee: "Sofia Rossi", Due: "Oct 20"}
+		}, shipped).OnChange(func() { log(fmt.Sprint("shipped ", shipped.Peek())) })
 	})
 }
 
-func demoSubtasks(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	items := ui.Local(root, "items", func() []project.Subtask {
-		return []project.Subtask{{Title: "Cache trips in SQLite", Done: true}, {Title: "Queue edits made offline", Done: true},
-			{Title: "Resolve conflicts on reconnect"}, {Title: "Show a sync status badge"}}
-	})
-	root.Children(func() {
-		if project.Subtasks(c, items, project.SubtasksOptions{}).Changed() {
+func demoSubtasks(log func(string)) {
+	items := ui.NewSignalFunc([]project.Subtask{{ID: "cache", Title: "Cache trips in SQLite", Done: true},
+		{ID: "queue", Title: "Queue edits made offline", Done: true}, {ID: "conflicts", Title: "Resolve conflicts on reconnect"},
+		{ID: "badge", Title: "Show a sync status badge"}}, nil)
+	projectWide(380, func() {
+		project.Subtasks(items, project.SubtasksOptions{}).OnChange(func() {
 			n := 0
-			for _, item := range *items {
+			for _, item := range items.Peek() {
 				if item.Done {
 					n++
 				}
 			}
 			log(fmt.Sprintf("%d done", n))
-		}
+		})
 	})
 }
 
-func demoPriority(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	level := ui.Local(root, "level", func() project.PriorityLevel { return project.Medium })
-	root.Children(func() {
-		if project.Priority(c, level, project.PriorityOptions{}).Changed() {
-			log(fmt.Sprint("level ", *level))
-		}
+func demoPriority(log func(string)) {
+	level := ui.NewSignal(project.Medium)
+	projectWide(400, func() {
+		project.Priority(level, project.PriorityOptions{}).OnChange(func() { log(fmt.Sprint("level ", level.Peek())) })
 	})
 }
 
-func demoStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	status := ui.Local(root, "status", func() project.TaskStatus { return project.Doing })
-	root.Children(func() {
-		if project.Status(c, status, project.StatusOptions{Doing: "In progress"}).Changed() {
-			log(fmt.Sprint("status ", *status))
-		}
+func demoStatus(log func(string)) {
+	status := ui.NewSignal(project.Doing)
+	projectWide(400, func() {
+		project.Status(status, project.StatusOptions{Doing: "In progress"}).OnChange(func() { log(fmt.Sprint("status ", status.Peek())) })
 	})
 }
 
-func demoAssignee(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	selected := intState(root, "selected", 0)
-	people := []string{"Maya Chen", "Daniel Okafor", "Priya Nair", "Lucas Martin"}
-	root.Children(func() {
-		if project.Assignee(c, people, selected, project.AssigneeOptions{}).Changed() {
-			log(fmt.Sprint("selected ", *selected))
-		}
+func demoAssignee(log func(string)) {
+	selected := ui.NewSignal("maya")
+	people := []project.Person{{ID: "maya", Name: "Maya Chen"}, {ID: "daniel", Name: "Daniel Okafor"},
+		{ID: "priya", Name: "Priya Nair"}, {ID: "lucas", Name: "Lucas Martin"}}
+	projectWide(320, func() {
+		project.Assignee(people, selected, project.AssigneeOptions{}).OnChange(func() { log("selected " + selected.Peek()) })
 	})
 }
 
-func demoLabels(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	selected := ui.Local(root, "selected", func() []bool { return []bool{true, false, true, false, false} })
-	labels := []string{"Mobile", "Backend", "Sync", "Design", "Performance"}
-	root.Children(func() {
-		if project.Labels(c, labels, selected).Changed() {
-			log(fmt.Sprint(*selected))
-		}
+func demoLabels(log func(string)) {
+	selected := ui.NewSignalFunc([]bool{true, false, true, false, false}, nil)
+	labels := []project.Label{{ID: "mobile", Name: "Mobile"}, {ID: "backend", Name: "Backend"}, {ID: "sync", Name: "Sync"},
+		{ID: "design", Name: "Design"}, {ID: "performance", Name: "Performance"}}
+	projectWide(400, func() {
+		project.Labels(labels, selected).OnChange(func() { log(fmt.Sprint(selected.Peek())) })
 	})
 }
 
-func demoEstimate(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	points := intState(root, "points", 3)
-	root.Children(func() {
-		if project.Estimate(c, points, project.EstimateOptions{}).Changed() {
-			log(fmt.Sprint("points ", *points))
-		}
+func demoEstimate(log func(string)) {
+	points := ui.NewSignal(3)
+	projectWide(360, func() {
+		project.Estimate(points, project.EstimateOptions{}).OnChange(func() { log(fmt.Sprint("points ", points.Peek())) })
 	})
 }
 
-func demoSprintHeader(c *ui.Context, log func(string)) {
-	day := c.Now().Truncate(24 * time.Hour)
+func demoSprintHeader(log func(string)) {
+	day := ui.Current().Now().Truncate(24 * time.Hour)
 	start, end := day.AddDate(0, 0, -3), day.AddDate(0, 0, 7)
 	o := project.SprintHeaderOptions{Goal: "Ship offline trips to the beta group"}
-	ui.Column(c).Width(400).Children(func() { project.SprintHeader(c, "Sprint 14 · Atlas mobile", start, end, o) })
+	projectWide(400, func() { project.SprintHeader("Sprint 14 · Atlas mobile", start, end, o) })
 }
 
-func demoBurndown(c *ui.Context, log func(string)) {
+func demoBurndown(log func(string)) {
 	remaining := []float64{42, 40, 37, 37, 31, 26, 24, 19}
 	points := make([]project.BurndownPoint, len(remaining))
 	for i, v := range remaining {
-		points[i] = project.BurndownPoint{Day: fmt.Sprint("D", i+1), Remaining: v, Ideal: 42 - 42*float64(i)/9}
+		day := fmt.Sprint("D", i+1)
+		points[i] = project.BurndownPoint{ID: day, Day: day, Remaining: v, Ideal: 42 - 42*float64(i)/9}
 	}
-	ui.Column(c).Width(440).Children(func() { project.Burndown(c, points, project.BurndownOptions{Title: "Sprint 14 burndown"}) })
+	projectWide(440, func() { project.Burndown(points, project.BurndownOptions{Title: "Sprint 14 burndown"}) })
 }
 
-func demoVelocity(c *ui.Context, log func(string)) {
-	sprints := []project.Sprint{{Name: "S9", Points: 31}, {Name: "S10", Points: 38}, {Name: "S11", Points: 29},
-		{Name: "S12", Points: 41}, {Name: "S13", Points: 36}, {Name: "S14", Points: 44}}
-	ui.Column(c).Width(420).Children(func() { project.Velocity(c, sprints, project.VelocityOptions{}) })
+func demoVelocity(log func(string)) {
+	sprints := []project.Sprint{{ID: "s9", Name: "S9", Points: 31}, {ID: "s10", Name: "S10", Points: 38}, {ID: "s11", Name: "S11", Points: 29},
+		{ID: "s12", Name: "S12", Points: 41}, {ID: "s13", Name: "S13", Points: 36}, {ID: "s14", Name: "S14", Points: 44}}
+	projectWide(420, func() { project.Velocity(sprints, project.VelocityOptions{}) })
 }
 
-func demoProjectTimeline(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	tasks := ui.Local(root, "tasks", func() []project.TimelineTask {
-		return []project.TimelineTask{{Title: "Research", Start: 0, End: 0.2}, {Title: "Design", Start: 0.15, End: 0.45},
-			{Title: "Build", Start: 0.4, End: 0.8}, {Title: "Beta", Start: 0.75, End: 0.95}}
-	})
-	root.Children(func() {
-		if project.Timeline(c, tasks, project.TimelineOptions{Ticks: []string{"Oct 5", "Oct 12", "Oct 19", "Oct 26", "Nov 2"}}).Changed() {
+func demoProjectTimeline(log func(string)) {
+	tasks := ui.NewSignalFunc([]project.TimelineTask{{ID: "research", Title: "Research", Start: 0, End: 0.2},
+		{ID: "design", Title: "Design", Start: 0.15, End: 0.45}, {ID: "build", Title: "Build", Start: 0.4, End: 0.8},
+		{ID: "beta", Title: "Beta", Start: 0.75, End: 0.95}}, nil)
+	projectWide(520, func() {
+		project.Timeline(tasks, project.TimelineOptions{Ticks: []string{"Oct 5", "Oct 12", "Oct 19", "Oct 26", "Nov 2"}}).OnChange(func() {
 			ends := []string{}
-			for _, task := range *tasks {
+			for _, task := range tasks.Peek() {
 				ends = append(ends, fmt.Sprintf("%.2f", task.End))
 			}
 			log(fmt.Sprint("ends ", ends))
-		}
+		})
 	})
 }
 
-func demoRoadmap(c *ui.Context, log func(string)) {
+func demoRoadmap(log func(string)) {
 	quarters := []project.Quarter{
-		{Label: "Q3 2026", Items: []string{"Saved trips", "New onboarding"}},
-		{Label: "Q4 2026", Items: []string{"Offline sync", "Dark mode", "Shared maps"}},
-		{Label: "Q1 2027", Items: []string{"Trip invites", "Android widgets"}},
+		{ID: "q3", Label: "Q3 2026", Items: []project.RoadmapItem{{ID: "saved", Title: "Saved trips"}, {ID: "onboarding", Title: "New onboarding"}}},
+		{ID: "q4", Label: "Q4 2026", Items: []project.RoadmapItem{{ID: "offline", Title: "Offline sync"}, {ID: "dark", Title: "Dark mode"},
+			{ID: "maps", Title: "Shared maps"}}},
+		{ID: "q1", Label: "Q1 2027", Items: []project.RoadmapItem{{ID: "invites", Title: "Trip invites"}, {ID: "widgets", Title: "Android widgets"}}},
 	}
-	ui.Column(c).Width(520).Children(func() { project.Roadmap(c, quarters, project.RoadmapOptions{Current: "Q4 2026"}) })
-}
-
-func demoMilestone(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(400).Gap(8).Children(func() {
-		project.Milestone(c, "Public beta", "Nov 12", 0.64, project.MilestoneOptions{})
-		project.Milestone(c, "Design freeze", "Oct 16", 1, project.MilestoneOptions{})
+	projectWide(520, func() {
+		project.Roadmap(quarters, project.RoadmapOptions{Current: func() string { return "q4" }})
 	})
 }
 
-func demoIssueCard(c *ui.Context, log func(string)) {
-	issues := demoProjectIssues()
-	ui.Column(c).Width(440).Gap(8).Children(func() {
-		for i := range 3 {
-			c.Key(i)
-			project.IssueCard(c, issues[i], project.IssueCardOptions{})
+func demoMilestone(log func(string)) {
+	ui.Column().Style(s.Width(400), s.Gap(8)).Children(func() {
+		project.Milestone("Public beta", "Nov 12", 0.64, project.MilestoneOptions{})
+		project.Milestone("Design freeze", "Oct 16", 1, project.MilestoneOptions{})
+	})
+}
+
+func demoIssueCard(log func(string)) {
+	ui.Column().Style(s.Width(440), s.Gap(8)).Children(func() {
+		for _, issue := range demoProjectIssues()[:3] {
+			project.IssueCard(func() project.Issue { return issue }, project.IssueCardOptions{})
 		}
 	})
 }
 
-func demoIssueHeader(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	action := ui.Local(root, "action", func() project.IssueAction { return project.IssueNone })
-	root.Children(func() {
-		if project.IssueHeader(c, demoProjectIssues()[1], project.Doing, action, project.IssueHeaderOptions{Doing: "In progress"}).Changed() {
-			log(fmt.Sprint("action ", *action))
-		}
+func demoIssueHeader(log func(string)) {
+	action, issue := ui.NewSignal(project.IssueNone), demoProjectIssues()[1]
+	projectWide(460, func() {
+		project.IssueHeader(func() project.Issue { return issue }, func() project.TaskStatus { return project.Doing }, action,
+			project.IssueHeaderOptions{Doing: "In progress"}).OnChange(func() { log(fmt.Sprint("action ", action.Peek())) })
 	})
 }
 
-func demoComments(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	comments := ui.Local(root, "comments", func() []project.Comment {
-		return []project.Comment{
-			{Author: "Daniel Okafor", When: "2h ago", Text: "Repro: open a shared link while the app is cold. It crashes in MapRouter."},
-			{Author: "Maya Chen", When: "1h ago", Text: "Looks like the deep link fires before the store loads. I'll guard it."},
-			{Author: "Priya Nair", When: "20m ago", Text: "Can we also show a toast when the link has expired?"},
-		}
-	})
-	draft := textState(root, "draft", "")
-	root.Children(func() {
-		thread, send := project.Comments(c, comments, draft, project.CommentsOptions{Author: "Lucas Martin"})
-		if thread.Changed() {
-			log(fmt.Sprintf("draft %d runes", utf8.RuneCountInString(*draft)))
-		}
-		if send.Changed() {
-			log(fmt.Sprintf("%d comments", len(*comments)))
-		}
+func demoComments(log func(string)) {
+	comments := ui.NewSignalFunc([]project.Comment{
+		{ID: "c1", Author: "Daniel Okafor", When: "2h ago", Text: "Repro: open a shared link while the app is cold. It crashes in MapRouter."},
+		{ID: "c2", Author: "Maya Chen", When: "1h ago", Text: "Looks like the deep link fires before the store loads. I'll guard it."},
+		{ID: "c3", Author: "Priya Nair", When: "20m ago", Text: "Can we also show a toast when the link has expired?"},
+	}, nil)
+	draft, sent := ui.NewSignal(""), 3
+	projectWide(440, func() {
+		project.Comments(comments, draft, project.CommentsOptions{Author: "Lucas Martin"}).OnChange(func() {
+			log(fmt.Sprintf("draft %d runes", utf8.RuneCountInString(draft.Peek())))
+			if n := len(comments.Peek()); n != sent {
+				sent = n
+				log(fmt.Sprintf("%d comments", n))
+			}
+		})
 	})
 }
 
-func demoTimeTracker(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	running := boolState(root, "running", false)
-	total := ui.Local(root, "total", func() time.Duration { return 2*time.Hour + 14*time.Minute + 9*time.Second })
-	root.Children(func() {
-		if project.TimeTracker(c, running, total, project.TimeTrackerOptions{Task: "ATL-151 · Shared link crash"}).Changed() {
-			log(fmt.Sprint("running ", *running))
-		}
+func demoTimeTracker(log func(string)) {
+	running, total := ui.NewSignal(false), ui.NewSignal(2*time.Hour+14*time.Minute+9*time.Second)
+	projectWide(380, func() {
+		project.TimeTracker(running, total, project.TimeTrackerOptions{Task: "ATL-151 · Shared link crash"}).
+			OnChange(func() { log(fmt.Sprint("running ", running.Peek())) })
 	})
 }
 
-func demoBacklog(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	issues := ui.Local(root, "issues", demoProjectIssues)
-	root.Children(func() {
-		if project.Backlog(c, issues, project.BacklogOptions{}).Changed() {
+func demoBacklog(log func(string)) {
+	issues := ui.NewSignalFunc(demoProjectIssues(), nil)
+	projectWide(520, func() {
+		project.Backlog(issues, project.BacklogOptions{}).OnChange(func() {
 			keys := []string{}
-			for _, issue := range *issues {
+			for _, issue := range issues.Peek() {
 				keys = append(keys, issue.Key)
 			}
 			log(fmt.Sprint(keys))
-		}
+		})
 	})
 }

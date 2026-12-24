@@ -4,20 +4,28 @@ import "github.com/egoist/mygo/ui"
 
 // VolumeHUDOptions mute the sound and name the overlay.
 type VolumeHUDOptions struct {
-	Muted bool
+	// Muted follows; nil is not muted.
+	Muted func() bool
 	Label string
 }
 
 // VolumeHUD shows the volume, fading after a change.
-func VolumeHUD(c *ui.Context, level float32, o VolumeHUDOptions) ui.Element {
+func VolumeHUD[V ui.FloatValue](level V, o VolumeHUDOptions) ui.Element {
 	def(&o.Label, "Volume")
-	share("VolumeHUD", o.Label, level)
-	mark := "volume-2"
-	switch {
-	case o.Muted || level == 0:
-		mark, level = "volume-x", 0
-	case level < 0.5:
-		mark = "volume-1"
-	}
-	return hud(c, o.Label, mark, level)
+	set, muted := shared("VolumeHUD", o.Label, level), optional(o.Muted)
+	heard := ui.NewMemo(func() float32 {
+		if v := set.Get(); !muted() {
+			return v
+		}
+		return 0
+	})
+	return hud(o.Label, func() string {
+		switch v := heard.Get(); {
+		case v == 0:
+			return "volume-x"
+		case v < 0.5:
+			return "volume-1"
+		}
+		return "volume-2"
+	}, heard)
 }

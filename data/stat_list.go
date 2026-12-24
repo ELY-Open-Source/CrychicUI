@@ -1,42 +1,36 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Stat is a label, a whole value and a unit.
 type Stat struct {
-	Label string
-	Value int64
-	Unit  string
+	ID, Label string
+	Value     int64
+	Unit      string
 }
 
 // StatList shows label and value rows; values roll.
-func StatList(c *ui.Context, label string, stats []Stat) ui.Element {
-	if label == "" || len(stats) == 0 {
-		panic(fmt.Sprintf("data: StatList %q needs stats", label))
+func StatList[V ui.ListValue[Stat]](label string, stats V) ui.Element {
+	name := who("StatList", label)
+	bad := name + " needs stats"
+	if label == "" {
+		panic(bad)
 	}
-	var names []string
-	for _, s := range stats {
-		names = append(names, s.Label)
-	}
-	unique("StatList", label, names)
-	t := c.Theme()
-	root := frame(c, label).Dividers(1, t.Border)
-	return root.Children(func() {
-		for _, s := range stats {
-			c.Key(s.Label)
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(3)).Children(func() {
-				kit.Muted(c, s.Label).Grow(1)
-				motion.RollingDigits(c, s.Value).FontSize(t.Rem(1))
-				if s.Unit != "" {
-					kit.Muted(c, s.Unit)
-				}
+	f := some(name, bad, stats, func(st Stat) string { return st.ID }, func(all []Stat) {
+		unique("StatList", label, all, func(st Stat) string { return st.Label })
+	})
+	return ruledFrame(label).Children(func() {
+		f.each(func(_ string, now func() Stat) {
+			ui.Row().BaseStyle(across, s.Gap(8), s.Padding(10, 12)).Style(filled).Children(func() {
+				kit.Muted(func() string { return now().Label }).Style(rest)
+				motion.RollingDigits(func() int64 { return now().Value }).Style(rem(1))
+				ui.Show(func() bool { return now().Unit != "" }, func() { kit.Muted(func() string { return now().Unit }) })
 			})
-		}
+		})
 	})
 }

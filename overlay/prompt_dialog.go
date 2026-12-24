@@ -9,15 +9,20 @@ import (
 // PromptDialogOptions tune a PromptDialog.
 type PromptDialogOptions struct {
 	Label, Cancel, Submit string
+	// OnAction runs with "submit", the value set.
+	OnAction func(id string)
+	// OnClose runs as the user closes it without submitting.
+	OnClose func()
 }
 
 // PromptDialog asks for one line; value changes only on submit.
-func PromptDialog(c *ui.Context, title string, value *string, open *bool, o PromptDialogOptions) (root, send ui.Element) {
+func PromptDialog(title string, value *ui.Signal[string], open *ui.Signal[bool], o PromptDialogOptions) {
 	if title == "" || value == nil || open == nil {
 		panic(fmt.Sprintf("overlay: PromptDialog %q needs a value and open", title))
 	}
 	def(&o.Label, title)
 	def(&o.Cancel, "Cancel")
 	def(&o.Submit, "Submit")
-	return ask(c, asking{component: "PromptDialog", title: title, label: o.Label, cancel: o.Cancel, submit: o.Submit}, value, open)
+	ask(asking{component: "PromptDialog", title: title, label: o.Label, cancel: o.Cancel, submit: o.Submit,
+		onAction: o.OnAction, onClose: o.OnClose}, value, open)
 }

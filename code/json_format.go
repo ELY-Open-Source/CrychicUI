@@ -7,10 +7,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,8 +20,10 @@ type JSONFormatOptions struct {
 	FormatError                          func(err error) string
 }
 
+var badBase = s.Of(flush, s.Gap(8), s.Padding(8))
+
 // JSONFormat formats or minifies JSON; cue Success, Error.
-func JSONFormat(c *ui.Context, label string, text *string, o JSONFormatOptions) (root, format, minify ui.Element) {
+func JSONFormat(label string, text *ui.Signal[string], o JSONFormatOptions) ui.Element {
 	if label == "" || text == nil {
 		panic(fmt.Sprintf("code: JSONFormat %q needs a label and a bound text", label))
 	}
@@ -33,77 +35,79 @@ func JSONFormat(c *ui.Context, label string, text *string, o JSONFormatOptions) 
 	if o.FormatError == nil {
 		o.FormatError = func(err error) string { return "invalid JSON: " + err.Error() }
 	}
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	bad := ui.Local(root, "bad", func() string { return "" })
-	root.Children(func() {
-		kit.CardHead(c, "braces", label, func() {
-			typography.Bytes(c, int64(len(*text))).FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-			if json.Valid([]byte(*text)) {
-				kit.Chip(c, o.Valid, t.Success)
-			} else {
-				kit.Chip(c, o.Invalid, t.Danger)
-			}
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			if ui.TextArea(c, text).Label(o.Text).Font("monospace").Lines(4, 10).FillWidth().Changed() {
-				*bad = ""
-				edited(root, "JSONFormat")
-			}
-			if *bad != "" {
-				ui.Row(c).Key("bad").FillWidth().Gap(t.Space(2)).Padding(t.Space(2)).Radius(t.Radius).Background(t.Danger.Alpha(0.08)).
-					Transition(kit.Enter).Children(func() {
-					ui.Icon(c, icon.Must("circle-x")).Size(14, 14).Shrink(0).TextColor(t.Danger)
-					ui.Text(c, *bad).FontSize(t.Rem(0.8)).TextColor(t.Danger).Grow(1).MinWidth(0).Wrap()
-				})
-			}
-			// Keyed: the error row appearing must not move the actions.
-			c.Key("actions")
-			ui.Row(c).Gap(t.Space(2)).Children(func() {
-				format = action(c, o.Format, "wand-sparkles", true)
-				minify = action(c, o.Minify, "fold-horizontal", false)
-			})
-		})
-	})
-	reshape := func(pretty bool) {
-		var v any
-		dec := json.NewDecoder(strings.NewReader(*text))
-		dec.UseNumber()
-		err := dec.Decode(&v)
-		if err == nil {
-			var extra any
-			if dec.Decode(&extra) != io.EOF {
-				err = fmt.Errorf("more than one JSON value")
-			}
-		}
+	bad := ui.NewSignal("")
+	root := kit.Card().Style(fill).Role(ui.RoleGroup).Label(label)
+	apply := func(pretty bool) {
+		out, err := reshape(text.Peek(), pretty)
 		if err != nil {
-			*bad = o.FormatError(err)
+			bad.Set(o.FormatError(err))
 			root.SetChanged()
 			sound.Play(sound.Error)
 			kit.Log("JSONFormat", "invalid")
 			return
 		}
-		var out bytes.Buffer
-		src := []byte(strings.TrimSpace(*text))
-		if pretty {
-			err = json.Indent(&out, src, "", "  ")
-		} else {
-			err = json.Compact(&out, src)
-		}
-		if err != nil {
-			panic(fmt.Sprintf("code: JSONFormat cannot reshape validated JSON: %v", err))
-		}
-		*text = out.String()
-		*bad = ""
+		text.Set(out)
+		bad.Set("")
 		root.SetChanged()
 		sound.Play(sound.Success)
 		kit.Log("JSONFormat", "reshaped", "pretty", pretty)
 	}
-	if format.Clicked() {
-		reshape(true)
+	return root.Children(func() {
+		kit.CardHead("braces", label, func() {
+			typography.Bytes(func() int64 { return int64(len(text.Get())) }).Style(muted, font(0.75))
+			ui.Show(func() bool { return json.Valid([]byte(text.Get())) },
+				func() { kit.Chip(o.Valid, s.Palette.Success) }, func() { kit.Chip(o.Invalid, s.Palette.Danger) })
+		})
+		ui.Column().BaseStyle(toolBody).Style(fill).Children(func() {
+			ui.TextArea(text).Lines(4, 10).Label(o.Text).Style(mono, fill).OnChange(func() {
+				bad.Set("")
+				edited(root, "JSONFormat")
+			})
+			ui.Show(func() bool { return bad.Get() != "" }, func() {
+				ui.Row().BaseStyle(badBase).Style(fill, rounded(), dangerWash, kit.Enter).Children(func() {
+					ui.Icon(iconXCircle).Style(square(14), s.TextColor(s.Palette.Danger))
+					ui.Text(held(bad)).Style(grows, s.TextColor(s.Palette.Danger), font(0.8))
+				})
+			})
+			ui.Row().BaseStyle(snippetHead).Children(func() {
+				action(o.Format, "wand-sparkles", primary, func() { apply(true) })
+				action(o.Minify, "fold-horizontal", quiet, func() { apply(false) })
+			})
+		})
+	})
+}
+
+// held keeps the last message while its row fades out.
+func held(message *ui.Signal[string]) func() string {
+	last := ""
+	return func() string {
+		if now := message.Get(); now != "" {
+			last = now
+		}
+		return last
 	}
-	if minify.Clicked() {
-		reshape(false)
+}
+
+// reshape indents or compacts src, one JSON value.
+func reshape(src string, pretty bool) (string, error) {
+	dec := json.NewDecoder(strings.NewReader(src))
+	dec.UseNumber()
+	var v, extra any
+	if err := dec.Decode(&v); err != nil {
+		return "", err
 	}
-	return root, format, minify
+	if dec.Decode(&extra) != io.EOF {
+		return "", fmt.Errorf("more than one JSON value")
+	}
+	var out bytes.Buffer
+	var err error
+	if trimmed := []byte(strings.TrimSpace(src)); pretty {
+		err = json.Indent(&out, trimmed, "", "  ")
+	} else {
+		err = json.Compact(&out, trimmed)
+	}
+	if err != nil {
+		panic(fmt.Sprintf("code: JSONFormat cannot reshape validated JSON: %v", err))
+	}
+	return out.String(), nil
 }

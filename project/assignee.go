@@ -1,60 +1,71 @@
 package project
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/display"
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AssigneeOptions word the picker.
 type AssigneeOptions struct{ Title, None string }
 
-// Assignee selects a person with avatars; cue Select.
-func Assignee(c *ui.Context, people []string, selected *int, o AssigneeOptions) ui.Element {
-	if len(people) == 0 || selected == nil || *selected < -1 || *selected >= len(people) {
-		panic("project: Assignee needs people and selection")
+// Assignee selects a person's ID, "" for none; cue Select.
+func Assignee[V ui.ListValue[Person]](team V, selected *ui.Signal[string], o AssigneeOptions) ui.Element {
+	const bad = "project: Assignee needs people and selection"
+	read := kit.List[Person](team)
+	if read == nil || selected == nil {
+		panic(bad)
 	}
-	unique("Assignee", people)
 	def(&o.Title, "Assignee")
 	def(&o.None, "Unassigned")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "user-round", o.Title, func() {
-			name := o.None
-			if *selected >= 0 {
-				name = people[*selected]
-			}
-			kit.Chip(c, name, t.Accent)
+	find := func(all []Person, id string) int {
+		return slices.IndexFunc(all, func(p Person) bool { return p.ID == id })
+	}
+	now := ui.NewMemoFunc(func() []Person {
+		all, id := read(), selected.Get()
+		if len(all) == 0 || id != "" && find(all, id) < 0 {
+			panic(bad)
+		}
+		people("Assignee", all)
+		return all
+	}, nil)
+	root := card()
+	return root.Children(func() {
+		kit.CardHead("user-round", o.Title, func() {
+			kit.Chip(func() string {
+				if i := find(now.Get(), selected.Get()); i >= 0 {
+					return now.Get()[i].Name
+				}
+				return o.None
+			}, s.Palette.Accent)
 		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(1))
-		list.Children(func() {
-			for i, name := range people {
-				on := i == *selected
-				c.Key(name)
-				b := kit.Press(ui.ButtonBase(c).Label(name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1.5), t.Space(2)).
-					Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(0.7*unit(b.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-						display.Avatar(c, name, nil).Size(t.Space(7), t.Space(7)).FontSize(t.Rem(0.65))
-						ui.Text(c, name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine().
-							TextColor(b.AnimateColor("ink", t.Text.Mix(t.Accent, unit(on)), ui.Snappy))
-						if on {
-							c.Key("check")
-							kit.Arrive(glyph(c, "check", 14).TextColor(t.Accent), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-						}
-					})
-				})
-				if b.Clicked() && !on {
-					*selected = i
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, personID, func(id string, person func() Person) {
+				name, on := func() string { return person().Name }, func() bool { return selected.Get() == id }
+				b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Gap(10), s.Padding(6, 8)).
+					Style(filled, s.Radius(kit.Radius(1)), s.Background(s.Palette.SurfaceHover.Alpha(0)),
+						s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.7))), s.Checked(s.Background(s.Palette.Accent.Alpha(0.1))))).
+					Label(name).Checked(on).OnClick(func() {
+					if selected.Peek() == id {
+						return
+					}
+					selected.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Select)
-					kit.Log("Assignee", "selected", "index", i)
-				}
-			}
+					kit.Log("Assignee", "selected", "id", id)
+				})
+				arrive(b).Children(func() {
+					face(name, 7, 0.65)
+					ui.Text(name).Style(rem(0.85), restLine, eased, s.TextColor(s.Palette.Text), s.When(on, s.TextColor(s.Palette.Accent)))
+					ui.Show(on, func() {
+						kit.Arrive(glyph("check", 14).Style(s.TextColor(s.Palette.Accent)), kit.From{Scale: 0.4, Fade: 1}, 0)
+					})
+				})
+			})
 		})
 	})
-	return root
 }

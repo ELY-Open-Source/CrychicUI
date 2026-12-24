@@ -1,5 +1,3 @@
-//go:build demos_project
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,21 +19,21 @@ func TestProject2DemosLog(t *testing.T) {
 	}{
 		"Watchers":      {press("Watch"), "watching true"},
 		"Dependencies":  {press("ATL-151"), "opened ATL-151"},
-		"ProjectHeader": {press("Timeline"), "tab Timeline"},
+		"ProjectHeader": {press("Timeline"), "tab timeline"},
 		"Checklist":     {press("Toggle Write release notes"), "items 5, 3 done"},
 		"Retro":         {press("Add card"), "cards [3 1 1]"},
 		"Vote":          {press("Vote for Ship dark mode first"), "votes [4 3 1 0]"},
 		"Whiteboard": {func(tt *ui.Tester) error {
 			r, _ := tt.Find("Map loads slowly on 3G")
 			x, y := r.X+r.W/2, r.Y+r.H/2
-			tt.Press(x, y)
-			tt.Move(x+40, y+20)
-			tt.Release(x+40, y+20)
+			tt.PressButton(ui.Point{X: x, Y: y}, 0, 1)
+			tt.MoveTo(ui.Point{X: x + 40, Y: y + 20})
+			tt.ReleaseButton(ui.Point{X: x + 40, Y: y + 20}, 0)
 			return nil
 		}, "notes moved"},
 		"MindMap":   {press("Add branch"), "branches 6"},
 		"Release":   {press("Ship"), "shipped"},
-		"Templates": {press("Product launch"), "selected 2"},
+		"Templates": {press("Product launch"), "selected launch"},
 		"QuickAdd":  {press("Add"), "created"},
 	}
 	quiet := map[string]bool{"Epic": true, "Workload": true, "ProjectCard": true,
@@ -54,7 +53,7 @@ func TestProject2DemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

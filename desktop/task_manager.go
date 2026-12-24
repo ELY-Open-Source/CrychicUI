@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -8,77 +9,88 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Process is a running process; CPU is a percent.
 type Process struct {
-	Name, Icon string
-	CPU        float64
-	Memory     int64
+	// ID stays the same for the life of a process.
+	ID, Name, Icon string
+	CPU            float64
+	Memory         int64
 }
+
+func processID(p Process) string { return p.ID }
 
 // TaskManagerOptions word the table; CPU formats a percent.
 type TaskManagerOptions struct{ Title, CPU string }
 
+var (
+	tasksBase = s.Of(across, s.Gap(8), s.Padding(12, 16))
+	taskBase  = s.Of(across, s.Gap(12), s.Padding(6, 16))
+)
+
 // TaskManager lists processes busiest first, with CPU and memory.
-func TaskManager(c *ui.Context, procs []Process, o TaskManagerOptions) ui.Element {
+func TaskManager[V ui.ListValue[Process]](procs V, o TaskManagerOptions) ui.Element {
 	def(&o.Title, "Processes")
 	def(&o.CPU, "%.1f%%")
-	names := make([]string, len(procs))
-	for i, p := range procs {
-		if p.Icon == "" || math.IsNaN(p.CPU) || p.CPU < 0 || p.CPU > 100 || p.Memory < 0 {
-			panic(fmt.Sprintf("desktop: TaskManager process %q needs an icon, CPU 0 to 100 and memory of 0 or more", p.Name))
+	read := listed("TaskManager", "procs", procs, func(all []Process) {
+		for _, p := range all {
+			if p.Icon == "" || math.IsNaN(p.CPU) || p.CPU < 0 || p.CPU > 100 || p.Memory < 0 {
+				panic(fmt.Sprintf("desktop: TaskManager process %q needs an icon, CPU 0 to 100 and memory of 0 or more", p.Name))
+			}
 		}
-		names[i] = p.Name
-	}
-	unique("TaskManager", names)
-	sorted := slices.Clone(procs)
-	slices.SortStableFunc(sorted, func(a, b Process) int {
-		switch {
-		case a.CPU > b.CPU:
-			return -1
-		case a.CPU < b.CPU:
-			return 1
-		}
-		return 0
+		unique("TaskManager", column(all, func(p Process) string { return p.Name }))
+		unique("TaskManager", column(all, processID))
 	})
-	t := c.Theme()
-	root := card(c).Role(ui.RoleTable).Label(o.Title)
-	return root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			tile(c, "cpu", t.Accent, t.Space(8))
-			ui.Text(c, o.Title).FontSize(t.Rem(0.92)).Bold().Grow(1).MinWidth(0).SingleLine()
-			kit.Chip(c, strconv.Itoa(len(procs)), t.TextMuted)
+	busiest := ui.NewMemoFunc(func() []Process {
+		return slices.SortedStableFunc(slices.Values(read()), func(a, b Process) int { return cmp.Compare(b.CPU, a.CPU) })
+	}, nil)
+	return card().Role(ui.RoleTable).Label(o.Title).Children(func() {
+		ui.Box().BaseStyle(tasksBase).Style(filled, under).Children(func() {
+			tile("cpu", s.Palette.Accent, 8)
+			ui.Text(o.Title).Style(rem(0.92), bold, restLine)
+			kit.Chip(func() string { return strconv.Itoa(len(read())) }, s.Palette.TextMuted)
 		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), 0)
-		list.Children(func() {
-			for i, p := range sorted {
-				c.Key(strconv.Quote(p.Name))
-				ink := t.Accent
-				switch {
-				case p.CPU >= 50:
-					ink = t.Danger
-				case p.CPU >= 20:
-					ink = t.Warning
-				}
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(4)).Role(ui.RoleRow)
-				kit.Stagger(c, list, row, i).Children(func() {
-					glyph(c, p.Icon, 16).TextColor(t.TextMuted)
-					ui.Text(c, p.Name).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-					ui.Column(c).Width(t.Space(18)).Shrink(0).Gap(t.Space(0.5)).Children(func() {
-						kit.Numeric(c, fmt.Sprintf(o.CPU, p.CPU)).Font("monospace").FontSize(t.Rem(0.72)).TextColor(ink).FillWidth().TextAlign(ui.End).SingleLine()
-						bar := ui.Box(c).FillWidth().Height(t.Space(0.75)).Radius(999).Background(t.SurfaceHover)
-						fill := bar.AnimateTo("fill", float32(p.CPU/100), ui.Smooth)
-						bar.Draw(func(pt *ui.Painter, r ui.Rect) {
-							if fill > 0 {
-								pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, ink, r.H/2)
-							}
-						})
-					})
-					typography.Bytes(c, p.Memory).Font("monospace").FontSize(t.Rem(0.72)).TextColor(t.TextMuted).Width(t.Space(18)).Shrink(0).TextAlign(ui.End).SingleLine()
+		ui.Column().BaseStyle(s.Padding(4, 0)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			each(busiest.Get, processID, func(_ string, p func() Process) {
+				row := ui.Box().BaseStyle(taskBase).Style(filled).Role(ui.RoleRow)
+				stagger(row).Children(func() {
+					glyph(func() string { return p().Icon }, 16).Style(muted)
+					ui.Text(func() string { return p().Name }).Style(rem(0.8), restLine).Role(ui.RoleCell)
+					taskLoad(func() float64 { return p().CPU }, o.CPU)
+					typography.Bytes(func() int64 { return p().Memory }).BaseStyle(s.Width(72)).
+						Style(mono, rem(0.72), muted, hugging, s.TextAlign(s.End)).Role(ui.RoleCell)
 				})
+			})
+		})
+	})
+}
+
+// taskLoad is a CPU share as text over a bar.
+func taskLoad(cpu func() float64, format string) {
+	ink := func() s.Color {
+		switch v := cpu(); {
+		case v >= 50:
+			return s.Palette.Danger
+		case v >= 20:
+			return s.Palette.Warning
+		}
+		return s.Palette.Accent
+	}
+	hue := ui.NewMemo(ink)
+	fill := ui.AnimateTo(func() float32 { return float32(cpu() / 100) }, ui.Smooth)
+	ui.Column().BaseStyle(s.Width(72), s.Gap(2)).Style(kept).Role(ui.RoleCell).Children(func() {
+		kit.Numeric(func() string { return fmt.Sprintf(format, cpu()) }).
+			Style(mono, rem(0.72), s.TextColor(hue), fullLine, s.TextAlign(s.End))
+		track := ui.Box().BaseStyle(s.Height(3)).Style(filled, pill, bar)
+		track.Draw(func(p *ui.Painter, r ui.Rect) {
+			if v := fill.Peek(); v > 0 {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * v, H: r.H}, hue.Peek(), r.H/2)
 			}
 		})
+		repaint(track, func() { fill.Get(); hue.Get() })
 	})
 }

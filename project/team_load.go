@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TeamWeek is one person's weekly loads; 1 is full capacity.
 type TeamWeek struct {
-	Person string
-	Loads  []float64
+	ID, Person string
+	Loads      []float64
 }
 
 // TeamLoadOptions word the card; Weeks names each column.
@@ -21,78 +21,102 @@ type TeamLoadOptions struct {
 	Weeks       []string
 }
 
+var (
+	smooth   = ui.Animate(&ui.Transition{Animation: ui.Smooth})
+	loadBase = s.Of(centered, s.MinWidth(48))
+)
+
 // TeamLoad shows weeks by person shaded.
-func TeamLoad(c *ui.Context, weeks []TeamWeek, o TeamLoadOptions) ui.Element {
+func TeamLoad[V ui.ListValue[TeamWeek]](weeks V, o TeamLoadOptions) ui.Element {
 	def(&o.Title, "Team load")
 	def(&o.Week, "W%d")
-	if len(weeks) == 0 || len(weeks[0].Loads) == 0 || len(weeks[0].Loads) > 8 {
-		panic(fmt.Sprintf("project: TeamLoad %q needs people and 1 to 8 weeks", o.Title))
+	bad := fmt.Sprintf("project: TeamLoad %q needs people and 1 to 8 weeks", o.Title)
+	read := kit.List[TeamWeek](weeks)
+	if read == nil {
+		panic(bad)
 	}
-	n := len(weeks[0].Loads)
-	if o.Weeks == nil {
-		for i := range n {
-			o.Weeks = append(o.Weeks, fmt.Sprintf(o.Week, i+1))
+	id := func(week TeamWeek) string { return week.ID }
+	now := ui.NewMemoFunc(func() []TeamWeek {
+		all := read()
+		if len(all) == 0 || len(all[0].Loads) == 0 || len(all[0].Loads) > 8 {
+			panic(bad)
 		}
-	}
-	if len(o.Weeks) != n {
-		panic(fmt.Sprintf("project: TeamLoad %q has %d week names for %d weeks", o.Title, len(o.Weeks), n))
-	}
-	names := make([]string, len(weeks))
-	for i, week := range weeks {
-		if len(week.Loads) != n {
-			panic(fmt.Sprintf("project: TeamLoad %q gives %q %d weeks, not %d", o.Title, week.Person, len(week.Loads), n))
+		n := len(all[0].Loads)
+		if o.Weeks != nil && len(o.Weeks) != n {
+			panic(fmt.Sprintf("project: TeamLoad %q has %d week names for %d weeks", o.Title, len(o.Weeks), n))
 		}
-		for _, load := range week.Loads {
-			if load < 0 || load > 2 || !finite(load) {
-				panic(fmt.Sprintf("project: TeamLoad %q has load %v for %q", o.Title, load, week.Person))
+		names := make([]string, len(all))
+		for i, week := range all {
+			if len(week.Loads) != n {
+				panic(fmt.Sprintf("project: TeamLoad %q gives %q %d weeks, not %d", o.Title, week.Person, len(week.Loads), n))
 			}
-		}
-		names[i] = week.Person
-	}
-	unique("TeamLoad", names)
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "users", o.Title, nil)
-		cell := t.Space(12)
-		view := ui.ScrollHorizontal(c).FillWidth()
-		seen := view.LayoutBounds().W
-		kit.Settle(c, view, []float32{seen}, func() []float32 { return []float32{view.LayoutBounds().W} })
-		view.Children(func() {
-			grid := ui.Column(c).Width(max(seen, t.Space(32)+float32(n)*(cell+t.Space(1)))).Gap(t.Space(1)).Padding(t.Space(3))
-			grid.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(1)).Children(func() {
-					ui.Box(c).Width(t.Space(26)).Shrink(0)
-					for i, name := range o.Weeks {
-						c.Key(i)
-						ui.Row(c).Grow(1).Basis(0).MinWidth(cell).Justify(ui.Center).Children(func() {
-							kit.Muted(c, name).FontSize(t.Rem(0.65)).Bold().MinWidth(0).SingleLine()
-						})
-					}
-				})
-				for i, week := range weeks {
-					c.Key(week.Person)
-					row := ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center)
-					kit.Stagger(c, grid, row, i).Children(func() {
-						ui.Row(c).Width(t.Space(26)).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							display.Avatar(c, week.Person, nil).Size(t.Space(6), t.Space(6)).FontSize(t.Rem(0.5))
-							ui.Text(c, week.Person).FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).SingleLine()
-						})
-						for j, load := range week.Loads {
-							c.Key(j)
-							ink, alpha := t.Accent, 0.08+0.42*float32(load)
-							if load > 1 {
-								ink, alpha = t.Danger, 0.3+0.2*float32(load-1)
-							}
-							box := ui.Box(c).Grow(1).Basis(0).MinWidth(cell).Height(t.Space(8)).Center().Radius(t.Space(1))
-							box.Background(box.AnimateColor("bg", ink.Alpha(alpha), ui.Smooth)).Children(func() {
-								kit.Numeric(c, fmt.Sprintf("%.0f%%", math.Round(load*100))).FontSize(t.Rem(0.62)).Bold().MinWidth(0).SingleLine()
-							})
-						}
-					})
+			for _, load := range week.Loads {
+				if load < 0 || load > 2 || !finite(load) {
+					panic(fmt.Sprintf("project: TeamLoad %q has load %v for %q", o.Title, load, week.Person))
 				}
+			}
+			names[i] = week.Person
+		}
+		unique("TeamLoad", names)
+		kit.Unique(all, id, fmt.Sprintf("project: TeamLoad %q", o.Title))
+		return all
+	}, nil)
+	count := func() int { return len(now.Get()[0].Loads) }
+	c := ui.Current()
+	return card().Children(func() {
+		kit.CardHead("users", o.Title, nil)
+		view := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), filled, s.Radius(kit.Radius(1))).
+			Label(o.Title).Focusable().FocusRingOffset(-2)
+		view.Children(func() {
+			wide := func() float32 { return max(view.Size().Get().Width, c.Theme().Space(float32(32+13*count()))) }
+			ui.Column().BaseStyle(s.Gap(4), s.Padding(12)).Style(s.Width(wide), kept).Children(func() {
+				ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(4)).Style(filled).Children(func() {
+					ui.Box().BaseStyle(s.Width(104)).Style(kept)
+					places(count, func(i int) {
+						ui.Box().BaseStyle(loadBase, s.Direction(s.Horizontal)).Style(s.Grow(1), s.Basis(0)).Children(func() {
+							name := fmt.Sprintf(o.Week, i+1)
+							if o.Weeks != nil {
+								name = o.Weeks[i]
+							}
+							kit.Muted(name).Style(rem(0.65), bold, s.MinWidth(0), s.SingleLine(true))
+						})
+					})
+				})
+				arrive := kit.Stagger()
+				rows(now.Get, id, func(_ string, week func() TeamWeek) {
+					arrive(ui.Box().BaseStyle(across, s.Gap(4)).Style(filled)).Children(func() {
+						person := func() string { return week().Person }
+						ui.Box().BaseStyle(across, s.Width(104), s.Gap(6)).Style(kept).Children(func() {
+							face(person, 6, 0.5)
+							ui.Text(person).Style(rem(0.75), restLine)
+						})
+						places(func() int { return len(week().Loads) }, func(i int) {
+							last := 0.0
+							loadCell(func() float64 {
+								if loads := week().Loads; i < len(loads) {
+									last = loads[i]
+								}
+								return last
+							})
+						})
+					})
+				})
 			})
 		})
 	})
-	return root
+}
+
+// loadCell is a week's load, red and darker past capacity.
+func loadCell(load func() float64) {
+	ui.Box().BaseStyle(loadBase, s.Height(32)).Style(s.Grow(1), s.Basis(0), s.Radius(kit.Space(1)), smooth,
+		s.Background(func() s.Color {
+			v := float32(load())
+			if v > 1 {
+				return s.Palette.Danger.Alpha(0.3 + 0.2*(v-1))
+			}
+			return s.Palette.Accent.Alpha(0.08 + 0.42*v)
+		})).Children(func() {
+		kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", math.Round(load()*100)) }).
+			Style(rem(0.62), bold, s.MinWidth(0), s.SingleLine(true))
+	})
 }

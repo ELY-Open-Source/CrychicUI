@@ -4,32 +4,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 // pull drags from a point in frame steps, then releases.
 func pull(tt *ui.Tester, x, y, dx, dy float32, steps int) {
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= steps; i++ {
-		tt.Move(x+dx*float32(i)/float32(steps), y+dy*float32(i)/float32(steps))
+		tt.MoveTo(ui.Point{X: x + dx*float32(i)/float32(steps), Y: y + dy*float32(i)/float32(steps)})
 		tt.Advance(16 * time.Millisecond)
 	}
-	tt.Release(x+dx, y+dy)
+	tt.Release(ui.Point{X: x + dx, Y: y + dy})
 	tt.Frame()
 }
 
 func TestShareSheet(t *testing.T) {
-	targets := []ShareTarget{{"Mail", "mail"}, {"Messages", "message-circle"}}
-	chosen, open, changed := -1, true, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if ShareSheet(c, "Share", "https://crychic.dev/a", targets, &chosen, &open, ShareSheetOptions{}).Changed() {
-			changed++
-		}
+	targets := []ShareTarget{{"mail", "Mail", "mail"}, {"messages", "Messages", "message-circle"}}
+	chosen, open, changed := ui.NewSignal(""), ui.NewSignal(true), 0
+	tt := uitest.Open(t, func() {
+		ShareSheet("Share", "https://crychic.dev/a", targets, chosen, open,
+			ShareSheetOptions{OnCopy: bump(&changed), OnAction: heard(&changed), OnClose: bump(&changed)})
 	}, 500, 500)
-	settles(t, tt, "sheet")
-	before := baseline()
-	click(t, tt, "Copy link")
+	uitest.Rests(t, tt, "sheet")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Copy link")
 	tt.Frame()
 	if tt.Clipboard() != "https://crychic.dev/a" || !tt.HasText("Copied") || changed != 1 {
 		t.Fatalf("copy: clipboard %q, changed %d, %q", tt.Clipboard(), changed, tt.Texts())
@@ -38,155 +38,147 @@ func TestShareSheet(t *testing.T) {
 	if tt.HasText("Copied") {
 		t.Error("Copied stayed")
 	}
-	click(t, tt, "Messages")
-	if chosen != 1 || open || changed != 2 {
-		t.Errorf("share: chosen %d, open %v, changed %d", chosen, open, changed)
+	uitest.Click(t, tt, "Messages")
+	if chosen.Peek() != "messages" || open.Peek() || changed != 2 {
+		t.Errorf("share: chosen %q, open %v, changed %d", chosen.Peek(), open.Peek(), changed)
 	}
-	cues(t, before, sound.Pop, sound.Pop)
-	panics(t, "no link", func() {
-		render(func(c *ui.Context) { ch, o := -1, true; ShareSheet(c, "x", "", targets, &ch, &o, ShareSheetOptions{}) })
+	uitest.Cues(t, before, sound.Pop, sound.Pop)
+	panics(t, `overlay: ShareSheet "x" needs a link, targets, a choice or -1, and open`, func() {
+		ShareSheet("x", "", targets, ui.NewSignal(""), ui.NewSignal(true), ShareSheetOptions{})
 	})
 }
 
 func TestActionSheet(t *testing.T) {
-	actions := []MenuItem{{"Archive", "archive", ""}, {"Delete", "trash-2", ""}}
-	chosen, open := -1, true
-	tt := ui.NewTester(func(c *ui.Context) {
-		ActionSheet(c, "Message", actions, &chosen, &open, ActionSheetOptions{})
-	}, 500, 500)
-	settles(t, tt, "sheet")
-	before := baseline()
-	click(t, tt, "Delete")
-	if chosen != 1 || open {
-		t.Fatalf("pick: chosen %d, open %v", chosen, open)
+	actions := []MenuItem{{"archive", "Archive", "archive", ""}, {"delete", "Delete", "trash-2", ""}}
+	chosen, open := ui.NewSignal(""), ui.NewSignal(true)
+	tt := uitest.Open(t, func() { ActionSheet("Message", actions, chosen, open, ActionSheetOptions{}) }, 500, 500)
+	uitest.Rests(t, tt, "sheet")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Delete")
+	if chosen.Peek() != "delete" || open.Peek() {
+		t.Fatalf("pick: chosen %q, open %v", chosen.Peek(), open.Peek())
 	}
-	open = true
-	tt.Frame()
-	settles(t, tt, "reopened")
-	click(t, tt, "Cancel")
-	if chosen != 1 || open {
-		t.Errorf("cancel: chosen %d, open %v", chosen, open)
+	turn(tt, open, true)
+	uitest.Rests(t, tt, "reopened")
+	uitest.Click(t, tt, "Cancel")
+	if chosen.Peek() != "delete" || open.Peek() {
+		t.Errorf("cancel: chosen %q, open %v", chosen.Peek(), open.Peek())
 	}
-	cues(t, before, sound.Select, sound.Close)
+	uitest.Cues(t, before, sound.Select, sound.Close)
 }
 
 func TestMiniPlayer(t *testing.T) {
-	th := ui.LightTheme()
-	playing, changed := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if MiniPlayer(c, "Song", "Band", &playing, 0.5, MiniPlayerOptions{}).Changed() {
-			changed++
-		}
-	}, 400, 200)
-	if !tt.FramePending() {
+	playing, changed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, func() { MiniPlayer("Song", "Band", playing, 0.5, MiniPlayerOptions{}).OnChange(bump(&changed)) }, 400, 200)
+	if !tt.Animating() {
 		t.Fatal("no slide up")
 	}
-	settles(t, tt, "player")
-	r := find(t, tt, "Song")
+	uitest.Rests(t, tt, "player")
+	r := uitest.Find(t, tt, "Song")
 	// The bar sits on the bottom border's row above.
-	lit, y := 0, int(r.Y+r.H)-2
+	lit, y := 0, r.Y+r.H-2
 	for x := int(r.X) + 8; x < int(r.X+r.W)-8; x++ {
-		if p := tt.Image().RGBAAt(x, y); p.R == th.Accent.R && p.G == th.Accent.G && p.B == th.Accent.B {
+		if is(tt, float32(x), y, ui.LightTheme().Accent) {
 			lit++
 		}
 	}
 	if w := int(r.W) - 16; lit < w*4/10 || lit > w*6/10 {
 		t.Errorf("progress lit %d of %d px, want half", lit, w)
 	}
-	before := baseline()
-	click(t, tt, "Play")
-	click(t, tt, "Pause")
-	if playing || changed != 2 {
-		t.Errorf("toggle twice: playing %v, changed %d", playing, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Play")
+	uitest.Click(t, tt, "Pause")
+	if playing.Peek() || changed != 2 {
+		t.Errorf("toggle twice: playing %v, changed %d", playing.Peek(), changed)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle)
-	panics(t, "progress 2", func() { render(func(c *ui.Context) { p := false; MiniPlayer(c, "x", "", &p, 2, MiniPlayerOptions{}) }) })
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle)
+	panics(t, `overlay: MiniPlayer "x" needs playing and progress in 0..1`, func() {
+		MiniPlayer("x", "", ui.NewSignal(false), 2, MiniPlayerOptions{})
+	})
 }
 
 func TestFloatingPanel(t *testing.T) {
-	at, changed := ui.Point{}, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if FloatingPanel(c, "Tools", &at, FloatingPanelOptions{Height: 300}, func() { ui.Text(c, "Brush") }).Changed() {
-			changed++
-		}
+	at, changed := ui.NewSignal(ui.Point{}), 0
+	tt := uitest.Open(t, func() {
+		FloatingPanel("Tools", at, FloatingPanelOptions{Height: 300}, func() { ui.Text("Brush") }).OnChange(bump(&changed))
 	}, 400, 300)
-	settles(t, tt, "panel")
-	r := find(t, tt, "Brush")
-	before := baseline()
+	uitest.Rests(t, tt, "panel")
+	r := uitest.Find(t, tt, "Brush")
+	before := uitest.Baseline()
 	pull(tt, r.X+4, r.Y+4, 100, 50, 10)
-	settles(t, tt, "moved")
-	if at.X < 98 || at.X > 102 || at.Y < 48 || at.Y > 52 || changed != 1 {
-		t.Fatalf("drag: at %+v, changed %d", at, changed)
+	uitest.Rests(t, tt, "moved")
+	if p := at.Peek(); p.X < 98 || p.X > 102 || p.Y < 48 || p.Y > 52 || changed != 1 {
+		t.Fatalf("drag: at %+v, changed %d", p, changed)
 	}
 	pull(tt, r.X+104, r.Y+54, 600, 0, 10)
-	settles(t, tt, "sprung back")
-	if edge := 400 - ui.LightTheme().Space(60); at.X < edge-1 || at.X > edge+1 {
-		t.Errorf("past the edge: at %+v, want x %v", at, edge)
+	uitest.Rests(t, tt, "sprung back")
+	if p, edge := at.Peek(), float32(400-240); p.X < edge-1 || p.X > edge+1 {
+		t.Errorf("past the edge: at %+v, want x %v", p, edge)
 	}
-	cues(t, before, sound.Drop, sound.Drop)
+	uitest.Cues(t, before, sound.Drop, sound.Drop)
 }
 
 func TestPiPBox(t *testing.T) {
-	corner, changed := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if PiPBox(c, "Call", &corner, PiPBoxOptions{Height: 300}, func() { ui.Text(c, "Ada") }).Changed() {
-			changed++
-		}
+	corner, changed := ui.NewSignal(0), 0
+	tt := uitest.Open(t, func() {
+		PiPBox("Call", corner, PiPBoxOptions{Height: 300}, func() { ui.Text("Ada") }).OnChange(bump(&changed))
 	}, 400, 300)
-	settles(t, tt, "box")
-	before := baseline()
+	uitest.Rests(t, tt, "box")
+	before := uitest.Baseline()
 	pull(tt, 92, 60, 200, 170, 10)
-	settles(t, tt, "thrown")
-	if corner != 3 || changed != 1 {
-		t.Fatalf("drag to bottom right: corner %d, changed %d", corner, changed)
+	uitest.Rests(t, tt, "thrown")
+	if corner.Peek() != 3 || changed != 1 {
+		t.Fatalf("drag to bottom right: corner %d, changed %d", corner.Peek(), changed)
 	}
-	tt.Key(0, ui.KeyTab)
+	if err := tt.Focus("Call"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if corner != 2 {
-		t.Errorf("Left: corner %d", corner)
+	if corner.Peek() != 2 {
+		t.Errorf("Left: corner %d", corner.Peek())
 	}
-	cues(t, before, sound.Drop, sound.Drop)
-	panics(t, "corner 4", func() { render(func(c *ui.Context) { k := 4; PiPBox(c, "x", &k, PiPBoxOptions{}, func() {}) }) })
+	uitest.Cues(t, before, sound.Drop, sound.Drop)
+	panics(t, `overlay: PiPBox "x" needs a corner 0..3, a finite height and content`, func() {
+		PiPBox("x", ui.NewSignal(4), PiPBoxOptions{}, func() {})
+	})
 }
 
 func TestSheetStack(t *testing.T) {
-	titles := []string{"Settings", "Account", "Password"}
-	depth, changed := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SheetStack(c, titles, &depth, func(i int) {
-			ui.Text(c, titles[i]+" body")
-			if i+1 < len(titles) && ui.ButtonBase(c).Label("Deeper "+titles[i]).Size(120, 32).Clicked() {
-				depth++
+	sheets := []Sheet{{"settings", "Settings"}, {"account", "Account"}, {"password", "Password"}}
+	depth, changed := ui.NewSignal(0), 0
+	tt := uitest.Open(t, func() {
+		SheetStack(sheets, depth, func(id string) {
+			ui.Text(id + " body")
+			if id != "password" {
+				block("Deeper "+id, 120, 32).OnClick(func() { depth.Set(depth.Peek() + 1) })
 			}
-		}, SheetStackOptions{}).Changed() {
-			changed++
-		}
+		}, SheetStackOptions{OnClose: bump(&changed)})
 	}, 500, 600)
-	before := baseline()
-	depth = 1
+	before := uitest.Baseline()
+	depth.Set(1)
 	tt.Frame()
-	settles(t, tt, "first sheet")
-	click(t, tt, "Deeper Settings")
-	if depth != 2 || !tt.FramePending() {
-		t.Fatalf("push: depth %d, moving %v", depth, tt.FramePending())
+	uitest.Rests(t, tt, "first sheet")
+	uitest.Click(t, tt, "Deeper settings")
+	if depth.Peek() != 2 || !tt.Animating() {
+		t.Fatalf("push: depth %d, moving %v", depth.Peek(), tt.Animating())
 	}
-	settles(t, tt, "second sheet")
-	if !tt.HasText("Account body") {
+	uitest.Rests(t, tt, "second sheet")
+	if !tt.HasText("account body") {
 		t.Fatalf("second sheet %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if depth != 1 || changed != 1 {
-		t.Fatalf("Escape: depth %d, changed %d", depth, changed)
+	if depth.Peek() != 1 || changed != 1 {
+		t.Fatalf("Escape: depth %d, changed %d", depth.Peek(), changed)
 	}
-	settles(t, tt, "popped")
-	click(t, tt, "Close")
-	if depth != 0 || changed != 2 {
-		t.Errorf("close: depth %d, changed %d", depth, changed)
+	uitest.Rests(t, tt, "popped")
+	uitest.Click(t, tt, "Close")
+	if depth.Peek() != 0 || changed != 2 {
+		t.Errorf("close: depth %d, changed %d", depth.Peek(), changed)
 	}
-	cues(t, before, sound.Open, sound.Open, sound.Close, sound.Close)
-	panics(t, "too deep", func() {
-		render(func(c *ui.Context) { d := 4; SheetStack(c, titles, &d, func(int) {}, SheetStackOptions{}) })
+	uitest.Cues(t, before, sound.Open, sound.Open, sound.Close, sound.Close)
+	panics(t, "overlay: SheetStack needs titles, a depth 0..len(titles) and a page", func() {
+		SheetStack(sheets, ui.NewSignal(4), func(string) {}, SheetStackOptions{})
 	})
 }

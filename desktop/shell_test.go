@@ -5,254 +5,280 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestWindowFrameAndLights(t *testing.T) {
-	presses := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		WindowFrame(c, "Kiln calendar", WindowFrameOptions{}, func() { ui.Text(c, "Kiln 2 · cone 6") })
-		_, close, _, zoom := TrafficLights(c, TrafficLightsOptions{})
-		if close.Clicked() || zoom.Clicked() {
-			presses++
-		}
-	}), 480, 400)
-	settles(t, tt)
+	closes, zooms := 0, 0
+	inactive := ui.NewSignal(false)
+	tt := show(t, func() {
+		WindowFrame("Kiln calendar", WindowFrameOptions{Inactive: inactive.Get}, func() { ui.Text("Kiln 2 · cone 6") })
+		TrafficLights(func() { closes++ }, nothing, func() { zooms++ }, TrafficLightsOptions{})
+	}, 480, 400)
 	if !exact(tt, "Kiln 2 · cone 6") {
 		t.Errorf("body missing: %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Close")
 	click(t, tt, "Zoom")
-	cues(t, before, sound.Tap, sound.Tap)
-	if presses != 2 {
-		t.Errorf("presses %d", presses)
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	if closes != 1 || zooms != 1 {
+		t.Errorf("closes %d, zooms %d", closes, zooms)
 	}
-	panics(t, "a title and a body", func(c *ui.Context) { WindowFrame(c, "Kiln", WindowFrameOptions{}, nil) })
+	uitest.Rests(t, tt, "press")
+	active := bytes.Clone(tt.Image().Pix)
+	inactive.Set(true)
+	tt.Frame()
+	if bytes.Equal(active, tt.Image().Pix) {
+		t.Error("an inactive window looks active")
+	}
+	panics(t, "a title and a body", func() { WindowFrame("Kiln", WindowFrameOptions{}, nil) })
 }
 
 func TestTitleTabsPickAndReorder(t *testing.T) {
-	tabs, picked, adds := []string{"Kiln calendar", "Members", "Invoices"}, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if _, add := TitleTabs(c, tabs, &picked, TitleTabsOptions{}); add.Clicked() {
-			adds++
-		}
-	}), 520, 300)
-	settles(t, tt)
-	before := baseline()
+	tabs, picked, adds, changes := list("Kiln calendar", "Members", "Invoices"), ui.NewSignal("Kiln calendar"), 0, 0
+	tt := show(t, func() {
+		TitleTabs(tabs, picked, func() { adds++ }, TitleTabsOptions{}).OnChange(func() { changes++ })
+	}, 520, 300)
+	before := uitest.Baseline()
 	click(t, tt, "Members")
 	click(t, tt, "Members")
 	click(t, tt, "New tab")
-	cues(t, before, sound.Select, sound.Tap)
-	if picked != 1 || adds != 1 {
-		t.Errorf("picked %d, adds %d", picked, adds)
+	uitest.Cues(t, before, sound.Select, sound.Tap)
+	if picked.Peek() != "Members" || adds != 1 || changes != 1 {
+		t.Errorf("picked %q, adds %d, changes %d", picked.Peek(), adds, changes)
 	}
-	swapUnderPress(t, tt, "Invoices", func() { tabs[0], tabs[2] = tabs[2], tabs[0] })
-	if picked != 1 {
-		t.Errorf("a reorder under the pointer picked %q", tabs[picked])
+	swapUnderPress(t, tt, "Invoices", func() { tabs.Set([]string{"Invoices", "Members", "Kiln calendar"}) })
+	if picked.Peek() != "Members" {
+		t.Errorf("a reorder under the pointer picked %q", picked.Peek())
 	}
-	panics(t, "picked one", func(c *ui.Context) { n := 3; TitleTabs(c, []string{"A"}, &n, TitleTabsOptions{}) })
-	panics(t, "repeated", func(c *ui.Context) { TitleTabs(c, []string{"A", "A"}, new(int), TitleTabsOptions{}) })
+	picked.Set("Invoices")
+	tt.Frame()
+	checked(t, tt, "Invoices", true)
+	checked(t, tt, "Members", false)
+	panics(t, "picked one", func() { TitleTabs([]string{"A"}, ui.NewSignal("D"), nothing, TitleTabsOptions{}) })
+	panics(t, "repeated", func() { TitleTabs([]string{"A", "A"}, ui.NewSignal("A"), nothing, TitleTabsOptions{}) })
 }
 
 func menus() []Menu {
 	return []Menu{
-		{Title: "File", Items: []MenuItem{{Label: "New booking", Shortcut: "⌘N"}, {Label: "Export PDF"}}},
-		{Title: "Edit", Items: []MenuItem{{Label: "Undo", Shortcut: "⌘Z"}}},
+		{ID: "file", Title: "File", Items: []MenuItem{{ID: "new", Label: "New booking", Shortcut: "⌘N"}, {ID: "export", Label: "Export PDF"}}},
+		{ID: "edit", Title: "Edit", Items: []MenuItem{{ID: "undo", Label: "Undo", Shortcut: "⌘Z"}}},
 	}
 }
 
 func TestMenuBarOpensOneAndChooses(t *testing.T) {
-	chosen, changes := "", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if MenuBar(c, "Glaze", menus(), &chosen).Changed() {
-			changes++
-		}
-	}), 480, 400)
-	settles(t, tt)
-	before := baseline()
+	chosen, changes := ui.NewSignal(""), 0
+	tt := show(t, func() { MenuBar("Glaze", menus(), chosen).OnChange(func() { changes++ }) }, 480, 400)
+	before := uitest.Baseline()
 	click(t, tt, "File")
-	settles(t, tt)
+	uitest.Rests(t, tt, "File")
 	click(t, tt, "Edit")
-	settles(t, tt)
+	uitest.Rests(t, tt, "Edit")
 	if r, ok := tt.Find("New booking"); ok && r.H > 0 {
 		t.Errorf("opening Edit left File open: %v", r)
 	}
 	click(t, tt, "Undo")
-	cues(t, before, sound.Open, sound.Open, sound.Tap)
-	if chosen != "Undo" || changes != 3 {
-		t.Errorf("chosen %q, changes %d", chosen, changes)
+	uitest.Cues(t, before, sound.Open, sound.Open, sound.Tap)
+	if chosen.Peek() != "undo" || changes != 3 {
+		t.Errorf("chosen %q, changes %d", chosen.Peek(), changes)
 	}
-	panics(t, "repeated", func(c *ui.Context) {
-		MenuBar(c, "Glaze", []Menu{{Title: "A", Items: []MenuItem{{Label: "Close"}}}, {Title: "B", Items: []MenuItem{{Label: "Close"}}}}, new(string))
+	panics(t, "repeated", func() {
+		MenuBar("Glaze", []Menu{{ID: "a", Title: "A", Items: []MenuItem{{ID: "1", Label: "Close"}}}, {ID: "b", Title: "B", Items: []MenuItem{{ID: "2", Label: "Close"}}}}, ui.NewSignal(""))
 	})
 }
 
 func TestStatusBarTones(t *testing.T) {
-	tt := ui.NewTester(within(480, func(c *ui.Context) {
-		StatusBar(c, []StatusItem{{Icon: "check", Text: "Synced", Tone: 1}}, []StatusItem{{Text: "Glaze 3.2"}})
-	}), 600, 200)
-	settles(t, tt)
+	left := list(StatusItem{ID: "sync", Icon: "check", Text: "Synced", Tone: 1})
+	tt := uitest.Open(t, within(480, func() { StatusBar(left, []StatusItem{{ID: "v", Text: "Glaze 3.2"}}) }), 600, 200)
+	uitest.Settles(t, tt, "arrival")
 	if !exact(tt, "Synced") || !exact(tt, "Glaze 3.2") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	panics(t, "tone 0 to 3", func(c *ui.Context) { StatusBar(c, []StatusItem{{Text: "x", Tone: 4}}, nil) })
+	left.Set([]StatusItem{{ID: "sync", Text: "Offline", Tone: 3}})
+	tt.Frame()
+	uitest.Rests(t, tt, "new fact")
+	if !exact(tt, "Offline") || exact(tt, "Synced") {
+		t.Errorf("new texts %q", tt.Texts())
+	}
+	panics(t, "tone 0 to 3", func() { StatusBar([]StatusItem{{ID: "x", Text: "x", Tone: 4}}, []StatusItem(nil)) })
 }
 
 func TestDockReportsEveryClick(t *testing.T) {
-	apps := []DockApp{{Name: "Glaze", Icon: "flame", Badge: 3}, {Name: "Mail", Icon: "mail", Badge: 120}, {Name: "Calendar", Icon: "calendar"}}
-	opened, changes := "", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Dock(c, apps, &opened).Changed() {
-			changes++
-		}
-	}), 480, 300)
-	settles(t, tt)
+	apps := []DockApp{{ID: "glaze", Name: "Glaze", Icon: "flame", Badge: 3}, {ID: "mail", Name: "Mail", Icon: "mail", Badge: 120}, {ID: "cal", Name: "Calendar", Icon: "calendar"}}
+	opened, changes := ui.NewSignal(""), 0
+	tt := show(t, func() { Dock(apps, opened).OnChange(func() { changes++ }) }, 480, 300)
 	if !exact(tt, "99") {
 		t.Errorf("a badge over 99 is not capped: %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Mail")
-	settles(t, tt)
+	uitest.Settles(t, tt, "bounce")
 	click(t, tt, "Mail")
-	cues(t, before, sound.Tap, sound.Tap)
-	if opened != "Mail" || changes != 2 {
-		t.Errorf("opened %q, changes %d", opened, changes)
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	if opened.Peek() != "mail" || changes != 2 {
+		t.Errorf("opened %q, changes %d", opened.Peek(), changes)
 	}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Dock(c, apps, &opened) }), 480, 300)
-	settles(t, tt)
+	tt = show(t, func() { Dock(apps, opened) }, 480, 300)
 	still := bytes.Clone(tt.Image().Pix)
-	r := rectOf(t, tt, "Glaze")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(uitest.Find(t, tt, "Glaze").Center())
 	tt.Frame()
 	tt.Advance(time.Second)
 	if bytes.Equal(still, tt.Image().Pix) {
 		t.Error("hovering an app did not magnify it")
 	}
-	panics(t, "badge of 0 or more", func(c *ui.Context) { Dock(c, []DockApp{{Name: "A", Icon: "flame", Badge: -1}}, new(string)) })
+	tt.MoveTo(ui.Point{X: 470, Y: 290})
+	uitest.Rests(t, tt, "leave")
+	if !bytes.Equal(still, tt.Image().Pix) {
+		t.Error("the dock stays magnified once left")
+	}
+	panics(t, "badge of 0 or more", func() { Dock([]DockApp{{ID: "a", Name: "A", Icon: "flame", Badge: -1}}, ui.NewSignal("")) })
 }
 
 func TestLauncherFiltersAndPicks(t *testing.T) {
-	apps := []LaunchApp{{Name: "Calendar", Icon: "calendar", Category: "Time"}, {Name: "Mail", Icon: "mail", Category: "Messages"}}
-	query, picked := "", ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Launcher(c, apps, &query, &picked, LauncherOptions{}) }), 480, 500)
-	settles(t, tt)
+	apps := []LaunchApp{{ID: "cal", Name: "Calendar", Icon: "calendar", Category: "Time"}, {ID: "mail", Name: "Mail", Icon: "mail", Category: "Messages"}}
+	query, picked, changes := ui.NewSignal(""), ui.NewSignal(""), 0
+	tt := show(t, func() { Launcher(apps, query, picked, LauncherOptions{}).OnChange(func() { changes++ }) }, 480, 500)
 	click(t, tt, "Search apps")
 	tt.Type("tim")
-	settles(t, tt)
+	uitest.Rests(t, tt, "filter")
 	if !tt.HasText("Calendar") || tt.HasText("Mail") {
 		t.Errorf("category filter: %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Calendar")
 	click(t, tt, "Calendar")
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
+	if changes != 2 {
+		t.Errorf("changes %d, want a query and a pick", changes)
+	}
 	click(t, tt, "Search apps")
 	tt.Type("zzz")
-	settles(t, tt)
-	if picked != "Calendar" || !exact(tt, "No apps match") {
-		t.Errorf("picked %q, texts %q", picked, tt.Texts())
+	uitest.Rests(t, tt, "none")
+	if picked.Peek() != "cal" || !exact(tt, "No apps match") {
+		t.Errorf("picked %q, texts %q", picked.Peek(), tt.Texts())
 	}
-	panics(t, "repeated", func(c *ui.Context) {
-		Launcher(c, []LaunchApp{apps[0], apps[0]}, new(string), new(string), LauncherOptions{})
+	query.Set("")
+	picked.Set("mail")
+	tt.Frame()
+	checked(t, tt, "Mail", true)
+	checked(t, tt, "Calendar", false)
+	panics(t, "repeated", func() {
+		Launcher([]LaunchApp{apps[0], apps[0]}, ui.NewSignal(""), ui.NewSignal(""), LauncherOptions{})
 	})
 }
 
 func TestWindowSwitcherCycles(t *testing.T) {
-	windows := []SwitchWindow{{App: "Glaze", Title: "Kiln calendar", Icon: "flame"}, {App: "Mail", Title: "Inbox", Icon: "mail"}, {App: "Photos", Title: "Glaze tests", Icon: "image"}}
-	current := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) { WindowSwitcher(c, windows, &current, WindowSwitcherOptions{}) }), 600, 400)
-	settles(t, tt)
-	before := baseline()
+	windows := []SwitchWindow{{ID: "k", App: "Glaze", Title: "Kiln calendar", Icon: "flame"}, {ID: "i", App: "Mail", Title: "Inbox", Icon: "mail"}, {ID: "p", App: "Photos", Title: "Glaze tests", Icon: "image"}}
+	current, changes := ui.NewSignal("k"), 0
+	tt := show(t, func() { WindowSwitcher(windows, current, WindowSwitcherOptions{}).OnChange(func() { changes++ }) }, 600, 400)
+	before := uitest.Baseline()
 	click(t, tt, "Next window")
 	click(t, tt, "Glaze tests")
 	click(t, tt, "Next window")
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick)
-	if current != 0 {
-		t.Errorf("next from the last window gave %d", current)
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick)
+	if current.Peek() != "k" || changes != 3 {
+		t.Errorf("next from the last window gave %q, changes %d", current.Peek(), changes)
 	}
-	one := 0
-	tt = ui.NewTester(padded(func(c *ui.Context) { WindowSwitcher(c, windows[:1], &one, WindowSwitcherOptions{}) }), 600, 400)
-	settles(t, tt)
-	before = baseline()
+	current.Set("i")
+	tt.Frame()
+	checked(t, tt, "Inbox", true)
+	checked(t, tt, "Kiln calendar", false)
+	one := ui.NewSignal("k")
+	tt = show(t, func() { WindowSwitcher(windows[:1], one, WindowSwitcherOptions{}) }, 600, 400)
+	before = uitest.Baseline()
 	click(t, tt, "Next window")
-	cues(t, before)
+	uitest.Cues(t, before)
 }
 
 func TestDesktopIconSelectsThenOpens(t *testing.T) {
-	selected, opened, changes := false, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if DesktopIcon(c, "Firing logs", "folder", &selected, &opened).Changed() {
-			changes++
-		}
-	}), 300, 300)
-	settles(t, tt)
-	before := baseline()
+	selected, opened, changes := ui.NewSignal(false), ui.NewSignal(0), 0
+	tt := show(t, func() { DesktopIcon("Firing logs", "folder", selected, opened).OnChange(func() { changes++ }) }, 300, 300)
+	before := uitest.Baseline()
 	click(t, tt, "Firing logs")
 	tt.Advance(time.Second)
-	r := rectOf(t, tt, "Firing logs")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Release(x, y)
-	tt.Press(x, y)
-	tt.Release(x, y)
+	at := uitest.Find(t, tt, "Firing logs").Center()
+	tt.ClickCount(at, 1)
+	tt.ClickCount(at, 2)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	cues(t, before, sound.Select, sound.Open, sound.Open)
-	if !selected || opened != 2 || changes != 3 {
-		t.Errorf("selected %v, opened %d, changes %d", selected, opened, changes)
+	uitest.Cues(t, before, sound.Select, sound.Open, sound.Open)
+	if !selected.Peek() || opened.Peek() != 2 || changes != 3 {
+		t.Errorf("selected %v, opened %d, changes %d", selected.Peek(), opened.Peek(), changes)
 	}
-	panics(t, "0 or more", func(c *ui.Context) { n := -1; DesktopIcon(c, "A", "folder", new(bool), &n) })
+	selected.Set(false)
+	tt.Frame()
+	checked(t, tt, "Firing logs", false)
+	panics(t, "0 or more", func() { DesktopIcon("A", "folder", ui.NewSignal(false), ui.NewSignal(-1)) })
 }
 
 func TestNotificationCenterGroupsAndClears(t *testing.T) {
-	notes := []DesktopNote{{ID: "a", App: "Glaze", Icon: "flame", Title: "Kiln 2 is cooling"}, {ID: "b", App: "Glaze", Icon: "flame", Title: "Waitlist"},
-		{ID: "c", App: "Mail", Icon: "mail", Title: "Daniel Okafor"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if _, clear := NotificationCenter(c, notes, NotificationCenterOptions{}); clear.Clicked() {
-			notes = nil
-		}
-	}), 480, 600)
-	settles(t, tt)
+	notes := list(DesktopNote{ID: "a", App: "Glaze", Icon: "flame", Title: "Kiln 2 is cooling"}, DesktopNote{ID: "b", App: "Glaze", Icon: "flame", Title: "Waitlist"},
+		DesktopNote{ID: "c", App: "Mail", Icon: "mail", Title: "Daniel Okafor"})
+	tt := show(t, func() { NotificationCenter(notes, func() { notes.Set(nil) }, NotificationCenterOptions{}) }, 480, 600)
 	if !exact(tt, "2") || !exact(tt, "1") {
 		t.Errorf("group counts: %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Clear all")
-	settles(t, tt)
-	cues(t, before, sound.Delete)
+	uitest.Rests(t, tt, "clear")
+	uitest.Cues(t, before, sound.Delete)
 	if !exact(tt, "No notifications") {
 		t.Errorf("no empty state: %q", tt.Texts())
 	}
-	panics(t, "repeated", func(c *ui.Context) {
-		NotificationCenter(c, []DesktopNote{notes0(), notes0()}, NotificationCenterOptions{})
+	panics(t, "repeated", func() {
+		NotificationCenter([]DesktopNote{notes0(), notes0()}, nothing, NotificationCenterOptions{})
 	})
 }
 
 func notes0() DesktopNote { return DesktopNote{ID: "a", App: "Glaze", Icon: "flame", Title: "x"} }
 
 func TestControlCenterToggles(t *testing.T) {
-	s := Controls{Volume: 0.5, Brightness: 0.5}
-	tt := ui.NewTester(padded(func(c *ui.Context) { ControlCenter(c, &s, ControlCenterOptions{}) }), 400, 500)
-	settles(t, tt)
-	before := baseline()
+	v, changes := ui.NewSignal(Controls{Volume: 0.5, Brightness: 0.5}), 0
+	tt := show(t, func() { ControlCenter(v, ControlCenterOptions{}).OnChange(func() { changes++ }) }, 400, 500)
+	before := uitest.Baseline()
 	click(t, tt, "Bluetooth")
-	cues(t, before, sound.Toggle)
-	settles(t, tt)
-	if !s.Bluetooth || !exact(tt, "On") {
-		t.Errorf("bluetooth %v, texts %q", s.Bluetooth, tt.Texts())
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Rests(t, tt, "toggle")
+	if !v.Peek().Bluetooth || !exact(tt, "On") || changes != 1 {
+		t.Errorf("bluetooth %v, changes %d, texts %q", v.Peek().Bluetooth, changes, tt.Texts())
 	}
-	panics(t, "level 0 to 1", func(c *ui.Context) { ControlCenter(c, &Controls{Volume: 1.5}, ControlCenterOptions{}) })
+	before = uitest.Baseline()
+	slider, ok := tt.AccessByRole(ui.RoleSlider, "Sound")
+	if !ok {
+		t.Fatal("no Sound slider")
+	}
+	tt.ClickAt(slider.Bounds.Center())
+	tt.Key(0, ui.KeyEnd)
+	uitest.Cues(t, before, sound.Tick)
+	if v.Peek().Volume != 1 || !v.Peek().Bluetooth || changes != 2 {
+		t.Errorf("after End: %+v, changes %d", v.Peek(), changes)
+	}
+	v.Set(Controls{Wifi: true, Volume: 0.25})
+	tt.Frame()
+	checked(t, tt, "Wi-Fi", true)
+	checked(t, tt, "Bluetooth", false)
+	if a, _ := tt.AccessByRole(ui.RoleSlider, "Sound"); a.Now != 0.25 || changes != 2 {
+		t.Errorf("the slider is at %v, changes %d", a.Now, changes)
+	}
+	refuses(t, "level 0 to 1", func() { v.Set(Controls{Brightness: 2}) })
+	panics(t, "level 0 to 1", func() { ControlCenter(ui.NewSignal(Controls{Volume: 1.5}), ControlCenterOptions{}) })
 }
 
 func TestHUDFadesAfterChange(t *testing.T) {
-	level := float32(0.5)
-	tt := ui.NewTester(padded(func(c *ui.Context) { VolumeHUD(c, level, VolumeHUDOptions{}) }), 300, 300)
+	level := ui.NewSignal(0.5)
+	tt := uitest.Open(t, uitest.Padded(func() { VolumeHUD(level, VolumeHUDOptions{}) }), 300, 300)
+	tt.Advance(300 * time.Millisecond)
+	first := bytes.Clone(tt.Image().Pix)
 	tt.Advance(3 * time.Second)
 	gone := bytes.Clone(tt.Image().Pix)
-	level = 0.6
+	if bytes.Equal(first, gone) {
+		t.Error("the overlay did not show at first")
+	}
+	level.Set(0.6)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	if bytes.Equal(gone, tt.Image().Pix) {
@@ -262,40 +288,45 @@ func TestHUDFadesAfterChange(t *testing.T) {
 	if !bytes.Equal(gone, tt.Image().Pix) {
 		t.Error("the overlay did not fade")
 	}
-	panics(t, "level 0 to 1", func(c *ui.Context) { BrightnessHUD(c, 2, BrightnessHUDOptions{}) })
+	refuses(t, "level 0 to 1", func() { level.Set(2) })
+	panics(t, "level 0 to 1", func() { BrightnessHUD(2, BrightnessHUDOptions{}) })
 }
 
 func TestBatteryPercent(t *testing.T) {
+	level := ui.NewSignal(0.0)
+	tt := show(t, func() { BatteryItem(level, BatteryItemOptions{}) }, 300, 200)
 	for _, c := range []struct {
-		level float32
+		level float64
 		want  string
 	}{{0.996, "99%"}, {0.001, "1%"}, {1, "100%"}, {0, "0%"}, {0.5, "50%"}} {
-		tt := ui.NewTester(padded(func(ctx *ui.Context) { BatteryItem(ctx, c.level, BatteryItemOptions{}) }), 300, 200)
-		settles(t, tt)
+		level.Set(c.level)
+		tt.Frame()
+		uitest.Rests(t, tt, "level")
 		if !exact(tt, c.want) {
 			t.Errorf("level %v shows %q, want %s", c.level, tt.Texts(), c.want)
 		}
 	}
-	panics(t, "level 0 to 1", func(c *ui.Context) { BatteryItem(c, 1.2, BatteryItemOptions{}) })
+	panics(t, "level 0 to 1", func() { BatteryItem(1.2, BatteryItemOptions{}) })
 }
 
 func TestWifiItemJoins(t *testing.T) {
-	nets := []Network{{Name: "Kiln Studio", Bars: 3, Secure: true}, {Name: "Kiln Guest", Bars: 1}}
-	current, changes := "", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if WifiItem(c, nets, &current, WifiItemOptions{}).Changed() {
-			changes++
-		}
-	}), 400, 400)
-	settles(t, tt)
-	before := baseline()
+	nets := []Network{{ID: "s", Name: "Kiln Studio", Bars: 3, Secure: true}, {ID: "g", Name: "Kiln Guest", Bars: 1}}
+	current, changes := ui.NewSignal(""), 0
+	tt := show(t, func() { WifiItem(nets, current, WifiItemOptions{}).OnChange(func() { changes++ }) }, 400, 400)
+	before := uitest.Baseline()
 	click(t, tt, "Wi-Fi")
-	settles(t, tt)
+	uitest.Rests(t, tt, "menu")
 	click(t, tt, "Kiln Guest")
-	cues(t, before, sound.Open, sound.Select)
-	if current != "Kiln Guest" || changes != 2 {
-		t.Errorf("current %q, changes %d", current, changes)
+	uitest.Cues(t, before, sound.Open, sound.Select)
+	if current.Peek() != "g" || changes != 2 {
+		t.Errorf("current %q, changes %d", current.Peek(), changes)
 	}
-	panics(t, "or none", func(c *ui.Context) { s := "Cafe"; WifiItem(c, nets, &s, WifiItemOptions{}) })
-	panics(t, "0 to 3 bars", func(c *ui.Context) { WifiItem(c, []Network{{Name: "A", Bars: 4}}, new(string), WifiItemOptions{}) })
+	current.Set("s")
+	tt.Frame()
+	click(t, tt, "Wi-Fi")
+	uitest.Rests(t, tt, "menu again")
+	checked(t, tt, "Kiln Studio", true)
+	checked(t, tt, "Kiln Guest", false)
+	panics(t, "or none", func() { WifiItem(nets, ui.NewSignal("Cafe"), WifiItemOptions{}) })
+	panics(t, "0 to 3 bars", func() { WifiItem([]Network{{ID: "a", Name: "A", Bars: 4}}, ui.NewSignal(""), WifiItemOptions{}) })
 }

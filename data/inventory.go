@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,41 +23,53 @@ type InventoryOptions struct {
 }
 
 // Inventory shows SKU rows with stock bars colored by level.
-func Inventory(c *ui.Context, label string, stock []Stock, o InventoryOptions) ui.Element {
-	if label == "" || len(stock) == 0 || !finite64(o.Low) || o.Low < 0 || o.Low >= 0.5 {
-		panic(fmt.Sprintf("data: Inventory %q needs stock and Low below 0.5", label))
+func Inventory[V ui.ListValue[Stock]](label string, stock V, o InventoryOptions) ui.Element {
+	name := who("Inventory", label)
+	bad := name + " needs stock and Low below 0.5"
+	if label == "" || !finite64(o.Low) || o.Low < 0 || o.Low >= 0.5 {
+		panic(bad)
 	}
-	var skus []string
-	for _, s := range stock {
-		if s.Max <= 0 || s.Count < 0 || s.Count > s.Max {
-			panic(fmt.Sprintf("data: Inventory %q counts need 0 to a positive Max", label))
+	sku := func(st Stock) string { return st.SKU }
+	f := follow(name, bad, stock, sku, func(all []Stock) {
+		for _, st := range all {
+			if st.Max <= 0 || st.Count < 0 || st.Count > st.Max {
+				panic(name + " counts need 0 to a positive Max")
+			}
 		}
-		skus = append(skus, s.SKU)
+		unique("Inventory", label, all, sku)
+	})
+	if len(ui.Untrack(f.all)) == 0 {
+		panic(bad)
 	}
-	unique("Inventory", label, skus)
 	if o.Low == 0 {
 		o.Low = 0.2
 	}
 	def(&o.Of, "%d / %d")
-	t := c.Theme()
-	root := frame(c, label).Dividers(1, t.Border)
-	return root.Children(func() {
-		for _, s := range stock {
-			c.Key(s.SKU)
-			frac := float64(s.Count) / float64(s.Max)
-			ink := t.Success
-			switch {
-			case frac <= o.Low:
-				ink = t.Danger
-			case frac <= 2*o.Low:
-				ink = t.Warning
+	return ruledFrame(label).Children(func() {
+		f.each(func(id string, now func() Stock) {
+			frac := func() float64 {
+				if st := now(); st.Max > 0 {
+					return float64(st.Count) / float64(st.Max)
+				}
+				return 0
 			}
-			hovered(c, false).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Children(func() {
-				kit.Muted(c, s.SKU).FontFeatures("tnum").Width(t.Space(24)).Shrink(0).SingleLine()
-				ui.Text(c, s.Name).Grow(1).SingleLine()
-				ui.Row(c).Width(t.Space(36)).Shrink(0).Children(func() { bar(c, s.Name, float32(frac), ink) })
-				kit.Numeric(c, fmt.Sprintf(o.Of, s.Count, s.Max)).Width(t.Space(16)).Shrink(0).TextAlign(ui.End)
+			title := func() string { return now().Name }
+			ui.Row().BaseStyle(rowBase, s.Padding(8, 12)).Style(filled, tinting).Children(func() {
+				kit.Muted(id).Style(s.FontFeatures("tnum"), s.Width(kit.Space(24)), kept, single)
+				ui.Text(title).Style(restLine)
+				ui.Row().Style(s.Width(kit.Space(36)), kept).Children(func() {
+					bar(title, frac, func() s.Color {
+						switch at := frac(); {
+						case at <= o.Low:
+							return s.Palette.Danger
+						case at <= 2*o.Low:
+							return s.Palette.Warning
+						}
+						return s.Palette.Success
+					})
+				})
+				kit.Numeric(func() string { return fmt.Sprintf(o.Of, now().Count, now().Max) }).Style(s.Width(kit.Space(16)), kept, s.TextAlign(s.End))
 			})
-		}
+		})
 	})
 }

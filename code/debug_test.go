@@ -2,105 +2,90 @@ package code
 
 import (
 	"image/color"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestLineHighlight(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		LineHighlight(c, "go", "one\ntwo\nthree", []int{2})
-	}), 500, 300)
+	tt := uitest.Open(t, uitest.Padded(func() { LineHighlight("go", "one\ntwo\nthree", []int{2}) }), 500, 300)
 	tt.Frame()
-	if !tt.FramePending() {
+	if !tt.Animating() {
 		t.Error("marked line does not pulse")
 	}
-	r := find(t, tt, "two")
-	other := find(t, tt, "one")
-	px := func(r ui.Rect) color.RGBA { return tt.Image().RGBAAt(int(r.X+r.W+8), int(r.Y+r.H/2)) }
+	r := uitest.Find(t, tt, "two")
+	other := uitest.Find(t, tt, "one")
+	px := func(r ui.Rect) color.RGBA { return tt.Image().RGBAAt(int(r.X+r.W-8), int(r.Y+r.H/2)) }
 	pulsing := px(r)
-	settles(t, tt, "lines")
+	uitest.Rests(t, tt, "lines")
 	if px(r) == pulsing {
 		t.Error("the pulse never fades")
 	}
 	if px(r) == px(other) {
 		t.Error("the marked line loses its tint after the pulse")
 	}
-	panics(t, "mark out of range", func() {
-		render(func(c *ui.Context) { LineHighlight(c, "go", "one", []int{2}) })
-	})
-	panics(t, "duplicate mark", func() {
-		render(func(c *ui.Context) { LineHighlight(c, "go", "one\ntwo", []int{1, 1}) })
-	})
+	rejects(t, "code: LineHighlight marks must be unique lines from 1 to 1", func() { LineHighlight("go", "one", []int{2}) })
+	rejects(t, "code: LineHighlight marks must be unique lines from 1 to 2", func() { LineHighlight("go", "one\ntwo", []int{1, 1}) })
 }
 
 func TestCodeKeepsIndentation(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		LineHighlight(c, "go", "func f() {\n\treturn\n}", nil)
-	}), 500, 300)
-	settles(t, tt, "indent")
-	if !tt.HasText("    return") {
-		t.Errorf("tab not shown as spaces: %q", tt.Texts())
-	}
+	tt := open(t, 500, 300, func() { LineHighlight("go", "func f() {\n\treturn\n}", nil) })
+	shows(t, tt, "    return")
 }
 
 func TestAnnotated(t *testing.T) {
 	notes := []Note{{Line: 2, Text: "This runs first."}, {Line: 3, Text: "Then this."}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Annotated(c, "go", "one\ntwo\nthree", notes) }), 500, 400)
-	settles(t, tt, "annotated")
-	code, note := find(t, tt, "two"), find(t, tt, "This runs first.")
-	if note.X <= code.X+code.W || note.Y > code.Y+code.H || note.Y+note.H < code.Y {
+	tt := open(t, 500, 400, func() { Annotated("go", "one\ntwo\nthree", notes) })
+	code, note := uitest.Find(t, tt, "two"), uitest.Find(t, tt, "This runs first.")
+	if note.X < code.X+code.W || note.Y > code.Y+code.H || note.Y+note.H < code.Y {
 		t.Errorf("note not beside its line: note %v line %v", note, code)
 	}
-	panics(t, "unsorted notes", func() {
-		render(func(c *ui.Context) {
-			Annotated(c, "go", "one\ntwo", []Note{{Line: 2, Text: "a"}, {Line: 1, Text: "b"}})
-		})
+	rejects(t, "code: Annotated notes must be ascending lines from 1 to 2 with text", func() {
+		Annotated("go", "one\ntwo", []Note{{Line: 2, Text: "a"}, {Line: 1, Text: "b"}})
 	})
-	panics(t, "empty note", func() {
-		render(func(c *ui.Context) { Annotated(c, "go", "one", []Note{{Line: 1}}) })
-	})
+	rejects(t, "code: Annotated notes must be ascending lines from 1 to 1 with text", func() { Annotated("go", "one", []Note{{Line: 1}}) })
 }
 
 func TestStackTrace(t *testing.T) {
 	list := []StackFrame{
-		{Func: "main.(*Server).handle", File: "server.go", Line: 42, App: true},
-		{Func: "net/http.HandlerFunc.ServeHTTP", File: "server.go", Line: 2136},
-		{Func: "net/http.(*conn).serve", File: "server.go", Line: 2009},
+		{ID: "a", Func: "main.(*Server).handle", File: "server.go", Line: 42, App: true},
+		{ID: "b", Func: "net/http.HandlerFunc.ServeHTTP", File: "server.go", Line: 2136},
+		{ID: "c", Func: "net/http.(*conn).serve", File: "server.go", Line: 2009},
 	}
-	open, changed := false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if StackTrace(c, "panic: nil map", list, &open, StackTraceOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 400)
-	settles(t, tt, "trace")
-	if !tt.HasText("panic: nil map") || !tt.HasText("(*Server).handle") || !tt.HasText("Show 2 library frames") || tt.HasText("(*conn).serve") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "Show 2 library frames")
-	if !open || changed != 1 || !tt.HasText("(*conn).serve") || !tt.HasText("Hide library frames") {
-		t.Fatalf("open %v changed %d texts %q", open, changed, tt.Texts())
-	}
-	cues(t, before, sound.Toggle)
-	click(t, tt, "Hide library frames")
-	settles(t, tt, "trace")
-	if open || tt.HasText("(*conn).serve") {
-		t.Errorf("open %v texts %q", open, tt.Texts())
-	}
-	lib := []StackFrame{{Func: "runtime.goexit", File: "asm.s", Line: 1}, {Func: "runtime.main", File: "proc.go", Line: 9}}
-	closed := false
-	only := ui.NewTester(padded(func(c *ui.Context) { StackTrace(c, "fatal", lib, &closed, StackTraceOptions{}) }), 500, 300)
-	settles(t, only, "library trace")
-	if !only.HasText("goexit") || only.HasText("proc.go:9") || !only.HasText("Show 1 library frames") {
-		t.Errorf("library-only texts %q", only.Texts())
-	}
-	panics(t, "bad frame", func() {
-		render(func(c *ui.Context) { StackTrace(c, "x", []StackFrame{{Func: "f"}}, &open, StackTraceOptions{}) })
+	unfolded, changed := ui.NewSignal(false), 0
+	tt := open(t, 500, 400, func() {
+		StackTrace("panic: nil map", list, unfolded, StackTraceOptions{}).OnChange(func() { changed++ })
 	})
+	shows(t, tt, "panic: nil map", "(*Server).handle", "Show 2 library frames")
+	hides(t, tt, "(*conn).serve")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Show 2 library frames")
+	if !unfolded.Peek() || changed != 1 {
+		t.Fatalf("open %v changed %d", unfolded.Peek(), changed)
+	}
+	shows(t, tt, "(*conn).serve", "Hide library frames")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Click(t, tt, "Hide library frames")
+	uitest.Rests(t, tt, "trace")
+	if unfolded.Peek() {
+		t.Error("still open")
+	}
+	hides(t, tt, "(*conn).serve")
+	outside(t, tt, &changed, func() { unfolded.Set(true) })
+
+	lib := []StackFrame{{ID: "a", Func: "runtime.goexit", File: "asm.s", Line: 1}, {ID: "b", Func: "runtime.main", File: "proc.go", Line: 9}}
+	only := open(t, 500, 300, func() { StackTrace("fatal", lib, ui.NewSignal(false), StackTraceOptions{}) })
+	shows(t, only, "goexit", "Show 1 library frames")
+	hides(t, only, "proc.go:9")
+	rejects(t, "code: StackTrace frames need a function, a file and a line", func() {
+		StackTrace("x", []StackFrame{{Func: "f"}}, ui.NewSignal(false), StackTraceOptions{})
+	})
+	rejects(t, `code: StackTrace "x" needs a message, frames and open`, func() { StackTrace("x", lib, nil, StackTraceOptions{}) })
 }
 
 func TestSplitFunc(t *testing.T) {
@@ -116,108 +101,99 @@ func TestSplitFunc(t *testing.T) {
 }
 
 func TestErrorOverlay(t *testing.T) {
-	open, changed := true, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root := ErrorOverlay(c, "Build failed", "main.go:12:5: undefined: deck\n\tdeck.Ship()", &open, ErrorOverlayOptions{}, func() {
-			ui.Text(c, "editor content")
-		})
-		if root.Changed() {
-			changed++
-		}
+	shown, changed := ui.NewSignal(true), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		ErrorOverlay("Build failed", "main.go:12:5: undefined: deck\n\tdeck.Ship()", shown, ErrorOverlayOptions{}, func() {
+			ui.Text("editor content")
+		}).OnChange(func() { changed++ })
 	}), 500, 300)
 	tt.Frame()
-	if !tt.FramePending() {
+	if !tt.Animating() {
 		t.Error("panel does not slide down")
 	}
-	settles(t, tt, "overlay")
-	if !tt.HasText("Build failed") || !tt.HasText("editor content") || !tt.HasText("    deck.Ship()") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	panel, detail := find(t, tt, "Build failed"), find(t, tt, "    deck.Ship()")
+	uitest.Rests(t, tt, "overlay")
+	shows(t, tt, "Build failed", "editor content", "    deck.Ship()")
+	panel, detail := uitest.Find(t, tt, "Build failed"), uitest.Find(t, tt, "    deck.Ship()")
 	if detail.Y+detail.H > 300 || detail.Y < panel.Y {
 		t.Errorf("detail outside the box: %v", detail)
 	}
-	before := baseline()
-	click(t, tt, "Close")
-	if open || changed != 1 {
-		t.Fatalf("open %v changed %d", open, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Close")
+	if shown.Peek() || changed != 1 {
+		t.Fatalf("open %v changed %d", shown.Peek(), changed)
 	}
-	cues(t, before, sound.Close)
-	panics(t, "nil content", func() {
-		render(func(c *ui.Context) { ErrorOverlay(c, "x", "", &open, ErrorOverlayOptions{}, nil) })
-	})
+	uitest.Cues(t, before, sound.Close)
+	uitest.Rests(t, tt, "closed overlay")
+	hides(t, tt, "Build failed")
+	outside(t, tt, &changed, func() { shown.Set(true) })
+	shows(t, tt, "Build failed")
+	rejects(t, `code: ErrorOverlay "x" needs a title, open and content`, func() { ErrorOverlay("x", "", shown, ErrorOverlayOptions{}, nil) })
 }
 
 func TestGutter(t *testing.T) {
-	breakpoints := []int{}
+	breakpoints := ui.NewSignalFunc([]int{}, slices.Equal[[]int])
 	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Gutter(c, "go", "a := 1\nb := 2\nc := a + b\nprint(c)\nreturn", &breakpoints, GutterOptions{}).Changed() {
-			changed++
-		}
-	}), 400, 300)
-	settles(t, tt, "gutter")
-	if !tt.HasText("c := a + b") {
-		t.Fatalf("texts %q", tt.Texts())
+	tt := open(t, 400, 300, func() {
+		Gutter("go", "a := 1\nb := 2\nc := a + b\nprint(c)\nreturn", breakpoints, GutterOptions{}).OnChange(func() { changed++ })
+	})
+	shows(t, tt, "c := a + b")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Breakpoint on line 2")
+	if got := breakpoints.Peek(); !slices.Equal(got, []int{2}) || changed != 1 {
+		t.Fatalf("breakpoints %v changed %d", got, changed)
 	}
-	before := baseline()
-	click(t, tt, "Breakpoint on line 2")
-	if len(breakpoints) != 1 || breakpoints[0] != 2 || changed != 1 {
-		t.Fatalf("breakpoints %v changed %d", breakpoints, changed)
+	uitest.Click(t, tt, "Breakpoint on line 2")
+	if got := breakpoints.Peek(); len(got) != 0 || changed != 2 {
+		t.Errorf("breakpoints %v changed %d", got, changed)
 	}
-	click(t, tt, "Breakpoint on line 2")
-	if len(breakpoints) != 0 || changed != 2 {
-		t.Errorf("breakpoints %v changed %d", breakpoints, changed)
-	}
-	cues(t, before, sound.Toggle, sound.Toggle)
-	panics(t, "no code", func() { render(func(c *ui.Context) { Gutter(c, "go", "", &breakpoints, GutterOptions{}) }) })
-	panics(t, "out of range", func() {
-		b := []int{9}
-		render(func(c *ui.Context) { Gutter(c, "go", "a\nb", &b, GutterOptions{}) })
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle)
+	uitest.Rests(t, tt, "gutter")
+	outside(t, tt, &changed, func() { breakpoints.Set([]int{4}) })
+	uitest.Panics(t, "code: Gutter breakpoints must be lines from 1 to 5", func() {
+		breakpoints.Set([]int{9})
+		tt.Frame()
+	})
+	rejects(t, "code: Gutter needs code and breakpoints", func() { Gutter("go", "", breakpoints, GutterOptions{}) })
+	rejects(t, "code: Gutter breakpoints must be lines from 1 to 2", func() {
+		Gutter("go", "a\nb", ui.NewSignalFunc([]int{9}, slices.Equal[[]int]), GutterOptions{})
 	})
 }
 
 func TestDebugBar(t *testing.T) {
-	running := false
-	cont, stop, changed := 0, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, cn, _, _, _, st := DebugBar(c, running, DebugBarOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if cn.Clicked() {
-			cont++
-		}
-		if st.Clicked() {
-			stop++
-		}
-	}), 500, 200)
-	settles(t, tt, "debug bar")
-	if !tt.HasText("Paused") {
-		t.Fatalf("texts %q", tt.Texts())
+	running := ui.NewSignal(false)
+	var heard []string
+	on := func(name string) func() { return func() { heard = append(heard, name) } }
+	changed := 0
+	tt := open(t, 500, 200, func() {
+		DebugBar(running.Get, DebugBarOptions{OnContinue: on("continue"), OnOver: on("over"), OnInto: on("into"), OnOut: on("out"),
+			OnStop: on("stop")}).OnChange(func() { changed++ })
+	})
+	shows(t, tt, "Paused")
+	before := uitest.Baseline()
+	for _, name := range []string{"Continue", "Step over", "Step in", "Step out", "Stop"} {
+		uitest.Click(t, tt, name)
 	}
-	before := baseline()
-	click(t, tt, "Continue")
-	click(t, tt, "Stop")
-	if cont != 1 || stop != 1 || changed != 2 {
-		t.Fatalf("cont %d stop %d changed %d", cont, stop, changed)
+	if want := []string{"continue", "over", "into", "out", "stop"}; !slices.Equal(heard, want) || changed != 5 {
+		t.Fatalf("heard %v changed %d", heard, changed)
 	}
-	cues(t, before, sound.Tap, sound.Tap)
-	running = true
+	uitest.Cues(t, before, sound.Tap, sound.Tap, sound.Tap, sound.Tap, sound.Tap)
+	running.Set(true)
 	tt.Frame()
 	if !tt.HasText("Running") || !moves(tt, 600*time.Millisecond) {
 		t.Errorf("running pill still: %q", tt.Texts())
 	}
-	again := baseline()
-	click(t, tt, "Continue")
-	if cont != 1 {
-		t.Error("disabled continue fired")
+	again := uitest.Baseline()
+	for _, name := range []string{"Continue", "Step over", "Step in", "Step out"} {
+		uitest.Click(t, tt, name)
 	}
-	click(t, tt, "Stop")
-	if stop != 2 || changed != 3 {
-		t.Errorf("stop %d changed %d", stop, changed)
+	if len(heard) != 5 {
+		t.Errorf("an action that is off fired: %v", heard)
 	}
-	cues(t, again, sound.Tap)
+	uitest.Click(t, tt, "Stop")
+	if len(heard) != 6 || changed != 6 {
+		t.Errorf("heard %v changed %d", heard, changed)
+	}
+	uitest.Cues(t, again, sound.Tap)
 }
 
 func TestVariables(t *testing.T) {
@@ -226,170 +202,137 @@ func TestVariables(t *testing.T) {
 		{Name: "ready", Type: "bool", Value: "true"},
 	}
 	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Variables(c, "Locals", vars).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "variables")
-	if !tt.HasText("Locals") || !tt.HasText("port") || !tt.HasText("8080") {
-		t.Fatalf("texts %q", tt.Texts())
+	tt := open(t, 500, 300, func() { Variables("Locals", vars).OnChange(func() { changed++ }) })
+	shows(t, tt, "Locals", "port", "8080", "ready")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "cfg")
+	uitest.Rests(t, tt, "variables")
+	if changed != 1 {
+		t.Fatalf("changed %d", changed)
 	}
-	before := baseline()
-	click(t, tt, "cfg")
-	settles(t, tt, "variables")
-	if changed != 1 || tt.HasText("port") {
-		t.Fatalf("changed %d texts %q", changed, tt.Texts())
-	}
-	cues(t, before, sound.Toggle)
-	click(t, tt, "cfg")
-	if !tt.HasText("port") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "empty name", func() {
-		render(func(c *ui.Context) { Variables(c, "x", []Variable{{Name: ""}}) })
-	})
-	panics(t, "twin names", func() {
-		render(func(c *ui.Context) { Variables(c, "x", []Variable{{Name: "a"}, {Name: "a"}}) })
-	})
+	hides(t, tt, "port")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Click(t, tt, "cfg")
+	shows(t, tt, "port")
+	rejects(t, `code: Variables "x" variables need unique names`, func() { Variables("x", []Variable{{Name: ""}}) })
+	rejects(t, `code: Variables "x" variables need unique names`, func() { Variables("x", []Variable{{Name: "a"}, {Name: "a"}}) })
 }
 
 func TestValueInk(t *testing.T) {
-	th := ui.LightTheme()
-	for v, want := range map[string]ui.Color{`"hi"`: th.Success, "true": th.Warning, "nil": th.Warning, "-3.5": th.Accent, "Config{}": th.Text} {
-		if got := valueInk(th, v); got != want {
+	for v, want := range map[string]s.Color{`"hi"`: s.Palette.Success, "true": s.Palette.Warning, "nil": s.Palette.Warning,
+		"-3.5": s.Palette.Accent, "Config{}": s.Palette.Text} {
+		if got := valueInk(v); got != want {
 			t.Errorf("%q ink %v, want %v", v, got, want)
 		}
 	}
 }
 
 func TestWatches(t *testing.T) {
-	watches := []Watch{{Expr: "len(deck)", Value: "12"}}
+	watches := ui.NewSignalFunc([]Watch{{Expr: "len(deck)", Value: "12"}}, slices.Equal[[]Watch])
 	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Watches(c, "Watch", &watches, WatchesOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 400)
-	settles(t, tt, "watches")
-	before := baseline()
-	click(t, tt, "Watch an expression")
-	tt.Type("x + 1")
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if len(watches) != 2 || watches[1].Expr != "x + 1" || changed != 1 {
-		t.Fatalf("watches %v changed %d", watches, changed)
+	tt := open(t, 500, 400, func() { Watches("Watch", watches, WatchesOptions{}).OnChange(func() { changed++ }) })
+	before := uitest.Baseline()
+	enter := func() {
+		uitest.Click(t, tt, "Watch an expression")
+		tt.Type("x + 1")
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
 	}
-	if !tt.HasText("x + 1") || !tt.HasText("not available") {
-		t.Errorf("texts %q", tt.Texts())
+	enter()
+	if got := watches.Peek(); len(got) != 2 || got[1].Expr != "x + 1" || changed != 1 {
+		t.Fatalf("watches %v changed %d", got, changed)
 	}
-	cues(t, before, sound.Pop)
-	click(t, tt, "Watch an expression")
-	tt.Type("x + 1")
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if len(watches) != 2 {
-		t.Errorf("duplicate added: %v", watches)
+	shows(t, tt, "x + 1", "not available")
+	uitest.Cues(t, before, sound.Pop)
+	enter()
+	if got := watches.Peek(); len(got) != 2 {
+		t.Errorf("duplicate added: %v", got)
 	}
-	cues(t, before, sound.Pop)
-	click(t, tt, "Remove len(deck)")
-	settles(t, tt, "watches")
-	click(t, tt, "Remove x + 1")
-	settles(t, tt, "watches")
-	if len(watches) != 0 || !tt.HasText("No expressions watched") {
-		t.Errorf("watches %v texts %q", watches, tt.Texts())
+	uitest.Cues(t, before, sound.Pop)
+	uitest.Click(t, tt, "Remove len(deck)")
+	uitest.Rests(t, tt, "watches")
+	uitest.Click(t, tt, "Remove x + 1")
+	uitest.Rests(t, tt, "watches")
+	if got := watches.Peek(); len(got) != 0 {
+		t.Errorf("watches %v", got)
 	}
-	cues(t, before, sound.Pop, sound.Pop, sound.Pop)
-	panics(t, "empty expr", func() {
-		w := []Watch{{Expr: ""}}
-		render(func(c *ui.Context) { Watches(c, "x", &w, WatchesOptions{}) })
+	shows(t, tt, "No expressions watched")
+	uitest.Cues(t, before, sound.Pop, sound.Pop, sound.Pop)
+	outside(t, tt, &changed, func() { watches.Set([]Watch{{Expr: "n", Value: "3"}}) })
+	shows(t, tt, "3")
+	rejects(t, `code: Watches "x" watches need unique expressions`, func() {
+		Watches("x", ui.NewSignalFunc([]Watch{{Expr: ""}}, slices.Equal[[]Watch]), WatchesOptions{})
 	})
 }
 
 func TestCallStack(t *testing.T) {
 	list := []StackFrame{
-		{Func: "main.(*Server).handle", File: "server.go", Line: 42, App: true},
-		{Func: "net/http.(*conn).serve", File: "server.go", Line: 2009},
+		{ID: "a", Func: "main.(*Server).handle", File: "server.go", Line: 42, App: true},
+		{ID: "b", Func: "net/http.(*conn).serve", File: "server.go", Line: 2009},
 	}
-	current, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if CallStack(c, "Call stack", list, &current).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "stack")
-	if !tt.HasText("Call stack") || !tt.HasText("net/http.") {
-		t.Fatalf("texts %q", tt.Texts())
+	current, changed := ui.NewSignal("a"), 0
+	tt := open(t, 500, 300, func() { CallStack("Call stack", list, current).OnChange(func() { changed++ }) })
+	shows(t, tt, "Call stack", "net/http.")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "net/http.(*conn).serve")
+	if current.Peek() != "b" || changed != 1 {
+		t.Fatalf("current %q changed %d", current.Peek(), changed)
 	}
-	before := baseline()
-	click(t, tt, "net/http.(*conn).serve")
-	if current != 1 || changed != 1 {
-		t.Fatalf("current %d changed %d", current, changed)
-	}
-	cues(t, before, sound.Select)
-	panics(t, "bad current", func() {
-		n := 5
-		render(func(c *ui.Context) { CallStack(c, "x", list, &n) })
-	})
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "stack")
+	outside(t, tt, &changed, func() { current.Set("a") })
+	rejects(t, `code: CallStack "x" requires non-empty frames and a current frame`, func() { CallStack("x", list, ui.NewSignal("z")) })
 }
 
 func TestProblems(t *testing.T) {
 	problems := []Problem{
-		{Severity: ProbError, File: "main.go", Line: 12, Message: "undefined: deck"},
-		{Severity: ProbWarning, File: "main.go", Line: 30, Message: "unused variable"},
-		{Severity: ProbWarning, File: "util.go", Line: 4, Message: "missing return"},
+		{ID: "a", Severity: ProbError, File: "main.go", Line: 12, Message: "undefined: deck"},
+		{ID: "b", Severity: ProbWarning, File: "main.go", Line: 30, Message: "unused variable"},
+		{ID: "c", Severity: ProbWarning, File: "util.go", Line: 4, Message: "missing return"},
 	}
-	selected, changed := -1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Problems(c, "Problems", problems, &selected, ProblemsOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 400)
-	settles(t, tt, "problems")
-	if !tt.HasText("util.go") || !tt.HasText("undefined: deck") || !tt.HasText("Ln 30") {
-		t.Fatalf("texts %q", tt.Texts())
+	selected, changed := ui.NewSignal(""), 0
+	tt := open(t, 500, 400, func() {
+		Problems("Problems", problems, selected, ProblemsOptions{}).OnChange(func() { changed++ })
+	})
+	shows(t, tt, "util.go", "undefined: deck", "Ln 30")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "missing return")
+	if selected.Peek() != "c" || changed != 1 {
+		t.Fatalf("selected %q changed %d", selected.Peek(), changed)
 	}
-	before := baseline()
-	click(t, tt, "missing return")
-	if selected != 2 || changed != 1 {
-		t.Fatalf("selected %d changed %d", selected, changed)
-	}
-	cues(t, before, sound.Select)
-	panics(t, "zero line", func() {
-		render(func(c *ui.Context) {
-			Problems(c, "x", []Problem{{Severity: ProbError, File: "f", Message: "m"}}, &selected, ProblemsOptions{})
-		})
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "problems")
+	outside(t, tt, &changed, func() { selected.Set("a") })
+	rejects(t, `code: Problems "x" needs a severity, a file, a line and a message`, func() {
+		Problems("x", []Problem{{Severity: ProbError, File: "f", Message: "m"}}, selected, ProblemsOptions{})
+	})
+	rejects(t, `code: Problems "x" needs a label, problems and a choice or -1`, func() {
+		Problems("x", problems, ui.NewSignal("z"), ProblemsOptions{})
 	})
 }
 
 func TestOutline(t *testing.T) {
 	symbols := []Symbol{
-		{Kind: SymFunc, Name: "Serve", Line: 20},
-		{Kind: SymType, Name: "Config", Line: 3},
-		{Kind: SymVar, Name: "cache", Line: 41},
+		{ID: "a", Kind: SymFunc, Name: "Serve", Line: 20},
+		{ID: "b", Kind: SymType, Name: "Config", Line: 3},
+		{ID: "c", Kind: SymVar, Name: "cache", Line: 41},
 	}
-	selected, changed := -1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Outline(c, "Outline", symbols, &selected, OutlineOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "outline")
-	if !tt.HasText("Types") || !tt.HasText("Functions") || tt.HasText("Constants") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	if find(t, tt, "Config").Y > find(t, tt, "Serve").Y {
+	selected, changed := ui.NewSignal(""), 0
+	tt := open(t, 500, 300, func() { Outline("Outline", symbols, selected, OutlineOptions{}).OnChange(func() { changed++ }) })
+	shows(t, tt, "Types", "Functions")
+	hides(t, tt, "Constants")
+	if uitest.Find(t, tt, "Config").Y > uitest.Find(t, tt, "Serve").Y {
 		t.Error("types do not lead")
 	}
-	before := baseline()
-	click(t, tt, "Serve")
-	if selected != 0 || changed != 1 {
-		t.Fatalf("selected %d changed %d", selected, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Serve")
+	if selected.Peek() != "a" || changed != 1 {
+		t.Fatalf("selected %q changed %d", selected.Peek(), changed)
 	}
-	cues(t, before, sound.Select)
-	panics(t, "unknown kind", func() {
-		render(func(c *ui.Context) {
-			Outline(c, "x", []Symbol{{Kind: 9, Name: "a", Line: 1}}, &selected, OutlineOptions{})
-		})
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "outline")
+	outside(t, tt, &changed, func() { selected.Set("c") })
+	rejects(t, `code: Outline "x" needs a kind, a name and a line`, func() {
+		Outline("x", []Symbol{{Kind: 9, Name: "a", Line: 1}}, selected, OutlineOptions{})
 	})
 }

@@ -3,9 +3,9 @@ package code
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,10 +13,21 @@ import (
 type DebugBarOptions struct {
 	Continue, Over, Into, Out, Stop string
 	Paused, Running                 string
+	// The five actions; only OnStop runs while the program does.
+	OnContinue, OnOver, OnInto, OnOut, OnStop func()
 }
 
+var (
+	debugBase  = s.Of(across, fixed, s.Gap(4), s.Padding(4, 6))
+	statusBase = s.Of(across, fixed, s.Gap(6), s.Padding(4, 10))
+	divider    = s.Of(fixed, s.Size(1, s.Px(20)), s.Margin(0, 4))
+)
+
 // DebugBar has a status pill and five debugger actions.
-func DebugBar(c *ui.Context, running bool, o DebugBarOptions) (root, cont, over, into, out, stop ui.Element) {
+func DebugBar(running func() bool, o DebugBarOptions) ui.Element {
+	if running == nil {
+		running = func() bool { return false }
+	}
 	def(&o.Continue, "Continue")
 	def(&o.Over, "Step over")
 	def(&o.Into, "Step in")
@@ -24,52 +35,52 @@ func DebugBar(c *ui.Context, running bool, o DebugBarOptions) (root, cont, over,
 	def(&o.Stop, "Stop")
 	def(&o.Paused, "Paused")
 	def(&o.Running, "Running")
-	t := c.Theme()
-	root = ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1.5)).Radius(999).
-		Background(t.Background).Border(1, t.Border).Shadow(0, 1, 3, 0, kit.Shade(0.06)).FocusGroup(ui.Horizontal).
-		Role(ui.RoleToolbar).Label("Debug")
-	kit.Arrive(root, ui.Pose{Y: -t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Icon(c, icon.Must("grip-vertical")).Size(14, 14).TextColor(t.TextMuted.Alpha(0.6))
-		status, ink := o.Paused, t.Warning
-		if running {
-			status, ink = o.Running, t.Success
-		}
-		pill := ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(2.5)).Radius(999)
-		pill.Background(pill.AnimateColor("bg", ink.Alpha(0.12), ui.Snappy)).TextColor(pill.AnimateColor("ink", ink, ui.Snappy))
-		pill.Children(func() {
-			dot := ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999).Background(ink)
-			if running {
-				ph := dot.Loop("pulse", 1200*time.Millisecond, ui.EaseInOut)
-				dot.Opacity(0.4 + 0.6*float32(1-2*abs(ph-0.5)))
+	root := ui.Row().BaseStyle(debugBase).Style(pill, s.AlignSelf(s.Start), s.Background(s.Palette.Background), framed,
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)})).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label("Debug")
+	button := func(name, glyph, event string, ink s.Attr, whileRunning bool, on func()) {
+		off := func() bool { return running() && !whileRunning }
+		// Guarded by hand: Disabled would drop the focus.
+		round(always(name), always(glyph), roundBase, func() {
+			if ui.Untrack(off) {
+				return
 			}
-			ui.Text(c, status).FontSize(t.Rem(0.75)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{})
-		})
-		ui.Box(c).Size(1, t.Space(5)).Margin(0, t.Space(1)).Background(t.Border)
-		cont = round(c, o.Continue, "play").Disabled(running).TextColor(t.Success)
-		over = round(c, o.Over, "redo-dot").Disabled(running)
-		into = round(c, o.Into, "arrow-down-to-dot").Disabled(running)
-		out = round(c, o.Out, "arrow-up-from-dot").Disabled(running)
-		stop = round(c, o.Stop, "square").TextColor(t.Danger)
-	})
-	act := func(btn ui.Element, event string, enabled bool) {
-		if enabled && btn.Clicked() {
 			root.SetChanged()
 			sound.Play(sound.Tap)
 			kit.Log("DebugBar", event)
-		}
+			if on != nil {
+				on()
+			}
+		}).Style(ink, s.When(off, dimmed, s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0)))))
 	}
-	act(cont, "continue", !running)
-	act(over, "over", !running)
-	act(into, "into", !running)
-	act(out, "out", !running)
-	act(stop, "stop", true)
-	return root, cont, over, into, out, stop
+	return kit.Arrive(root, kit.From{Y: -8, Fade: 1}, 0).Children(func() {
+		ui.Icon(svg("grip-vertical")).Style(square(14), s.TextColor(s.Palette.TextMuted.Alpha(0.6)))
+		statusPill(running, o)
+		ui.Box().BaseStyle(divider).Style(s.Background(s.Palette.Border))
+		plain := s.TextColor(s.Palette.Text)
+		button(o.Continue, "play", "continue", s.TextColor(s.Palette.Success), false, o.OnContinue)
+		button(o.Over, "redo-dot", "over", plain, false, o.OnOver)
+		button(o.Into, "arrow-down-to-dot", "into", plain, false, o.OnInto)
+		button(o.Out, "arrow-up-from-dot", "out", plain, false, o.OnOut)
+		button(o.Stop, "square", "stop", s.TextColor(s.Palette.Danger), true, o.OnStop)
+	})
 }
 
-func abs(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
+// statusPill says paused or running; running pulses.
+func statusPill(running func() bool, o DebugBarOptions) {
+	look := func(ink s.Color) s.Attr { return s.Of(s.Background(ink.Alpha(0.12)), s.TextColor(ink)) }
+	ui.Row().BaseStyle(statusBase).Style(pill, snappy, look(s.Palette.Warning), s.When(running, look(s.Palette.Success))).Children(func() {
+		ui.Show(running, func() {
+			beat := ui.Loop(1200*time.Millisecond, ui.EaseInOut)
+			ui.Box().BaseStyle(square(8)).Style(pill, s.Background(s.Palette.Success),
+				s.Opacity(func() float32 { return 0.4 + 0.6*(1-2*abs(beat.Get()-0.5)) }))
+		}, func() {
+			ui.Box().BaseStyle(square(8)).Style(pill, s.Background(s.Palette.Warning))
+		})
+		ui.Text(func() string {
+			if running() {
+				return o.Running
+			}
+			return o.Paused
+		}).Style(bold, fixed, font(0.75)).ContentTransition(cross)
+	})
 }

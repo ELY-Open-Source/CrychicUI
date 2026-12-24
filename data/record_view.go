@@ -1,47 +1,43 @@
 package data
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Section is a titled set of key and value pairs.
 type Section struct {
-	Title  string
-	Fields []Pair
+	ID, Title string
+	Fields    []Pair
 }
 
 // RecordView shows one record's fields in sections; it fades in.
-func RecordView(c *ui.Context, label string, sections []Section) ui.Element {
-	if label == "" || len(sections) == 0 {
-		panic(fmt.Sprintf("data: RecordView %q needs sections", label))
+func RecordView[V ui.ListValue[Section]](label string, sections V) ui.Element {
+	name := who("RecordView", label)
+	bad := name + " needs sections"
+	if label == "" {
+		panic(bad)
 	}
-	var titles []string
-	for _, s := range sections {
-		titles = append(titles, s.Title)
-	}
-	unique("RecordView", label, titles)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(5)).Role(ui.RoleGroup).Label(label)
-	return root.Children(func() {
-		for i, s := range sections {
-			c.Key(s.Title)
-			sec := ui.Column(c).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup).Label(s.Title)
-			kit.Arrive(sec, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*60*time.Millisecond).Children(func() {
-				kit.Muted(c, s.Title).Bold().FontSize(t.Rem(0.8))
-				ui.Column(c).FillWidth().Dividers(1, t.Border).Children(func() {
-					for k, f := range s.Fields {
-						c.Key(k)
-						ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(1.5), 0).Children(func() {
-							kit.Muted(c, f.Key).Width(t.Space(36)).Shrink(0)
-							ui.Text(c, f.Value).Grow(1)
+	f := some(name, bad, sections, func(sec Section) string { return sec.ID }, func(all []Section) {
+		unique("RecordView", label, all, func(sec Section) string { return sec.Title })
+	})
+	return ui.Column().BaseStyle(s.Gap(20)).Style(filled).Role(ui.RoleGroup).Label(label).Children(func() {
+		f.rows(func(sec Section) {
+			box := ui.Column().BaseStyle(s.Gap(8)).Style(filled).Role(ui.RoleGroup).Label(sec.Title)
+			kit.Arrive(box, kit.From{Y: 8, Fade: 1}, f.after(sec.ID, 60*time.Millisecond)).Children(func() {
+				kit.Muted(sec.Title).Style(bold, rem(0.8))
+				ui.Column().Style(filled, s.Gap(1)).Dividers(ruled).Children(func() {
+					for _, p := range sec.Fields {
+						ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Gap(12), s.Padding(6, 0)).Style(filled).Children(func() {
+							kit.Muted(p.Key).Style(s.Width(kit.Space(36)), kept)
+							ui.Text(p.Value).Style(rest)
 						})
 					}
 				})
 			})
-		}
+		})
 	})
 }

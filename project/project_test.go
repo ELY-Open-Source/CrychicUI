@@ -4,248 +4,202 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestBoard(t *testing.T) {
-	lanes := []Lane{{Title: "Todo", Cards: []Task{{ID: "t1", Title: "Task"}}}, {Title: "Doing"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Board(c, &lanes, BoardOptions{}) }), 700, 400)
-	settles(t, tt)
-	before := baseline()
+	lanes := list(Lane{ID: "todo", Title: "Todo", Cards: []Task{{ID: "t1", Title: "Task"}}}, Lane{ID: "doing", Title: "Doing"})
+	tt := open(t, func() { Board(lanes, BoardOptions{}) }, 700, 400)
+	before := uitest.Baseline()
 	click(t, tt, "Add card")
-	if len(lanes[0].Cards) != 2 {
-		t.Errorf("cards %v", lanes[0].Cards)
+	if len(lanes.Peek()[0].Cards) != 2 {
+		t.Errorf("cards %v", lanes.Peek()[0].Cards)
 	}
-	r, _ := tt.Find("Task")
-	zone, _ := tt.Find("Doing")
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Move(zone.X+zone.W/2, zone.Y+zone.H+20)
-	tt.Release(zone.X+zone.W/2, zone.Y+zone.H+20)
-	tt.Frame()
-	if len(lanes[0].Cards) != 1 || len(lanes[1].Cards) != 1 || lanes[1].Cards[0].ID != "t1" {
-		t.Errorf("lanes %v", lanes)
+	drag(tt, center(uitest.Find(t, tt, "Task")), below(uitest.Find(t, tt, "Doing")))
+	if now := lanes.Peek(); len(now[0].Cards) != 1 || len(now[1].Cards) != 1 || now[1].Cards[0].ID != "t1" {
+		t.Errorf("lanes %v", now)
 	}
-	cues(t, before, sound.Pop, sound.Drop)
+	uitest.Cues(t, before, sound.Pop, sound.Drop)
 }
 
 func TestTaskCard(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { TaskCard(c, testTask()) }), 500, 220)
-	settles(t, tt)
-	if !tt.HasText("Ship UI") || !tt.HasText("Friday") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { TaskCard(testTask) }, 500, 220)
+	has(t, tt, "Ship UI", "Friday")
 }
 
 func TestTaskRow(t *testing.T) {
-	done := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { TaskRow(c, testTask(), &done) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	done := ui.NewSignal(false)
+	tt := open(t, func() { TaskRow(testTask, done) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "Ship UI")
-	if !done {
+	if !done.Peek() {
 		t.Error("task not checked")
 	}
-	cues(t, before, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle)
 }
 
 func TestSubtasks(t *testing.T) {
-	items := []Subtask{{Title: "One"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Subtasks(c, &items, SubtasksOptions{}) }), 500, 220)
-	settles(t, tt)
-	before := baseline()
+	items := list(Subtask{ID: "1", Title: "One"})
+	tt := open(t, func() { Subtasks(items, SubtasksOptions{}) }, 500, 220)
+	before := uitest.Baseline()
 	click(t, tt, "One")
-	if !items[0].Done || !tt.HasText("1 of 1") {
-		t.Errorf("items %v texts %q", items, tt.Texts())
+	if !items.Peek()[0].Done {
+		t.Errorf("items %v", items.Peek())
 	}
-	cues(t, before, sound.Toggle)
+	has(t, tt, "1 of 1")
+	uitest.Cues(t, before, sound.Toggle)
 }
 
 func TestPriority(t *testing.T) {
-	level := Medium
-	tt := ui.NewTester(padded(func(c *ui.Context) { Priority(c, &level, PriorityOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	level := ui.NewSignal(Medium)
+	tt := open(t, func() { Priority(level, PriorityOptions{}) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "Urgent")
-	if level != Urgent {
-		t.Errorf("level %v", level)
+	if level.Peek() != Urgent {
+		t.Errorf("level %v", level.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }
 
 func TestStatus(t *testing.T) {
-	status := Todo
-	tt := ui.NewTester(padded(func(c *ui.Context) { Status(c, &status, StatusOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	status := ui.NewSignal(Todo)
+	tt := open(t, func() { Status(status, StatusOptions{}) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "Done")
-	if status != Done {
-		t.Errorf("status %v", status)
+	if status.Peek() != Done {
+		t.Errorf("status %v", status.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }
 
 func TestAssignee(t *testing.T) {
-	selected := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { Assignee(c, []string{"Ana Lima", "Kai Moreno"}, &selected, AssigneeOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	selected := ui.NewSignal("")
+	team := []Person{{ID: "ana", Name: "Ana Lima"}, {ID: "kai", Name: "Kai Moreno"}}
+	tt := open(t, func() { Assignee(team, selected, AssigneeOptions{}) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "Kai Moreno")
-	if selected != 1 {
-		t.Errorf("selected %d", selected)
+	if selected.Peek() != "kai" {
+		t.Errorf("selected %q", selected.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }
 
 func TestLabels(t *testing.T) {
-	selected := []bool{false}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Labels(c, []string{"UI"}, &selected) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	selected := list(false)
+	tt := open(t, func() { Labels([]Label{{ID: "ui", Name: "UI"}}, selected) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "UI")
-	if !selected[0] {
-		t.Errorf("selected %v", selected)
+	if !selected.Peek()[0] {
+		t.Errorf("selected %v", selected.Peek())
 	}
-	cues(t, before, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle)
 }
 
 func TestEstimate(t *testing.T) {
-	points := 3
-	tt := ui.NewTester(padded(func(c *ui.Context) { Estimate(c, &points, EstimateOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	points := ui.NewSignal(3)
+	tt := open(t, func() { Estimate(points, EstimateOptions{}) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "5")
-	if points != 5 {
-		t.Errorf("points %d", points)
+	if points.Peek() != 5 {
+		t.Errorf("points %d", points.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }
 
 func TestSprintHeader(t *testing.T) {
-	start := time.Now()
-	end := start.AddDate(0, 0, 10)
-	tt := ui.NewTester(padded(func(c *ui.Context) { SprintHeader(c, "Sprint 1", start, end, SprintHeaderOptions{}) }), 500, 180)
-	settles(t, tt)
-	if !tt.HasText("Sprint 1") || !tt.HasText("10 days left") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { SprintHeader("Sprint 1", epoch, epoch.AddDate(0, 0, 10), SprintHeaderOptions{}) }, 500, 180)
+	has(t, tt, "Sprint 1", "10 days left")
 }
 
 func TestBurndown(t *testing.T) {
-	points := []BurndownPoint{{Day: "Mon", Remaining: 10, Ideal: 10}, {Day: "Tue", Remaining: 5, Ideal: 5}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Burndown(c, points, BurndownOptions{}) }), 500, 250)
-	settles(t, tt)
+	points := []BurndownPoint{{ID: "1", Day: "Mon", Remaining: 10, Ideal: 10}, {ID: "2", Day: "Tue", Remaining: 5, Ideal: 5}}
+	open(t, func() { Burndown(points, BurndownOptions{}) }, 500, 250)
 }
 
 func TestVelocity(t *testing.T) {
-	sprints := []Sprint{{Name: "S1", Points: 20}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Velocity(c, sprints, VelocityOptions{}) }), 500, 180)
-	settles(t, tt)
-	if !tt.HasText("S1") || !tt.HasText("20") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { Velocity([]Sprint{{ID: "1", Name: "S1", Points: 20}}, VelocityOptions{}) }, 500, 180)
+	has(t, tt, "S1", "20")
 }
 
+// onTrack is a spot x right of a task's title.
+func onTrack(r ui.Rect, x float32) ui.Point { return ui.Point{X: r.X + r.W + x, Y: r.Y + r.H/2} }
+
 func TestTimeline(t *testing.T) {
-	tasks := []TimelineTask{{Title: "Task", Start: 0.1, End: 0.5}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Timeline(c, &tasks, TimelineOptions{}) }), 700, 220)
-	settles(t, tt)
-	r, _ := tt.Find("Task")
-	before := baseline()
-	x, y := r.X+r.W+50, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Move(x+100, y)
-	tt.Release(x+100, y)
-	tt.Frame()
-	if tasks[0].End <= 0.5 {
-		t.Errorf("end %v", tasks[0].End)
+	tasks := list(TimelineTask{ID: "a", Title: "Task", Start: 0.1, End: 0.5})
+	tt := open(t, func() { Timeline(tasks, TimelineOptions{}) }, 700, 220)
+	r := uitest.Find(t, tt, "Task")
+	before := uitest.Baseline()
+	drag(tt, onTrack(r, 50), onTrack(r, 150))
+	if tasks.Peek()[0].End <= 0.5 {
+		t.Errorf("end %v", tasks.Peek()[0].End)
 	}
-	cues(t, before, sound.Tick)
+	uitest.Cues(t, before, sound.Tick)
 }
 
 func TestRoadmap(t *testing.T) {
-	quarters := []Quarter{{Label: "Q1", Items: []string{"UI refresh"}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Roadmap(c, quarters, RoadmapOptions{}) }), 500, 220)
-	settles(t, tt)
-	if !tt.HasText("Q1") || !tt.HasText("UI refresh") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	quarters := []Quarter{{ID: "q1", Label: "Q1", Items: []RoadmapItem{{ID: "ui", Title: "UI refresh"}}}}
+	tt := open(t, func() { Roadmap(quarters, RoadmapOptions{}) }, 500, 220)
+	has(t, tt, "Q1", "UI refresh")
 }
 
 func TestMilestone(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Milestone(c, "Launch", "Nov 1", 0.5, MilestoneOptions{}) }), 500, 180)
-	settles(t, tt)
-	if !tt.HasText("Launch") || !tt.HasText("Due Nov 1") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { Milestone("Launch", "Nov 1", 0.5, MilestoneOptions{}) }, 500, 180)
+	has(t, tt, "Launch", "Due Nov 1")
 }
 
+func storyIssue() Issue { return Issue{Key: "UI-1", Title: "Ship UI", Type: "Story", Priority: High} }
+
 func TestIssueCard(t *testing.T) {
-	issue := Issue{Key: "UI-1", Title: "Ship UI", Type: "Story", Priority: High}
-	tt := ui.NewTester(padded(func(c *ui.Context) { IssueCard(c, issue, IssueCardOptions{}) }), 500, 180)
-	settles(t, tt)
-	if !tt.HasText("UI-1") || !tt.HasText("Story") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { IssueCard(storyIssue, IssueCardOptions{}) }, 500, 180)
+	has(t, tt, "UI-1", "Story")
 }
 
 func TestIssueHeader(t *testing.T) {
-	action := IssueNone
-	issue := Issue{Key: "UI-1", Title: "Ship UI", Type: "Story", Priority: High}
-	tt := ui.NewTester(padded(func(c *ui.Context) { IssueHeader(c, issue, Todo, &action, IssueHeaderOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	action := ui.NewSignal(IssueNone)
+	tt := open(t, func() { IssueHeader(storyIssue, still(Todo), action, IssueHeaderOptions{}) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "Close")
-	if action != IssueClose {
-		t.Errorf("action %v", action)
+	if action.Peek() != IssueClose {
+		t.Errorf("action %v", action.Peek())
 	}
-	cues(t, before, sound.Tap)
+	uitest.Cues(t, before, sound.Tap)
 }
 
 func TestComments(t *testing.T) {
-	comments := []Comment{}
-	draft := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Comments(c, &comments, &draft, CommentsOptions{})
-	}), 500, 300)
-	settles(t, tt)
+	comments, draft := list[Comment](), ui.NewSignal("")
+	tt := open(t, func() { Comments(comments, draft, CommentsOptions{}) }, 500, 300)
 	click(t, tt, "Write a comment")
 	tt.Type("Looks good")
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Send")
-	if len(comments) != 1 || draft != "" {
-		t.Errorf("comments %v draft %q", comments, draft)
+	if len(comments.Peek()) != 1 || draft.Peek() != "" {
+		t.Errorf("comments %v draft %q", comments.Peek(), draft.Peek())
 	}
-	cues(t, before, sound.Send)
+	uitest.Cues(t, before, sound.Send)
 }
 
 func TestTimeTracker(t *testing.T) {
-	running, total := false, time.Duration(0)
-	tt := ui.NewTester(padded(func(c *ui.Context) { TimeTracker(c, &running, &total, TimeTrackerOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
+	running, total := ui.NewSignal(false), ui.NewSignal(time.Duration(0))
+	tt := open(t, func() { TimeTracker(running, total, TimeTrackerOptions{}) }, 500, 180)
+	before := uitest.Baseline()
 	click(t, tt, "Start")
 	tt.Advance(100 * time.Millisecond)
 	click(t, tt, "Stop")
-	if running || total <= 0 {
-		t.Errorf("running %v total %v", running, total)
+	if running.Peek() || total.Peek() <= 0 {
+		t.Errorf("running %v total %v", running.Peek(), total.Peek())
 	}
-	cues(t, before, sound.Toggle, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle)
 }
 
 func TestBacklog(t *testing.T) {
-	issues := []Issue{{Key: "A-1", Title: "Alpha", Type: "Task"}, {Key: "A-2", Title: "Beta", Type: "Bug"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Backlog(c, &issues, BacklogOptions{}) }), 500, 300)
-	settles(t, tt)
-	a, _ := tt.Find("Alpha")
-	b, _ := tt.Find("Beta")
-	before := baseline()
-	tt.Press(b.X+b.W/2, b.Y+b.H/2)
-	tt.Move(a.X+a.W/2, a.Y+a.H/2)
-	tt.Release(a.X+a.W/2, a.Y+a.H/2)
-	tt.Frame()
-	if issues[0].Title != "Beta" {
-		t.Errorf("issues %v", issues)
+	issues := list(Issue{Key: "A-1", Title: "Alpha", Type: "Task"}, Issue{Key: "A-2", Title: "Beta", Type: "Bug"})
+	tt := open(t, func() { Backlog(issues, BacklogOptions{}) }, 500, 300)
+	before := uitest.Baseline()
+	drag(tt, center(uitest.Find(t, tt, "Beta")), center(uitest.Find(t, tt, "Alpha")))
+	if issues.Peek()[0].Title != "Beta" {
+		t.Errorf("issues %v", issues.Peek())
 	}
-	cues(t, before, sound.Drop)
+	uitest.Cues(t, before, sound.Drop)
 }

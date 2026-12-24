@@ -1,7 +1,6 @@
 package data
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
@@ -31,19 +30,20 @@ type DensitySwitchOptions struct {
 }
 
 // DensitySwitch picks compact, default or roomy rows.
-func DensitySwitch(c *ui.Context, label string, d *Density, o DensitySwitchOptions) ui.Element {
-	if label == "" || d == nil || *d > DensityRoomy {
-		panic("data: DensitySwitch needs a label and a known density")
+func DensitySwitch(label string, d *ui.Signal[Density], o DensitySwitchOptions) ui.Element {
+	bad := "data: DensitySwitch needs a label and a known density"
+	if label == "" || d == nil {
+		panic(bad)
 	}
+	needs(bad, func() bool { return d.Get() <= DensityRoomy })
 	for i, n := range [3]string{"Compact", "Default", "Roomy"} {
 		def(&o.Names[i], n)
 	}
 	order := []Density{DensityCompact, DensityDefault, DensityRoomy}
-	at := slices.Index(order, *d)
-	root := choice.Segments(c, label, o.Names[:], &at)
-	if root.Changed() {
-		*d = order[at]
-		kit.Log("DensitySwitch", "chose", "density", fmt.Sprint(at))
-	}
-	return root
+	pick := mirror(func() string { return o.Names[max(slices.Index(order, d.Get()), 0)] })
+	return choice.Segments(label, o.Names[:], pick).OnChange(func() {
+		at := slices.Index(o.Names[:], pick.Peek())
+		d.Set(order[at])
+		kit.Log("DensitySwitch", "chose", "density", at)
+	})
 }

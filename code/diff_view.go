@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -19,45 +20,42 @@ type DiffViewOptions struct {
 }
 
 // DiffView is MyGo's diff viewer under a file bar.
-func DiffView(c *ui.Context, st *editor.DiffState, split *bool, o DiffViewOptions) ui.Element {
+func DiffView(st *editor.DiffState, split *ui.Signal[bool], o DiffViewOptions) ui.Element {
 	if st == nil || split == nil {
 		panic("code: DiffView needs a state and a layout flag")
 	}
-	t := c.Theme()
-	size("DiffView", &o.Height, t.Space(80))
+	height := size("DiffView", o.Height, 80)
 	def(&o.Name, "Changes")
 	def(&o.Split, "Split")
 	def(&o.Unified, "Unified")
-	st.Layout = editor.DiffUnified
-	if *split {
-		st.Layout = editor.DiffSplit
-	}
-	added, deleted := st.Stats()
-	root := ui.Column(c).FillWidth().Height(o.Height).Radius(t.Radius).Border(1, t.Border).Clip().Role(ui.RoleGroup).Label(o.Name)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	var one, two ui.Element
-	root.Children(func() {
-		codeHeader(c, o.Name, "", func() {
-			kit.Numeric(c, "+"+strconv.Itoa(added)).FontSize(t.Rem(0.75)).Bold().TextColor(t.Success)
-			kit.Numeric(c, "−"+strconv.Itoa(deleted)).FontSize(t.Rem(0.75)).Bold().TextColor(t.Danger)
-			one, two = pair(c, o.Split, o.Unified, "columns-2", "rows-2", *split)
-		})
-		editor.DiffView(c, st).Grow(1).FillWidth()
-	})
-	pick := func(to bool, name string) {
-		if *split == to {
-			return
+	lay := func(on bool) {
+		st.Layout = editor.DiffUnified
+		if on {
+			st.Layout = editor.DiffSplit
 		}
-		*split = to
-		root.SetChanged()
-		sound.Play(sound.Select)
-		kit.Log("DiffView", "layout", name)
 	}
-	if one.Clicked() {
-		pick(true, "split")
-	}
-	if two.Clicked() {
-		pick(false, "unified")
-	}
-	return root
+	lay(split.Peek())
+	root := ui.Column().Style(editorCard, rounded(), s.Height(height)).Role(ui.RoleGroup).Label(o.Name)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		codeHeader(o.Name, "", func() {
+			kit.Numeric(func() string { added, _ := st.Stats(); return "+" + strconv.Itoa(added) }).
+				Style(bold, s.TextColor(s.Palette.Success), font(0.75))
+			kit.Numeric(func() string { _, deleted := st.Stats(); return "−" + strconv.Itoa(deleted) }).
+				Style(bold, s.TextColor(s.Palette.Danger), font(0.75))
+			pair(o.Split, o.Unified, "columns-2", "rows-2", split.Get, func(to bool) {
+				if split.Peek() == to {
+					return
+				}
+				split.Set(to)
+				root.SetChanged()
+				sound.Play(sound.Select)
+				kit.Log("DiffView", "layout", map[bool]string{true: "split", false: "unified"}[to])
+			})
+		})
+		editor.DiffView(st).Style(fill, s.Grow(1), s.MinHeight(0))
+		ui.Watch(split.Get, func(on, _ bool) {
+			lay(on)
+			st.Refresh()
+		})
+	})
 }

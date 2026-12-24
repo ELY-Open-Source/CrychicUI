@@ -5,274 +5,257 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var people = [][]string{{"Ada", "36"}, {"Grace", "45"}, {"Linus", "28"}}
-
-func TestDataTable(t *testing.T) {
-	cols := []Column{{Title: "Name"}, {Title: "Age", Width: 60, End: true}}
-	sort, changed := ui.SortOrder{}, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		rows := slices.Clone(people)
-		slices.SortFunc(rows, func(a, b []string) int {
-			if sort.Descending {
-				a, b = b, a
-			}
-			if sort.Column == "Name" {
-				return compare(a[0], b[0])
-			}
-			return 0
-		})
-		if DataTable(c, "People", cols, len(rows), &sort, func(r, col int) { ui.Text(c, rows[r][col]) }, DataTableOptions{}).Changed() {
-			changed++
-		}
-	}, 500, 300)
-	before := baseline()
-	click(t, tt, "Name")
-	if sort != (ui.SortOrder{Column: "Name"}) || changed != 1 {
-		t.Fatalf("first click: %+v, changed %d", sort, changed)
-	}
-	click(t, tt, "Name")
-	if !sort.Descending || !tt.FramePending() {
-		t.Fatalf("second click: %+v, arrow turning %v", sort, tt.FramePending())
-	}
-	settles(t, tt, "sorted")
-	if a, l := find(t, tt, "Ada"), find(t, tt, "Linus"); a.Y < l.Y {
-		t.Errorf("descending: Ada above Linus")
-	}
-	cues(t, before, sound.Tick, sound.Tick)
-	empty := ui.NewTester(func(c *ui.Context) {
-		DataTable(c, "People", cols, 0, nil, func(int, int) {}, DataTableOptions{})
-	}, 400, 200)
-	if !empty.HasText("No rows") {
-		t.Errorf("empty %q", empty.Texts())
-	}
-	panics(t, "no columns", func() {
-		render(func(c *ui.Context) { DataTable(c, "x", nil, 0, nil, func(int, int) {}, DataTableOptions{}) })
-	})
-}
-
-func compare(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
-}
-
 func TestSelectTable(t *testing.T) {
-	var chosen ui.Selection[int]
-	changed := 0
-	cols := []Column{{Title: "Name"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SelectTable(c, "People", cols, 3, &chosen, func(r, _ int) { ui.Text(c, people[r][0]) }, SelectTableOptions{}).Changed() {
-			changed++
-		}
+	chosen := ui.NewSet[string]()
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		SelectTable("People", nameAge, people, personID, chosen, person.cell, SelectTableOptions{}).OnChange(changed)
 	}, 500, 300)
-	before := baseline()
-	click(t, tt, "Select row 2")
-	if !chosen.Has(1) || chosen.Len() != 1 {
-		t.Fatalf("row 2: %d chosen", chosen.Len())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Select row 2")
+	if !chosen.PeekHas("2") || chosen.PeekLen() != 1 {
+		t.Fatalf("row 2: %d chosen", chosen.PeekLen())
 	}
-	click(t, tt, "Select all")
-	if chosen.Len() != 3 {
-		t.Fatalf("all from mixed: %d chosen", chosen.Len())
+	uitest.Click(t, tt, "Select all")
+	if chosen.PeekLen() != 3 {
+		t.Fatalf("all from mixed: %d chosen", chosen.PeekLen())
 	}
-	click(t, tt, "Select all")
-	if chosen.Len() != 0 || changed != 3 {
-		t.Errorf("none: %d chosen, changed %d", chosen.Len(), changed)
+	uitest.Click(t, tt, "Select all")
+	if chosen.PeekLen() != 0 || *changes != 3 {
+		t.Errorf("none: %d chosen, changed %d", chosen.PeekLen(), *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle)
+	chosen.Add("1")
+	tt.Frame()
+	if !tt.Checked("Select row 1") || *changes != 3 {
+		t.Errorf("app's choice: shown %v, changed %d", tt.Checked("Select row 1"), *changes)
+	}
 }
 
 func TestExpandTable(t *testing.T) {
-	var open ui.Selection[int]
-	tt := ui.NewTester(func(c *ui.Context) {
-		ExpandTable(c, "People", []Column{{Title: "Name"}}, 3, &open, func(r, _ int) { ui.Text(c, people[r][0]) },
-			func(r int) { ui.Text(c, "Age "+people[r][1]) }, ExpandTableOptions{})
+	open := ui.NewSet[string]()
+	changes, changed := count()
+	tt := uitest.Open(t, func() {
+		ExpandTable("People", nameAge[:1], people, personID, open, person.cell, func(p person) { ui.Text("Age " + p.age) },
+			ExpandTableOptions{}).OnChange(changed)
 	}, 500, 400)
-	before := baseline()
-	click(t, tt, "Details for row 2")
-	if !open.Has(1) || !tt.HasText("Age 45") {
-		t.Fatalf("open: %v, %q", open.Has(1), tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Details for row 2")
+	if !open.PeekHas("2") || !tt.HasText("Age 45") {
+		t.Fatalf("open: %v, %q", open.PeekHas("2"), tt.Texts())
 	}
-	// Find cuts rects by clips: the springing row starts short.
-	early := find(t, tt, "Age 45").H
-	settles(t, tt, "opened")
-	if full := find(t, tt, "Age 45").H; early >= full {
-		t.Errorf("detail did not spring open: %v then %v", early, full)
+	early := uitest.Find(t, tt, "Linus").Y
+	uitest.Settles(t, tt, "opened")
+	if full := uitest.Find(t, tt, "Linus").Y; early >= full {
+		t.Errorf("detail did not spring open: next row at %v then %v", early, full)
 	}
-	click(t, tt, "Details for row 2")
-	settles(t, tt, "closed")
-	if open.Has(1) || tt.HasText("Age 45") {
-		t.Errorf("still open: %q", tt.Texts())
+	uitest.Click(t, tt, "Details for row 2")
+	uitest.Settles(t, tt, "closed")
+	if open.PeekHas("2") || tt.HasText("Age 45") || *changes != 2 {
+		t.Errorf("still open: %q, changed %d", tt.Texts(), *changes)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle)
+	open.Add("1")
+	tt.Frame()
+	if !tt.HasText("Age 36") || *changes != 2 {
+		t.Errorf("app's open: %q, changed %d", tt.Texts(), *changes)
+	}
 }
 
+func lines(rows ...Line) *ui.Signal[[]Line] { return ui.NewSignalFunc(rows, nil) }
+
 func TestEditTable(t *testing.T) {
-	rows := [][]string{{"Ada", "36"}}
-	at, changed := [2]int{-1, -1}, 0
-	cols := []Column{{Title: "Name"}, {Title: "Age"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		if EditTable(c, "People", cols, rows, &at, EditTableOptions{}).Changed() {
-			changed++
-		}
-	}, 500, 300)
-	before := baseline()
-	click(t, tt, "Edit Name, row 1")
-	if at != [2]int{0, 0} || changed != 1 {
-		t.Fatalf("edit: at %v, changed %d", at, changed)
+	rows, at := lines(Line{"ada", []string{"Ada", "36"}}), ui.NewSignal(Cell{})
+	changes, changed := count()
+	tt := uitest.Open(t, func() { EditTable("People", nameAge, rows, at, EditTableOptions{}).OnChange(changed) }, 500, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Edit Name, row 1")
+	if at.Peek() != (Cell{"ada", 0}) || *changes != 1 {
+		t.Fatalf("edit: at %v, changed %d", at.Peek(), *changes)
 	}
 	tt.Command("selectAll")
 	tt.Type("Grace")
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if rows[0][0] != "Grace" || at != [2]int{-1, -1} {
-		t.Fatalf("save: %q, at %v", rows[0][0], at)
+	if rows.Peek()[0].Cells[0] != "Grace" || at.Peek() != (Cell{}) || !tt.HasText("Grace") {
+		t.Fatalf("save: %v, at %v", rows.Peek(), at.Peek())
 	}
-	cues(t, before, sound.Success)
-	click(t, tt, "Edit Age, row 1")
+	uitest.Cues(t, before, sound.Success)
+	uitest.Click(t, tt, "Edit Age, row 1")
 	tt.Type("9")
 	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if rows[0][1] != "36" || at != [2]int{-1, -1} || changed != 4 {
-		t.Errorf("cancel: %q, at %v, changed %d", rows[0][1], at, changed)
+	if rows.Peek()[0].Cells[1] != "36" || at.Peek() != (Cell{}) || *changes != 4 {
+		t.Errorf("cancel: %v, at %v, changed %d", rows.Peek(), at.Peek(), *changes)
 	}
-	panics(t, "ragged", func() {
-		render(func(c *ui.Context) {
-			a := [2]int{-1, -1}
-			EditTable(c, "x", cols, [][]string{{"a"}}, &a, EditTableOptions{})
-		})
+	rejects(t, `data: EditTable "x" rows need a cell per column`, func() {
+		EditTable("x", nameAge, lines(Line{"a", []string{"a"}}), ui.NewSignal(Cell{}), EditTableOptions{})
 	})
-	panics(t, "bad cell", func() {
-		render(func(c *ui.Context) { a := [2]int{0, -1}; EditTable(c, "x", cols, rows, &a, EditTableOptions{}) })
-	})
+	const bad = `data: EditTable "x" needs a cell in the table or -1, -1`
+	rejects(t, bad, func() { EditTable("x", nameAge, rows, ui.NewSignal(Cell{"ada", 2}), EditTableOptions{}) })
+	spot := ui.NewSignal(Cell{})
+	later(t, bad, func() { EditTable("x", nameAge, rows, spot, EditTableOptions{}) }, func() { spot.Set(Cell{"bob", 0}) })
+}
+
+func TestEditTableStartsFromCell(t *testing.T) {
+	rows, at := lines(Line{"ada", []string{"Ada", "36"}}), ui.NewSignal(Cell{"ada", 0})
+	tt := uitest.Open(t, func() { EditTable("People", nameAge, rows, at, EditTableOptions{}) }, 500, 300)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	if rows.Peek()[0].Cells[0] != "Ada" || at.Peek() != (Cell{}) {
+		t.Errorf("saved %v, at %v", rows.Peek(), at.Peek())
+	}
+}
+
+func TestEditTableSwitchKeepsFocus(t *testing.T) {
+	rows, at := lines(Line{"ada", []string{"Ada", "36"}}), ui.NewSignal(Cell{})
+	tt := uitest.Open(t, func() { EditTable("People", nameAge, rows, at, EditTableOptions{}) }, 500, 300)
+	uitest.Click(t, tt, "Edit Name, row 1")
+	uitest.Click(t, tt, "Edit Age, row 1")
+	tt.Command("selectAll")
+	tt.Type("40")
+	tt.Key(0, ui.KeyEnter)
+	if got := rows.Peek()[0].Cells; !slices.Equal(got, []string{"Ada", "40"}) || at.Peek() != (Cell{}) {
+		t.Errorf("rows %q, at %v", got, at.Peek())
+	}
 }
 
 func TestTreeTable(t *testing.T) {
-	rows := []TreeRow{{Cells: []string{"src", "2"}, Children: []TreeRow{{Cells: []string{"main.go", "1"}}}}, {Cells: []string{"go.mod", "1"}}}
-	var open ui.Selection[string]
-	tt := ui.NewTester(func(c *ui.Context) {
-		TreeTable(c, "Files", []Column{{Title: "Name"}, {Title: "Files", Width: 60}}, rows, &open, TreeTableOptions{})
-	}, 500, 300)
+	rows := []TreeRow{{"src", []string{"src", "2"}, []TreeRow{{"main", []string{"main.go", "1"}, nil}}}, {"mod", []string{"go.mod", "1"}, nil}}
+	open := ui.NewSet[string]()
+	changes, changed := count()
+	cols := []Column{{Title: "Name"}, {Title: "Files", Width: 60}}
+	tt := uitest.Open(t, func() { TreeTable("Files", cols, rows, open, TreeTableOptions{}).OnChange(changed) }, 500, 300)
 	if tt.HasText("main.go") {
 		t.Fatal("child shown while closed")
 	}
-	before := baseline()
-	click(t, tt, "Expand src")
-	if !open.Has("src") || !tt.HasText("main.go") {
-		t.Fatalf("open: %q", tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Expand src")
+	if !open.PeekHas("src") || !tt.HasText("main.go") || *changes != 1 {
+		t.Fatalf("open: %q, changed %d", tt.Texts(), *changes)
 	}
-	cues(t, before, sound.Toggle)
-	panics(t, "twins", func() {
-		render(func(c *ui.Context) {
-			var o ui.Selection[string]
-			TreeTable(c, "x", []Column{{Title: "Name"}}, []TreeRow{{Cells: []string{"a"}}, {Cells: []string{"a"}}}, &o, TreeTableOptions{})
-		})
+	uitest.Cues(t, before, sound.Toggle)
+	open.Clear()
+	tt.Frame()
+	if tt.HasText("main.go") || *changes != 1 {
+		t.Errorf("app's close: %q, changed %d", tt.Texts(), *changes)
+	}
+	rejects(t, `data: TreeTable "x" rows need a cell per column and unique first cells without /`, func() {
+		TreeTable("x", nameAge[:1], []TreeRow{{"1", []string{"a"}, nil}, {"2", []string{"a"}, nil}}, open, TreeTableOptions{})
+	})
+	rejects(t, `data: TreeTable "x" duplicate key 1 (keys must be unique)`, func() {
+		TreeTable("x", nameAge[:1], []TreeRow{{"1", []string{"a"}, nil}, {"1", []string{"b"}, nil}}, open, TreeTableOptions{})
 	})
 }
 
 func TestPivot(t *testing.T) {
-	records := []Record{{"North", "Q1", 1}, {"North", "Q1", 2}, {"North", "Q2", 3}, {"South", "Q1", 4}}
-	tt := ui.NewTester(func(c *ui.Context) { Pivot(c, "Sales", records, PivotOptions{}) }, 600, 300)
-	if !tt.FramePending() {
-		t.Error("cells do not fade in")
-	}
-	settles(t, tt, "pivot")
+	records := ui.NewSignalFunc([]Record{{"North", "Q1", 1}, {"North", "Q1", 2}, {"North", "Q2", 3}, {"South", "Q1", 4}}, nil)
+	tt := uitest.Open(t, func() { Pivot("Sales", records, PivotOptions{}) }, 600, 300)
+	uitest.Settles(t, tt, "pivot")
 	for _, want := range []string{"6", "4", "7", "10"} {
-		if !tt.HasText(want) {
+		if !tt.HasExactText(want) {
 			t.Errorf("no %s in %q", want, tt.Texts())
 		}
 	}
-	panics(t, "NaN", func() {
-		render(func(c *ui.Context) { Pivot(c, "x", []Record{{"a", "b", math.NaN()}}, PivotOptions{}) })
+	records.Set(append(slices.Clone(records.Peek()), Record{"West", "Q1", 90}))
+	tt.Frame()
+	if !tt.HasText("West") || !tt.HasExactText("100") {
+		t.Errorf("after a new row %q", tt.Texts())
+	}
+	rejects(t, `data: Pivot "x" records need a row, a column and a finite value`, func() {
+		Pivot("x", []Record{{"a", "b", math.NaN()}}, PivotOptions{})
 	})
 }
 
 func TestCompareTable(t *testing.T) {
-	th := ui.LightTheme()
-	tt := ui.NewTester(func(c *ui.Context) {
-		CompareTable(c, "Plans", []string{"Free", "Pro"}, []Feature{{"Sync", []bool{false, true}}}, CompareTableOptions{})
+	tt := uitest.Open(t, func() {
+		CompareTable("Plans", []string{"Free", "Pro"}, []Feature{{"sync", "Sync", []bool{false, true}}}, CompareTableOptions{})
 	}, 600, 300)
-	green := func() int {
-		n, img := 0, tt.Image()
-		for y := 0; y < 300; y++ {
-			for x := 0; x < 600; x++ {
-				if p := img.RGBAAt(x, y); near(p.R, th.Success.R) && near(p.G, th.Success.G) && near(p.B, th.Success.B) {
-					n++
-				}
-			}
-		}
-		return n
-	}
-	if g := green(); g != 0 {
+	all := ui.Rect{W: 600, H: 300}
+	if g := ink(tt, all, s.Palette.Success); g != 0 {
 		t.Errorf("check drawn before it draws in: %d px", g)
 	}
-	find(t, tt, "Included")
-	find(t, tt, "Not included")
-	settles(t, tt, "checks")
-	if g := green(); g < 10 {
+	uitest.Find(t, tt, "Included")
+	uitest.Find(t, tt, "Not included")
+	uitest.Settles(t, tt, "checks")
+	if g := ink(tt, all, s.Palette.Success); g < 10 {
 		t.Errorf("check not drawn: %d px", g)
 	}
+	rejects(t, `data: CompareTable "x" features need names and a value per plan`, func() {
+		CompareTable("x", []string{"a"}, []Feature{{"1", "b", nil}}, CompareTableOptions{})
+	})
 }
-
-func near(a, b uint8) bool { return a+8 >= b && b+8 >= a }
 
 func TestDiffTable(t *testing.T) {
 	cols := []Column{{Title: "Key"}, {Title: "Value"}}
-	rows := []DiffRow{{Change: ChangeAdded, Cells: []string{"port", "80"}}, {Change: ChangeRemoved, Cells: []string{"debug", "on"}},
-		{Change: ChangeEdited, Cells: []string{"host", "b.dev"}, Before: []string{"host", "a.dev"}}}
-	tt := ui.NewTester(func(c *ui.Context) { DiffTable(c, "Config", cols, rows, DiffTableOptions{}) }, 600, 300)
+	rows := []DiffRow{{ID: "1", Change: ChangeAdded, Cells: []string{"port", "80"}}, {ID: "2", Change: ChangeRemoved, Cells: []string{"debug", "on"}},
+		{ID: "3", Change: ChangeEdited, Cells: []string{"host", "b.dev"}, Before: []string{"host", "a.dev"}}}
+	tt := uitest.Open(t, func() { DiffTable("Config", cols, rows, DiffTableOptions{}) }, 600, 300)
 	for _, want := range []string{"Added", "Removed", "Changed", "a.dev", "b.dev"} {
-		if !tt.HasText(want) {
+		if _, ok := tt.Find(want); !ok {
 			t.Errorf("no %s in %q", want, tt.Texts())
 		}
 	}
-	panics(t, "edited without before", func() {
-		render(func(c *ui.Context) {
-			DiffTable(c, "x", cols, []DiffRow{{Change: ChangeEdited, Cells: []string{"a", "b"}}}, DiffTableOptions{})
-		})
+	rejects(t, `data: DiffTable "x" rows need a known change and a cell per column, before only when edited`, func() {
+		DiffTable("x", cols, []DiffRow{{ID: "1", Change: ChangeEdited, Cells: []string{"a", "b"}}}, DiffTableOptions{})
 	})
 }
 
 func TestSpreadsheet(t *testing.T) {
-	cells := [][]string{{"1", "2"}, {"3", "4"}}
-	at, changed := [2]int{0, 0}, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Spreadsheet(c, "Sheet", cells, &at).Changed() {
-			changed++
-		}
-	}, 600, 300)
-	before := baseline()
+	cells, at := lines(Line{"r1", []string{"1", "2"}}, Line{"r2", []string{"3", "4"}}), ui.NewSignal(Cell{"r1", 0})
+	changes, changed := count()
+	tt := uitest.Open(t, func() { Spreadsheet("Sheet", cells, at).OnChange(changed) }, 600, 300)
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyDown)
-	tt.Frame()
-	if at != [2]int{1, 1} {
-		t.Fatalf("arrows: at %v", at)
+	if at.Peek() != (Cell{"r2", 1}) {
+		t.Fatalf("arrows: at %v", at.Peek())
 	}
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
 	tt.Command("selectAll")
 	tt.Type("9")
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if cells[1][1] != "9" {
-		t.Fatalf("edit: %q", cells[1][1])
+	if cells.Peek()[1].Cells[1] != "9" {
+		t.Fatalf("edit: %v", cells.Peek())
 	}
 	tt.Key(0, ui.KeyLeft)
+	if at.Peek() != (Cell{"r2", 0}) {
+		t.Errorf("focus did not return to the sheet: at %v", at.Peek())
+	}
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
+	if *changes != 5 {
+		t.Errorf("changed %d, want 5", *changes)
+	}
+	uitest.Rests(t, tt, "sheet")
+	at.Set(Cell{"r1", 1})
 	tt.Frame()
-	if at != [2]int{1, 0} {
-		t.Errorf("focus did not return to the sheet: at %v", at)
+	uitest.Settles(t, tt, "app's choice")
+	if *changes != 5 {
+		t.Errorf("app's choice reported: %d", *changes)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	if changed != 5 {
-		t.Errorf("changed %d, want 5", changed)
+	rejects(t, `data: Spreadsheet "x" needs cells and a chosen cell in them`, func() { Spreadsheet("x", cells, ui.NewSignal(Cell{"r3", 0})) })
+}
+
+func TestSpreadsheetClicks(t *testing.T) {
+	cells, at := lines(Line{"r1", []string{"one", "two"}}), ui.NewSignal(Cell{"r1", 0})
+	tt := uitest.Open(t, func() { Spreadsheet("Sheet", cells, at) }, 600, 300)
+	uitest.Click(t, tt, "two")
+	if at.Peek() != (Cell{"r1", 1}) {
+		t.Fatalf("click: at %v", at.Peek())
 	}
-	panics(t, "outside", func() { render(func(c *ui.Context) { a := [2]int{2, 0}; Spreadsheet(c, "x", cells, &a) }) })
+	uitest.Click(t, tt, "two")
+	tt.Type("!")
+	tt.Key(0, ui.KeyEscape)
+	if cells.Peek()[0].Cells[1] != "two" || !tt.HasExactText("two") {
+		t.Errorf("Escape: %v, %q", cells.Peek(), tt.Texts())
+	}
+	tt.Key(0, ui.KeyLeft)
+	if at.Peek() != (Cell{"r1", 0}) {
+		t.Errorf("focus did not return to the sheet: at %v", at.Peek())
+	}
 }

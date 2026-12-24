@@ -1,11 +1,10 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,26 +15,23 @@ type EmptyTableOptions struct {
 }
 
 // EmptyTable is a table head over a message and action.
-func EmptyTable(c *ui.Context, label string, cols []Column, text, action string, o EmptyTableOptions) (root, act ui.Element) {
+func EmptyTable(label string, cols []Column, text, action string, act func(), o EmptyTableOptions) ui.Element {
 	columns("EmptyTable", label, cols)
-	if text == "" || action == "" {
-		panic(fmt.Sprintf("data: EmptyTable %q needs text and an action", label))
+	if text == "" || action == "" || act == nil {
+		panic(who("EmptyTable", label) + " needs text and an action")
 	}
 	def(&o.Icon, "inbox")
-	icon.Must(o.Icon)
-	t := c.Theme()
-	root = frame(c, label)
-	root.Children(func() {
-		head(c, root, "EmptyTable", cols, nil, nil)
-		box := ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(3)).Padding(t.Space(8), t.Space(4))
-		kit.Arrive(box, ui.Pose{Y: t.Space(2), Fade: 1}, 0).Children(func() {
-			ui.Icon(c, icon.Must(o.Icon)).Size(t.Space(6), t.Space(6)).TextColor(t.TextMuted)
-			kit.Muted(c, text)
-			act = button.Solid(c, action).AlignSelf(ui.Center)
+	picture := icon.Must(o.Icon)
+	return frame(label).Children(func() {
+		head(slots(cols), nil)
+		box := ui.Column().BaseStyle(s.Align(s.Center), s.Gap(12), s.Padding(32, 16)).Style(filled)
+		kit.Arrive(box, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+			ui.Icon(picture).Style(s.Size(kit.Space(6)), s.Height(kit.Space(6)), muted)
+			kit.Muted(text)
+			button.Solid(action, func() {
+				kit.Log("EmptyTable", "action")
+				act()
+			}).Style(s.AlignSelf(s.Center))
 		})
 	})
-	if act.Clicked() {
-		kit.Log("EmptyTable", "action")
-	}
-	return root, act
 }

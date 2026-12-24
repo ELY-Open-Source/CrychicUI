@@ -3,86 +3,132 @@ package project
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Branch is one node around a mind map's center.
+type Branch struct{ ID, Name string }
 
 // MindMapOptions word the add button.
 type MindMapOptions struct{ Add string }
 
-// MindMap shows nodes branching from a center; cue Pop.
-func MindMap(c *ui.Context, center string, branches []string, added *int, o MindMapOptions) ui.Element {
-	if center == "" || added == nil || *added < -1 || *added > len(branches) || len(branches) > 8 {
-		panic(fmt.Sprintf("project: MindMap %q needs state and at most 8 branches", center))
+// mapRoom places nodes on a canvas; u is one space.
+type mapRoom struct{ w, h, u float32 }
+
+// node is the widest a side node may be.
+func (m mapRoom) node() float32 { return min(24*m.u, max(0, m.w/2-13*m.u-2*m.u-3*m.u)) }
+
+// at is the middle of node k of n.
+func (m mapRoom) at(k, n int) (x, y float32) {
+	a := -math.Pi/2 + 2*math.Pi*float64(k)/float64(n)
+	rx, ry := m.w/2-m.node()/2-3*m.u, m.h/2-4.5*m.u-3*m.u
+	return m.w/2 + rx*float32(math.Cos(a)), m.h/2 + ry*float32(math.Sin(a))
+}
+
+// MindMap asks for a branch at added; cue Pop.
+func MindMap[V ui.ListValue[Branch]](center string, branches V, added *ui.Signal[int], o MindMapOptions) ui.Element {
+	bad := fmt.Sprintf("project: MindMap %q needs state and at most 8 branches", center)
+	read := kit.List[Branch](branches)
+	if center == "" || added == nil || read == nil {
+		panic(bad)
 	}
-	unique("MindMap", branches)
+	id := func(b Branch) string { return b.ID }
+	now := ui.NewMemoFunc(func() []Branch {
+		all, at := read(), added.Get()
+		if at < -1 || at > len(all) || len(all) > 8 {
+			panic(bad)
+		}
+		names := make([]string, len(all))
+		for i, b := range all {
+			names[i] = b.Name
+		}
+		unique("MindMap", names)
+		kit.Unique(all, id, fmt.Sprintf("project: MindMap %q", center))
+		return all
+	}, nil)
+	place := func(all []Branch, k string) int {
+		return slices.IndexFunc(all, func(b Branch) bool { return b.ID == k })
+	}
 	def(&o.Add, "Add branch")
-	t := c.Theme()
-	nodeH, pad, gap, centerW, centerH := t.Space(9), t.Space(3), t.Space(2), t.Space(26), t.Space(11)
-	root := card(c)
-	root.Children(func() {
-		canvas := ui.Box(c).FillWidth().Height(t.Space(80))
-		w, h := canvas.LayoutBounds().W, t.Space(80)
-		kit.Settle(c, canvas, []float32{w}, func() []float32 { return []float32{canvas.LayoutBounds().W} })
-		cx, cy := w/2, h/2
-		// Side nodes fit between the center and the edge.
-		nodeW := min(t.Space(24), max(0, cx-centerW/2-gap-pad))
-		rx, ry := cx-nodeW/2-pad, cy-nodeH/2-pad
-		at := func(k int) (float32, float32) {
-			a := -math.Pi/2 + 2*math.Pi*float64(k)/float64(len(branches))
-			return cx + rx*float32(math.Cos(a)), cy + ry*float32(math.Sin(a))
+	c, root := ui.Current(), card()
+	return root.Children(func() {
+		canvas := ui.Box().BaseStyle(s.Height(320)).Style(filled)
+		room := func() mapRoom {
+			size := canvas.Size().Get()
+			return mapRoom{size.Width, size.Height, c.Theme().Space(1)}
 		}
-		grow := make([]float32, len(branches))
-		for k, branch := range branches {
-			grow[k] = canvas.Keyframes("grow."+branch, []ui.Keyframe{{Value: 0}, {At: 400 * time.Millisecond, Value: 1, Ease: ui.EaseOut}},
-				ui.KeyframeOptions{Delay: time.Duration(k) * 50 * time.Millisecond})
-		}
+		grown := map[string]*ui.Animated{}
+		ui.Effect(func() {
+			now.Get()
+			canvas.Repaint()
+		})
 		canvas.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			for k, branch := range branches {
-				x, y := at(k)
+			m, all := mapRoom{r.W, r.H, r.H / 80}, now.Peek()
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			for k, b := range all {
+				x, y := m.at(k, len(all))
 				var path ui.Path
-				mx := r.X + cx + (x-cx)/2
-				path.MoveTo(r.X+cx, r.Y+cy).CubeTo(mx, r.Y+cy, mx, r.Y+y, r.X+x, r.Y+y)
-				p.StrokePath(path.Trim(0, grow[k]), 1.5, labelInk(t, branch).Alpha(0.55))
+				mx := cx + (r.X+x-cx)/2
+				path.MoveTo(cx, cy).CubeTo(mx, cy, mx, r.Y+y, r.X+x, r.Y+y)
+				p.StrokePath(path.Trim(0, grown[b.ID].Peek()), 1.5, labelInk(b.Name).Alpha(0.55))
 			}
 		}))
 		canvas.Children(func() {
-			ui.Box(c).Absolute().Left(cx-centerW/2).Top(cy-centerH/2).Size(centerW, centerH).Label(center).Center().Padding(0, t.Space(3)).
-				Radius(999).Background(t.Accent).Shadow(0, 2, 6, 0, kit.Shade(0.12)).Children(func() {
-				ui.Text(c, center).FontSize(t.Rem(0.85)).Bold().TextColor(t.AccentText).MinWidth(0).SingleLine()
+			ui.Box().BaseStyle(centered, s.Width(104), s.Height(44), s.Padding(0, 12)).Style(s.Position(s.Absolute),
+				s.Left(func() float32 { m := room(); return m.w/2 - 13*m.u }), s.Top(func() float32 { m := room(); return m.h/2 - 5.5*m.u }),
+				s.Radius(999), s.Background(s.Palette.Accent), s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Color: kit.Shade(0.12)})).Label(center).Children(func() {
+				ui.Text(center).Style(rem(0.85), bold, s.TextColor(s.Palette.AccentText), s.MinWidth(0), s.SingleLine(true))
 			})
-			for k, branch := range branches {
-				c.Key(branch)
-				x, y := at(k)
-				ink := labelInk(t, branch)
-				node := ui.Box(c).Absolute().Left(x-nodeW/2).Top(y-nodeH/2).Size(nodeW, nodeH).Label(branch).Center().Padding(0, t.Space(2)).
-					Radius(999).Background(t.Background.Mix(ink, 0.14)).Border(1, ink.Alpha(0.45))
-				kit.Arrive(node, ui.Pose{Scale: 0.5, Fade: 1}, time.Duration(k)*50*time.Millisecond).Children(func() {
-					ui.Text(c, branch).FontSize(t.Rem(0.75)).Bold().TextColor(ink).MinWidth(0).SingleLine()
+			rows(now.Get, id, func(k string, branch func() Branch) {
+				delay := time.Duration(place(now.Peek(), k)) * 50 * time.Millisecond
+				grow := ui.Keyframes([]ui.Keyframe{{}, {At: 400 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}, ui.KeyframeOptions{Delay: delay})
+				grown[k] = grow
+				ui.OnCleanup(func() { delete(grown, k) })
+				ui.Effect(func() {
+					grow.Get()
+					canvas.Repaint()
 				})
-			}
+				name := func() string { return branch().Name }
+				ink := func() s.Color { return labelInk(name()) }
+				last := 0
+				spot := func() (m mapRoom, x, y float32) {
+					all := now.Get()
+					if i := place(all, k); i >= 0 {
+						last = i
+					}
+					m = room()
+					x, y = m.at(last, max(1, len(all)))
+					return m, x, y
+				}
+				node := ui.Box().BaseStyle(centered, s.Height(36), s.Padding(0, 8)).Style(s.Position(s.Absolute),
+					s.Left(func() float32 { m, x, _ := spot(); return x - m.node()/2 }), s.Top(func() float32 { m, _, y := spot(); return y - 4.5*m.u }),
+					s.Width(func() float32 { return room().node() }), s.Radius(999), s.Background(tinted(ink, 0.14)), s.BorderWidth(1),
+					s.BorderColor(func() s.Color { return ink().Alpha(0.45) })).Label(name)
+				kit.Arrive(node, kit.From{Scale: 0.5, Fade: 1}, delay).Children(func() {
+					ui.Text(name).Style(rem(0.75), bold, s.TextColor(ink), s.MinWidth(0), s.SingleLine(true))
+				})
+			})
 		})
-		full := len(branches) == 8
-		ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(2.5)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			b := kit.Press(ui.ButtonBase(c).Label(o.Add).Padding(t.Space(1.5), t.Space(2.5)).Radius(999).Disabled(full))
-			b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-			b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(b.Hovered())), ui.Snappy))
-			b.Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					glyph(c, "plus", 14)
-					ui.Text(c, o.Add).FontSize(t.Rem(0.78)).Shrink(0)
-				})
-			})
-			if b.Clicked() && !full {
-				*added = len(branches)
+		ui.Box().BaseStyle(across, s.Padding(8, 10)).Style(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			kit.Press(ui.ButtonBase().BaseStyle(across, s.Gap(6), s.Padding(6, 10)).Style(muted, s.Radius(999), s.Background(s.Palette.Background),
+				s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Accent)))).
+				Label(o.Add).Disabled(func() bool { return len(now.Get()) == 8 }).OnClick(func() {
+				// Every click asks, also at the same place again.
+				n := len(now.Get())
+				added.Set(n)
 				root.SetChanged()
 				sound.Play(sound.Pop)
-				kit.Log("MindMap", "added", "count", len(branches)+1)
-			}
+				kit.Log("MindMap", "added", "count", n+1)
+			}).Children(func() {
+				glyph("plus", 14)
+				ui.Text(o.Add).Style(rem(0.78), kept)
+			})
 		})
 	})
-	return root
 }

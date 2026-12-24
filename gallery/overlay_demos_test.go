@@ -1,5 +1,3 @@
-//go:build demos_overlay
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,12 +18,13 @@ func TestOverlayDemosLog(t *testing.T) {
 	drag := func(l string) step {
 		return func(tt *ui.Tester) error {
 			r, _ := tt.Find(l)
-			tt.Press(r.X+r.W/2, r.Y+r.H/2)
+			at := func(dx, dy float32) ui.Point { return ui.Point{X: r.X + r.W/2 + dx, Y: r.Y + r.H/2 + dy} }
+			tt.Press(at(0, 0), 0)
 			for i := 1; i <= 8; i++ {
-				tt.Move(r.X+r.W/2+float32(i)*10, r.Y+r.H/2+float32(i)*5)
+				tt.MoveTo(at(float32(i)*10, float32(i)*5))
 				tt.Advance(16 * time.Millisecond)
 			}
-			tt.Release(r.X+r.W/2+80, r.Y+r.H/2+40)
+			tt.Release(at(80, 40))
 			return nil
 		}
 	}
@@ -83,7 +83,7 @@ func TestOverlayDemosLog(t *testing.T) {
 		}
 		delete(runs, e.Name)
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		for _, s := range run.steps {
 			if err := s(tt); err != nil {
@@ -117,7 +117,7 @@ func TestOverlayDemosLogMore(t *testing.T) {
 		}
 		delete(runs, e.Name)
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		for _, s := range run.steps {
 			if err := tt.Click(s); err != nil {
@@ -132,4 +132,24 @@ func TestOverlayDemosLogMore(t *testing.T) {
 	if len(runs) > 0 {
 		t.Errorf("no overlay demo for %d runs", len(runs))
 	}
+}
+
+func TestOverlayDemosKeepTyping(t *testing.T) {
+	for _, e := range Entries() {
+		if e.Name != "MentionMenu" || e.Category != "overlay" {
+			continue
+		}
+		tt := uitest.Open(t, func() { e.Demo(func(string) {}) }, 900, 700)
+		uitest.Click(t, tt, "Message")
+		tt.Type("hi @gr")
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		tt.Type("ok")
+		tt.Frame()
+		if !tt.HasText("hi @Grace Hopper ok") {
+			t.Errorf("typing after a mention: %q", tt.Texts())
+		}
+		return
+	}
+	t.Error("no MentionMenu demo")
 }

@@ -11,30 +11,19 @@ import (
 type ModalOptions struct {
 	// Close names the close button.
 	Close string
+	// OnClose runs as the user closes it.
+	OnClose func()
 }
 
 // Modal is a titled dialog scaling in over a dim.
-func Modal(c *ui.Context, title string, open *bool, o ModalOptions, content func()) ui.Element {
+func Modal(title string, open *ui.Signal[bool], o ModalOptions, content func()) {
 	if title == "" || open == nil || content == nil {
 		panic(fmt.Sprintf("overlay: Modal %q needs open and content", title))
 	}
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Box(c)
-	if dialog(c, open, t.Space(110), func() {
-		if heading(c, title, o.Close).Clicked() {
-			*open = false
-			root.SetChanged()
-		}
+	moved(open.Get, "Modal", sound.Open, sound.Close)
+	dialog(open, o.OnClose, title, 440, func() {
+		heading(title, o.Close, closer(open, o.OnClose))
 		content()
-	}).Dismissed() {
-		root.SetChanged()
-	}
-	switch opened, closed := moved(root, *open, "Modal"); {
-	case opened:
-		sound.Play(sound.Open)
-	case closed:
-		sound.Play(sound.Close)
-	}
-	return root
+	})
 }

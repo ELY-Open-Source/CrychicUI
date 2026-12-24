@@ -4,136 +4,121 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestDrawer(t *testing.T) {
-	open, changed := false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Drawer(c, "Filters", &open, DrawerOptions{}, func() { ui.Text(c, "Price") }).Changed() {
-			changed++
-		}
-	}, 800, 500)
-	before := baseline()
-	open = true
-	tt.Frame()
-	if !tt.HasText("Price") || !tt.FramePending() {
+	open, closed := ui.NewSignal(false), 0
+	view := func() { Drawer("Filters", open, DrawerOptions{OnClose: bump(&closed)}, func() { ui.Text("Price") }) }
+	tt := uitest.Open(t, view, 800, 500)
+	before := uitest.Baseline()
+	turn(tt, open, true)
+	if !tt.HasText("Price") || !tt.Animating() {
 		t.Fatalf("did not slide in: %q", tt.Texts())
 	}
-	settles(t, tt, "Drawer")
-	if r := find(t, tt, "Filters"); r.X < 400 {
+	uitest.Rests(t, tt, "Drawer")
+	if r := uitest.Find(t, tt, "Filters"); r.X < 400 {
 		t.Errorf("not at the end: %+v", r)
 	}
-	tt.ClickAt(40, 250)
+	tt.ClickAt(ui.Point{X: 40, Y: 250})
 	tt.Frame()
-	if open || changed != 1 {
-		t.Fatalf("outside click: open %v, changed %d", open, changed)
+	if open.Peek() || closed != 1 {
+		t.Fatalf("outside click: open %v, closed %d", open.Peek(), closed)
 	}
-	cues(t, before, sound.Open, sound.Close)
+	uitest.Cues(t, before, sound.Open, sound.Close)
 
-	open = true
-	tr := ui.NewTester(func(c *ui.Context) { Drawer(c, "Filters", &open, DrawerOptions{}, func() { ui.Text(c, "Price") }) }, 800, 500)
+	open = ui.NewSignal(true)
+	tr := uitest.Open(t, view, 800, 500)
 	tr.SetDirection(ui.RightToLeft)
-	settles(t, tr, "right to left")
-	if r := find(t, tr, "Filters"); r.X > 400 {
+	uitest.Rests(t, tr, "right to left")
+	if r := uitest.Find(t, tr, "Filters"); r.X > 400 {
 		t.Errorf("right to left: not at the start: %+v", r)
 	}
 }
 
 func TestBottomSheet(t *testing.T) {
-	open, snap, changed := true, 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if BottomSheet(c, "Details", &open, &snap, BottomSheetOptions{}, func() { ui.Text(c, "Notes") }).Changed() {
-			changed++
-		}
+	open, snap, changed := ui.NewSignal(true), ui.NewSignal(0), 0
+	tt := uitest.Open(t, func() {
+		BottomSheet("Details", open, snap, BottomSheetOptions{OnChange: bump(&changed), OnClose: bump(&changed)}, func() { ui.Text("Notes") })
 	}, 600, 700)
-	settles(t, tt, "BottomSheet")
-	low := find(t, tt, "Notes").Y
-	before := baseline()
+	uitest.Rests(t, tt, "BottomSheet")
+	low := uitest.Find(t, tt, "Notes").Y
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyUp)
-	settles(t, tt, "Up")
-	if snap != 1 || find(t, tt, "Notes").Y >= low {
-		t.Fatalf("Up: snap %d, notes at %v (was %v)", snap, find(t, tt, "Notes").Y, low)
+	uitest.Rests(t, tt, "Up")
+	if snap.Peek() != 1 || uitest.Find(t, tt, "Notes").Y >= low {
+		t.Fatalf("Up: snap %d, notes at %v (was %v)", snap.Peek(), uitest.Find(t, tt, "Notes").Y, low)
 	}
-	r := find(t, tt, "Details")
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	for i := 1; i <= 8; i++ {
-		tt.Advance(16 * time.Millisecond)
-		tt.Move(r.X+r.W/2, r.Y+r.H/2+float32(i)*15)
+	drag := func(step float32, hold time.Duration) {
+		p := middle(uitest.Find(t, tt, "Details"))
+		tt.Press(p, 0)
+		for i := 1; i <= 8; i++ {
+			tt.Advance(16 * time.Millisecond)
+			tt.MoveTo(ui.Point{X: p.X, Y: p.Y + float32(i)*step})
+		}
+		tt.Advance(hold)
+		tt.Release(ui.Point{X: p.X, Y: p.Y + 8*step})
 	}
-	tt.Advance(300 * time.Millisecond)
-	tt.Release(r.X+r.W/2, r.Y+r.H/2+120)
-	settles(t, tt, "dragged down")
-	if snap != 0 || !open {
-		t.Fatalf("drag: snap %d, open %v", snap, open)
+	drag(15, 300*time.Millisecond)
+	uitest.Rests(t, tt, "dragged down")
+	if snap.Peek() != 0 || !open.Peek() {
+		t.Fatalf("drag: snap %d, open %v", snap.Peek(), open.Peek())
 	}
-	r = find(t, tt, "Details")
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	for i := 1; i <= 8; i++ {
-		tt.Advance(16 * time.Millisecond)
-		tt.Move(r.X+r.W/2, r.Y+r.H/2+float32(i)*40)
+	drag(40, 0)
+	uitest.Rests(t, tt, "dragged away")
+	if open.Peek() || changed != 3 {
+		t.Errorf("close: open %v, changed %d", open.Peek(), changed)
 	}
-	tt.Release(r.X+r.W/2, r.Y+r.H/2+320)
-	settles(t, tt, "dragged away")
-	if open || changed != 3 {
-		t.Errorf("close: open %v, changed %d", open, changed)
-	}
-	cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe)
-	panics(t, "falling heights", func() {
-		render(func(c *ui.Context) {
-			o, s := true, 0
-			BottomSheet(c, "x", &o, &s, BottomSheetOptions{Heights: []float32{300, 100}}, func() {})
-		})
+	uitest.Cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe)
+	panics(t, `overlay: BottomSheet "x" heights must be finite, positive and rising`, func() {
+		BottomSheet("x", ui.NewSignal(true), ui.NewSignal(0), BottomSheetOptions{Heights: []float32{300, 100}}, func() {})
 	})
 }
 
 func TestTopSheet(t *testing.T) {
-	open := false
-	tt := ui.NewTester(func(c *ui.Context) { TopSheet(c, "Search", &open, TopSheetOptions{}, func() { ui.Text(c, "Query") }) }, 600, 500)
-	before := baseline()
-	open = true
-	tt.Frame()
-	if !tt.HasText("Query") || !tt.FramePending() {
+	open := ui.NewSignal(false)
+	tt := uitest.Open(t, func() { TopSheet("Search", open, TopSheetOptions{}, func() { ui.Text("Query") }) }, 600, 500)
+	before := uitest.Baseline()
+	turn(tt, open, true)
+	if !tt.HasText("Query") || !tt.Animating() {
 		t.Fatalf("did not drop: %q", tt.Texts())
 	}
-	settles(t, tt, "TopSheet")
-	if r := find(t, tt, "Search"); r.Y > 100 {
+	uitest.Rests(t, tt, "TopSheet")
+	if r := uitest.Find(t, tt, "Search"); r.Y > 100 {
 		t.Errorf("not at the top: %+v", r)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open {
+	if open.Peek() {
 		t.Error("Escape did not close")
 	}
-	cues(t, before, sound.Open)
+	uitest.Cues(t, before, sound.Open)
 }
 
 func TestInspector(t *testing.T) {
-	open, changed := false, 0
-	props := []Prop{{"Width", "320"}, {"Height", "240"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Text(c, "Canvas")
-		if Inspector(c, "Layer", props, &open, InspectorOptions{}).Changed() {
-			changed++
-		}
+	open, changed := ui.NewSignal(false), 0
+	props := []Prop{{"w", "Width", "320"}, {"h", "Height", "240"}}
+	tt := uitest.Open(t, func() {
+		ui.Text("Canvas")
+		Inspector("Layer", props, open, InspectorOptions{}).OnChange(bump(&changed))
 	}, 800, 500)
-	before := baseline()
-	open = true
-	tt.Frame()
-	if !tt.HasText("240") || !tt.FramePending() {
+	before := uitest.Baseline()
+	turn(tt, open, true)
+	if !tt.HasText("240") || !tt.Animating() {
 		t.Fatalf("did not slide in: %q", tt.Texts())
 	}
-	settles(t, tt, "Inspector")
-	if r := find(t, tt, "Layer"); r.X < 400 {
+	uitest.Rests(t, tt, "Inspector")
+	if r := uitest.Find(t, tt, "Layer"); r.X < 400 {
 		t.Errorf("not on the right: %+v", r)
 	}
-	click(t, tt, "Close")
-	if open || changed != 1 {
-		t.Errorf("close: open %v, changed %d", open, changed)
+	uitest.Click(t, tt, "Close")
+	if open.Peek() || changed != 1 {
+		t.Errorf("close: open %v, changed %d", open.Peek(), changed)
 	}
-	cues(t, before, sound.Open)
-	panics(t, "nameless prop", func() {
-		render(func(c *ui.Context) { o := true; Inspector(c, "x", []Prop{{"", "1"}}, &o, InspectorOptions{}) })
+	uitest.Cues(t, before, sound.Open)
+	panics(t, `overlay: Inspector "x" props need names`, func() {
+		Inspector("x", []Prop{{"a", "", "1"}}, ui.NewSignal(true), InspectorOptions{})
 	})
 }

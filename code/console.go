@@ -3,10 +3,11 @@ package code
 import (
 	"fmt"
 	"strconv"
+	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,76 +33,123 @@ type ConsoleOptions struct {
 	Log, Warn, Error, Empty string
 }
 
+// logRow is an entry and its place in the log.
+type logRow struct {
+	at int
+	LogEntry
+}
+
+var (
+	levelBase = s.Of(middle, s.Padding(2, 8))
+	levelFace = s.Of(across, s.Gap(4))
+	logBase   = s.Of(across, s.Gap(8), s.Padding(4, 12))
+	rowExit   = s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Opacity: true}), s.Exit(s.Opacity(0)))
+
+	levelGlyphs = [logLevelCount]string{"info", "triangle-alert", "circle-x"}
+	levelInks   = [logLevelCount]s.Color{s.Palette.TextMuted, s.Palette.Warning, s.Palette.Danger}
+)
+
 // Console shows log rows filtered by level; cue Toggle.
-func Console(c *ui.Context, label string, entries []LogEntry, filter *int, o ConsoleOptions) ui.Element {
-	if label == "" || filter == nil || *filter < 0 || *filter > 7 {
-		panic(fmt.Sprintf("code: Console %q needs a label and a filter from 0 to 7", label))
+func Console[V ui.ListValue[LogEntry]](label string, entries V, filter *ui.Signal[int], o ConsoleOptions) ui.Element {
+	bad := fmt.Sprintf("code: Console %q needs a label and a filter from 0 to 7", label)
+	if label == "" || filter == nil {
+		panic(bad)
 	}
-	var counts [logLevelCount]int
-	for _, e := range entries {
-		if e.Level >= logLevelCount || e.Text == "" {
-			panic(fmt.Sprintf("code: Console %q needs a known level and text in every entry", label))
+	read := kit.List[LogEntry](entries)
+	if read == nil {
+		read = func() []LogEntry { return nil }
+	}
+	items := func() []LogEntry {
+		now := read()
+		for _, e := range now {
+			if e.Level >= logLevelCount || e.Text == "" {
+				panic(fmt.Sprintf("code: Console %q needs a known level and text in every entry", label))
+			}
 		}
-		counts[e.Level]++
+		return now
 	}
+	checked(func() {
+		if f := filter.Get(); f < 0 || f > 7 {
+			panic(bad)
+		}
+		items()
+	})
 	def(&o.Log, "Log")
 	def(&o.Warn, "Warn")
 	def(&o.Error, "Error")
 	def(&o.Empty, "No messages")
-	t := c.Theme()
 	names := [logLevelCount]string{o.Log, o.Warn, o.Error}
-	glyphs := [logLevelCount]string{"info", "triangle-alert", "circle-x"}
-	inks := [logLevelCount]ui.Color{t.TextMuted, t.Warning, t.Danger}
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		kit.CardHead(c, "square-terminal", label, func() {
-			for lv := LogLevel(0); lv < logLevelCount; lv++ {
-				c.Key(lv)
-				on := *filter&(1<<lv) != 0
-				name := names[lv] + " " + strconv.Itoa(counts[lv])
-				b := kit.Press(ui.ButtonBase(c).Label(name).Padding(t.Space(0.5), t.Space(2)).Radius(999).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(inks[lv].Alpha(0.14), unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(inks[lv].Mix(t.Text, 0.3), unit(on)), ui.Snappy))
-				b.Children(func() {
-					ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon.Must(glyphs[lv])).Size(12, 12).Shrink(0)
-						ui.Text(c, names[lv]).FontSize(t.Rem(0.75)).Shrink(0)
-						kit.Numeric(c, strconv.Itoa(counts[lv])).FontSize(t.Rem(0.7)).Bold().Shrink(0)
-					})
-				})
-				if b.Clicked() {
-					*filter ^= 1 << lv
+	shown := func() []logRow {
+		var out []logRow
+		for i, e := range items() {
+			if filter.Get()&(1<<e.Level) != 0 {
+				out = append(out, logRow{i, e})
+			}
+		}
+		return out
+	}
+	root := kit.Card().Style(fill).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		kit.CardHead("square-terminal", label, func() {
+			for lv := range logLevelCount {
+				levelToggle(names[lv], lv, func() string {
+					n := 0
+					for _, e := range items() {
+						if e.Level == lv {
+							n++
+						}
+					}
+					return strconv.Itoa(n)
+				}, filter, func() {
+					filter.Set(filter.Peek() ^ 1<<lv)
 					root.SetChanged()
-					sound.Play(sound.Toggle)
-					kit.Log("Console", "filter", "level", int(lv), "on", !on)
-				}
+					kit.Log("Console", "filter", "level", int(lv), "on", filter.Peek()&(1<<lv) != 0)
+				})
 			}
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(1), 0).Children(func() {
-			shown := 0
-			for i, e := range entries {
-				if *filter&(1<<e.Level) == 0 {
-					continue
+		ui.Column().BaseStyle(traceBody).Style(fill).Children(func() {
+			arrive := kit.Stagger()
+			ui.For(shown, func(r logRow) int { return r.at }, func(r logRow) {
+				row := ui.Row().BaseStyle(logBase).Style(fill, rowExit)
+				if r.Level != LevelLog {
+					row.Style(s.Background(levelInks[r.Level].Alpha(0.07)))
 				}
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(3)).
-					Background(inks[e.Level].Alpha(0.07 * unit(e.Level != LevelLog))).Transition(rowExit)
-				kit.Stagger(c, root, row, shown).Children(func() {
-					ui.Icon(c, icon.Must(glyphs[e.Level])).Size(14, 14).TextColor(inks[e.Level]).Shrink(0)
-					txt := ui.Text(c, e.Text).Font("monospace").FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).Wrap()
-					if e.Level == LevelError {
-						txt.TextColor(t.Danger)
+				arrive(row).Children(func() {
+					ui.Icon(svg(levelGlyphs[r.Level])).Style(square(14), s.TextColor(levelInks[r.Level]))
+					txt := ui.Text(r.Text).Style(mono, grows, font(0.8))
+					if r.Level == LevelError {
+						txt.Style(s.TextColor(s.Palette.Danger))
 					}
-					if e.Source != "" {
-						kit.Muted(c, e.Source).Font("monospace").FontSize(t.Rem(0.7)).Shrink(0)
+					if r.Source != "" {
+						kit.Muted(r.Source).Style(hintMono, font(0.7))
 					}
 				})
-				shown++
-			}
-			if shown == 0 {
-				kit.Muted(c, o.Empty).FontSize(t.Rem(0.85)).Padding(t.Space(4)).AlignSelf(ui.Center).Transition(kit.Enter)
-			}
+			})
+			ui.Show(func() bool { return len(shown()) == 0 }, func() {
+				kit.Muted(o.Empty).BaseStyle(s.Padding(16)).Style(s.AlignSelf(s.Center), kit.Enter, font(0.85))
+			})
 		})
 	})
-	return root
+}
+
+// levelToggle is a level's pill with its count.
+func levelToggle(name string, lv LogLevel, count func() string, filter *ui.Signal[int], flip func()) {
+	c := ui.Current()
+	on := func() bool { return filter.Get()&(1<<lv) != 0 }
+	tint := s.Background(levelInks[lv].Alpha(0.14))
+	b := kit.Press(ui.ButtonBase().Label(func() string { return name + " " + count() }).Checked(on)).BaseStyle(levelBase).
+		Style(pill, s.Hover(hot), s.When(on, tint, s.Hover(tint)), s.TextColor(func() s.Color {
+			t := c.Theme()
+			if !on() {
+				return t.TextMuted
+			}
+			return [logLevelCount]s.Color{t.TextMuted, t.Warning, t.Danger}[lv].Mix(t.Text, 0.3)
+		}))
+	kit.OnClick(b, sound.Toggle, flip).Children(func() {
+		ui.Row().BaseStyle(levelFace).Children(func() {
+			ui.Icon(svg(levelGlyphs[lv])).Style(square(12))
+			ui.Text(name).Style(fixed, font(0.75))
+			kit.Numeric(count).Style(bold, fixed, font(0.7))
+		})
+	})
 }

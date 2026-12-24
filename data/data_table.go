@@ -2,45 +2,91 @@ package data
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Column is a table column; zero Width shares.
-type Column struct {
-	Title string
-	Width float32
-	// End aligns cells to the end.
-	End bool
-}
-
-// DataTableOptions tune a DataTable.
-type DataTableOptions struct {
+// DataTableOptions tune a DataTable; nil state turns a feature off.
+type DataTableOptions[K comparable] struct {
 	// Empty shows while there are no rows.
 	Empty string
-	// Height scrolls the rows within it; zero shows them all.
+	// Height of the table; zero lets the parent decide.
 	Height float32
+	// Sort is set by header clicks.
+	Sort *ui.Signal[ui.SortOrder]
+	// Layout holds the columns' order and widths, to save.
+	Layout *ui.Signal[ui.TableLayout]
+	// Rows are the rows chosen.
+	Rows *ui.Set[K]
+	// Cells are the columns chosen; they need Rows.
+	Cells *ui.Signal[ui.ColumnRange]
 }
 
 // DataTable sorts on header clicks; caller orders rows.
-func DataTable(c *ui.Context, label string, cols []Column, n int, sort *ui.SortOrder, cell func(row, col int), o DataTableOptions) ui.Element {
-	columns("DataTable", label, cols)
-	if n < 0 || cell == nil {
-		panic(fmt.Sprintf("data: DataTable %q needs a row count and cells", label))
+func DataTable[T any, K comparable, V ui.ListValue[T]](label string, items V, key func(T) K, cols []ui.TableColumn, cell func(item T, col int), o DataTableOptions[K]) ui.Element {
+	name := who("DataTable", label)
+	if label == "" || len(cols) == 0 {
+		panic(name + " needs columns")
 	}
+	for _, col := range cols {
+		checkColumn("DataTable", label, col.Title, col.Width)
+	}
+	if cell == nil {
+		panic(name + " needs a row count and cells")
+	}
+	if o.Cells != nil && o.Rows == nil {
+		panic(fmt.Sprintf("data: DataTable %q Cells requires Rows", label))
+	}
+	checkHeight(o.Height)
+	f := follow(name, name+" needs a row count and cells", items, key, nil)
 	def(&o.Empty, "No rows")
-	t := c.Theme()
-	root := frame(c, label)
-	list := ui.Local(root, "list", func() ui.ListState { return ui.ListState{} })
-	root.Children(func() {
-		head(c, root, "DataTable", cols, sort, nil)
-		body(c, root, list, n, o.Height, func(i int) {
-			line(c, hovered(c, false), cols, nil, func(col int) { cell(i, col) })
-		})
-		if n == 0 {
-			kit.Muted(c, o.Empty).Padding(t.Space(3))
+	root := frame(label)
+	if o.Height > 0 {
+		root.Style(s.Height(o.Height))
+	}
+	return root.Children(func() {
+		t := ui.Table(f.all, key, cols, cell).Label(label)
+		t.Style(filled, s.Grow(1), s.MinHeight(0))
+		if o.Sort != nil {
+			own, sync := edits(o.Sort, func(a, b ui.SortOrder) bool { return a == b }, func(now ui.SortOrder) {
+				sound.Play(sound.Tick)
+				at := slices.IndexFunc(cols, func(c ui.TableColumn) bool { return c.ID == now.Column || c.ID == "" && c.Title == now.Column })
+				kit.Log("DataTable", "sorted", "column", at, "descending", now.Descending)
+			})
+			t.Sort(own).OnChange(sync)
 		}
+		if o.Layout != nil {
+			own, sync := edits(o.Layout, ui.TableLayout.Equal, func(ui.TableLayout) { kit.Log("DataTable", "arranged") })
+			t.Columns(own).OnChange(sync)
+		}
+		if o.Rows != nil {
+			t.SelectMany(o.Rows)
+		}
+		if o.Cells != nil {
+			t.CellSelect(o.Cells)
+		}
+		// One click may change rows, then cells: report it once.
+		edited := ui.NewSignal(0)
+		t.OnChange(func() { edited.Set(edited.Peek() + 1) })
+		ui.Watch(edited.Get, func(int, int) { root.SetChanged() })
+		ui.Show(func() bool { return len(f.all()) == 0 }, func() {
+			kit.Muted(o.Empty).Style(s.Padding(kit.Space(3)))
+		})
 	})
-	return root
+}
+
+// edits copies state privately; sync writes user changes back.
+func edits[T any](state *ui.Signal[T], equal func(a, b T) bool, told func(T)) (own *ui.Signal[T], sync func()) {
+	own = ui.NewSignalFunc(state.Peek(), equal)
+	ui.WatchFunc(state.Get, func(v, _ T) { own.Set(v) }, equal)
+	return own, func() {
+		if v := own.Peek(); !equal(v, state.Peek()) {
+			state.Set(v)
+			told(v)
+		}
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,50 +14,77 @@ type ChecksOptions struct {
 	Passing, Running string
 }
 
+var checkRow = s.Of(across, s.Gap(10), s.Padding(6, 8))
+
+func checkName(k Check) string { return k.Name }
+
 // Checks lists CI checks with spinners, results and run times.
-func Checks(c *ui.Context, label string, checks []Check, o ChecksOptions) ui.Element {
-	if label == "" || len(checks) == 0 {
-		panic(fmt.Sprintf("code: Checks %q needs a label and checks", label))
+func Checks[V ui.ListValue[Check]](label string, checks V, o ChecksOptions) ui.Element {
+	bad := fmt.Sprintf("code: Checks %q needs a label and checks", label)
+	read := kit.List[Check](checks)
+	if label == "" || read == nil {
+		panic(bad)
 	}
-	seen := map[string]bool{}
-	for _, k := range checks {
-		checkOne("Checks", k)
-		if seen[k.Name] {
-			panic(fmt.Sprintf("code: Checks %q needs unique names", label))
+	items := func() []Check {
+		now := read()
+		if len(now) == 0 {
+			panic(bad)
 		}
-		seen[k.Name] = true
+		seen := map[string]bool{}
+		for _, k := range now {
+			checkOne("Checks", k)
+			if seen[k.Name] {
+				panic(fmt.Sprintf("code: Checks %q needs unique names", label))
+			}
+			seen[k.Name] = true
+		}
+		return now
 	}
+	ui.Untrack(items)
 	def(&o.Passing, "%d of %d passing")
 	def(&o.Running, "Running…")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		kit.CardHead(c, "shield-check", label, func() { checkTally(c, checks, o.Passing) })
-		ui.Column(c).FillWidth().Padding(t.Space(1)).Children(func() {
-			for i, k := range checks {
-				c.Key(k.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-					Role(ui.RoleListItem).Label(k.Name)
-				row.Background(row.AnimateColor("bg", t.Danger.Alpha(0.06*unit(k.State == CheckFail)), ui.Snappy))
-				kit.Stagger(c, root, row, i).Children(func() {
-					switch k.State {
-					case CheckPending:
-						e := ui.Icon(c, iconSpin).Size(16, 16).TextColor(t.Warning)
-						e.Rotate(e.Loop("spin", 1200*time.Millisecond, ui.Linear) * 360)
-					case CheckPass:
-						ui.Icon(c, iconCheckCircle).Size(16, 16).TextColor(t.Success).ContentTransition(ui.ContentTransition{})
-					case CheckFail:
-						ui.Icon(c, iconXCircle).Size(16, 16).TextColor(t.Danger).ContentTransition(ui.ContentTransition{})
-					}
-					ui.Text(c, k.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-					when := o.Running
-					if k.State != CheckPending {
-						when = took(k.Duration)
-					}
-					kit.Numeric(c, when).FontSize(t.Rem(0.75)).TextColor(t.TextMuted).Shrink(0).ContentTransition(ui.ContentTransition{})
+	root := kit.Card().Style(fill).Role(ui.RoleList).Label(label)
+	return root.Children(func() {
+		kit.CardHead("shield-check", label, func() {
+			bar := checkTally(items, o.Passing)
+			if follows[Check](checks) {
+				ui.Effect(func() {
+					items()
+					bar.Repaint()
 				})
 			}
 		})
+		ui.Column().BaseStyle(listBase).Style(fill).Children(func() {
+			arrive := kit.Stagger()
+			// Keyed by name: a new state fades within its row.
+			ui.For(keys(items, checkName), same, func(name string) {
+				now := lookup(items, checkName, name)
+				is := func(st CheckState) func() bool { return func() bool { return now().State == st } }
+				row := ui.Row().BaseStyle(checkRow).Style(fill, rounded(), snappy,
+					s.When(is(CheckFail), s.Background(s.Palette.Danger.Alpha(0.06)))).Role(ui.RoleListItem).Label(name)
+				arrive(row).Children(func() {
+					ui.Show(is(CheckPending), func() {
+						spin := ui.Loop(1200*time.Millisecond, ui.Linear)
+						ui.Icon(iconSpin).Style(square(16), s.TextColor(s.Palette.Warning),
+							s.Rotate(func() float32 { return spin.Get() * 360 }))
+					}, func() {
+						ui.Icon(func() *ui.SVG {
+							if now().State == CheckFail {
+								return iconXCircle
+							}
+							return iconCheckCircle
+						}).Style(square(16), s.TextColor(s.Palette.Success), s.When(is(CheckFail), s.TextColor(s.Palette.Danger))).
+							ContentTransition(cross)
+					})
+					ui.Text(name).Style(grows, single, font(0.85))
+					kit.Numeric(func() string {
+						if k := now(); k.State != CheckPending {
+							return took(k.Duration)
+						}
+						return o.Running
+					}).Style(muted, fixed, font(0.75)).ContentTransition(cross)
+				})
+			})
+		})
 	})
-	return root
 }

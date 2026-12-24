@@ -1,5 +1,3 @@
-//go:build demos_project
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,15 +22,15 @@ func TestProjectDemosLog(t *testing.T) {
 		"Subtasks": {press("Resolve conflicts on reconnect"), "3 done"},
 		"Priority": {press("Urgent"), "level 0"},
 		"Status":   {press("Done"), "status 2"},
-		"Assignee": {press("Priya Nair"), "selected 2"},
+		"Assignee": {press("Priya Nair"), "selected priya"},
 		"Labels":   {press("Backend"), "[true true true false false]"},
 		"Estimate": {press("5"), "points 5"},
 		"Timeline": {func(tt *ui.Tester) error {
 			r, _ := tt.Find("Research")
 			x, y := r.X+r.W+50, r.Y+r.H/2
-			tt.Press(x, y)
-			tt.Move(x+100, y)
-			tt.Release(x+100, y)
+			tt.PressButton(ui.Point{X: x, Y: y}, 0, 1)
+			tt.MoveTo(ui.Point{X: x + 100, Y: y})
+			tt.ReleaseButton(ui.Point{X: x + 100, Y: y}, 0)
 			return nil
 		}, "ends [0."},
 		"IssueHeader": {press("Close"), "action 2"},
@@ -46,9 +45,9 @@ func TestProjectDemosLog(t *testing.T) {
 		"Backlog": {func(tt *ui.Tester) error {
 			a, _ := tt.Find("Offline sync for saved trips")
 			b, _ := tt.Find("Crash when opening a shared map link")
-			tt.Press(b.X+b.W/2, b.Y+b.H/2)
-			tt.Move(a.X+a.W/2, a.Y+a.H/2)
-			tt.Release(a.X+a.W/2, a.Y+a.H/2)
+			tt.PressButton(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}, 0, 1)
+			tt.MoveTo(ui.Point{X: a.X + a.W/2, Y: a.Y + a.H/2})
+			tt.ReleaseButton(ui.Point{X: a.X + a.W/2, Y: a.Y + a.H/2}, 0)
 			return nil
 		}, "[ATL-151 ATL-142"},
 	}
@@ -69,7 +68,7 @@ func TestProjectDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

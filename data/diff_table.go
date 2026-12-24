@@ -1,10 +1,10 @@
 package data
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,6 +21,7 @@ const (
 
 // DiffRow is cells now, and Before when edited.
 type DiffRow struct {
+	ID            string
 	Change        Change
 	Cells, Before []string
 }
@@ -32,50 +33,61 @@ type DiffTableOptions struct {
 }
 
 // DiffTable tints rows by change, striking old values.
-func DiffTable(c *ui.Context, label string, cols []Column, rows []DiffRow, o DiffTableOptions) ui.Element {
+func DiffTable[V ui.ListValue[DiffRow]](label string, cols []Column, rows V, o DiffTableOptions) ui.Element {
 	columns("DiffTable", label, cols)
-	for _, r := range rows {
-		if r.Change > ChangeEdited || len(r.Cells) != len(cols) || (r.Change == ChangeEdited) != (len(r.Before) == len(cols)) {
-			panic(fmt.Sprintf("data: DiffTable %q rows need a known change and a cell per column, before only when edited", label))
+	name := who("DiffTable", label)
+	bad := name + " rows need a known change and a cell per column, before only when edited"
+	f := owned(name, bad, rows, func(r DiffRow) string { return r.ID }, func(all []DiffRow) {
+		for _, r := range all {
+			if r.Change > ChangeEdited || len(r.Cells) != len(cols) || (r.Change == ChangeEdited) != (len(r.Before) == len(cols)) {
+				panic(bad)
+			}
 		}
-	}
-	def(&o.Added, "Added")
-	def(&o.Removed, "Removed")
-	def(&o.Edited, "Changed")
-	t := c.Theme()
-	look := map[Change]struct {
-		ink        ui.Color
-		mark, name string
-	}{
-		ChangeSame:    {t.TextMuted, "", ""},
-		ChangeAdded:   {t.Success, "+", o.Added},
-		ChangeRemoved: {t.Danger, "−", o.Removed},
-		ChangeEdited:  {t.Warning, "~", o.Edited},
-	}
-	root := frame(c, label)
-	root.Children(func() {
-		head(c, root, "DiffTable", cols, nil, func() { ui.Box(c).Width(t.Space(4)).Shrink(0) })
-		for i, r := range rows {
-			c.Key(i)
-			l := look[r.Change]
-			row := ui.Row(c).Background(l.ink.Alpha(0.1 * unit(r.Change != ChangeSame)))
-			kit.Arrive(row, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*30*time.Millisecond)
-			line(c, row, cols, func() {
-				ui.Text(c, l.mark).Bold().TextColor(l.ink).Width(t.Space(4)).Shrink(0).Label(l.name)
-			}, func(col int) {
+	})
+	names := changeNames(o.Added, o.Removed, o.Edited)
+	return table(label).Children(func() {
+		head(slots(cols), gap(16))
+		f.rows(func(r DiffRow) {
+			row := line(slots(cols), func() { changeMark(r.Change, names) }, func(col int) {
 				if r.Change == ChangeEdited && r.Before[col] != r.Cells[col] {
-					ui.Row(c).Gap(t.Space(1.5)).Children(func() {
-						kit.Muted(c, r.Before[col]).Strikethrough().SingleLine()
-						ui.Text(c, r.Cells[col]).Bold().SingleLine()
+					ui.Row().BaseStyle(across, s.Gap(6)).Children(func() {
+						kit.Muted(r.Before[col]).Style(s.Strikethrough(true), single)
+						ui.Text(r.Cells[col]).Style(bold, single)
 					})
 					return
 				}
-				cell := ui.Text(c, r.Cells[col]).SingleLine()
+				cell := ui.Text(r.Cells[col]).Style(single)
 				if r.Change == ChangeRemoved {
-					cell.Strikethrough().TextColor(t.TextMuted)
+					cell.Style(struck)
 				}
-			})
-		}
+			}).Style(changeTint(r.Change))
+			kit.Arrive(row, kit.From{Y: 8, Fade: 1}, f.after(r.ID, 30*time.Millisecond))
+		})
 	})
-	return root
+}
+
+// changeNames names the marks, in English where empty.
+func changeNames(added, removed, edited string) [4]string {
+	def(&added, "Added")
+	def(&removed, "Removed")
+	def(&edited, "Changed")
+	return [4]string{"", added, removed, edited}
+}
+
+var (
+	changeInk = [4]s.Color{s.Palette.TextMuted, s.Palette.Success, s.Palette.Danger, s.Palette.Warning}
+	changeRow = [4]string{"", "+", "−", "~"}
+)
+
+// changeMark is a change's sign, named for screen readers.
+func changeMark(c Change, names [4]string) {
+	ui.Text(changeRow[c]).Style(bold, s.TextColor(changeInk[c]), s.Width(kit.Space(4)), kept).Label(names[c])
+}
+
+// changeTint is a changed row's background.
+func changeTint(c Change) s.Attr {
+	if c == ChangeSame {
+		return s.Attr{}
+	}
+	return s.Background(changeInk[c].Alpha(0.1))
 }

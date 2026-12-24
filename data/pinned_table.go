@@ -1,39 +1,35 @@
 package data
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PinnedTable fixes the first column; the rest scroll sideways.
-func PinnedTable(c *ui.Context, label string, cols []Column, n int, cell func(row, col int)) ui.Element {
+func PinnedTable[T any, K comparable, V ui.ListValue[T]](label string, cols []Column, items V, key func(T) K, cell func(item T, col int)) ui.Element {
 	columns("PinnedTable", label, cols)
-	if len(cols) < 2 || n < 0 || cell == nil {
-		panic(fmt.Sprintf("data: PinnedTable %q needs two columns, a row count and cells", label))
+	name := who("PinnedTable", label)
+	bad := name + " needs two columns, a row count and cells"
+	if len(cols) < 2 || cell == nil {
+		panic(bad)
 	}
 	for _, col := range cols {
 		if col.Width == 0 {
-			panic(fmt.Sprintf("data: PinnedTable %q columns need widths", label))
+			panic(name + " columns need widths")
 		}
 	}
-	t := c.Theme()
-	h := t.Space(10)
-	root := frame(c, label).Row().AlignItems(ui.Start)
+	f := follow(name, bad, items, key, nil)
+	high := s.Height(kit.Space(10))
 	part := func(cs []Column, first int) {
-		line(c, ui.Row(c).Background(t.Surface).Height(h), cs, nil, func(i int) {
-			kit.Muted(c, cs[i].Title).Bold().FontSize(t.Rem(0.8)).SingleLine()
-		})
-		for r := range n {
-			c.Key(r)
-			line(c, hovered(c, false).Height(h), cs, nil, func(i int) { cell(r, first+i) })
-		}
+		head(slots(cs), nil).Style(high)
+		f.rows(func(it T) { line(slots(cs), nil, func(i int) { cell(it, first+i) }).Style(tinting, high) })
 	}
-	return root.Children(func() {
-		ui.Column(c).Shrink(0).BorderEndWidth(1).BorderColor(t.Border).Children(func() { part(cols[:1], 0) })
-		ui.ScrollHorizontal(c).Grow(1).Children(func() {
-			ui.Column(c).Children(func() { part(cols[1:], 1) })
+	return ui.Box().Style(filled, edge, rounded(1), s.Overflow(s.Clip), s.Direction(s.Horizontal), s.Align(s.Start)).
+		Role(ui.RoleGroup).Label(label).Children(func() {
+		table(cols[0].Title).Style(s.Width(s.Auto), kept, s.BorderWidth(0, 1, 0, 0), s.Radius(0)).Children(func() { part(cols[:1], 0) })
+		ui.ScrollView().Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), rest).Focusable().FocusRingOffset(-2).Label(label).Children(func() {
+			ui.Column().Style(kept).Role(ui.RoleTable).Label(label).Children(func() { part(cols[1:], 1) })
 		})
 	})
 }

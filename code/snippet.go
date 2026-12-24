@@ -6,44 +6,62 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	snippetHead = s.Of(across, s.Gap(8))
+	snippetBox  = s.Of(across, s.Padding(0, 4, 0, 0))
 )
 
 // SnippetOptions add a description and name the copy button.
 type SnippetOptions struct {
 	Description string
 	Copy        string
+	// OnCopy runs once the code is on the clipboard.
+	OnCopy func()
 }
 
 // Snippet is short code with a title and copy.
-func Snippet(c *ui.Context, title, lang, code string, o SnippetOptions) (root, copy ui.Element) {
-	if title == "" || code == "" {
-		panic("code: Snippet needs a title and code")
+func Snippet[T, C ui.StringValue](title T, lang string, code C, o SnippetOptions) ui.Element {
+	const bad = "code: Snippet needs a title and code"
+	if kit.IsNil(title) || kit.IsNil(code) {
+		panic(bad)
 	}
+	needed := func(read func() string) func() string {
+		return func() string {
+			now := read()
+			if now == "" {
+				panic(bad)
+			}
+			return now
+		}
+	}
+	name, src := needed(words(title)), needed(words(code))
+	ui.Untrack(name)
+	ui.Untrack(src)
 	def(&o.Copy, "Copy")
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Role(ui.RoleGroup).Label(title)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon.Must("square-terminal")).Size(16, 16).Shrink(0).TextColor(t.Accent)
-			ui.Text(c, title).Bold().Grow(1).MinWidth(0).SingleLine()
+	root := kit.Card().Style(fill, s.Gap(kit.Space(2)), s.Padding(kit.Space(3))).Role(ui.RoleGroup).Label(name)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		ui.Row().BaseStyle(snippetHead).Style(fill).Children(func() {
+			ui.Icon(icon.Must("square-terminal")).Style(square(16), s.TextColor(s.Palette.Accent))
+			ui.Text(name).Style(bold, grows, single)
 			if lang != "" {
-				langChip(c, lang)
+				langChip(always(lang))
 			}
 		})
 		if o.Description != "" {
-			kit.Muted(c, o.Description).FontSize(t.Rem(0.85)).Wrap()
+			kit.Muted(o.Description).Style(font(0.85))
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
-			Padding(0, t.Space(1), 0, 0).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() { codeBody(c, lang, code, false, nil, nil) })
-			copy = button.CopyButton(c, o.Copy, code)
+		ui.Row().BaseStyle(snippetBox).Style(fill, rounded(), s.Background(s.Palette.Surface), framed).Children(func() {
+			ui.Column().Style(grows).Children(func() {
+				ui.DynamicOn(src, func(now string) { codeBody(lang, now, false, nil, nil) })
+			})
+			button.CopyButton(o.Copy, src, copied(o.OnCopy, func() {
+				root.SetChanged()
+				kit.Log("Snippet", "copied", "runes", utf8.RuneCountInString(ui.Untrack(src)))
+			}))
 		})
 	})
-	if copy.Clicked() {
-		root.SetChanged()
-		kit.Log("Snippet", "copied", "runes", utf8.RuneCountInString(code))
-	}
-	return root, copy
 }
