@@ -1,11 +1,9 @@
 package chat
 
 import (
-	"fmt"
-
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,37 +13,35 @@ type ThreadOptions struct {
 	One, Many string
 }
 
+var (
+	threadBase = s.Of(across, kept, s.Gap(6), s.Padding(4, 8))
+	threadLook = s.Of(hugged, blushing, s.Checked(s.Background(s.Palette.Accent.Alpha(0.12))))
+)
+
 // Thread shows a reply count that opens a side thread.
-func Thread(c *ui.Context, replies int, open *bool, o ThreadOptions) ui.Element {
-	if replies < 0 || open == nil {
-		panic("chat: Thread needs a reply count and open")
+func Thread(replies func() int, open *ui.Signal[bool], o ThreadOptions) ui.Element {
+	const bad = "chat: Thread needs a reply count and open"
+	if replies == nil || open == nil {
+		panic(bad)
 	}
+	count := valid(replies, func(n int) {
+		if n < 0 {
+			panic(bad)
+		}
+	})
 	def(&o.One, "%d reply")
 	def(&o.Many, "%d replies")
-	word := o.Many
-	if replies == 1 {
-		word = o.One
-	}
-	label := fmt.Sprintf(word, replies)
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(label).Row().AlignSelf(ui.Start).Gap(t.Space(1.5)).AlignItems(ui.Center).
-		Padding(t.Space(1), t.Space(2)).Radius(t.Radius).Checked(*open))
-	root.Background(root.AnimateColor("bg", t.Accent.Alpha(0.12*unit(root.Hovered() || *open)), ui.Snappy)).TextColor(t.Accent)
-	root.Children(func() {
-		ui.Icon(c, icon.Must("message-circle")).Size(16, 16)
-		kit.Numeric(c, label).FontSize(t.Rem(0.9)).Bold().SingleLine()
-		ch := ui.Icon(c, icon.Must("chevron-right")).Size(16, 16)
-		ch.Rotate(90 * ch.AnimateTo("turn", unit(*open), ui.Snappy))
-	})
-	if root.Clicked() {
-		*open = !*open
+	word := pick(func() bool { return count.Get() == 1 }, o.One, o.Many)
+	label := func() string { return sprintf(word(), count.Get()) }
+	root := pressable(threadBase, label, threadLook, rounded()).Checked(open)
+	return root.OnClick(func() {
+		open.Set(!open.Peek())
 		root.SetChanged()
-		if *open {
-			sound.Play(sound.Open)
-		} else {
-			sound.Play(sound.Close)
-		}
-		kit.Log("Thread", "open", *open)
-	}
-	return root
+		sound.Play(pick(open.Peek, sound.Open, sound.Close)())
+		kit.Log("Thread", "open", "on", open.Peek())
+	}).Children(func() {
+		glyph("message-circle")
+		kit.Numeric(label).Style(bold, oneLine, rem(0.9))
+		glyph("chevron-right").Style(snappy, s.When(open, s.Rotate(90)))
+	})
 }

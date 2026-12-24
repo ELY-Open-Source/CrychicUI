@@ -3,133 +3,136 @@ package chat
 import (
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPollMessage(t *testing.T) {
-	options := []string{"Pizza", "Sushi"}
-	votes := []int{1, 2}
-	chosen, changed := 1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if PollMessage(c, "Lunch?", options, &votes, &chosen, PollMessageOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("bars do not grow")
-	}
-	settles(t, tt, "poll")
+	options := []PollOption{{"pizza", "Pizza"}, {"sushi", "Sushi"}}
+	votes, chosen, changed := ui.NewSignalFunc([]int{1, 2}, nil), ui.NewSignal("sushi"), 0
+	tt := open(t, func() { counts(PollMessage("Lunch?", options, votes, chosen, PollMessageOptions{}), &changed) }, 500, 300)
+	uitest.Settles(t, tt, "bars")
 	if !tt.HasText("67%") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Pizza")
-	if chosen != 0 || votes[0] != 2 || votes[1] != 1 || changed != 1 {
-		t.Fatalf("chosen %d votes %v changed %d", chosen, votes, changed)
+	bar := func(name string) bool {
+		r := uitest.Find(t, tt, name)
+		a, b := tt.Image().RGBAAt(int(r.X+4), int(r.Y+r.H/2)), tt.Image().RGBAAt(int(r.X+r.W-4), int(r.Y+r.H/2))
+		return a != b
 	}
-	cues(t, before, sound.Select)
-	settles(t, tt, "poll")
+	if !bar("Pizza") || !bar("Sushi") {
+		t.Error("no bars of the shares")
+	}
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Pizza")
+	if v := votes.Peek(); chosen.Peek() != "pizza" || v[0] != 2 || v[1] != 1 || changed != 1 {
+		t.Fatalf("chosen %q votes %v changed %d", chosen.Peek(), v, changed)
+	}
+	uitest.Cues(t, before, sound.Select)
+	uitest.Settles(t, tt, "poll")
 	if !tt.HasText("67%") || !tt.HasText("33%") || !tt.HasText("3 votes") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	click(t, tt, "Pizza")
-	if votes[0] != 2 || changed != 1 {
-		t.Errorf("revote on the same option: votes %v changed %d", votes, changed)
+	uitest.Click(t, tt, "Pizza")
+	if votes.Peek()[0] != 2 || changed != 1 {
+		t.Errorf("revote on the same option: votes %v changed %d", votes.Peek(), changed)
 	}
-	panics(t, "votes out of step", func() {
-		v := []int{1}
-		render(func(c *ui.Context) { PollMessage(c, "q", options, &v, &chosen, PollMessageOptions{}) })
-	})
-	panics(t, "negative vote", func() {
-		v := []int{-1, 0}
-		render(func(c *ui.Context) { PollMessage(c, "q", options, &v, &chosen, PollMessageOptions{}) })
-	})
-	panics(t, "empty option", func() {
-		v := []int{0, 0}
-		render(func(c *ui.Context) { PollMessage(c, "q", []string{"a", ""}, &v, &chosen, PollMessageOptions{}) })
-	})
-	panics(t, "chosen without a vote", func() {
-		v := []int{0, 1}
-		n := 0
-		render(func(c *ui.Context) { PollMessage(c, "q", options, &v, &n, PollMessageOptions{}) })
-	})
+	votes.Set([]int{4, 0})
+	tt.Frame()
+	uitest.Settles(t, tt, "outside votes")
+	if !tt.HasText("100%") || !tt.HasText("4 votes") || bar("Sushi") || changed != 1 {
+		t.Errorf("texts %q changed %d after outside votes", tt.Texts(), changed)
+	}
+	poll := func(options []PollOption, pick string, v ...int) func() {
+		return func() {
+			PollMessage("q", options, ui.NewSignalFunc(v, nil), ui.NewSignal(pick), PollMessageOptions{})
+		}
+	}
+	const bad = `chat: PollMessage "q" needs a question, options, votes each and a choice or -1`
+	rejects(t, bad, poll(options, "", 1))
+	rejects(t, bad, poll(options, "z", 1, 1))
+	rejects(t, `chat: PollMessage "q" votes must not be negative`, poll(options, "", -1, 0))
+	rejects(t, `chat: PollMessage "q" options must not be empty`, poll([]PollOption{{"a", "a"}, {"b", ""}}, "", 0, 0))
+	rejects(t, `chat: PollMessage "q" votes must cover the choice`, poll(options, "pizza", 0, 1))
+	uitest.Panics(t, `chat: PollMessage "Lunch?" votes must not be negative`, func() { votes.Set([]int{4, -1}) })
 }
 
 func TestChannelList(t *testing.T) {
-	channels := []Channel{{Name: "general", Unread: 2}, {Name: "random"}, {Name: "design", Unread: 1}}
-	selected, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if ChannelList(c, "Channels", channels, &selected).Changed() {
-			changed++
-		}
-	}), 400, 300)
-	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("rows do not arrive")
+	channels := ui.NewSignalFunc([]Channel{{ID: "g", Name: "general", Unread: 2}, {ID: "r", Name: "random"}, {ID: "d", Name: "design", Unread: 1}}, nil)
+	selected, changed := ui.NewSignal("g"), 0
+	tt := open(t, func() { counts(ChannelList("Channels", channels, selected), &changed) }, 400, 300)
+	uitest.Settles(t, tt, "rows")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "random")
+	if selected.Peek() != "r" || changed != 1 {
+		t.Fatalf("selected %q changed %d", selected.Peek(), changed)
 	}
-	settles(t, tt, "channels")
-	before := baseline()
-	click(t, tt, "random")
-	if selected != 1 || changed != 1 {
-		t.Fatalf("selected %d changed %d", selected, changed)
-	}
-	click(t, tt, "random")
+	uitest.Click(t, tt, "random")
 	if changed != 1 {
 		t.Error("reselecting reported a change")
 	}
-	cues(t, before, sound.Select)
-	panics(t, "negative unread", func() {
-		render(func(c *ui.Context) { ChannelList(c, "x", []Channel{{Name: "a", Unread: -1}}, &selected) })
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "rows")
+	next := []Channel{{ID: "g", Name: "general"}, {ID: "r", Name: "random", Unread: 3}}
+	selected.Set("g")
+	channels.Set(next)
+	tt.Frame()
+	uitest.Settles(t, tt, "new dot")
+	if !tt.Checked("general") || tt.Checked("random") || tt.HasText("design") || changed != 1 {
+		t.Errorf("set from outside: texts %q changed %d", tt.Texts(), changed)
+	}
+	rejects(t, `chat: ChannelList "x" channels need a name and a count`, func() {
+		ChannelList("x", []Channel{{Name: "a", Unread: -1}}, ui.NewSignal(""))
 	})
+	uitest.Panics(t, `chat: ChannelList "Channels" needs a label, channels and a choice or -1`, func() { selected.Set("z") })
 }
 
 func TestMembers(t *testing.T) {
-	online, offline := []string{"Ana", "Kai"}, []string{"Bo"}
-	chosen, changed := -1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Members(c, "Members", online, offline, &chosen, MembersOptions{}).Changed() {
-			changed++
-		}
-	}), 400, 300)
-	settles(t, tt, "members")
+	online := ui.NewSignalFunc([]Member{{"ana", "Ana"}, {"kai", "Kai"}}, nil)
+	offline := []Member{{"bo", "Bo"}}
+	chosen, changed := ui.NewSignal(""), 0
+	tt := open(t, func() { counts(Members("Members", online, offline, chosen, MembersOptions{}), &changed) }, 400, 300)
+	uitest.Rests(t, tt, "members")
 	if !tt.HasText("Online · 2") || !tt.HasText("Offline · 1") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Bo")
-	if chosen != 2 || changed != 1 {
-		t.Fatalf("chosen %d changed %d", chosen, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Bo")
+	if chosen.Peek() != "bo" || changed != 1 {
+		t.Fatalf("chosen %q changed %d", chosen.Peek(), changed)
 	}
-	cues(t, before, sound.Tap)
-	panics(t, "no members", func() {
-		render(func(c *ui.Context) { Members(c, "x", nil, nil, &chosen, MembersOptions{}) })
+	uitest.Click(t, tt, "Bo")
+	if changed != 1 {
+		t.Error("picking the same member reported a change")
+	}
+	uitest.Cues(t, before, sound.Tap)
+	chosen.Set("ana")
+	online.Set([]Member{{"ana", "Ana"}})
+	tt.Frame()
+	if !tt.Checked("Ana") || tt.Checked("Bo") || !tt.HasText("Online · 1") || changed != 1 {
+		t.Errorf("set from outside: texts %q changed %d", tt.Texts(), changed)
+	}
+	none := ui.NewSignal("")
+	rejects(t, `chat: Members "x" needs a label, members and a choice or -1`, func() {
+		Members("x", []Member(nil), []Member(nil), none, MembersOptions{})
 	})
-	panics(t, "empty name", func() {
-		render(func(c *ui.Context) { Members(c, "x", []string{""}, nil, &chosen, MembersOptions{}) })
-	})
+	rejects(t, `chat: Members "x" names must not be empty`, func() { Members("x", []Member{{}}, []Member(nil), none, MembersOptions{}) })
 }
 
 func TestOnlineBar(t *testing.T) {
-	names := []string{"Ana Reyes"}
-	tt := ui.NewTester(padded(func(c *ui.Context) { OnlineBar(c, "Online", names) }), 400, 200)
-	tt.Frame()
-	settles(t, tt, "bar")
+	people := ui.NewSignalFunc([]Member{{"ana", "Ana Reyes"}}, nil)
+	tt := open(t, func() { OnlineBar("Online", people) }, 400, 200)
+	uitest.Settles(t, tt, "bar")
 	if !tt.HasText("AR") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	names = append(names, "Kai Mori")
+	people.Set([]Member{{"ana", "Ana Reyes"}, {"kai", "Kai Mori"}})
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("new avatar does not pop")
-	}
-	settles(t, tt, "bar")
+	uitest.Settles(t, tt, "new avatar")
 	if !tt.HasText("KM") || !tt.HasText("AR") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	panics(t, "duplicate names", func() {
-		render(func(c *ui.Context) { OnlineBar(c, "x", []string{"a", "a"}) })
-	})
-	panics(t, "no names", func() { render(func(c *ui.Context) { OnlineBar(c, "x", nil) }) })
+	rejects(t, `chat: OnlineBar "x" names must be unique and not empty`, func() { OnlineBar("x", []Member{{"1", "a"}, {"2", "a"}}) })
+	rejects(t, `chat: OnlineBar "x" needs a label and names`, func() { OnlineBar("x", []Member(nil)) })
 }

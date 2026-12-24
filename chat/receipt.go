@@ -3,7 +3,7 @@ package chat
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,24 +24,20 @@ type ReceiptOptions struct {
 }
 
 // Receipt shows sent, delivered and read checks; checks cross-fade.
-func Receipt(c *ui.Context, state Delivery, o ReceiptOptions) ui.Element {
-	if state >= deliveryCount {
-		panic(fmt.Sprintf("chat: Receipt state %d unknown", state))
-	}
+func Receipt(state func() Delivery, o ReceiptOptions) ui.Element {
+	need("Receipt", "state", state)
+	now := valid(state, func(v Delivery) {
+		if v >= deliveryCount {
+			panic(fmt.Sprintf("chat: Receipt state %d unknown", v))
+		}
+	})
 	def(&o.Sent, "Sent")
 	def(&o.Delivered, "Delivered")
 	def(&o.Read, "Read")
-	t := c.Theme()
-	name, glyph, ink := o.Sent, "check", t.TextMuted
-	switch state {
-	case Delivered:
-		name, glyph = o.Delivered, "check-check"
-	case Read:
-		name, glyph, ink = o.Read, "check-check", t.Accent
-	}
-	root := ui.Box(c).AlignSelf(ui.Start).Role(ui.RoleStatus).Label(name).Tooltip(name)
-	root.TextColor(root.AnimateColor("ink", ink, ui.Snappy))
+	name := func() string { return [...]string{o.Sent, o.Delivered, o.Read}[now.Get()] }
+	root := ui.Box().Style(hugged, muted, snappy, s.When(func() bool { return now.Get() == Read }, accent)).
+		Role(ui.RoleStatus).Label(name).Tooltip(name)
 	return root.Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{})
+		swapping(pick(func() bool { return now.Get() == Sent }, "check", "check-check"))
 	})
 }

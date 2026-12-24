@@ -25,33 +25,43 @@ type PaymentFormOptions struct {
 }
 
 // PaymentForm takes card, expiry, CVC and name, then pays.
-func PaymentForm(c *ui.Context, value *Payment, o PaymentFormOptions) (root, pay ui.Element) {
+func PaymentForm(value *ui.Signal[Payment], onPay func(), o PaymentFormOptions) ui.Element {
 	if value == nil {
 		panic("form: PaymentForm needs a value")
 	}
+	needs("PaymentForm", "onPay", onPay)
 	def(&o.Name, "Name on card")
 	def(&o.Pay, "Pay")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(4))
-	root.Children(func() {
-		edited(root, input.CardNumberField(c, &value.Number, o.Card))
-		FormRow(c, []func(){
-			func() { edited(root, input.ExpiryField(c, &value.Expiry, o.Expiry)) },
-			func() { edited(root, input.CVCField(c, &value.CVC, o.CVC)) },
+	root, all := stack(formBase), whole(value)
+	return root.Children(func() {
+		piece(root, all, func(v *Payment) *string { return &v.Number }, func(v *ui.Signal[string]) ui.Element {
+			return input.CardNumberField(v, o.Card)
 		})
-		FieldGroup(c, o.Name, FieldGroupOptions{}, func() {
-			edited(root, ui.TextInput(c, &value.Name).FillWidth())
+		FormRow([]func(){
+			func() {
+				piece(root, all, func(v *Payment) *string { return &v.Expiry }, func(v *ui.Signal[string]) ui.Element {
+					return input.ExpiryField(v, o.Expiry)
+				})
+			},
+			func() {
+				piece(root, all, func(v *Payment) *string { return &v.CVC }, func(v *ui.Signal[string]) ui.Element {
+					return input.CVCField(v, o.CVC)
+				})
+			},
 		})
-		pay = primary(c, o.Pay).Disabled(!payable(value))
+		var name ui.Element
+		FieldGroup(o.Name, FieldGroupOptions{}, func() {
+			name = piece(root, all, func(v *Payment) *string { return &v.Name }, textField)
+		})
+		submits(o.Pay, sound.Success, name, func() bool { return payable(value.Get()) }, func() {
+			kit.Log("PaymentForm", "pay")
+			onPay()
+		})
 	})
-	if kit.Clicked(pay, sound.Success) {
-		kit.Log("PaymentForm", "pay")
-	}
-	return root, pay
 }
 
 // payable reports whether every card field is complete.
-func payable(v *Payment) bool {
+func payable(v Payment) bool {
 	n, cvc := digits(v.Number), digits(v.CVC)
 	return len(n) >= 13 && len(n) <= 19 && expiryPattern.MatchString(v.Expiry) && len(cvc) >= 3 && len(cvc) <= 4 &&
 		len(cvc) == len(v.CVC) && !blank(v.Name)

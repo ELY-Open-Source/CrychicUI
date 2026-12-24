@@ -3,6 +3,7 @@ package form
 import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,26 +14,30 @@ type FormCardOptions struct {
 }
 
 // FormCard holds titled fields on a card; it rises in.
-func FormCard(c *ui.Context, title string, o FormCardOptions, content func()) (root, submit, cancel ui.Element) {
+func FormCard(title string, onSubmit, onCancel func(), o FormCardOptions, content func()) ui.Element {
 	if title == "" || content == nil {
 		panic("form: FormCard needs a title and content")
 	}
+	needs("FormCard", "onSubmit", onSubmit)
+	needs("FormCard", "onCancel", onCancel)
 	def(&o.Submit, "Save")
 	def(&o.Cancel, "Cancel")
-	t := c.Theme()
-	root = kit.Arrive(kit.Card(c).FillWidth().Gap(t.Space(4)).Padding(t.Space(6)), ui.Pose{Y: t.Space(3), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Column(c).Gap(t.Space(1)).Children(func() {
-			ui.Text(c, title).Bold().FontSize(t.Rem(1.25))
+	return card().Children(func() {
+		ui.Column().BaseStyle(s.Gap(4)).Children(func() {
+			ui.Text(title).Style(s.FontWeight(s.Bold), s.FontSize(kit.Rem(1.25)))
 			if o.Description != "" {
-				kit.Muted(c, o.Description)
+				kit.Muted(o.Description)
 			}
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(4)).Children(content)
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space(2)).Children(func() {
-			cancel = button.Ghost(c, o.Cancel)
-			submit = button.Solid(c, o.Submit)
+		stack(formBase).Children(content)
+		ui.Box().BaseStyle(rowBase, s.Justify(s.End)).Style(filled).Children(func() {
+			button.Ghost(o.Cancel, onCancel)
+			button.Solid(o.Submit, onSubmit)
 		})
 	})
-	return root, submit, cancel
+}
+
+// card is a card whose fields rise in.
+func card() ui.Element {
+	return kit.Arrive(kit.Card().BaseStyle(cardBase).Style(filled), kit.From{Y: 12, Fade: 1}, 0)
 }

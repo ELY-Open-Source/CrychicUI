@@ -5,92 +5,95 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// open shows view inset in its own window.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	return uitest.Open(t, uitest.Padded(view), width, height)
 }
+
+func moving(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
 
 func settles(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	tt.Advance(2 * time.Second)
+	uitest.Rests(t, tt, "geo")
 }
 
 func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, name)
 	tt.Frame()
 }
 
-// baseline fills history with Warning, which geo never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
-
-// heard lists cues played since baseline.
-func heard(before []sound.Cue) []sound.Cue {
-	after := sound.Recent()
-	if len(before) != 32 || slices.Equal(before, after) {
-		return nil
-	}
-	i := 0
-	for i < len(after) && after[i] == sound.Warning {
-		i++
-	}
-	return after[i:]
-}
+func baseline() []sound.Cue { return uitest.Baseline() }
 
 func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
 	t.Helper()
-	if got := heard(before); !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
+	uitest.Cues(t, before, want...)
+}
+
+func exact(tt *ui.Tester, text string) bool { return slices.Contains(tt.Texts(), text) }
+
+// expect checks that every text shows.
+func expect(t *testing.T, tt *ui.Tester, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if !exact(tt, text) {
+			t.Errorf("missing %q in %q", text, tt.Texts())
+		}
 	}
 }
 
-func exact(tt *ui.Tester, s string) bool { return slices.Contains(tt.Texts(), s) }
-
-func panics(t *testing.T, want string, view func(c *ui.Context)) {
+// recovers checks that fn panics with want in its text.
+func recovers(t *testing.T, want string, fn func()) {
 	t.Helper()
 	defer func() {
+		t.Helper()
 		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
 			t.Errorf("panic %v, want %q", r, want)
 		}
 	}()
-	ui.Render(view, 600, 600, 1)
+	fn()
+}
+
+func panics(t *testing.T, want string, view func()) {
+	t.Helper()
+	recovers(t, want, func() { ui.Render(view, 600, 600, 1) })
 }
 
 func rectOf(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 	t.Helper()
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("%q missing: %q", name, tt.Texts())
-	}
-	return r
+	return uitest.Find(t, tt, name)
+}
+
+func press(tt *ui.Tester, x, y float32) {
+	tt.PressButton(ui.Point{X: x, Y: y}, 0, 1)
+	tt.Frame()
+}
+
+func release(tt *ui.Tester, x, y float32) {
+	tt.ReleaseButton(ui.Point{X: x, Y: y}, 0)
+	tt.Frame()
 }
 
 // swapUnderPress presses name, reorders, then releases there.
 func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
 	t.Helper()
-	r := rectOf(t, tt, name)
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	at := rectOf(t, tt, name).Center()
+	press(tt, at.X, at.Y)
 	reorder()
 	tt.Frame()
-	tt.Release(x, y)
-	tt.Frame()
+	release(tt, at.X, at.Y)
 }
 
-func within(w float32, view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Width(w).Children(func() { view(c) }) }
+func within(w float32, view func()) func() {
+	return func() { ui.Column().Style(s.Width(w)).Children(view) }
 }
 
 // inside fails when r leaves left..right.
@@ -99,4 +102,14 @@ func inside(t *testing.T, name string, r ui.Rect, left, right float32) {
 	if r.W <= 0 || r.X < left-0.5 || r.X+r.W > right+0.5 {
 		t.Errorf("%s spans %.1f..%.1f, outside %.1f..%.1f", name, r.X, r.X+r.W, left, right)
 	}
+}
+
+// listOf is a caller's list; every Set wakes its readers.
+func listOf[T any](items ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(items, nil) }
+
+// swapFirst exchanges the first two items of a list.
+func swapFirst[T any](list *ui.Signal[[]T]) {
+	next := slices.Clone(list.Peek())
+	next[0], next[1] = next[1], next[0]
+	list.Set(next)
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,37 +16,35 @@ type FileFieldOptions struct {
 	Empty, Browse, Remove string
 }
 
-// FileField takes a dropped file; browse opens the caller's picker.
-func FileField(c *ui.Context, label string, path *string, o FileFieldOptions) (root, browse ui.Element) {
+// FileField takes a dropped file; onBrowse opens the caller's picker.
+func FileField(label string, path *ui.Signal[string], onBrowse func(), o FileFieldOptions) ui.Element {
 	if label == "" || path == nil {
 		panic("form: FileField needs a label and a path")
 	}
+	needs("FileField", "onBrowse", onBrowse)
 	def(&o.Empty, "Drop a file here")
 	def(&o.Browse, "Browse")
 	def(&o.Remove, "Remove file")
-	t := c.Theme()
-	root = ui.Row(c).Label(label).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3)).Radius(t.Radius)
-	border := t.Border
-	if root.FileDragOver() {
-		border = t.Accent
-	}
-	root.Border(1, root.AnimateColor("border", border, ui.Snappy))
-	take(root, path, root.DroppedFiles(), "FileField")
-	root.Children(func() {
-		ui.Icon(c, icon.Must("paperclip")).Size(16, 16).TextColor(t.TextMuted)
-		if *path == "" {
-			ui.Text(c, o.Empty).Grow(1).SingleLine().TextColor(t.TextMuted).ContentTransition(ui.ContentTransition{})
-		} else {
-			ui.Text(c, filepath.Base(*path)).Grow(1).SingleLine().ContentTransition(ui.ContentTransition{})
-		}
-		if *path != "" && cross(c, o.Remove).Clicked() {
-			*path = ""
-			root.SetChanged()
-			sound.Play(sound.Delete)
-			kit.Log("FileField", "removed")
-		}
-		browse = plain(c, o.Browse)
+	over, none := ui.NewSignal(false), func() bool { return path.Get() == "" }
+	root := ui.Box().BaseStyle(rowBase, s.Padding(12)).Role(ui.RoleGroup).Label(label).OnFileDragOver(over.Set).
+		Style(filled, eased, s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.When(over, s.BorderColor(s.Palette.Accent)))
+	takes(root, path, "FileField")
+	return root.Children(func() {
+		ui.Icon(icon.Must("paperclip")).Style(small, s.TextColor(s.Palette.TextMuted))
+		ui.Text(func() string {
+			if none() {
+				return o.Empty
+			}
+			return filepath.Base(path.Get())
+		}).ContentTransition(ui.ContentTransition{}).Style(share, single, s.When(none, s.TextColor(s.Palette.TextMuted)))
+		ui.Show(none, func() {}, func() {
+			cross(o.Remove, func() {
+				path.Set("")
+				root.SetChanged()
+				kit.Log("FileField", "removed")
+			})
+		})
+		plain(o.Browse, sound.Open, onBrowse)
 	})
-	kit.Clicked(browse, sound.Open)
-	return root, browse
 }

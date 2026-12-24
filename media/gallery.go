@@ -106,7 +106,9 @@ func lightbox(label string, all func() []Photo, shown func() int, set func(id st
 					return at
 				}, func(i int) {
 					held := kept(all, shown, i)
-					ui.Image(func() ui.ImageSource { return held() }).Label(fmt.Sprintf(o.Item, i+1)).Style(wide, s.AspectRatio(1.4))
+					ui.Box().Style(wide, s.AspectRatio(1.4)).Children(func() {
+						ui.Image(func() ui.ImageSource { return held() }).Fit(ui.Contain).Label(fmt.Sprintf(o.Item, i+1)).Style(wide, s.Height(s.Fill))
+					})
 				})
 			})
 			arrow(o.Forth, forth, func() bool { return shown() >= last() }, next)

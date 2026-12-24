@@ -2,6 +2,7 @@ package chat
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,16 +13,14 @@ type BubbleOptions struct {
 }
 
 // Bubble is one message, mine on the right in accent.
-func Bubble(c *ui.Context, m Message, o BubbleOptions) ui.Element {
-	messages("Bubble", []Message{m})
-	t := c.Theme()
-	root := shell(c, m.Mine)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Text(c, m.Text).Wrap()
+func Bubble(m func() Message, o BubbleOptions) ui.Element {
+	now := message("Bubble", m)
+	return kit.Arrive(sided(now), rising, 0).Children(func() {
+		ui.Text(func() string { return now.Get().Text })
 		if o.ShowTime {
-			ui.Text(c, when(c, m.At)).FontSize(t.Rem(0.75)).AlignSelf(ui.End).Opacity(0.7).
-				ContentTransition(ui.ContentTransition{})
+			write := hours()
+			ui.Text(func() string { return write(now.Get().At) }).ContentTransition(ui.ContentTransition{}).
+				Style(rem(0.75), s.AlignSelf(s.End), s.Opacity(0.7))
 		}
 	})
 }

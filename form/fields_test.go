@@ -7,256 +7,329 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestInviteForm(t *testing.T) {
-	var emails []string
-	role, sent := "Member", 0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, send := InviteForm(c, &emails, &role, []string{"Member", "Admin"}, InviteFormOptions{}); send.Clicked() {
-			sent++
-		}
-	}, 500, 400)
+	emails, role, sent := list[string](), text("Member"), 0
+	roles := []string{"Member", "Admin"}
+	before := uitest.Baseline()
+	tt, changed := show(t, 500, 400, func() ui.Element {
+		return InviteForm(emails, role, roles, counts(&sent), InviteFormOptions{})
+	})
 	click(t, tt, "Send invites")
 	tt.Key(0, ui.KeyTab)
 	tt.Type("bad,")
 	tt.Frame()
-	find(t, tt, "Remove the addresses that are not emails.")
+	heard(t, changed, 1, "a new chip")
+	shown(t, tt, "Remove the addresses that are not emails.")
 	click(t, tt, "Send invites")
-	emails = []string{"ada@example.com"}
+	if sent != 0 {
+		t.Fatal("sent to a bad address")
+	}
+	emails.Set([]string{"ada@example.com"})
+	role.Set("Admin")
 	tt.Frame()
+	shown(t, tt, "ada@example.com")
+	holds(t, tt, "Role", "Admin")
 	click(t, tt, "Send invites")
 	if sent != 1 {
 		t.Errorf("sent %d", sent)
 	}
+	heard(t, changed, 0, "the app's own values")
 	cues(t, before, sound.Tick, sound.Pop, sound.Send)
+	rejects(t, "form: InviteForm needs emails, a role and roles", func() { InviteForm(emails, role, nil, nop, InviteFormOptions{}) })
 }
 
 func TestTypeToConfirm(t *testing.T) {
-	var typed string
-	confirmed := 0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, ok := TypeToConfirm(c, "prod-db", &typed, TypeToConfirmOptions{}); ok.Clicked() {
-			confirmed++
-		}
-	}, 400, 200)
+	typed, confirmed := text(""), 0
+	before := uitest.Baseline()
+	tt, changed := show(t, 400, 200, func() ui.Element {
+		return TypeToConfirm("prod-db", typed, counts(&confirmed), TypeToConfirmOptions{})
+	})
 	tt.Key(0, ui.KeyTab)
 	tt.Type("prod-d")
 	tt.Frame()
+	heard(t, changed, 1, "typing")
 	click(t, tt, "Delete")
+	if confirmed != 0 {
+		t.Fatal("confirmed a part of the name")
+	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
 	tt.Type("b")
 	tt.Frame()
 	click(t, tt, "Delete")
 	if confirmed != 1 {
-		t.Errorf("confirmed %d, typed %q", confirmed, typed)
+		t.Errorf("confirmed %d, typed %q", confirmed, typed.Peek())
+	}
+	typed.Set("x")
+	tt.Frame()
+	click(t, tt, "Delete")
+	if confirmed != 1 {
+		t.Error("the app's own text left Delete on")
 	}
 	cues(t, before, sound.Delete)
+	rejects(t, "form: TypeToConfirm needs a name and a value", func() { TypeToConfirm("", typed, nop, TypeToConfirmOptions{}) })
 }
 
 func TestDynamicFields(t *testing.T) {
-	var fields []DynamicField
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		DynamicFields(c, &fields, []string{"Phone", "Website"}, DynamicFieldsOptions{})
-	}, 500, 300)
-	click(t, tt, "Add field")
-	click(t, tt, "Add field")
-	settles(t, tt, "DynamicFields add")
-	if len(fields) != 2 || fields[0].Kind != "Phone" {
-		t.Fatalf("fields %+v", fields)
-	}
-	click(t, tt, "Remove field")
-	settles(t, tt, "DynamicFields remove")
-	if len(fields) != 1 {
-		t.Errorf("fields %+v", fields)
-	}
-	cues(t, before, sound.Pop, sound.Pop, sound.Delete)
-	bad := []DynamicField{{Kind: "Fax"}}
-	panics(t, "unknown kind", func() {
-		render(func(c *ui.Context) { DynamicFields(c, &bad, []string{"Phone"}, DynamicFieldsOptions{}) })
+	fields := list[DynamicField]()
+	before := uitest.Baseline()
+	tt, changed := show(t, 500, 300, func() ui.Element {
+		return DynamicFields(fields, []string{"Phone", "Website"}, DynamicFieldsOptions{})
 	})
+	click(t, tt, "Add field")
+	click(t, tt, "Add field")
+	uitest.Settles(t, tt, "DynamicFields add")
+	if now := fields.Peek(); len(now) != 2 || now[0].Kind != "Phone" {
+		t.Fatalf("fields %+v", now)
+	}
+	heard(t, changed, 2, "two fields added")
+	click(t, tt, "Remove field")
+	uitest.Settles(t, tt, "DynamicFields remove")
+	if len(fields.Peek()) != 1 {
+		t.Errorf("fields %+v", fields.Peek())
+	}
+	heard(t, changed, 1, "a field removed")
+	cues(t, before, sound.Pop, sound.Pop, sound.Delete)
+	fields.Set([]DynamicField{{Kind: "Website", Value: "example.com"}})
+	tt.Frame()
+	holds(t, tt, "Website", "example.com")
+	heard(t, changed, 0, "the app's own fields")
+	const bad = `form: DynamicFields kind "Fax" is not offered`
+	rejects(t, bad, func() { DynamicFields(list(DynamicField{Kind: "Fax"}), []string{"Phone"}, DynamicFieldsOptions{}) })
+	uitest.Panics(t, bad, func() { fields.Set([]DynamicField{{Kind: "Fax"}}) })
+	fields.Set(nil)
+	tt.Frame()
 }
 
 func TestConditionalField(t *testing.T) {
-	on := false
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ConditionalField(c, "Ship elsewhere", &on, func() { ui.Text(c, "Other address") })
-	}, 400, 200)
-	if tt.HasText("Other address") {
-		t.Fatal("content shown while off")
-	}
+	on := ui.NewSignal(false)
+	before := uitest.Baseline()
+	tt, changed := show(t, 400, 200, func() ui.Element {
+		return ConditionalField("Ship elsewhere", on, func() { ui.Text("Other address") })
+	})
+	hidden(t, tt, "Other address")
 	click(t, tt, "Ship elsewhere")
-	if !on || !tt.FramePending() {
-		t.Fatalf("on %v, springing %v", on, tt.FramePending())
+	if !on.Peek() {
+		t.Fatal("the click left it off")
 	}
-	settles(t, tt, "ConditionalField")
-	find(t, tt, "Other address")
+	uitest.Settles(t, tt, "ConditionalField")
+	shown(t, tt, "Other address")
+	heard(t, changed, 1, "a click")
 	cues(t, before, sound.Toggle)
+	on.Set(false)
+	tt.Frame()
+	uitest.Settles(t, tt, "ConditionalField closing")
+	hidden(t, tt, "Other address")
+	heard(t, changed, 0, "the app's own value")
 }
 
 func TestReviewStep(t *testing.T) {
-	edit := -1
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		ReviewStep(c, []ReviewSection{
-			{"Contact", []display.KeyValuePair{{Key: "Name", Value: "Ada"}}},
-			{"Shipping", []display.KeyValuePair{{Key: "City", Value: "London"}}},
-		}, &edit, ReviewStepOptions{})
-	}, 400, 300)
-	find(t, tt, "London")
+	edit := ""
+	before := uitest.Baseline()
+	sections := []ReviewSection{
+		{"contact", "Contact", []display.KeyValuePair{{ID: "name", Key: "Name", Value: "Ada"}}},
+		{"shipping", "Shipping", []display.KeyValuePair{{ID: "city", Key: "City", Value: "London"}}},
+	}
+	tt := open(t, 400, 300, func() { ReviewStep(sections, func(id string) { edit = id }, ReviewStepOptions{}) })
+	shown(t, tt, "London")
 	click(t, tt, "Edit Shipping")
-	if edit != 1 {
-		t.Errorf("edit %d", edit)
+	if edit != "shipping" {
+		t.Errorf("edit %q", edit)
 	}
 	cues(t, before, sound.Tap)
+	rejects(t, "form: ReviewStep needs sections and an edit index", func() { ReviewStep(nil, func(string) {}, ReviewStepOptions{}) })
+	rejects(t, "form: ReviewStep duplicate key contact (keys must be unique)", func() {
+		ReviewStep([]ReviewSection{sections[0], sections[0]}, func(string) {}, ReviewStepOptions{})
+	})
 }
 
 func TestConsent(t *testing.T) {
-	agreed, went := false, 0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, submit := Consent(c, "I accept the terms", &agreed, ConsentOptions{}); submit.Clicked() {
-			went++
-		}
-	}, 400, 200)
+	agreed, went := ui.NewSignal(false), 0
+	before := uitest.Baseline()
+	tt, changed := show(t, 400, 200, func() ui.Element {
+		return Consent("I accept the terms", agreed, counts(&went), ConsentOptions{})
+	})
 	click(t, tt, "Continue")
+	if went != 0 {
+		t.Fatal("went on without consent")
+	}
 	click(t, tt, "I accept the terms")
 	click(t, tt, "Continue")
-	if !agreed || went != 1 {
-		t.Errorf("agreed %v, went %d", agreed, went)
+	if !agreed.Peek() || went != 1 {
+		t.Errorf("agreed %v, went %d", agreed.Peek(), went)
 	}
+	heard(t, changed, 1, "a click")
 	cues(t, before, sound.Toggle, sound.Tap)
+	agreed.Set(false)
+	tt.Frame()
+	click(t, tt, "Continue")
+	if went != 1 {
+		t.Error("the app's own value left the button on")
+	}
 }
 
 func TestScheduleField(t *testing.T) {
-	at := time.Date(2026, 3, 4, 9, 30, 0, 0, time.UTC)
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) { ScheduleField(c, "Starts", &at, ScheduleFieldOptions{}) }, 500, 200)
-	if !tt.FramePending() {
-		t.Error("ScheduleField did not rise in")
-	}
-	settles(t, tt, "ScheduleField")
+	at := ui.NewSignal(time.Date(2026, 3, 4, 9, 30, 0, 0, time.UTC))
+	before := uitest.Baseline()
+	tt, changed := show(t, 500, 200, func() ui.Element { return ScheduleField("Starts", at, ScheduleFieldOptions{}) })
+	uitest.Settles(t, tt, "ScheduleField")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
-	if at.Hour() != 10 || at.Day() != 4 {
-		t.Errorf("at %v", at)
+	if v := at.Peek(); v.Hour() != 10 || v.Day() != 4 {
+		t.Errorf("at %v", v)
 	}
+	heard(t, changed, 1, "a key")
 	cues(t, before, sound.Select)
+	old := shot(tt)
+	at.Set(at.Peek().AddDate(0, 0, 3))
+	tt.Frame()
+	uitest.Rests(t, tt, "ScheduleField moved")
+	if shot(tt) == old {
+		t.Error("the app's own date did not show")
+	}
+	heard(t, changed, 0, "the app's own date")
 }
 
 func TestNumberRange(t *testing.T) {
-	low, high := 2.0, 4.0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) { NumberRange(c, "Price", &low, &high, 0, 10, 1, NumberRangeOptions{}) }, 500, 200)
-	if !tt.FramePending() {
-		t.Error("NumberRange did not rise in")
-	}
-	settles(t, tt, "NumberRange")
+	low, high := ui.NewSignal(2.0), ui.NewSignal(4.0)
+	before := uitest.Baseline()
+	tt, changed := show(t, 500, 200, func() ui.Element {
+		return NumberRange("Price", low, high, 0, 10, 1, NumberRangeOptions{})
+	})
+	uitest.Settles(t, tt, "NumberRange")
 	tt.Key(0, ui.KeyTab)
 	for range 4 {
 		tt.Key(0, ui.KeyUp)
 	}
 	tt.Frame()
-	if low != 6 || high != 6 {
-		t.Errorf("low %v, high %v", low, high)
+	if low.Peek() != 6 || high.Peek() != 6 {
+		t.Errorf("low %v, high %v", low.Peek(), high.Peek())
 	}
+	heard(t, changed, 4, "four keys")
 	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	nan := math.NaN()
-	panics(t, "NaN step", func() {
-		render(func(c *ui.Context) { NumberRange(c, "P", &low, &high, 0, 10, nan, NumberRangeOptions{}) })
-	})
-	low, high = 8, 2
-	panics(t, "unordered values", func() {
-		render(func(c *ui.Context) { NumberRange(c, "P", &low, &high, 0, 10, 1, NumberRangeOptions{}) })
-	})
-	low, high = 2, 4
-	panics(t, "empty range", func() {
-		render(func(c *ui.Context) { NumberRange(c, "P", &low, &high, 5, 5, 1, NumberRangeOptions{}) })
-	})
+	low.Set(3)
+	tt.Frame()
+	holds(t, tt, "From", "3")
+	holds(t, tt, "To", "6")
+	heard(t, changed, 0, "the app's own value")
+	uitest.Panics(t, `form: NumberRange "Price" needs 0 <= low 8 <= high 6 <= 10`, func() { low.Set(8) })
+	low.Set(3)
+	bad := func(low, high, lo, hi, step float64) func() {
+		return func() { NumberRange("P", ui.NewSignal(low), ui.NewSignal(high), lo, hi, step, NumberRangeOptions{}) }
+	}
+	rejects(t, `form: NumberRange "P" needs values and finite lo < hi, step > 0`, bad(2, 4, 0, 10, math.NaN()))
+	rejects(t, `form: NumberRange "P" needs 0 <= low 8 <= high 2 <= 10`, bad(8, 2, 0, 10, 1))
+	rejects(t, `form: NumberRange "P" needs values and finite lo < hi, step > 0`, bad(2, 4, 5, 5, 1))
+}
+
+type guest struct{ Name string }
+
+// guests is a Repeater of names.
+func guests(all *ui.Signal[[]guest]) ui.Element {
+	return Repeater(all, func(i func() int, g *ui.Signal[guest]) {
+		name := text(g.Peek().Name)
+		ui.Watch(g.Get, func(v, _ guest) { name.Set(v.Name) })
+		ui.TextInput(name).OnChange(func() { g.Set(guest{name.Peek()}) }).
+			Label(func() string { return fmt.Sprintf("Guest %d", i()+1) })
+	}, RepeaterOptions{})
 }
 
 func TestRepeater(t *testing.T) {
-	type guest struct{ Name string }
-	var guests []guest
-	changed := 0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Repeater(c, &guests, func(i int, g *guest) {
-			ui.TextInput(c, &g.Name).Label(fmt.Sprintf("Guest %d", i+1))
-		}, RepeaterOptions{}).Changed() {
-			changed++
-		}
-	}, 500, 400)
+	all := list[guest]()
+	before := uitest.Baseline()
+	tt, changed := show(t, 500, 400, func() ui.Element { return guests(all) })
 	click(t, tt, "Add another")
-	added := changed
+	heard(t, changed, 1, "a group added")
 	typeInto(t, tt, "Guest 1", "Ada")
-	if changed <= added {
-		t.Error("typing in a group reported no change")
-	}
+	heard(t, changed, 1, "typing in a group")
 	click(t, tt, "Add another")
 	typeInto(t, tt, "Guest 2", "Bob")
 	click(t, tt, "Remove group 1")
-	settles(t, tt, "Repeater")
-	if len(guests) != 1 || guests[0].Name != "Bob" || !tt.HasText("Guest 1") || tt.HasText("Guest 2") {
-		t.Errorf("guests %+v, texts %q", guests, tt.Texts())
+	uitest.Settles(t, tt, "Repeater")
+	if now := all.Peek(); len(now) != 1 || now[0].Name != "Bob" {
+		t.Errorf("guests %+v", now)
+	}
+	holds(t, tt, "Guest 1", "Bob")
+	if _, ok := tt.AccessNamed("Guest 2"); ok {
+		t.Error("the second group kept its number")
 	}
 	cues(t, before, sound.Pop, sound.Pop, sound.Delete)
+	heard(t, changed, 3, "a group added, typed in and removed")
+	all.Set([]guest{{"Eve"}})
+	tt.Frame()
+	holds(t, tt, "Guest 1", "Eve")
+	heard(t, changed, 0, "the app's own items")
+	rejects(t, "form: Repeater needs items and a group", func() { Repeater(all, nil, RepeaterOptions{}) })
+}
+
+func TestRepeaterKeepsTheFocusOfARow(t *testing.T) {
+	all := list(guest{"Ada"}, guest{"Bob"})
+	tt := open(t, 500, 400, func() { guests(all) })
+	typeInto(t, tt, "Guest 2", "")
+	made := len(tt.Remakes())
+	tt.Type("by")
+	tt.Frame()
+	if !tt.Focused("Guest 2") || len(all.Peek()[1].Name) != 5 {
+		t.Errorf("typing left the row: %+v", all.Peek())
+	}
+	if now := len(tt.Remakes()); now != made {
+		t.Errorf("typing remade %d rows", now-made)
+	}
 }
 
 func TestQuestionBlock(t *testing.T) {
-	var answer string
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if QuestionBlock(c, "What did you build?", &answer, QuestionBlockOptions{Hint: "One line is fine."}).Changed() {
-			changed++
-		}
-	}, 400, 200)
-	settles(t, tt, "QuestionBlock")
-	find(t, tt, "One line is fine.")
+	answer := text("")
+	tt, changed := show(t, 400, 200, func() ui.Element {
+		return QuestionBlock("What did you build?", answer, QuestionBlockOptions{Hint: "One line is fine."})
+	})
+	uitest.Settles(t, tt, "QuestionBlock")
+	shown(t, tt, "One line is fine.")
 	tt.Key(0, ui.KeyTab)
 	tt.Type("A form kit")
 	tt.Frame()
-	if answer != "A form kit" || changed == 0 {
-		t.Errorf("answer %q, changed %d", answer, changed)
+	if answer.Peek() != "A form kit" {
+		t.Errorf("answer %q", answer.Peek())
 	}
-	panics(t, "negative max", func() {
-		render(func(c *ui.Context) { QuestionBlock(c, "Q", &answer, QuestionBlockOptions{Max: -1}) })
+	heard(t, changed, 1, "typing")
+	answer.Set("abc")
+	tt.Frame()
+	shown(t, tt, "3/280")
+	heard(t, changed, 0, "the app's own answer")
+	rejects(t, "form: QuestionBlock needs a prompt, an answer and a limit of 0 or more", func() {
+		QuestionBlock("Q", answer, QuestionBlockOptions{Max: -1})
 	})
 }
 
 func TestFormResult(t *testing.T) {
-	outcome, acted := Pending, 0
-	before := baseline()
-	tt := ui.NewTester(func(c *ui.Context) {
-		if _, action := FormResult(c, outcome, FormResultOptions{}, func() { ui.Text(c, "the form") }); action.Clicked() {
-			acted++
-		}
-	}, 400, 400)
-	find(t, tt, "the form")
-	outcome = Failed
+	outcome, acted := ui.NewSignal(Pending), 0
+	before := uitest.Baseline()
+	tt := open(t, 400, 400, func() {
+		FormResult(outcome.Get, counts(&acted), FormResultOptions{}, func() { ui.Text("the form") })
+	})
+	shown(t, tt, "the form")
+	outcome.Set(Failed)
 	tt.Frame()
-	settles(t, tt, "FormResult failed")
-	find(t, tt, "We could not send it. Try again.")
+	uitest.Settles(t, tt, "FormResult failed")
+	shown(t, tt, "We could not send it. Try again.")
 	click(t, tt, "Retry")
-	outcome = Succeeded
+	outcome.Set(Succeeded)
 	tt.Frame()
-	settles(t, tt, "FormResult sent")
-	if tt.HasText("the form") {
-		t.Error("form still shown")
-	}
+	uitest.Settles(t, tt, "FormResult sent")
+	hidden(t, tt, "the form")
 	click(t, tt, "Done")
 	if acted != 2 {
 		t.Errorf("acted %d", acted)
 	}
 	cues(t, before, sound.Error, sound.Tap, sound.Success, sound.Tap)
-	panics(t, "unknown outcome", func() { render(func(c *ui.Context) { FormResult(c, 9, FormResultOptions{}, func() {}) }) })
+	const bad = "form: FormResult needs content and a known outcome, not 9"
+	rejects(t, bad, func() { FormResult(func() Outcome { return 9 }, nop, FormResultOptions{}, nop) })
+	uitest.Panics(t, bad, func() { outcome.Set(9) })
+	outcome.Set(Pending)
 }

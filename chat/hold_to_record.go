@@ -3,9 +3,9 @@ package chat
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,67 +14,48 @@ type HoldToRecordOptions struct {
 	Hint, CancelHint string
 }
 
+var (
+	micBase = s.Of(centered, kept, s.Size(44))
+	micLook = s.Of(pill, hovering, s.Checked(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)))
+)
+
 // HoldToRecord records while held; sliding away cancels.
-func HoldToRecord(c *ui.Context, label string, recording *bool, onCancel func(), o HoldToRecordOptions) ui.Element {
+func HoldToRecord(label string, recording *ui.Signal[bool], onCancel func(), o HoldToRecordOptions) ui.Element {
 	if label == "" || recording == nil || onCancel == nil {
 		panic(fmt.Sprintf("chat: HoldToRecord %q needs a label, recording and a cancel func", label))
 	}
 	def(&o.Hint, "Hold to record")
 	def(&o.CancelHint, "Release to cancel")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(label)
-	held := ui.Local(root, "held", func() bool { return false })
-	slid := ui.Local(root, "slid", func() float32 { return 0 })
-	cancelled := ui.Local(root, "cancelled", func() bool { return false })
-	var btn ui.Element
-	root.Children(func() {
-		btn = kit.Press(ui.ButtonBase(c).Label(label).Tooltip(o.Hint).Size(t.Space(11), t.Space(11)).Center().Radius(999).
-			Checked(*recording))
-		fg, bg := t.Text, t.SurfaceHover.Alpha(unit(btn.Hovered()))
-		if *recording {
-			fg, bg = t.AccentText, t.Danger
+	c := ui.Current()
+	root := ui.Box().BaseStyle(across, s.Gap(8)).Style(hugged).Role(ui.RoleGroup).Label(label)
+	record := func(on bool) {
+		if recording.Peek() == on {
+			return
 		}
-		btn.TextColor(btn.AnimateColor("fg", fg, ui.Snappy)).Background(btn.AnimateColor("bg", bg, ui.Snappy)).
-			Children(func() { ui.Icon(c, icon.Must("mic")).Size(16, 16) })
-		if *recording {
-			hint := kit.Muted(c, o.CancelHint).FontSize(t.Rem(0.8))
-			kit.Arrive(hint, ui.Pose{Fade: 1}, 0)
-		}
-	})
-	btn.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-			*held = true
-		}
-		return false
-	})
-	_, dy, down := btn.Dragged()
-	if down {
-		*slid += dy
-	}
-	switch {
-	case *held && !*recording && !*cancelled:
-		*recording = true
-		*slid = 0
+		recording.Set(on)
 		root.SetChanged()
 		sound.Play(sound.Toggle)
-		kit.Log("HoldToRecord", "recording", true)
-	case *held && *recording && !*cancelled && *slid < -t.Space(14):
-		*cancelled = true
-		*recording = false
-		onCancel()
-		root.SetChanged()
-		sound.Play(sound.Close)
-		kit.Log("HoldToRecord", "cancelled")
-	case *held && !down:
-		*held = false
-		*slid = 0
-		if *recording {
-			*recording = false
-			root.SetChanged()
-			sound.Play(sound.Toggle)
-			kit.Log("HoldToRecord", "recording", false)
-		}
-		*cancelled = false
+		kit.Log("HoldToRecord", "recording", "on", on)
 	}
-	return root
+	held, from := false, float32(0)
+	return root.Children(func() {
+		pressable(micBase, label, micLook).Tooltip(o.Hint).Checked(recording).OnPointer(func(ev ui.PointerEvent) {
+			switch {
+			case ev.Kind == ui.PointerPress && ev.Button == 0:
+				held, from = true, ev.Window.Y
+				record(true)
+			case ev.Kind == ui.PointerMove && held && recording.Peek() && ev.Window.Y-from < -c.Theme().Space(14):
+				held = false
+				recording.Set(false)
+				onCancel()
+				root.SetChanged()
+				sound.Play(sound.Close)
+				kit.Log("HoldToRecord", "cancelled")
+			case held && (ev.Kind == ui.PointerCancel || ev.Kind == ui.PointerRelease && ev.Button == 0):
+				held = false
+				record(false)
+			}
+		}).Children(func() { glyph("mic") })
+		ui.Show(recording, func() { kit.Arrive(note(o.CancelHint, 0.8), fadingIn, 0) })
+	})
 }

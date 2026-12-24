@@ -2,6 +2,7 @@ package form
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,12 +13,11 @@ type RequiredLegendOptions struct {
 }
 
 // RequiredLegend explains the required mark; it fades in.
-func RequiredLegend(c *ui.Context, o RequiredLegendOptions) ui.Element {
+func RequiredLegend(o RequiredLegendOptions) ui.Element {
 	def(&o.Text, "Required")
-	t := c.Theme()
-	row := ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Label("* " + o.Text)
-	return kit.Arrive(row, ui.Pose{Fade: 1}, 0).Children(func() {
-		ui.Text(c, "*").TextColor(t.Danger).FontWeight(600)
-		kit.Muted(c, o.Text)
+	row := ui.Box().BaseStyle(across, s.Gap(4)).Label("* " + o.Text)
+	return kit.Arrive(row, kit.From{Fade: 1}, 0).Children(func() {
+		ui.Text("*").Style(s.TextColor(s.Palette.Danger), s.FontWeight(600))
+		kit.Muted(o.Text)
 	})
 }

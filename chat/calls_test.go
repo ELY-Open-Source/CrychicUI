@@ -1,357 +1,244 @@
 package chat
 
 import (
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCallBanner(t *testing.T) {
-	joined, changed := false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if CallBanner(c, "Call in progress", &joined, CallBannerOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 200)
-	tt.Frame()
+	joined, changed := ui.NewSignal(false), 0
+	tt := open(t, func() { counts(CallBanner("Call in progress", joined, CallBannerOptions{}), &changed) }, 500, 200)
 	if !moves(tt, 200*time.Millisecond) {
 		t.Error("beacon does not pulse")
 	}
-	before := baseline()
-	click(t, tt, "Join")
-	if !joined || changed != 1 || !tt.HasText("Leave") {
-		t.Fatalf("joined %v changed %d texts %q", joined, changed, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Join")
+	if !joined.Peek() || changed != 1 || !tt.HasText("Leave") {
+		t.Fatalf("joined %v changed %d texts %q", joined.Peek(), changed, tt.Texts())
 	}
-	cues(t, before, sound.Tap)
-	click(t, tt, "Leave")
-	if joined || changed != 2 {
-		t.Errorf("joined %v changed %d", joined, changed)
+	uitest.Cues(t, before, sound.Tap)
+	uitest.Click(t, tt, "Leave")
+	if joined.Peek() || changed != 2 {
+		t.Errorf("joined %v changed %d", joined.Peek(), changed)
 	}
-	panics(t, "no title", func() { render(func(c *ui.Context) { CallBanner(c, "", &joined, CallBannerOptions{}) }) })
+	joined.Set(true)
+	tt.Frame()
+	if !tt.HasText("Leave") || !tt.Checked("Leave") || changed != 2 {
+		t.Errorf("set from outside: texts %q changed %d", tt.Texts(), changed)
+	}
+	rejects(t, `chat: CallBanner "" needs a title and joined`, func() { CallBanner("", joined, CallBannerOptions{}) })
 }
 
 func TestJumpToLatest(t *testing.T) {
-	count, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if JumpToLatest(c, count, JumpToLatestOptions{}).Changed() {
-			changed++
-		}
-	}), 400, 200)
-	tt.Frame()
+	count, changed, jumped := ui.NewSignal(0), 0, 0
+	jump := func() { jumped++ }
+	tt := open(t, func() { counts(JumpToLatest(count.Get, jump, JumpToLatestOptions{}), &changed) }, 400, 200)
 	if tt.HasText("new message") {
 		t.Errorf("pill shown at zero: %q", tt.Texts())
 	}
-	count = 3
+	count.Set(3)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("pill does not pop in")
+	uitest.Settles(t, tt, "pill")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "3 new messages")
+	if changed != 1 || jumped != 1 {
+		t.Errorf("changed %d jumped %d", changed, jumped)
 	}
-	settles(t, tt, "pill")
-	before := baseline()
-	click(t, tt, "3 new messages")
-	if changed != 1 {
-		t.Errorf("changed %d", changed)
-	}
-	cues(t, before, sound.Tap)
-	count = 1
+	uitest.Cues(t, before, sound.Tap)
+	count.Set(1)
 	tt.Frame()
 	if !tt.HasText("1 new message") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	panics(t, "negative count", func() { render(func(c *ui.Context) { JumpToLatest(c, -1, JumpToLatestOptions{}) }) })
+	count.Set(0)
+	tt.Frame()
+	if tt.HasText("new message") {
+		t.Errorf("pill stays at zero: %q", tt.Texts())
+	}
+	const bad = "chat: JumpToLatest needs a count from zero"
+	rejects(t, bad, func() { JumpToLatest(fixed(-1), jump, JumpToLatestOptions{}) })
+	rejects(t, "chat: JumpToLatest requires non-nil onJump", func() { JumpToLatest(fixed(1), nil, JumpToLatestOptions{}) })
+	uitest.Panics(t, bad, func() { count.Set(-1) })
 }
 
 func TestMessageStatus(t *testing.T) {
-	state := Sending
+	state := ui.NewSignal(Sending)
 	retried, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if MessageStatus(c, state, func() { retried++ }, MessageStatusOptions{}).Changed() {
-			changed++
-		}
-	}), 400, 200)
-	tt.Frame()
+	tt := open(t, func() { counts(MessageStatus(state.Get, func() { retried++ }, MessageStatusOptions{}), &changed) }, 400, 200)
 	if !moves(tt, 200*time.Millisecond) {
 		t.Error("clock does not spin")
 	}
-	quiet := baseline()
-	state = Failed
+	quiet := uitest.Baseline()
+	state.Set(Failed)
 	tt.Frame()
-	settles(t, tt, "status")
-	cues(t, quiet)
-	before := baseline()
-	click(t, tt, "Retry")
+	uitest.Rests(t, tt, "status")
+	uitest.Cues(t, quiet)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Retry")
 	if retried != 1 || changed != 1 {
 		t.Errorf("retried %d changed %d", retried, changed)
 	}
-	cues(t, before, sound.Send)
-	panics(t, "nil retry", func() { render(func(c *ui.Context) { MessageStatus(c, Sending, nil, MessageStatusOptions{}) }) })
-	panics(t, "unknown state", func() {
-		render(func(c *ui.Context) { MessageStatus(c, 9, func() {}, MessageStatusOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Send)
+	rejects(t, "chat: MessageStatus state 0 needs a retry func", func() { MessageStatus(fixed(Sending), nil, MessageStatusOptions{}) })
+	rejects(t, "chat: MessageStatus state 9 needs a retry func", func() { MessageStatus(fixed(SendState(9)), func() {}, MessageStatusOptions{}) })
 }
 
 func TestTranslate(t *testing.T) {
-	shown, changed := false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Translate(c, "See you at noon", "On se voit à midi", &shown, TranslateOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "translate")
-	before := baseline()
-	click(t, tt, "Show translation")
-	if !shown || changed != 1 {
-		t.Fatalf("shown %v changed %d", shown, changed)
+	shown, changed := ui.NewSignal(false), 0
+	tt := open(t, func() {
+		counts(Translate("See you at noon", "On se voit à midi", shown, TranslateOptions{}), &changed)
+	}, 500, 300)
+	uitest.Settles(t, tt, "translate")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Show translation")
+	if !shown.Peek() || changed != 1 {
+		t.Fatalf("shown %v changed %d", shown.Peek(), changed)
 	}
-	settles(t, tt, "translate")
+	uitest.Settles(t, tt, "cross-fade")
 	if !tt.HasText("On se voit à midi") || tt.HasText("See you at noon") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	cues(t, before, sound.Toggle)
-	click(t, tt, "Show original")
-	settles(t, tt, "translate")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Click(t, tt, "Show original")
+	uitest.Settles(t, tt, "translate")
 	if !tt.HasText("See you at noon") {
 		t.Errorf("texts %q", tt.Texts())
 	}
-	panics(t, "empty original", func() {
-		render(func(c *ui.Context) { Translate(c, "", "x", &shown, TranslateOptions{}) })
-	})
-}
-
-func TestCodeMessage(t *testing.T) {
-	code := "fmt.Println(\"hi\")"
-	copied := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, cp := CodeMessage(c, "go", code, CodeMessageOptions{})
-		if cp.Clicked() {
-			copied++
-		}
-	}), 500, 300)
-	settles(t, tt, "code")
-	before := baseline()
-	click(t, tt, "Copy")
-	if copied != 1 || tt.Clipboard() != code {
-		t.Errorf("copied %d clipboard %q", copied, tt.Clipboard())
+	shown.Set(true)
+	tt.Frame()
+	uitest.Rests(t, tt, "translate")
+	if !tt.HasText("On se voit à midi") || changed != 2 {
+		t.Errorf("set from outside: texts %q changed %d", tt.Texts(), changed)
 	}
-	cues(t, before, sound.Pop)
-	panics(t, "no code", func() { render(func(c *ui.Context) { CodeMessage(c, "go", "", CodeMessageOptions{}) }) })
-}
-
-func TestMarkdownMessage(t *testing.T) {
-	m := Message{Sender: "Ana", Text: "**Bold** and `code`", At: now}
-	tt := ui.NewTester(padded(func(c *ui.Context) { MarkdownMessage(c, m) }), 500, 300)
-	settles(t, tt, "markdown")
-	joined := strings.Join(tt.Texts(), " ")
-	if !strings.Contains(joined, "Bold") || !strings.Contains(joined, "code") {
-		t.Errorf("texts %q", joined)
-	}
-	fenced := ui.NewTester(padded(func(c *ui.Context) {
-		MarkdownMessage(c, Message{Sender: "Ana", Text: "```go\nfmt.Println(1)\n```", At: now})
-	}), 500, 300)
-	settles(t, fenced, "fenced")
-	recent := baseline()
-	click(t, fenced, "Copy")
-	if fenced.Clipboard() != "fmt.Println(1)\n" {
-		t.Errorf("clipboard %q", fenced.Clipboard())
-	}
-	cues(t, recent, sound.Pop)
-	linked := ui.NewTester(padded(func(c *ui.Context) {
-		MarkdownMessage(c, Message{Sender: "Ana", Text: "[Read docs](https://example.com/docs)", At: now})
-	}), 500, 300)
-	settles(t, linked, "linked")
-	again := baseline()
-	r := find(t, linked, "Read docs") // the message layer hits first
-	linked.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	if got := linked.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com/docs" {
-		t.Errorf("opened %v", got)
-	}
-	cues(t, again, sound.Open)
-	src := "[Jump to target](#target)\n\n" + strings.Repeat("A filler paragraph.\n\n", 20) + "# Target\n"
-	st := ui.ScrollState{}
-	scrolled := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() {
-			ui.Scroll(c).Height(150).TrackScroll(&st).Children(func() {
-				MarkdownMessage(c, Message{Sender: "Ana", Text: src, At: now})
-			})
-		})
-	}, 400, 300)
-	scrolled.Advance(2 * time.Second)
-	third := baseline()
-	r = find(t, scrolled, "Jump to target")
-	scrolled.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	scrolled.Advance(time.Second)
-	if st.Y <= 0 {
-		t.Errorf("anchor did not scroll: Y %v of %v", st.Y, st.MaxY)
-	}
-	cues(t, third, sound.Open)
-	flat := "[Jump to target](#target)\n\nBeginning.\n\n" + strings.Repeat("A filler paragraph.\n\n", 20) + "# !!!\n\nDestination.\n"
-	st2 := ui.ScrollState{}
-	quiet := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() {
-			ui.Scroll(c).Height(150).TrackScroll(&st2).Children(func() {
-				MarkdownMessage(c, Message{Sender: "Ana", Text: flat, At: now})
-			})
-		})
-	}, 400, 300)
-	quiet.Advance(2 * time.Second)
-	if st2.Y != 0 {
-		t.Errorf("empty slug scrolled without a click: Y %v", st2.Y)
-	}
-	hd := ui.NewTester(padded(func(c *ui.Context) {
-		MarkdownMessage(c, Message{Sender: "Ana", Text: "# See [Read docs](https://example.com/docs)", At: now})
-	}), 500, 300)
-	settles(t, hd, "heading")
-	fourth := baseline()
-	click(t, hd, "Read docs")
-	if got := hd.OpenedURLs(); len(got) != 1 {
-		t.Errorf("heading link opened %v", got)
-	}
-	cues(t, fourth, sound.Open)
-	dup := "Go [Jump](#target) now.\n\n# Target\n\n" + strings.Repeat("A filler paragraph.\n\n", 30) + "# Target\n"
-	st3 := ui.ScrollState{}
-	dups := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() {
-			ui.Scroll(c).Height(150).TrackScroll(&st3).Children(func() {
-				MarkdownMessage(c, Message{Sender: "Ana", Text: dup, At: now})
-			})
-		})
-	}, 400, 300)
-	dups.Advance(2 * time.Second)
-	click(t, dups, "Jump")
-	dups.Advance(time.Second)
-	if st3.Y != 0 {
-		t.Errorf("duplicate headings jumped past the first: Y %v of %v", st3.Y, st3.MaxY)
-	}
-	panics(t, "bad message", func() { render(func(c *ui.Context) { MarkdownMessage(c, Message{Sender: "a"}) }) })
+	rejects(t, "chat: Translate needs an original, a translation and a toggle", func() { Translate("", "x", shown, TranslateOptions{}) })
 }
 
 func TestHoldToRecord(t *testing.T) {
-	recording, changed, cancelled := false, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root := HoldToRecord(c, "Voice note", &recording, func() { cancelled++ }, HoldToRecordOptions{})
-		if root.Changed() {
-			changed++
-		}
-	}), 400, 200)
-	settles(t, tt, "recorder")
-	before := baseline()
-	r := find(t, tt, "Voice note")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	recording, changed, cancelled := ui.NewSignal(false), 0, 0
+	tt := open(t, func() {
+		counts(HoldToRecord("Voice note", recording, func() { cancelled++ }, HoldToRecordOptions{}), &changed)
+	}, 400, 200)
+	uitest.Rests(t, tt, "recorder")
+	before := uitest.Baseline()
+	r := uitest.Find(t, tt, "Voice note")
+	p := ui.Point{X: r.X + r.H/2, Y: r.Y + r.H/2}
+	away := ui.Point{X: p.X, Y: p.Y - 100}
+	tt.Press(p, 0)
 	tt.Frame()
-	if !recording || changed != 1 {
-		t.Fatalf("recording %v changed %d", recording, changed)
+	if !recording.Peek() || changed != 1 || !tt.HasText("Release to cancel") {
+		t.Fatalf("recording %v changed %d texts %q", recording.Peek(), changed, tt.Texts())
 	}
-	tt.Release(x, y)
+	tt.Release(p)
 	tt.Frame()
-	if recording || changed != 2 {
-		t.Fatalf("recording %v changed %d", recording, changed)
+	if recording.Peek() || changed != 2 || tt.HasText("Release to cancel") {
+		t.Fatalf("recording %v changed %d texts %q", recording.Peek(), changed, tt.Texts())
 	}
-	tt.Press(x, y)
+	tt.Press(p, 0)
 	tt.Frame()
-	tt.Move(x, y-100)
+	tt.MoveTo(away)
 	tt.Frame()
-	if recording || cancelled != 1 {
-		t.Fatalf("teleport slide: recording %v cancelled %d", recording, cancelled)
+	if recording.Peek() || cancelled != 1 {
+		t.Fatalf("teleport slide: recording %v cancelled %d", recording.Peek(), cancelled)
 	}
-	tt.Release(x, y-100)
+	tt.Release(away)
 	tt.Frame()
-	tt.Press(x, y)
+	tt.Press(p, 0)
 	tt.Frame()
 	for range 10 {
-		tt.Move(x, y-10)
+		p.Y -= 10
+		tt.MoveTo(p)
 		tt.Frame()
 		tt.Advance(30 * time.Millisecond)
-		y -= 10
 	}
-	if recording || cancelled != 2 {
-		t.Fatalf("gradual slide: recording %v cancelled %d", recording, cancelled)
+	if recording.Peek() || cancelled != 2 {
+		t.Fatalf("gradual slide: recording %v cancelled %d", recording.Peek(), cancelled)
 	}
-	tt.Release(x, y)
+	tt.Release(p)
 	tt.Frame()
 	if changed != 6 {
 		t.Errorf("changed %d, want 6", changed)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle, sound.Close, sound.Toggle, sound.Close)
-	panics(t, "nil cancel", func() {
-		render(func(c *ui.Context) { HoldToRecord(c, "x", &recording, nil, HoldToRecordOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle, sound.Close, sound.Toggle, sound.Close)
+	recording.Set(true)
+	tt.Frame()
+	on := slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Name == "Voice note" && a.Checked })
+	if !on || !tt.HasText("Release to cancel") || changed != 6 {
+		t.Errorf("set from outside: texts %q changed %d", tt.Texts(), changed)
+	}
+	rejects(t, `chat: HoldToRecord "x" needs a label, recording and a cancel func`, func() { HoldToRecord("x", recording, nil, HoldToRecordOptions{}) })
 }
 
 func TestChatHeader(t *testing.T) {
 	voice, video, changed := 0, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, v, d := ChatHeader(c, "Ana Reyes", "Online", nil, ChatHeaderOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if v.Clicked() {
-			voice++
-		}
-		if d.Clicked() {
-			video++
-		}
-	}), 500, 200)
-	settles(t, tt, "header")
-	before := baseline()
-	click(t, tt, "Voice call")
+	status := ui.NewSignal("Online")
+	tt := open(t, func() {
+		o := ChatHeaderOptions{OnVoice: func() { voice++ }, OnVideo: func() { video++ }}
+		counts(ChatHeader("Ana Reyes", status, nil, o), &changed)
+	}, 500, 200)
+	uitest.Rests(t, tt, "header")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Voice call")
 	if voice != 1 || changed != 1 {
 		t.Errorf("voice %d changed %d", voice, changed)
 	}
-	click(t, tt, "Video call")
+	uitest.Click(t, tt, "Video call")
 	if video != 1 || changed != 2 {
 		t.Errorf("video %d changed %d", video, changed)
 	}
-	cues(t, before, sound.Tap, sound.Tap)
-	panics(t, "no status", func() {
-		render(func(c *ui.Context) { ChatHeader(c, "Ana", "", nil, ChatHeaderOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	status.Set("Away")
+	tt.Frame()
+	if !tt.HasExactText("Away") || !tt.Animating() {
+		t.Errorf("new status: animating %v, texts %q", tt.Animating(), tt.Texts())
+	}
+	const bad = `chat: ChatHeader "Ana" needs a name and a status`
+	rejects(t, bad, func() { ChatHeader("Ana", "", nil, ChatHeaderOptions{}) })
+	rejects(t, `chat: ChatHeader "" needs a name and a status`, func() { ChatHeader("", "Online", nil, ChatHeaderOptions{}) })
 }
 
 func TestChatWindow(t *testing.T) {
-	list := sample()
+	list := ui.NewSignalFunc(sample(), nil)
 	var sent []string
-	changed := 0
-	voice, attach := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		root, _, v, _, at := ChatWindow(c, "Ana Reyes", "Online", list, func(s string) { sent = append(sent, s) }, ChatWindowOptions{Height: 300})
-		if root.Changed() {
-			changed++
-		}
-		if v.Clicked() {
-			voice++
-		}
-		if at.Clicked() {
-			attach++
-		}
+	changed, voice, attach := 0, 0, 0
+	send := func(s string) { sent = append(sent, s) }
+	tt := uitest.Open(t, func() {
+		counts(ChatWindow("Ana Reyes", "Online", list, send, ChatWindowOptions{Height: 300,
+			Header: ChatHeaderOptions{OnVoice: func() { voice++ }}, Composer: ComposerOptions{OnAttach: func() { attach++ }}}), &changed)
 	}, 500, 600)
-	settles(t, tt, "window")
+	uitest.Rests(t, tt, "window")
 	if !tt.HasText("Online") || !tt.HasText("Morning!") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Message")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Message")
 	tt.Type("on my way")
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
 	if len(sent) != 1 || sent[0] != "on my way" || changed == 0 {
 		t.Fatalf("sent %q changed %d", sent, changed)
 	}
-	cues(t, before, sound.Send)
-	again := baseline()
-	click(t, tt, "Voice call")
+	uitest.Cues(t, before, sound.Send)
+	again := uitest.Baseline()
+	uitest.Click(t, tt, "Voice call")
 	if voice != 1 {
 		t.Errorf("voice %d", voice)
 	}
-	click(t, tt, "Attach")
+	uitest.Click(t, tt, "Attach")
 	if attach != 1 {
 		t.Errorf("attach %d", attach)
 	}
-	cues(t, again, sound.Tap, sound.Tap)
-	panics(t, "nil send", func() {
-		render(func(c *ui.Context) { ChatWindow(c, "Ana", "Online", list, nil, ChatWindowOptions{}) })
-	})
+	uitest.Cues(t, again, sound.Tap, sound.Tap)
+	add(tt, list, Message{ID: "d", Sender: "Ana", Text: "Great", At: now.Add(20 * time.Minute)})
+	if !tt.HasText("Great") {
+		t.Errorf("texts %q after a new message", tt.Texts())
+	}
+	const bad = "chat: ChatWindow needs a name, a status and a send func"
+	rejects(t, bad, func() { ChatWindow("Ana", "Online", list, nil, ChatWindowOptions{}) })
+	rejects(t, bad, func() { ChatWindow("Ana", "", list, send, ChatWindowOptions{}) })
+	rejects(t, "chat: ChatWindow messages need a sender, text and a time", func() { ChatWindow("Ana", "Online", []Message{{}}, send, ChatWindowOptions{}) })
+	rejects(t, "chat: ChatWindow sizes must be finite and not negative", func() { ChatWindow("Ana", "Online", list, send, ChatWindowOptions{Height: -1}) })
 }

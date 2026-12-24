@@ -6,44 +6,44 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// ChatHeaderOptions name the call buttons.
+// ChatHeaderOptions name the call buttons and hear them.
 type ChatHeaderOptions struct {
-	Voice, Video string
+	Voice, Video     string
+	OnVoice, OnVideo func()
 }
 
+var headerBase = s.Of(across, s.Gap(12), s.Padding(8, 12))
+
 // ChatHeader shows avatar, name, status and call buttons.
-func ChatHeader(c *ui.Context, name, status string, image *ui.Bitmap, o ChatHeaderOptions) (root, voice, video ui.Element) {
-	if name == "" || status == "" {
-		panic(fmt.Sprintf("chat: ChatHeader %q needs a name and a status", name))
-	}
+func ChatHeader[S ui.StringValue](name string, status S, image func() *ui.Bitmap, o ChatHeaderOptions) ui.Element {
+	state := filledText(status, fmt.Sprintf("chat: ChatHeader %q needs a name and a status", name), name)
 	def(&o.Voice, "Voice call")
 	def(&o.Video, "Video call")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Role(ui.RoleGroup).Label(name)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Children(func() {
-			display.Avatar(c, name, image)
-			ui.Column(c).Grow(1).Children(func() {
-				ui.Text(c, name).Bold().SingleLine()
-				kit.Muted(c, status).FontSize(t.Rem(0.8)).SingleLine().ContentTransition(ui.ContentTransition{})
-			})
-			voice = round(c, o.Voice, "phone")
-			video = round(c, o.Video, "video")
+	root := ui.Column().Style(filled).Role(ui.RoleGroup).Label(name)
+	call := func(label, glyphName, event string, fn func()) {
+		round(label, glyphName).OnClick(func() {
+			root.SetChanged()
+			sound.Play(sound.Tap)
+			kit.Log("ChatHeader", event)
+			if fn != nil {
+				fn()
+			}
 		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
+	}
+	return root.Children(func() {
+		ui.Box().BaseStyle(headerBase).Style(filled).Children(func() {
+			display.Avatar(name, image)
+			ui.Column().Style(flexible).Children(func() {
+				ui.Text(name).Style(bold, oneLine)
+				fading(state.Get).Style(muted, rem(0.8))
+			})
+			call(o.Voice, "phone", "voice", o.OnVoice)
+			call(o.Video, "video", "video", o.OnVideo)
+		})
+		ui.Box().Style(filled, s.Height(1), s.Background(s.Palette.Border))
 	})
-	if voice.Clicked() {
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("ChatHeader", "voice")
-	}
-	if video.Clicked() {
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("ChatHeader", "video")
-	}
-	return root, voice, video
 }

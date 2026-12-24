@@ -4,6 +4,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,10 +20,11 @@ type AdvancedSearchOptions struct {
 }
 
 // AdvancedSearch edits field, operator and value rules.
-func AdvancedSearch(c *ui.Context, fields []string, rules *[]Rule, o AdvancedSearchOptions) (root, search ui.Element) {
+func AdvancedSearch(fields []string, rules *ui.Signal[[]Rule], onSearch func(), o AdvancedSearchOptions) ui.Element {
 	if len(fields) == 0 || rules == nil {
 		panic("form: AdvancedSearch needs fields and rules")
 	}
+	needs("AdvancedSearch", "onSearch", onSearch)
 	if len(o.Operators) == 0 {
 		o.Operators = []string{"contains", "is", "is not", "starts with"}
 	}
@@ -32,39 +34,39 @@ func AdvancedSearch(c *ui.Context, fields []string, rules *[]Rule, o AdvancedSea
 	def(&o.Remove, "Remove rule")
 	def(&o.Add, "Add rule")
 	def(&o.Search, "Search")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(3))
-	ids := ui.Local(root, "rows", func() *rows { return &rows{} })
-	keys := (*ids).keys(len(*rules))
-	root.Children(func() {
-		gone := -1
-		for i, key := range keys {
-			r := &(*rules)[i]
-			ui.Row(c).Key(key).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Transition(rowMotion(c)).Children(func() {
-				edited(root, choice.Dropdown(c, o.FieldLabel, fields, &r.Field))
-				edited(root, choice.Dropdown(c, o.OpLabel, o.Operators, &r.Op))
-				edited(root, ui.TextInput(c, &r.Value).Label(o.ValueLabel).Grow(1))
-				if button.IconButton(c, o.Remove, "x").Clicked() {
-					gone = i
-				}
+	root, list := stack(s.Gap(12)), rowsOf(whole(rules))
+	return root.Children(func() {
+		list.each(func(key int, _ func() int, rule cell[Rule]) {
+			line().Style(sliding).Children(func() {
+				piece(root, rule, func(r *Rule) *string { return &r.Field }, func(v *ui.Signal[string]) ui.Element {
+					return choice.Dropdown(o.FieldLabel, fields, v)
+				})
+				piece(root, rule, func(r *Rule) *string { return &r.Op }, func(v *ui.Signal[string]) ui.Element {
+					return choice.Dropdown(o.OpLabel, o.Operators, v)
+				})
+				piece(root, rule, func(r *Rule) *string { return &r.Value }, func(v *ui.Signal[string]) ui.Element {
+					return ui.TextInput(v).Label(o.ValueLabel).Style(share)
+				})
+				button.IconButton(o.Remove, "x", func() {
+					list.drop(key)
+					root.SetChanged()
+					kit.Log("AdvancedSearch", "remove", "rules", list.count())
+				})
 			})
-		}
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			if button.Ghost(c, o.Add).Clicked() {
-				*rules = append(*rules, Rule{Field: fields[0], Op: o.Operators[0]})
-				(*ids).add()
-				root.SetChanged()
-				kit.Log("AdvancedSearch", "add", "rules", len(*rules))
-			}
-			ui.Box(c).Grow(1)
-			search = button.Solid(c, o.Search).Disabled(len(*rules) == 0)
 		})
-		if gone >= 0 {
-			*rules = append((*rules)[:gone], (*rules)[gone+1:]...)
-			(*ids).drop(gone)
-			root.SetChanged()
-			kit.Log("AdvancedSearch", "remove", "rules", len(*rules))
-		}
+		ui.Row().Style(filled, s.Gap(kit.Space(2))).Children(func() {
+			add := button.Ghost(o.Add, func() {
+				list.add(Rule{Field: fields[0], Op: o.Operators[0]})
+				root.SetChanged()
+				kit.Log("AdvancedSearch", "add", "rules", list.count())
+			})
+			ui.Box().Style(s.Grow(1))
+			some := func() bool { return len(rules.Get()) > 0 }
+			var search ui.Element
+			search = button.Solid(o.Search, func() {
+				onSearch()
+				handOn(search, add, some)
+			}).Disabled(func() bool { return !some() })
+		})
 	})
-	return root, search
 }

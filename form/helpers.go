@@ -2,53 +2,56 @@
 package form
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 var emailPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 
-// primary is an accent button whose cue its form plays.
-func primary(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1.5), t.Space(3.5)).Radius(t.Radius)).
-		TextColor(t.AccentText)
-	bg := t.Accent
-	if b.Pressed() {
-		bg = t.AccentPressed
-	} else if b.Hovered() {
-		bg = t.AccentHover
+// BaseStyle scales with the theme's spacing; Style stays fixed.
+var (
+	across = s.Of(s.Direction(s.Horizontal), s.Align(s.Center))
+	filled = s.Width(s.Fill)
+	share  = s.Of(s.Grow(1), s.MinWidth(0))
+	single = s.SingleLine(true)
+	small  = s.Of(s.Size(16, 16), s.NoShrink(true))
+	eased  = ui.Animate(&ui.Transition{Animation: ui.Snappy})
+	quick  = ui.Animation{Duration: 200 * time.Millisecond}
+
+	formBase = s.Gap(16)
+	cardBase = s.Of(s.Gap(16), s.Padding(24))
+	rowBase  = s.Of(across, s.Gap(8))
+	// swapped fades out as another takes its place.
+	swapped = s.Of(ui.Animate(&ui.Transition{Animation: quick}), s.Exit(s.Opacity(0)))
+	// sliding slides rows in and collapses them out.
+	sliding = s.Of(ui.Animate(&ui.Transition{Animation: quick, Opacity: true, Pose: true, Position: true}),
+		s.Enter(s.Y(-8), s.Opacity(0)), s.Exit(s.Collapse(true), s.Opacity(0)))
+)
+
+// needs panics on a nil value for the parameter what.
+func needs(component, what string, v any) {
+	if kit.IsNil(v) {
+		panic("form: " + component + " requires non-nil " + what)
 	}
-	return b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() { ui.Text(c, label).SingleLine() })
 }
 
-// plain is a quiet button; its form plays the cue.
-func plain(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius))
-	bg := t.Surface.Alpha(0)
-	if b.Hovered() {
-		bg = t.Surface
+// flag reads any on/off value.
+func flag[V ui.BoolValue](v V) func() bool {
+	switch x := any(v).(type) {
+	case func() bool:
+		return x
+	case ui.Reader[bool]:
+		return x.Get
 	}
-	return b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() { ui.Text(c, label).SingleLine() })
-}
-
-// cross is a remove button; its form plays the cue.
-func cross(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(t.Radius))
-	ink := t.TextMuted
-	if b.Hovered() {
-		ink = t.Danger
-	}
-	return b.TextColor(b.AnimateColor("ink", ink, ui.Snappy)).Children(func() {
-		ui.Icon(c, icon.Must("x")).Size(16, 16)
-	})
+	fixed := reflect.ValueOf(v).Bool()
+	return func() bool { return fixed }
 }
 
 // def sets an empty copy field to its English default.
@@ -61,69 +64,14 @@ func def(field *string, english string) {
 // blank reports whether s holds only spaces.
 func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
-// when is msg if bad, else empty.
-func when(bad bool, msg string) string {
-	if bad {
-		return msg
-	}
-	return ""
-}
-
-// edited marks root changed when e changed.
-func edited(root, e ui.Element) {
-	if e.Changed() {
-		root.SetChanged()
-	}
-}
-
-// entry is a FieldGroup whose problem shows once focus leaves.
-func entry(c *ui.Context, label, problem string, build func() ui.Element) ui.Element {
-	box := ui.Column(c).FillWidth()
-	left := ui.Local(box, "left", func() bool { return false })
-	was := ui.Local(box, "focused", func() bool { return false })
-	return box.Children(func() {
-		FieldGroup(c, label, FieldGroupOptions{Error: when(*left, problem)}, func() {
-			in := build()
-			if *was && !in.Focused() && !*left {
-				*left = true
-				c.AnimationFrame()
-			}
-			*was = in.Focused()
-		})
-	})
-}
-
-// rows keeps a stable key per row while n changes.
-type rows struct {
-	ids  []int
-	next int
-}
-
-// keys returns n row keys, renumbering after outside changes.
-func (r *rows) keys(n int) []int {
-	if len(r.ids) != n {
-		r.ids = r.ids[:0]
-		for range n {
-			r.ids = append(r.ids, r.next)
-			r.next++
+// when follows bad with msg, else empty.
+func when(bad func() bool, msg string) func() string {
+	return func() string {
+		if bad() {
+			return msg
 		}
+		return ""
 	}
-	return r.ids
-}
-
-// add appends a key for a new last row.
-func (r *rows) add() {
-	r.ids = append(r.ids, r.next)
-	r.next++
-}
-
-// drop removes row i's key.
-func (r *rows) drop(i int) { r.ids = append(r.ids[:i], r.ids[i+1:]...) }
-
-// rowMotion slides rows in and collapses them out.
-func rowMotion(c *ui.Context) ui.ElementTransition {
-	return ui.ElementTransition{Enter: &ui.Motion{Y: -c.Theme().Space(2)}, Exit: &ui.Motion{Collapse: true},
-		Position: true}
 }
 
 // unit is 1 when on, else 0.
@@ -134,29 +82,63 @@ func unit(on bool) float32 {
 	return 0
 }
 
-// bar is a bottom button row sliding up when shown.
-func bar(c *ui.Context, shown bool, lead func(), back, ahead string) (backButton, aheadButton ui.Element) {
-	t := c.Theme()
-	row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).
-		Background(t.Background).Border(1, t.Border).Disabled(!shown)
-	h := row.LayoutBounds().H
-	kit.Settle(c, row, []float32{h}, func() []float32 { return []float32{row.LayoutBounds().H} })
-	row.Translate(0, row.AnimateTo("slide", h*(1-unit(shown)), ui.Snappy))
-	row.Children(func() {
-		ui.Box(c).Grow(1).Children(lead)
-		backButton = plain(c, back)
-		aheadButton = primary(c, ahead)
+// stack is the full-width column a form stands in.
+func stack(base ...s.Attr) ui.Element { return ui.Column().BaseStyle(base...).Style(filled) }
+
+// line is a full-width row of controls.
+func line() ui.Element { return ui.Box().BaseStyle(rowBase).Style(filled) }
+
+// edited tells root as the user changes e.
+func edited(root, e ui.Element) ui.Element { return e.OnChange(func() { root.SetChanged() }) }
+
+// entry is a FieldGroup whose problem shows once focus leaves.
+func entry(label, problem string, bad func() bool, build func() ui.Element) (in ui.Element) {
+	left := ui.NewSignal(false)
+	FieldGroup(label, FieldGroupOptions{Error: when(func() bool { return left.Get() && bad() }, problem)}, func() {
+		in = build().OnFocus(func(on bool) {
+			if !on {
+				left.Set(true)
+			}
+		})
 	})
-	return backButton, aheadButton
+	return in
 }
 
-// take keeps the first dropped file and cues Drop.
-func take(root ui.Element, path *string, files []string, name string) {
-	if len(files) == 0 {
-		return
+// bar is a bottom row sliding up when shown.
+func bar(shown func() bool, lead, buttons func()) {
+	down := ui.AnimateTo(func() float32 { return 1 - unit(shown()) }, ui.Snappy)
+	row := ui.Box().BaseStyle(across, s.Gap(8), s.Padding(12, 16)).
+		Style(filled, s.NoShrink(true), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			ui.LivePose(func() s.Transform { return s.Transform{YPercent: 100 * down.Get()} }))
+	row.Disabled(func() bool { return !shown() }).Children(func() {
+		ui.Box().Style(s.Grow(1)).Children(lead)
+		buttons()
+	})
+}
+
+// takes keeps the first file dropped on root; cue Drop.
+func takes(root ui.Element, path *ui.Signal[string], name string) {
+	root.OnFileDrop(func(files []string) {
+		if len(files) == 0 {
+			return
+		}
+		if path.Peek() != files[0] {
+			path.Set(files[0])
+			root.SetChanged()
+		}
+		sound.Play(sound.Drop)
+		kit.Log(name, "dropped", "count", len(files))
+	})
+}
+
+// str reads any string value.
+func str[V ui.StringValue](v V) func() string {
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
 	}
-	*path = files[0]
-	root.SetChanged()
-	sound.Play(sound.Drop)
-	kit.Log(name, "dropped", "count", len(files))
+	fixed := reflect.ValueOf(v).String()
+	return func() string { return fixed }
 }

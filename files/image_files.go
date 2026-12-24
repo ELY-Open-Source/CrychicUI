@@ -40,9 +40,9 @@ func ImageFiles[V ui.ListValue[ImageFile]](label string, images V, selected *ui.
 				Style(boxLook, s.MinWidth(0), s.Radius(kit.Radius(1)))
 			pick(root, tile, selected, id, sound.Select, func() { kit.Log("ImageFiles", "selected", "index", all.Peek().place(id)) })
 			stagger(kit.Lift(kit.Press(tile))).Children(func() {
-				ui.Box().Style(filled).Children(func() {
+				ui.Box().Style(filled, s.AspectRatio(4.0/3)).Children(func() {
 					ui.Image(func() ui.ImageSource { return now.Get().Image }).Fit(ui.Cover).
-						Style(filled, s.AspectRatio(4.0/3), s.Radius(kit.Radius(1)))
+						Style(filled, s.Height(s.Fill), s.Radius(kit.Radius(1)))
 					k := ui.AnimateTo(func() float32 { return unit(on()) }, ui.Bouncy)
 					ui.Box().BaseStyle(center, s.Size(20, 20)).Style(badgeLook, s.Top(kit.Space(1.5)), s.Right(kit.Space(1.5)),
 						s.Scale(k.Get), s.Opacity(func() float32 { return min(1, k.Get()) })).Children(func() { mark("check", 12) })

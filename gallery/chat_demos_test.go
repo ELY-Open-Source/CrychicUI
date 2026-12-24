@@ -1,5 +1,3 @@
-//go:build demos_chat
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,7 +49,7 @@ func TestChatDemosLog(t *testing.T) {
 			if !ok {
 				return errNoText
 			}
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(r.Center())
 			tt.Frame()
 			return tt.Click("Copy")
 		}, "action copy"},
@@ -72,9 +71,10 @@ func TestChatDemosLog(t *testing.T) {
 			if !ok {
 				return errNoText
 			}
-			tt.Press(r.X+r.W/2, r.Y+r.H/2)
+			at := ui.Point{X: r.X + r.H/2, Y: r.Y + r.H/2}
+			tt.Press(at, 0)
 			tt.Frame()
-			tt.Release(r.X+r.W/2, r.Y+r.H/2)
+			tt.Release(at)
 			return nil
 		}, "recording true"},
 		"ChatHeader": {press("Voice call"), "voice call"},
@@ -106,7 +106,7 @@ func TestChatDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -123,5 +123,19 @@ func TestChatDemosLog(t *testing.T) {
 	}
 	if seen != len(acts)+len(quiet) {
 		t.Errorf("checked %d chat demos, want %d", seen, len(acts)+len(quiet))
+	}
+}
+
+// A second click must not add a twin.
+func TestOnlineBarDemoTakesTwoClicks(t *testing.T) {
+	var logs []string
+	tt := uitest.Open(t, func() { demoOnlineBar(func(s string) { logs = append(logs, s) }) }, 900, 700)
+	r := uitest.Find(t, tt, "Kai joins")
+	for range 2 {
+		tt.ClickAt(r.Center())
+		tt.Advance(time.Second)
+	}
+	if len(logs) != 1 || logs[0] != "2 online" {
+		t.Errorf("logs %q", logs)
 	}
 }

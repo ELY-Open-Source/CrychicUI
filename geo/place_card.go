@@ -6,17 +6,26 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Place is a spot; zero Rating hides the stars.
 type Place struct {
-	Name, Address, Icon, Hours string
-	At                         Point
-	Rating                     float64
-	Reviews                    int
-	Open                       bool
-	Photo                      *ui.Bitmap
+	ID, Name, Address, Icon, Hours string
+	At                             Point
+	Rating                         float64
+	Reviews                        int
+	Open                           bool
+	Photo                          *ui.Bitmap
+}
+
+// placeMark is a place's icon, a map pin by default.
+func placeMark(name string) string {
+	if name == "" {
+		return "map-pin"
+	}
+	return name
 }
 
 // checkPlace panics unless p is a named, real place.
@@ -31,54 +40,64 @@ func checkPlace(component string, p Place) {
 type PlaceCardOptions struct{ Open, Closed, Reviews string }
 
 // PlaceCard shows a place with its photo, rating and hours.
-func PlaceCard(c *ui.Context, p Place, o PlaceCardOptions) ui.Element {
+func PlaceCard(place func() Place, o PlaceCardOptions) ui.Element {
 	def(&o.Open, "Open")
 	def(&o.Closed, "Closed")
 	def(&o.Reviews, "(%s)")
-	def(&p.Icon, "map-pin")
-	checkPlace("PlaceCard", p)
-	t := c.Theme()
-	root := card(c).Clip().Role(ui.RoleGroup)
-	return root.Children(func() {
-		if p.Photo != nil {
-			c.Key("photo")
-			ui.Box(c).FillWidth().AspectRatio(2.4).Clip().Children(func() {
-				kit.Arrive(ui.Image(c, p.Photo).Fill().Fit(ui.Cover), ui.Pose{Scale: 1.08, Fade: 1}, 0)
-			})
-		}
-		c.Key("body")
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(4)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Start).Children(func() {
-				tile(c, p.Icon, t.Accent, t.Space(10))
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, p.Name).FontSize(t.Rem(0.95)).Bold().FillWidth().Wrap()
-					if p.Address != "" {
-						kit.Muted(c, p.Address).FontSize(t.Rem(0.76)).FillWidth().Wrap()
+	read := optional(place)
+	now := checked(func() Place {
+		p := read()
+		checkPlace("PlaceCard", p)
+		return p
+	})
+	grouped := number()
+	return card().Style(clip).Children(func() {
+		ui.Show(func() bool { return now.Get().Photo != nil }, func() {
+			ui.Box().Style(filled, clip, s.Height(s.Auto), s.AspectRatio(2.4)).Children(func() {
+				photo := ui.Image(func() ui.ImageSource {
+					if b := now.Get().Photo; b != nil {
+						return b
 					}
+					return nil
+				}).Fit(ui.Cover).Style(s.Size(s.Fill))
+				kit.Arrive(photo, kit.From{Scale: 1.08, Fade: 1}, 0)
+			})
+		})
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(16)).Style(filled).Children(func() {
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(12)).Style(filled).Children(func() {
+				tile(func() string { return placeMark(now.Get().Icon) }, always(s.Palette.Accent), 10)
+				ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+					ui.Text(func() string { return now.Get().Name }).Style(rem(0.95), bold, filled)
+					address := func() string { return now.Get().Address }
+					when(address, func() { kit.Muted(address).Style(rem(0.76), filled) })
 				})
 			})
-			if p.Rating > 0 {
-				ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strconv.FormatFloat(p.Rating, 'f', 1, 64)).FontSize(t.Rem(0.8)).Bold().Shrink(0).SingleLine()
-					rating(c, p.Rating, t.Space(3.5))
-					kit.Muted(c, fmt.Sprintf(o.Reviews, number(c, p.Reviews))).FontSize(t.Rem(0.74)).Grow(1).MinWidth(0).SingleLine()
+			ui.Show(func() bool { return now.Get().Rating > 0 }, func() {
+				ui.Box().BaseStyle(row, s.Gap(6)).Style(filled).Children(func() {
+					ui.Text(func() string { return strconv.FormatFloat(now.Get().Rating, 'f', 1, 64) }).
+						Style(rem(0.8), bold, kept, s.SingleLine(true))
+					rating(func() float64 { return now.Get().Rating }, 3.5)
+					kit.Muted(func() string { return fmt.Sprintf(o.Reviews, grouped(now.Get().Reviews)) }).
+						Style(rem(0.74), rest, s.SingleLine(true))
 				})
-			}
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				state, ink := o.Closed, t.Danger
-				if p.Open {
-					state, ink = o.Open, t.Success
-				}
-				c.Key(p.Open)
-				kit.Arrive(ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(2)).Radius(999).Background(ink.Alpha(0.12)),
-					ui.Pose{Scale: 0.9, Fade: 1}, 0).Children(func() {
-					ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Radius(999).Background(ink)
-					ui.Text(c, state).FontSize(t.Rem(0.72)).Bold().TextColor(ink).Shrink(0).MaxWidth(t.Space(30)).SingleLine()
+			})
+			ui.Box().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+				ui.DynamicOn(func() bool { return now.Get().Open }, func(open bool) {
+					state, ink := o.Closed, s.Palette.Danger
+					if open {
+						state, ink = o.Open, s.Palette.Success
+					}
+					chip := ui.Box().BaseStyle(badgeBase).Style(pill, s.Background(ink.Alpha(0.12)))
+					kit.Arrive(chip, kit.From{Scale: 0.9, Fade: 1}, 0).Children(func() {
+						ui.Box().BaseStyle(s.Size(6)).Style(pill, s.Background(ink))
+						capped(ui.Text(state), 30).Style(rem(0.72), bold, s.TextColor(ink))
+					})
 				})
-				if p.Hours != "" {
-					glyph(c, "clock", 12).TextColor(t.TextMuted)
-					kit.Muted(c, p.Hours).FontSize(t.Rem(0.74)).Grow(1).MinWidth(0).SingleLine()
-				}
+				hours := func() string { return now.Get().Hours }
+				when(hours, func() {
+					glyph("clock", 12).Style(muted)
+					kit.Muted(hours).Style(rem(0.74), rest, s.SingleLine(true))
+				})
 			})
 		})
 	})

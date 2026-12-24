@@ -3,9 +3,9 @@ package chat
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,39 +14,34 @@ type TranslateOptions struct {
 	Show, Hide string
 }
 
+var (
+	crossing = s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}}),
+		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+	toggleBase = s.Of(across, kept, s.Gap(4), s.Padding(2, 6))
+	toggleLook = s.Of(pill, muted, s.Hover(s.Background(s.Palette.Text.Alpha(0.08))))
+)
+
 // Translate toggles original and translation; it cross-fades.
-func Translate(c *ui.Context, original, translated string, showTranslation *bool, o TranslateOptions) ui.Element {
+func Translate(original, translated string, showTranslation *ui.Signal[bool], o TranslateOptions) ui.Element {
 	if original == "" || translated == "" || showTranslation == nil {
 		panic("chat: Translate needs an original, a translation and a toggle")
 	}
 	def(&o.Show, "Show translation")
 	def(&o.Hide, "Show original")
-	t := c.Theme()
-	root := shell(c, false)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	fade := ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
-	var toggle ui.Element
-	root.Children(func() {
-		text, key, label := original, "orig", o.Show
-		if *showTranslation {
-			text, key, label = translated, "trans", o.Hide
-		}
-		c.Key(key)
-		ui.Text(c, text).Wrap().Transition(fade)
-		ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-			toggle = kit.Press(ui.ButtonBase(c).Label(label).Tooltip(label).Row().Gap(t.Space(1)).AlignItems(ui.Center).
-				Padding(t.Space(0.5), t.Space(1.5)).Radius(999).TextColor(t.TextMuted))
-			toggle.Background(toggle.AnimateColor("bg", t.Text.Alpha(0.08*unit(toggle.Hovered())), ui.Snappy)).Children(func() {
-				ui.Icon(c, icon.Must("languages")).Size(16, 16)
-				ui.Text(c, label).FontSize(t.Rem(0.75)).SingleLine().ContentTransition(ui.ContentTransition{})
+	label := pick(showTranslation.Get, o.Hide, o.Show)
+	root := shell(false)
+	return kit.Arrive(root, rising, 0).Children(func() {
+		ui.Show(showTranslation, func() { ui.Text(translated).Style(crossing) }, func() { ui.Text(original).Style(crossing) })
+		ui.Box().BaseStyle(across, s.Justify(s.End)).Style(filled).Children(func() {
+			pressable(toggleBase, label, toggleLook).Tooltip(label).OnClick(func() {
+				showTranslation.Set(!showTranslation.Peek())
+				root.SetChanged()
+				sound.Play(sound.Toggle)
+				kit.Log("Translate", "translated", "on", showTranslation.Peek())
+			}).Children(func() {
+				glyph("languages")
+				fading(label).Style(rem(0.75))
 			})
 		})
 	})
-	if toggle.Clicked() {
-		*showTranslation = !*showTranslation
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("Translate", "translated", *showTranslation)
-	}
-	return root
 }

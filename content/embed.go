@@ -2,8 +2,8 @@ package content
 
 import (
 	"fmt"
-	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,23 +11,20 @@ import (
 type EmbedOptions struct{ Icon, Host string }
 
 // Embed frames embedded content under a titled bar.
-func Embed(c *ui.Context, title string, o EmbedOptions, body func()) ui.Element {
+func Embed(title string, o EmbedOptions, body func()) ui.Element {
 	def(&o.Icon, "app-window")
-	if strings.TrimSpace(title) == "" || body == nil {
+	if blank(title) || body == nil {
 		panic(fmt.Sprintf("content: Embed %q needs a title and a body", title))
 	}
-	t := c.Theme()
-	root := card(c).Clip().Role(ui.RoleGroup).Label(title)
-	return root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-			Background(t.SurfaceHover).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			glyph(c, o.Icon, 14).TextColor(t.Accent)
-			ui.Text(c, title).FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
+	return card().Style(clipped).Role(ui.RoleGroup).Label(title).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(barLook).Children(func() {
+			glyph(o.Icon, 14).Style(accented)
+			say(title, 0.8, bold, restLine)
 			if o.Host != "" {
-				ui.Text(c, o.Host).Font("monospace").FontSize(t.Rem(0.66)).TextColor(t.TextMuted).Padding(t.Space(0.25), t.Space(1.5)).
-					Radius(999).Background(t.Background).Shrink(0).MaxWidth(t.Space(36)).SingleLine()
+				say(o.Host, 0.66, mono, muted, pill, kept, line, s.Background(s.Palette.Background)).
+					BaseStyle(s.Padding(1, 6), s.MaxWidth(144))
 			}
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(4)).Children(body)
+		ui.Column().BaseStyle(s.Padding(16)).Style(filled).Children(body)
 	})
 }

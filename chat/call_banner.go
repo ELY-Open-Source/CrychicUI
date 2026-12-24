@@ -5,9 +5,9 @@ import (
 	"math"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,41 +16,34 @@ type CallBannerOptions struct {
 	Join, Leave string
 }
 
+var (
+	bannerBase = s.Of(across, s.Gap(12), s.Padding(8, 12))
+	bannerLook = s.Of(filled, bordered, surface)
+	beaconLook = s.Of(kept, pill, s.TextColor(s.Palette.Success), s.Background(s.Palette.Success.Alpha(0.15)))
+	joinBase   = s.Of(centered, kept, s.Padding(6, 12))
+	joinLook   = s.Of(pill, solid, s.Checked(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)))
+)
+
 // CallBanner is a "call in progress" bar with join.
-func CallBanner(c *ui.Context, title string, joined *bool, o CallBannerOptions) ui.Element {
+func CallBanner(title string, joined *ui.Signal[bool], o CallBannerOptions) ui.Element {
 	if title == "" || joined == nil {
 		panic(fmt.Sprintf("chat: CallBanner %q needs a title and joined", title))
 	}
 	def(&o.Join, "Join")
 	def(&o.Leave, "Leave")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-		Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Role(ui.RoleGroup).Label(title)
-	var btn ui.Element
-	root.Children(func() {
-		beacon := ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999).
-			Background(t.Success.Alpha(0.15)).TextColor(t.Success)
-		ph := float64(beacon.Loop("pulse", 1500*time.Millisecond, ui.Linear))
-		beacon.Opacity(0.6 + 0.4*float32(math.Sin(2*math.Pi*ph)))
-		beacon.Children(func() { ui.Icon(c, icon.Must("phone")).Size(16, 16) })
-		ui.Text(c, title).Bold().Grow(1).SingleLine()
-		label := o.Join
-		if *joined {
-			label = o.Leave
-		}
-		btn = kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1.5), t.Space(3)).Radius(999).Checked(*joined))
-		bg, fg := t.Accent.Mix(t.AccentHover, unit(btn.Hovered())), t.AccentText
-		if *joined {
-			bg, fg = t.SurfaceHover, t.Text
-		}
-		btn.Background(btn.AnimateColor("bg", bg, ui.Snappy)).TextColor(btn.AnimateColor("fg", fg, ui.Snappy)).
-			Children(func() { ui.Text(c, label).Bold().SingleLine().ContentTransition(ui.ContentTransition{}) })
+	label := pick(joined.Get, o.Leave, o.Join)
+	root := ui.Box().BaseStyle(bannerBase).Style(bannerLook, rounded()).Role(ui.RoleGroup).Label(title)
+	return root.Children(func() {
+		phase := looping(1500 * time.Millisecond)
+		ui.Box().BaseStyle(tileBase).Style(beaconLook, ui.LiveOpacity(func() float32 {
+			return 0.6 + 0.4*float32(math.Sin(2*math.Pi*float64(phase.Get())))
+		})).Children(func() { glyph("phone") })
+		ui.Text(title).Style(bold, restLine)
+		pressable(joinBase, label, joinLook).Checked(joined).OnClick(func() {
+			joined.Set(!joined.Peek())
+			root.SetChanged()
+			sound.Play(sound.Tap)
+			kit.Log("CallBanner", "joined", "on", joined.Peek())
+		}).Children(func() { fading(label).Style(bold) })
 	})
-	if btn.Clicked() {
-		*joined = !*joined
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("CallBanner", "joined", *joined)
-	}
-	return root
 }

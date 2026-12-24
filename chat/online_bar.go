@@ -5,43 +5,35 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // OnlineBar shows avatars of who is online; new ones pop.
-func OnlineBar(c *ui.Context, label string, names []string) ui.Element {
-	if label == "" || len(names) == 0 {
-		panic(fmt.Sprintf("chat: OnlineBar %q needs a label and names", label))
+func OnlineBar[V ui.ListValue[Member]](label string, people V) ui.Element {
+	bad := fmt.Sprintf("chat: OnlineBar %q needs a label and names", label)
+	read := kit.List[Member](people)
+	if label == "" || read == nil {
+		panic(bad)
 	}
-	seen := map[string]bool{}
-	for _, n := range names {
-		if n == "" || seen[n] {
-			panic(fmt.Sprintf("chat: OnlineBar %q names must be unique and not empty", label))
+	online := listed(read, memberID, fmt.Sprintf("chat: OnlineBar %q", label), func(all []Member) {
+		if len(all) == 0 {
+			panic(bad)
 		}
-		seen[n] = true
-	}
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(label)
-	known := ui.Local(root, "known", func() map[string]bool { return map[string]bool{} })
+		seen := map[string]bool{}
+		for _, m := range all {
+			if m.Name == "" || seen[m.Name] {
+				panic(fmt.Sprintf("chat: OnlineBar %q names must be unique and not empty", label))
+			}
+			seen[m.Name] = true
+		}
+	})
+	root := ui.Box().BaseStyle(across, s.Gap(4)).Style(hugged).Role(ui.RoleGroup).Label(label)
 	return root.Children(func() {
-		for _, n := range names {
-			c.Key(n)
-			_, was := (*known)[n]
-			row := ui.Box(c)
-			if *ui.Local(row, "fresh", func() bool { return !was }) {
-				kit.Arrive(row, ui.Pose{Scale: 0.5, Fade: 1}, 0)
-			}
-			row.Children(func() {
-				display.AvatarStatus(c, n, nil, display.PresenceOnline)
+		online.each(func(_ string, member func() Member) {
+			kit.Arrive(ui.Box(), kit.From{Scale: 0.5, Fade: 1}, 0).Children(func() {
+				display.AvatarStatus(func() string { return member().Name }, nil, func() display.PresenceStatus { return display.PresenceOnline })
 			})
-		}
-		for _, n := range names {
-			(*known)[n] = true
-		}
-		for n := range *known {
-			if !seen[n] {
-				delete(*known, n)
-			}
-		}
+		})
 	})
 }

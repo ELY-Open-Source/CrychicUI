@@ -6,34 +6,48 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// QuickReply is one chip of QuickReplies.
+type QuickReply struct{ ID, Text string }
+
+var (
+	repliesBase = s.Of(across, s.Wrap(true), s.Gap(6))
+	replyBase   = s.Of(across, kept, s.Padding(6, 12))
+	replyLook   = s.Of(pill, blushing, s.BorderWidth(1), s.BorderColor(s.Palette.Accent))
+)
+
 // QuickReplies are reply chips; the tapped one sends.
-func QuickReplies(c *ui.Context, label string, replies []string, chosen *int) ui.Element {
-	if label == "" || len(replies) == 0 || chosen == nil || *chosen < -1 || *chosen >= len(replies) {
-		panic(fmt.Sprintf("chat: QuickReplies %q needs a label, replies and a choice or -1", label))
+func QuickReplies[V ui.ListValue[QuickReply]](label string, replies V, sent *ui.Signal[string]) ui.Element {
+	bad := fmt.Sprintf("chat: QuickReplies %q needs a label, replies and a choice or -1", label)
+	read, id := kit.List[QuickReply](replies), func(r QuickReply) string { return r.ID }
+	if label == "" || read == nil || sent == nil {
+		panic(bad)
 	}
-	for _, r := range replies {
-		if r == "" {
-			panic(fmt.Sprintf("chat: QuickReplies %q replies must not be empty", label))
+	chips := listed(read, id, fmt.Sprintf("chat: QuickReplies %q", label), func(all []QuickReply) {
+		if len(all) == 0 || !offers(all, id, sent.Get()) {
+			panic(bad)
 		}
-	}
-	t := c.Theme()
-	root := ui.Row(c).Wrap().Gap(t.Space(1.5)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
-	return root.Children(func() {
-		for i, r := range replies {
-			c.Key(i)
-			b := kit.Press(ui.ButtonBase(c).Label(r).Padding(t.Space(1.5), t.Space(3)).Radius(999).Border(1, t.Accent).TextColor(t.Accent))
-			b.Background(b.AnimateColor("bg", t.Accent.Alpha(0.12*unit(b.Hovered())), ui.Snappy))
-			kit.Arrive(b, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*40*time.Millisecond)
-			b.Children(func() { ui.Text(c, r).SingleLine() })
-			if b.Clicked() {
-				*chosen = i
-				root.SetChanged()
-				sound.Play(sound.Send)
-				kit.Log("QuickReplies", "sent", "index", i)
+		for _, r := range all {
+			if r.Text == "" {
+				panic(fmt.Sprintf("chat: QuickReplies %q replies must not be empty", label))
 			}
 		}
+	})
+	root := ui.Box().BaseStyle(repliesBase).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		arrive := staggered(rising, 40*time.Millisecond)
+		chips.each(func(id string, reply func() QuickReply) {
+			text := func() string { return reply().Text }
+			arrive(pressable(replyBase, text, replyLook)).OnClick(func() {
+				// Every click sends, also the same reply again.
+				sent.Set(id)
+				root.SetChanged()
+				sound.Play(sound.Send)
+				kit.Log("QuickReplies", "sent", "index", chips.index(id))
+			}).Children(func() { ui.Text(text).Style(oneLine) })
+		})
 	})
 }

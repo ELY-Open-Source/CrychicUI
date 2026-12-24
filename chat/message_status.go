@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,37 +25,37 @@ type MessageStatusOptions struct {
 	Sending, Failed, Retry string
 }
 
+var (
+	retryBase = s.Of(across, kept, s.Gap(6), s.Padding(6, 12))
+	retryLook = s.Of(pill, danger, s.Hover(s.Background(s.Palette.Danger.Alpha(0.12))))
+)
+
 // MessageStatus shows a sending clock or a failed retry.
-func MessageStatus(c *ui.Context, state SendState, retry func(), o MessageStatusOptions) ui.Element {
-	if state >= sendStateCount || retry == nil {
-		panic(fmt.Sprintf("chat: MessageStatus state %d needs a retry func", state))
-	}
+func MessageStatus(state func() SendState, retry func(), o MessageStatusOptions) ui.Element {
+	need("MessageStatus", "state", state)
+	now := valid(state, func(v SendState) {
+		if v >= sendStateCount || retry == nil {
+			panic(fmt.Sprintf("chat: MessageStatus state %d needs a retry func", v))
+		}
+	})
 	def(&o.Sending, "Sending")
 	def(&o.Failed, "Failed")
 	def(&o.Retry, "Retry")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1)).AlignItems(ui.Center).Role(ui.RoleStatus)
-	if state == Sending {
-		root.Label(o.Sending).Tooltip(o.Sending).Children(func() {
-			ic := ui.Icon(c, icon.Must("clock-3")).Size(16, 16).TextColor(t.TextMuted)
-			ic.Rotate(360 * float32(ic.Loop("spin", 2*time.Second, ui.Linear)))
+	sending := func() bool { return now.Get() == Sending }
+	root := ui.Box().BaseStyle(across, s.Gap(4)).Style(hugged).Role(ui.RoleStatus).
+		Label(pick(sending, o.Sending, o.Failed)).Tooltip(pick(sending, o.Sending, ""))
+	return root.Children(func() {
+		ui.Show(sending, func() { glyph("clock-3").Style(muted, spinning(2*time.Second)) }, func() {
+			glyph("triangle-alert").Style(danger)
+			pressable(retryBase, o.Retry, retryLook).OnClick(func() {
+				retry()
+				root.SetChanged()
+				sound.Play(sound.Send)
+				kit.Log("MessageStatus", "retried")
+			}).Children(func() {
+				glyph("rotate-cw")
+				ui.Text(o.Retry).Style(bold, oneLine, rem(0.9))
+			})
 		})
-		return root
-	}
-	root.Label(o.Failed).Children(func() {
-		ui.Icon(c, icon.Must("triangle-alert")).Size(16, 16).TextColor(t.Danger)
-		btn := kit.Press(ui.ButtonBase(c).Label(o.Retry).Row().Gap(t.Space(1.5)).AlignItems(ui.Center).
-			Padding(t.Space(1.5), t.Space(3)).Radius(999).TextColor(t.Danger))
-		btn.Background(btn.AnimateColor("bg", t.Danger.Alpha(0.12*unit(btn.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("rotate-cw")).Size(16, 16)
-			ui.Text(c, o.Retry).FontSize(t.Rem(0.9)).Bold().SingleLine()
-		})
-		if btn.Clicked() {
-			retry()
-			root.SetChanged()
-			sound.Play(sound.Send)
-			kit.Log("MessageStatus", "retried")
-		}
 	})
-	return root
 }

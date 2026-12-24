@@ -20,26 +20,29 @@ type FeedbackFormOptions struct {
 }
 
 // FeedbackForm takes stars and a comment; Send enables once rated.
-func FeedbackForm(c *ui.Context, value *Feedback, o FeedbackFormOptions) (root, send ui.Element) {
+func FeedbackForm(value *ui.Signal[Feedback], onSend func(), o FeedbackFormOptions) ui.Element {
 	if value == nil {
 		panic("form: FeedbackForm needs a value")
 	}
+	needs("FeedbackForm", "onSend", onSend)
 	def(&o.Rating, "Rating")
 	def(&o.Comment, "Comment")
 	def(&o.Send, "Send feedback")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(4))
-	root.Children(func() {
-		FieldGroup(c, o.Rating, FieldGroupOptions{}, func() {
-			edited(root, choice.StarRating(c, o.Rating, &value.Rating, choice.StarRatingOptions{}))
+	root, all := stack(formBase), whole(value)
+	return root.Children(func() {
+		var stars ui.Element
+		FieldGroup(o.Rating, FieldGroupOptions{}, func() {
+			stars = piece(root, all, func(v *Feedback) *int { return &v.Rating }, func(v *ui.Signal[int]) ui.Element {
+				return choice.StarRating(o.Rating, v, choice.StarRatingOptions{})
+			})
 		})
-		FieldGroup(c, o.Comment, FieldGroupOptions{}, func() {
-			edited(root, ui.TextArea(c, &value.Comment).FillWidth().Lines(3, 6))
+		FieldGroup(o.Comment, FieldGroupOptions{}, func() {
+			piece(root, all, func(v *Feedback) *string { return &v.Comment }, area(3, 6))
 		})
-		send = primary(c, o.Send).Disabled(value.Rating == 0)
+		submits(o.Send, sound.Send, stars, func() bool { return value.Get().Rating != 0 }, func() {
+			v := value.Peek()
+			kit.Log("FeedbackForm", "send", "rating", v.Rating, "comment", len(v.Comment))
+			onSend()
+		})
 	})
-	if kit.Clicked(send, sound.Send) {
-		kit.Log("FeedbackForm", "send", "rating", value.Rating, "comment", len(value.Comment))
-	}
-	return root, send
 }

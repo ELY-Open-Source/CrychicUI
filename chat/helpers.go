@@ -1,12 +1,12 @@
-// Package chat holds message bubbles, lists and composers.
 package chat
 
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -14,12 +14,16 @@ import (
 
 // Message is one line of a conversation.
 type Message struct {
+	// ID stays the same for the life of a message.
+	ID           string
 	Sender, Text string
 	Mine         bool
 	At           time.Time
 }
 
-// sprintf writes a formatted string.
+func messageID(m Message) string { return m.ID }
+
+// sprintf keeps vet off formats that callers word.
 func sprintf(format string, args ...any) string { return fmt.Sprintf(format, args...) }
 
 // def fills an empty string with its default.
@@ -29,23 +33,17 @@ func def(s *string, d string) {
 	}
 }
 
-func unit(b bool) float32 {
-	if b {
-		return 1
+// need panics when a component's required value is nil.
+func need(component, what string, v any) {
+	if kit.IsNil(v) {
+		panic(fmt.Sprintf("chat: %s requires non-nil %s", component, what))
 	}
-	return 0
 }
 
-// finite reports whether v is a usable size.
-func finite(v float32) bool { return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) }
-
-// size panics on a bad size; zero becomes d.
-func size(component string, v *float32, d float32) {
-	if *v < 0 || !finite(*v) {
+// size panics on a bad size.
+func size(component string, v float32) {
+	if !(v >= 0 && v <= math.MaxFloat32) {
 		panic(fmt.Sprintf("chat: %s sizes must be finite and not negative", component))
-	}
-	if *v == 0 {
-		*v = d
 	}
 }
 
@@ -58,15 +56,31 @@ func messages(component string, list []Message) {
 	}
 }
 
-// shell is a bubble surface, accent for mine.
-func shell(c *ui.Context, mine bool) ui.Element {
-	t := c.Theme()
-	r := t.Radius * 2
-	b := ui.Column(c).MaxWidth(t.Space(80)).Padding(t.Space(2), t.Space(3)).Radius(r).Gap(t.Space(1))
-	if mine {
-		return b.AlignSelf(ui.End).Background(t.Accent).TextColor(t.AccentText)
+// valid follows read; check panics on a bad value.
+func valid[T comparable](read func() T, check func(T)) *ui.Memo[T] {
+	m := ui.NewMemo(func() T {
+		v := read()
+		check(v)
+		return v
+	})
+	m.Peek()
+	return m
+}
+
+// message follows a checked message.
+func message(component string, m func() Message) *ui.Memo[Message] {
+	need(component, "message", m)
+	return valid(m, func(v Message) { messages(component, []Message{v}) })
+}
+
+// pick follows on with one of two values.
+func pick[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
+		}
+		return no
 	}
-	return b.AlignSelf(ui.Start).Background(t.Surface).Border(1, t.Border)
 }
 
 // clock writes d as m:ss.
@@ -75,17 +89,36 @@ func clock(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
-// when writes a time as a short local clock.
-func when(c *ui.Context, at time.Time) string {
-	return i18n.FormatDate(c.Region().FormatLocale(c.Locale()), at, i18n.DateOptions{Time: i18n.ShortStyle})
+// dates writes times for the window's language and region.
+func dates(o i18n.DateOptions) func(at time.Time) string {
+	c := ui.Current()
+	return func(at time.Time) string { return i18n.FormatDate(c.Region().Get().FormatLocale(c.Locale()), at, o) }
 }
 
-// round is an icon button; the caller plays its cue.
-func round(c *ui.Context, name, glyph string) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999))
-	b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy))
-	return b.Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{})
+// hours writes times as a short local clock.
+func hours() func(at time.Time) string { return dates(i18n.DateOptions{Time: i18n.ShortStyle}) }
+
+// when follows a time as a short local clock.
+func when(at time.Time) func() string {
+	write := hours()
+	return func() string { return write(at) }
+}
+
+// filledText follows text; it or a fixed one empty panics.
+func filledText[V ui.StringValue](text V, bad string, fixed ...string) *ui.Memo[string] {
+	if kit.IsNil(text) || slices.Contains(fixed, "") {
+		panic(bad)
+	}
+	read := func() string { return reflect.ValueOf(text).String() }
+	switch x := any(text).(type) {
+	case func() string:
+		read = x
+	case ui.Reader[string]:
+		read = x.Get
+	}
+	return valid(read, func(v string) {
+		if v == "" {
+			panic(bad)
+		}
 	})
 }

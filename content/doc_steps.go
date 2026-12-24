@@ -3,49 +3,54 @@ package content
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // DocStep is a numbered step's title and text.
-type DocStep struct{ Title, Text string }
+type DocStep struct{ ID, Title, Text string }
+
+var (
+	stepBadge = s.Of(centered, s.Size(28))
+	stepLook  = s.Of(pill, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+)
 
 // DocSteps are numbered steps joined by a line.
-func DocSteps(c *ui.Context, steps []DocStep) ui.Element {
+func DocSteps(steps []DocStep) ui.Element {
 	if len(steps) == 0 || len(steps) > 20 {
 		panic(fmt.Sprintf("content: DocSteps needs 1 to 20 steps, got %d", len(steps)))
 	}
-	for _, s := range steps {
-		if strings.TrimSpace(s.Title) == "" {
+	for _, st := range steps {
+		if blank(st.Title) {
 			panic("content: DocSteps step needs a title")
 		}
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Role(ui.RoleList)
-	root.Children(func() {
-		for i, s := range steps {
-			c.Key(i)
-			row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch)
-			kit.Stagger(c, root, row, i).Children(func() {
-				ui.Column(c).Shrink(0).AlignItems(ui.Center).Children(func() {
-					n := ui.Box(c).Size(t.Space(7), t.Space(7)).Center().Radius(999).Background(t.Accent).TextColor(t.AccentText)
-					kit.Arrive(n, ui.Pose{Scale: 0.6, Fade: 1}, 0).Children(func() {
-						ui.Text(c, strconv.Itoa(i+1)).FontSize(t.Rem(0.78)).Bold()
-					})
+	unique("DocSteps", column(steps, func(st DocStep) string { return st.ID }))
+	return ui.Column().Style(filled).Role(ui.RoleList).Children(func() {
+		arrive := kit.Stagger()
+		for i, st := range steps {
+			arrive(ui.Box().BaseStyle(evenly, s.Gap(12)).Style(filled)).Children(func() {
+				ui.Column().Style(kept, s.Align(s.Center)).Children(func() {
+					kit.Arrive(ui.Box().BaseStyle(stepBadge).Style(stepLook), kit.From{Scale: 0.6, Fade: 1}, 0).
+						Children(func() { say(strconv.Itoa(i+1), 0.78, bold) })
 					if i < len(steps)-1 {
-						ui.Box(c).Width(1).Grow(1).MinHeight(t.Space(4)).Background(t.Border)
+						rail()
 					}
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Padding(t.Space(1), 0, t.Space(5), 0).Children(func() {
-					ui.Text(c, s.Title).FontSize(t.Rem(0.9)).Bold().FillWidth().Wrap()
-					if s.Text != "" {
-						kit.Muted(c, s.Text).FontSize(t.Rem(0.82)).LineHeight(1.55).FillWidth().Wrap()
+				ui.Column().BaseStyle(s.Gap(4), s.Padding(4, 0, 20, 0)).Style(flexible).Children(func() {
+					say(st.Title, 0.9, bold, filled)
+					if st.Text != "" {
+						mute(st.Text, 0.82, filled, s.LineHeight(1.55))
 					}
 				})
 			})
 		}
 	})
-	return root
+}
+
+// rail is the line down to the next step.
+func rail() {
+	ui.Box().BaseStyle(s.MinHeight(16)).Style(s.Width(1), s.Grow(1), s.Background(s.Palette.Border))
 }

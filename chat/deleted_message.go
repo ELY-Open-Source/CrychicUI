@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,16 +11,18 @@ type DeletedMessageOptions struct {
 	Text string
 }
 
+var deletedBase = s.Of(across, s.Gap(6), s.Padding(8, 12))
+
 // DeletedMessage is a "Message deleted" placeholder; fades in.
-func DeletedMessage(c *ui.Context, o DeletedMessageOptions) ui.Element {
+func DeletedMessage(o DeletedMessageOptions) ui.Element {
 	def(&o.Text, "Message deleted")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-		Radius(t.Radius * 2).TextColor(t.TextMuted).Role(ui.RoleStatus).Label(o.Text)
-	root.Draw(kit.Inside(t.Radius*2, func(p *ui.Painter, r ui.Rect) { p.StrokeDashed(r, t.Border, t.Radius*2, 1) }))
-	kit.Arrive(root, ui.Pose{Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Icon(c, icon.Must("ban")).Size(16, 16)
-		ui.Text(c, o.Text).Italic().FontSize(t.Rem(0.9))
+	root := ui.Box().BaseStyle(deletedBase).Style(hugged, muted, s.Radius(kit.Radius(2))).Role(ui.RoleStatus).Label(o.Text)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		radius := p.Theme().Radius * 2
+		kit.Inside(radius, func(p *ui.Painter, r ui.Rect) { p.StrokeDashed(r, s.Palette.Border, radius, 1) })(p, r)
+	})
+	return kit.Arrive(root, fadingIn, 0).Children(func() {
+		glyph("ban")
+		ui.Text(o.Text).Style(italic, rem(0.9))
 	})
 }

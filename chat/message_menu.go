@@ -6,7 +6,20 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+// MessageAction is what a MessageMenu asks for.
+type MessageAction uint8
+
+// Message actions.
+const (
+	MessageNone MessageAction = iota
+	MessageReply
+	MessageCopy
+	MessageEdit
+	MessageDelete
 )
 
 // MessageMenuOptions name the four actions.
@@ -14,43 +27,44 @@ type MessageMenuOptions struct {
 	Reply, Copy, Edit, Delete string
 }
 
+var (
+	menuRoot = s.Of(s.MinWidth(124), s.Padding(20, 0, 0, 0))
+	menuBase = s.Of(across, s.Gap(2), s.Padding(2))
+	menuLook = s.Of(s.Position(s.Absolute), s.Top(0), s.InsetEnd(0), bordered, floating, s.Background(s.Palette.Background),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond}}),
+		s.Enter(s.Y(4), s.Opacity(0)), s.Exit(s.Y(4), s.Opacity(0)))
+	toolBase = s.Of(centered, kept, s.Size(28))
+)
+
 // MessageMenu shows reply, copy, edit and delete over hovered content.
-func MessageMenu(c *ui.Context, label string, chosen *int, o MessageMenuOptions, content func()) ui.Element {
-	if label == "" || chosen == nil || content == nil {
+func MessageMenu(label string, action *ui.Signal[MessageAction], o MessageMenuOptions, content func()) ui.Element {
+	if label == "" || action == nil || content == nil {
 		panic(fmt.Sprintf("chat: MessageMenu %q needs a label, a choice and content", label))
 	}
 	def(&o.Reply, "Reply")
 	def(&o.Copy, "Copy")
 	def(&o.Edit, "Edit")
 	def(&o.Delete, "Delete")
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start).Padding(t.Space(5), 0, 0, 0).MinWidth(t.Space(31)).Role(ui.RoleGroup).Label(label)
-	shown := root.Hovered()
-	names := [4]string{o.Reply, o.Copy, o.Edit, o.Delete}
-	glyphs := [4]string{"reply", "copy", "pencil", "trash-2"}
-	root.Children(func() {
+	shown := ui.NewSignal(false)
+	root := ui.Box().BaseStyle(menuRoot).Style(hugged).Role(ui.RoleGroup).Label(label).OnHover(shown.Set)
+	tool := func(name, glyphName string, does MessageAction, look ...s.Attr) {
+		pressable(toolBase, name, hovering, rounded()).Style(look...).Tooltip(name).OnClick(func() {
+			// Every click is an action, also the same one again.
+			action.Set(does)
+			root.SetChanged()
+			sound.Play(sound.Tap)
+			kit.Log("MessageMenu", "chosen", "action", does)
+		}).Children(func() { glyph(glyphName) })
+	}
+	return root.Children(func() {
 		content()
-		if !shown {
-			return
-		}
-		menu := ui.Row(c).Key("menu").Absolute().Top(0).End(0).Gap(t.Space(0.5)).Padding(t.Space(0.5)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 4, 12, 0, kit.Shade(0.12)).FocusGroup(ui.Horizontal).
-			Role(ui.RoleToolbar).Transition(ui.ElementTransition{Duration: 140 * time.Millisecond, Enter: &ui.Motion{Y: 4}, Exit: &ui.Motion{Y: 4}})
-		menu.Children(func() {
-			for i, name := range names {
-				c.Key(i)
-				b := round(c, name, glyphs[i]).Size(t.Space(7), t.Space(7)).Radius(t.Radius)
-				if i == 3 {
-					b.TextColor(t.Danger)
-				}
-				if b.Clicked() {
-					*chosen = i
-					root.SetChanged()
-					sound.Play(sound.Tap)
-					kit.Log("MessageMenu", "chosen", "index", i)
-				}
-			}
+		ui.Show(shown, func() {
+			ui.Box().BaseStyle(menuBase).Style(menuLook, rounded()).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Children(func() {
+				tool(o.Reply, "reply", MessageReply)
+				tool(o.Copy, "copy", MessageCopy)
+				tool(o.Edit, "pencil", MessageEdit)
+				tool(o.Delete, "trash-2", MessageDelete, danger)
+			})
 		})
 	})
-	return root
 }

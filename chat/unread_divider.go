@@ -3,27 +3,22 @@ package chat
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var passing = ui.Animate(&ui.Transition{Animation: ui.Smooth})
+
 // UnreadDivider is a "new messages" line that fades.
-func UnreadDivider(c *ui.Context, label string) ui.Element {
+func UnreadDivider(label string) ui.Element {
 	if label == "" {
 		panic("chat: UnreadDivider needs a label")
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center)
-	since := ui.Local(root, "since", func() time.Time { return c.Now() })
-	fade := float32(1)
-	if left := 3*time.Second - c.Now().Sub(*since); left <= 0 {
-		fade = 0
-	} else {
-		c.After(left)
-	}
-	root.Opacity(root.AnimateTo("fade", fade, ui.Smooth))
-	return root.Children(func() {
-		ui.Box(c).Grow(1).Height(1).Background(t.Accent.Alpha(0.4))
-		ui.Text(c, label).FontSize(t.Rem(0.8)).Bold().TextColor(t.Accent).SingleLine()
-		ui.Box(c).Grow(1).Height(1).Background(t.Accent.Alpha(0.4))
+	seen := ui.NewSignal(false)
+	ui.OnCleanup(ui.Current().After(3*time.Second, func() { seen.Set(true) }))
+	return ui.Box().BaseStyle(dividerBase).Style(filled, passing, s.When(seen, s.Opacity(0))).Children(func() {
+		rule(s.Palette.Accent.Alpha(0.4))
+		ui.Text(label).Style(bold, accent, oneLine, rem(0.8))
+		rule(s.Palette.Accent.Alpha(0.4))
 	})
 }

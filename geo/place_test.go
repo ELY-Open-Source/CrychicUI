@@ -1,23 +1,20 @@
 package geo
 
 import (
+	"math"
 	"testing"
+	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCoordinatesEdits(t *testing.T) {
-	at := studio
-	changes := 0
-	var copied bool
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		r, copy := Coordinates(c, &at, CoordinatesOptions{})
-		if r.Changed() {
-			changes++
-		}
-		copied = copied || copy.Clicked()
-	}), 520, 500)
+	at := ui.NewSignal(studio)
+	changes, copied := 0, false
+	tt := open(t, func() {
+		Coordinates(at, CoordinatesOptions{OnCopy: func() { copied = true }}).OnChange(func() { changes++ })
+	}, 520, 500)
 	settles(t, tt)
 	if !exact(tt, "37°45′36″N") || !exact(tt, "122°24′53″W") {
 		t.Fatalf("coordinate texts %q", tt.Texts())
@@ -27,15 +24,15 @@ func TestCoordinatesEdits(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("95")
 	tt.Frame()
-	if at != studio || !exact(tt, "Enter a number from -85 to 85") {
-		t.Errorf("an out-of-range latitude changed the point to %v: %q", at, tt.Texts())
+	if at.Peek() != studio || changes != 0 || !exact(tt, "Enter a number from -85 to 85") {
+		t.Errorf("an out-of-range latitude changed the point to %v: %q", at.Peek(), tt.Texts())
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("-33.8688")
 	tt.Frame()
 	settles(t, tt)
-	if at.Lat != -33.8688 || at.Lng != studio.Lng || !exact(tt, "33°52′08″S") {
-		t.Errorf("valid latitude gave %v, %q", at, tt.Texts())
+	if got := at.Peek(); got.Lat != -33.8688 || got.Lng != studio.Lng || !exact(tt, "33°52′08″S") {
+		t.Errorf("valid latitude gave %v, %q", got, tt.Texts())
 	}
 	if exact(tt, "Enter a number from -85 to 85") || changes == 0 {
 		t.Errorf("error stayed or no change reported (%d)", changes)
@@ -47,43 +44,43 @@ func TestCoordinatesEdits(t *testing.T) {
 		t.Errorf("clipboard %q, texts %q", tt.Clipboard(), tt.Texts())
 	}
 	// An outside point rewrites the fields and clears Copied.
-	at = Point{Lat: 51.5074, Lng: -0.1278}
+	changes = 0
+	at.Set(Point{Lat: 51.5074, Lng: -0.1278})
 	tt.Frame()
 	tt.Frame()
-	if exact(tt, "Copied") || !exact(tt, "51°30′27″N") {
+	if exact(tt, "Copied") || !exact(tt, "51°30′27″N") || changes != 0 {
 		t.Errorf("outside change left %q", tt.Texts())
 	}
 	// The field holds the new latitude; a digit extends it.
 	lat := rectOf(t, tt, "Latitude")
-	tt.Press(lat.X+20, lat.Y+lat.H+18)
-	tt.Release(lat.X+20, lat.Y+lat.H+18)
+	tt.ClickAt(ui.Point{X: lat.X + 20, Y: lat.Y + lat.H + 18})
 	tt.Frame()
 	tt.Key(0, ui.KeyEnd)
 	tt.Type("1")
 	tt.Frame()
-	if at.Lat != 51.50741 {
-		t.Errorf("typing after an outside change gave latitude %v", at.Lat)
+	if at.Peek().Lat != 51.50741 || changes != 1 {
+		t.Errorf("typing after an outside change gave latitude %v, %d changes", at.Peek().Lat, changes)
 	}
 }
 
 func regionCountries() []Country {
 	return []Country{
-		{Name: "United States", Regions: []string{"California", "Oregon", "Washington"}},
-		{Name: "Canada", Regions: []string{"British Columbia", "Ontario"}},
+		{ID: "us", Name: "United States", Regions: []string{"California", "Oregon", "Washington"}},
+		{ID: "ca", Name: "Canada", Regions: []string{"British Columbia", "Ontario"}},
 	}
 }
 
 func TestRegionSelectPicks(t *testing.T) {
-	country, region := "United States", "California"
-	countries := regionCountries()
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		RegionSelect(c, countries, &country, &region, RegionSelectOptions{})
-	}), 520, 600)
+	country, region := ui.NewSignal("us"), ui.NewSignal("California")
+	countries, changes := regionCountries(), 0
+	tt := open(t, func() {
+		RegionSelect(countries, country, region, RegionSelectOptions{}).OnChange(func() { changes++ })
+	}, 520, 600)
 	settles(t, tt)
 	before := baseline()
 	click(t, tt, "Oregon")
-	if region != "Oregon" {
-		t.Fatalf("region %q", region)
+	if region.Peek() != "Oregon" || changes != 1 {
+		t.Fatalf("region %q, %d changes", region.Peek(), changes)
 	}
 	cues(t, before, sound.Select)
 	before = baseline()
@@ -93,8 +90,8 @@ func TestRegionSelectPicks(t *testing.T) {
 	click(t, tt, "United States")
 	settles(t, tt)
 	click(t, tt, "Canada")
-	if country != "Canada" || region != "" {
-		t.Errorf("country %q region %q after switching", country, region)
+	if country.Peek() != "ca" || region.Peek() != "" || changes != 2 {
+		t.Errorf("country %q region %q after switching, %d changes", country.Peek(), region.Peek(), changes)
 	}
 	cues(t, before, sound.Open, sound.Select)
 	settles(t, tt)
@@ -104,76 +101,78 @@ func TestRegionSelectPicks(t *testing.T) {
 }
 
 func TestRegionSelectRejects(t *testing.T) {
-	country, region := "United States", "Ontario"
-	panics(t, "not in", func(c *ui.Context) { RegionSelect(c, regionCountries(), &country, &region, RegionSelectOptions{}) })
-	country, region = "Atlantis", ""
-	panics(t, "listed country", func(c *ui.Context) { RegionSelect(c, regionCountries(), &country, &region, RegionSelectOptions{}) })
-	country = "Canada"
-	panics(t, "repeated", func(c *ui.Context) {
-		RegionSelect(c, []Country{{Name: "Canada", Regions: []string{"Ontario", "Ontario"}}}, &country, &region, RegionSelectOptions{})
+	country, region := ui.NewSignal("us"), ui.NewSignal("Ontario")
+	panics(t, "not in", func() { RegionSelect(regionCountries(), country, region, RegionSelectOptions{}) })
+	country, region = ui.NewSignal("atlantis"), ui.NewSignal("")
+	panics(t, "listed country", func() { RegionSelect(regionCountries(), country, region, RegionSelectOptions{}) })
+	country = ui.NewSignal("ca")
+	panics(t, "repeated", func() {
+		RegionSelect([]Country{{ID: "ca", Name: "Canada", Regions: []string{"Ontario", "Ontario"}}}, country, region, RegionSelectOptions{})
 	})
 }
 
 func TestRegionSelectKeepsIdentity(t *testing.T) {
-	country, region := "United States", ""
-	countries := regionCountries()
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		RegionSelect(c, countries, &country, &region, RegionSelectOptions{})
-	}), 520, 600)
+	country, region := ui.NewSignal("us"), ui.NewSignal("")
+	countries := listOf(regionCountries()...)
+	tt := open(t, func() {
+		RegionSelect(countries, country, region, RegionSelectOptions{})
+	}, 520, 600)
 	settles(t, tt)
-	regions := countries[0].Regions
-	swapUnderPress(t, tt, "Oregon", func() { regions[0], regions[1] = regions[1], regions[0] })
-	if region == "California" {
+	swapUnderPress(t, tt, "Oregon", func() {
+		next := regionCountries()
+		next[0].Regions[0], next[0].Regions[1] = next[0].Regions[1], next[0].Regions[0]
+		countries.Set(next)
+	})
+	if region.Peek() == "California" {
 		t.Error("the region that slid under the pointer was picked")
 	}
 }
 
 func locatorStores() []Store {
 	return []Store{
-		{Name: "Riverbend Mission", Address: "2125 Bryant St", At: studio, Open: true},
-		{Name: "Riverbend Dogpatch", Address: "901 Minnesota St", At: Point{Lat: 37.7576, Lng: -122.3880}},
+		{ID: "mission", Name: "Riverbend Mission", Address: "2125 Bryant St", At: studio, Open: true},
+		{ID: "dogpatch", Name: "Riverbend Dogpatch", Address: "901 Minnesota St", At: Point{Lat: 37.7576, Lng: -122.3880}},
 	}
 }
 
 func TestStoreLocatorPicks(t *testing.T) {
-	picked := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		StoreLocator(c, locatorStores(), &picked, StoreLocatorOptions{From: &studio})
-	}), 520, 700)
+	picked, changes := ui.NewSignal(""), 0
+	tt := open(t, func() {
+		StoreLocator(locatorStores(), picked, StoreLocatorOptions{From: always(studio)}).OnChange(func() { changes++ })
+	}, 520, 700)
 	settles(t, tt)
 	if !exact(tt, "0 m") || !exact(tt, "Closed") {
 		t.Errorf("store texts %q", tt.Texts())
 	}
 	before := baseline()
 	click(t, tt, "Riverbend Dogpatch")
-	if picked != "Riverbend Dogpatch" {
-		t.Fatalf("picked %q", picked)
+	if picked.Peek() != "dogpatch" || changes != 1 {
+		t.Fatalf("picked %q, %d changes", picked.Peek(), changes)
 	}
 	cues(t, before, sound.Select)
-	if !tt.FramePending() {
+	if !moving(tt) {
 		t.Error("the map did not move to the picked store")
 	}
 	before = baseline()
 	settles(t, tt)
 	click(t, tt, "Riverbend Dogpatch")
 	cues(t, before)
-	picked = "Riverbend Oakland"
-	panics(t, "no store", func(c *ui.Context) { StoreLocator(c, locatorStores(), &picked, StoreLocatorOptions{}) })
+	panics(t, "no store", func() { StoreLocator(locatorStores(), ui.NewSignal("oakland"), StoreLocatorOptions{}) })
 }
 
 func TestDeliveryTrackerProgress(t *testing.T) {
-	progress := 0.3
+	progress := ui.NewSignal(0.3)
 	route := []Point{{Lat: 37.7650, Lng: -122.4190}, {Lat: 37.7625, Lng: -122.4150}, studio}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		DeliveryTracker(c, route, progress, DeliveryTrackerOptions{Courier: "Lucas Martin", Minutes: 10})
-	}), 520, 600)
+	tt := open(t, func() {
+		DeliveryTracker(route, progress, DeliveryTrackerOptions{Courier: "Lucas Martin", Minutes: always(10)})
+	}, 520, 600)
 	settles(t, tt)
 	if !exact(tt, "Arriving in 10 min") {
 		t.Fatalf("tracker texts %q", tt.Texts())
 	}
-	progress = 1
+	progress.Set(1)
 	tt.Frame()
-	tt.Advance(100 * 1e6)
+	tt.Advance(100 * time.Millisecond)
 	mid := tt.Image()
 	settles(t, tt)
 	if !exact(tt, "Delivered") {
@@ -193,74 +192,68 @@ func TestDeliveryTrackerProgress(t *testing.T) {
 	if same {
 		t.Error("the courier jumped instead of moving")
 	}
-	panics(t, "progress", func(c *ui.Context) {
-		DeliveryTracker(c, route, 1.5, DeliveryTrackerOptions{Courier: "Lucas Martin"})
+	panics(t, "progress", func() {
+		DeliveryTracker(route, 1.5, DeliveryTrackerOptions{Courier: "Lucas Martin"})
 	})
 }
 
 func TestGeofenceSlides(t *testing.T) {
-	radius := 500.0
+	radius := ui.NewSignal(500.0)
 	changes := 0
-	tt := ui.NewTester(padded(within(420, func(c *ui.Context) {
-		if Geofence(c, studio, &radius, GeofenceOptions{}).Changed() {
-			changes++
-		}
-	})), 520, 600)
+	tt := open(t, within(420, func() {
+		Geofence(always(studio), radius, GeofenceOptions{}).OnChange(func() { changes++ })
+	}), 520, 600)
 	settles(t, tt)
 	lo := rectOf(t, tt, "100 m")
 	hi := rectOf(t, tt, "2.0 km")
 	before := baseline()
 	x, y := (lo.X+lo.W+hi.X)/2, lo.Y+lo.H/2
-	tt.Press(x, y)
-	tt.Release(x, y)
-	tt.Frame()
-	if radius <= 900 || radius >= 1200 || changes == 0 {
-		t.Errorf("halfway press gave radius %v, %d changes", radius, changes)
+	press(tt, x, y)
+	release(tt, x, y)
+	got := radius.Peek()
+	if got <= 900 || got >= 1200 || math.Mod(got, 50) != 0 || changes != 1 {
+		t.Errorf("halfway press gave radius %v, %d changes", got, changes)
 	}
 	cues(t, before, sound.Tick)
 	var u Units
 	u.fill()
-	if !exact(tt, span(radius, false, u)) {
+	if !exact(tt, span(got, false, u)) {
 		t.Errorf("radius text missing: %q", tt.Texts())
 	}
-	panics(t, "radius", func(c *ui.Context) { r := 50.0; Geofence(c, studio, &r, GeofenceOptions{}) })
-	panics(t, "steps", func(c *ui.Context) { r := 500.0; Geofence(c, studio, &r, GeofenceOptions{Step: 0.01}) })
+	panics(t, "radius", func() { Geofence(always(studio), ui.NewSignal(50.0), GeofenceOptions{}) })
+	panics(t, "steps", func() { Geofence(always(studio), ui.NewSignal(500.0), GeofenceOptions{Step: 0.01}) })
 }
 
 func TestElevationTotalsAndHover(t *testing.T) {
 	samples := []float64{100, 150, 120, 180}
-	tt := ui.NewTester(padded(within(420, func(c *ui.Context) {
-		Elevation(c, samples, 5400, ElevationOptions{})
-	})), 520, 600)
+	tt := open(t, within(420, func() {
+		Elevation(samples, 5400, ElevationOptions{})
+	}), 520, 600)
 	settles(t, tt)
-	for _, s := range []string{"+110 m", "−30 m", "High 180 m", "Low 100 m", "5.4 km"} {
-		if !exact(tt, s) {
-			t.Errorf("missing %q in %q", s, tt.Texts())
-		}
-	}
+	expect(t, tt, "+110 m", "−30 m", "High 180 m", "Low 100 m", "5.4 km")
 	read := rectOf(t, tt, "High 180 m")
 	head := rectOf(t, tt, "Elevation")
 	// The chart sits between the heading and the readout.
 	y := (head.Y + head.H + read.Y) / 2
-	tt.Move(read.X+(420-32)*1.5/4, y)
+	tt.MoveTo(ui.Point{X: read.X + (420-32)*1.5/4, Y: y})
 	tt.Frame()
 	if !exact(tt, "150 m at 1.8 km") {
 		t.Errorf("hovering the second sample shows %q", tt.Texts())
 	}
-	panics(t, "samples", func(c *ui.Context) { Elevation(c, []float64{1}, 100, ElevationOptions{}) })
-	panics(t, "heights", func(c *ui.Context) { Elevation(c, []float64{1, 10000}, 100, ElevationOptions{}) })
+	panics(t, "samples", func() { Elevation([]float64{1}, 100, ElevationOptions{}) })
+	panics(t, "heights", func() { Elevation([]float64{1, 10000}, 100, ElevationOptions{}) })
 }
 
 func TestAddressLookupSuggests(t *testing.T) {
-	query, chosen := "", ""
+	query, chosen, changes := ui.NewSignal(""), ui.NewSignal(""), 0
 	addresses := []Address{
-		{Line: "2125 Bryant St", City: "San Francisco, CA 94110"},
-		{Line: "2140 Folsom St", City: "San Francisco, CA 94110"},
-		{Line: "501 Dolores St", City: "San Francisco, CA 94114"},
+		{ID: "bryant", Line: "2125 Bryant St", City: "San Francisco, CA 94110"},
+		{ID: "folsom", Line: "2140 Folsom St", City: "San Francisco, CA 94110"},
+		{ID: "dolores", Line: "501 Dolores St", City: "San Francisco, CA 94114"},
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		AddressLookup(c, &query, addresses, &chosen, AddressLookupOptions{})
-	}), 520, 600)
+	tt := open(t, func() {
+		AddressLookup(query, addresses, chosen, AddressLookupOptions{}).OnChange(func() { changes++ })
+	}, 520, 600)
 	settles(t, tt)
 	click(t, tt, "Start typing an address")
 	tt.Type("21")
@@ -271,8 +264,8 @@ func TestAddressLookupSuggests(t *testing.T) {
 	}
 	before := baseline()
 	click(t, tt, "2140 Folsom St, San Francisco, CA 94110")
-	if chosen != "2140 Folsom St, San Francisco, CA 94110" || query != chosen {
-		t.Fatalf("chosen %q query %q", chosen, query)
+	if chosen.Peek() != "folsom" || query.Peek() != "2140 Folsom St, San Francisco, CA 94110" || changes != 2 {
+		t.Fatalf("chosen %q query %q, %d changes", chosen.Peek(), query.Peek(), changes)
 	}
 	cues(t, before, sound.Select)
 	click(t, tt, "Start typing an address")
@@ -280,10 +273,10 @@ func TestAddressLookupSuggests(t *testing.T) {
 	tt.Type("zzz")
 	tt.Frame()
 	settles(t, tt)
-	if chosen != "" || !exact(tt, "No matching addresses") {
-		t.Errorf("editing kept %q, texts %q", chosen, tt.Texts())
+	if chosen.Peek() != "" || !exact(tt, "No matching addresses") {
+		t.Errorf("editing kept %q, texts %q", chosen.Peek(), tt.Texts())
 	}
-	panics(t, "repeated", func(c *ui.Context) {
-		AddressLookup(c, &query, []Address{addresses[0], addresses[0]}, &chosen, AddressLookupOptions{})
+	panics(t, "repeated", func() {
+		AddressLookup(query, []Address{addresses[0], addresses[0]}, chosen, AddressLookupOptions{})
 	})
 }

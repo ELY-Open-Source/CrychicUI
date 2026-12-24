@@ -1,14 +1,14 @@
-//go:build demos_form
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/form"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,148 +37,104 @@ var formEntries2 = []Entry{
 
 func init() { register(formEntries2...) }
 
-func demoBugReport(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	v := ui.Local(root, "v", func() form.Bug { return form.Bug{Severity: "Medium"} })
-	root.Children(func() {
-		f, send, attach := form.BugReport(c, v, []string{"Low", "Medium", "High"}, form.BugReportOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("edit: title %d chars, %s", len(v.Title), v.Severity))
-		}
-		if attach.Clicked() {
-			v.Attachment = "/tmp/crash.log"
+func demoBugReport(log func(string)) {
+	v := ui.NewSignal(form.Bug{Severity: "Medium"})
+	formWide(440, func() {
+		form.BugReport(v, []string{"Low", "Medium", "High"}, func() { log("send") }, func() {
+			now := v.Peek()
+			now.Attachment = "/tmp/crash.log"
+			v.Set(now)
 			log("attach")
-		}
-		if send.Clicked() {
-			log("send")
-		}
+		}, form.BugReportOptions{}).
+			OnChange(func() { log(fmt.Sprintf("edit: title %d chars, %s", len(v.Peek().Title), v.Peek().Severity)) })
 	})
 }
 
-func demoInviteForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	emails := listState(root, "emails")
-	role := ui.Local(root, "role", func() string { return "Member" })
-	root.Children(func() {
-		f, send := form.InviteForm(c, emails, role, []string{"Member", "Admin", "Viewer"}, form.InviteFormOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("%d emails, %s", len(*emails), *role))
-		}
-		if send.Clicked() {
-			log(fmt.Sprintf("invite %d", len(*emails)))
-		}
+func demoInviteForm(log func(string)) {
+	emails, role := ui.NewSignalFunc([]string(nil), nil), ui.NewSignal("Member")
+	formWide(440, func() {
+		form.InviteForm(emails, role, []string{"Member", "Admin", "Viewer"},
+			func() { log(fmt.Sprintf("invite %d", len(emails.Peek()))) }, form.InviteFormOptions{}).
+			OnChange(func() { log(fmt.Sprintf("%d emails, %s", len(emails.Peek()), role.Peek())) })
 	})
 }
 
-func demoTypeToConfirm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	typed := ui.Local(root, "typed", func() string { return "" })
-	root.Children(func() {
-		f, ok := form.TypeToConfirm(c, "acme-prod", typed, form.TypeToConfirmOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("typed %d chars", len(*typed)))
-		}
-		if ok.Clicked() {
-			log("deleted")
-		}
+func demoTypeToConfirm(log func(string)) {
+	typed := ui.NewSignal("")
+	formWide(380, func() {
+		form.TypeToConfirm("acme-prod", typed, func() { log("deleted") }, form.TypeToConfirmOptions{}).
+			OnChange(func() { log(fmt.Sprintf("typed %d chars", len(typed.Peek()))) })
 	})
 }
 
-func demoDynamicFields(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	fields := ui.Local(root, "fields", func() []form.DynamicField {
-		return []form.DynamicField{{Kind: "Phone"}}
-	})
-	root.Children(func() {
-		if form.DynamicFields(c, fields, []string{"Phone", "Website", "Note"}, form.DynamicFieldsOptions{}).Changed() {
-			log(fmt.Sprintf("fields: %d", len(*fields)))
-		}
+func demoDynamicFields(log func(string)) {
+	fields := ui.NewSignalFunc([]form.DynamicField{{Kind: "Phone"}}, nil)
+	formWide(460, func() {
+		form.DynamicFields(fields, []string{"Phone", "Website", "Note"}, form.DynamicFieldsOptions{}).
+			OnChange(func() { log(fmt.Sprintf("fields: %d", len(fields.Peek()))) })
 	})
 }
 
-func demoConditionalField(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	on := boolState(root, "on", false)
-	city := ui.Local(root, "city", func() string { return "" })
-	root.Children(func() {
-		if form.ConditionalField(c, "Ship to another address", on, func() {
-			form.FieldGroup(c, "City", form.FieldGroupOptions{}, func() {
-				if ui.TextInput(c, city).Changed() {
-					log(fmt.Sprintf("city: %d chars", len(*city)))
-				}
-			})
-		}).Changed() {
-			log(fmt.Sprintf("other address: %v", *on))
-		}
+func demoConditionalField(log func(string)) {
+	on, city := ui.NewSignal(false), ui.NewSignal("")
+	formWide(380, func() {
+		form.ConditionalField("Ship to another address", on, func() { formText(log, "City", "city", city) }).
+			OnChange(func() { log(fmt.Sprintf("other address: %v", on.Peek())) })
 	})
 }
 
-func demoActionBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Size(420, 260)
-	name := ui.Local(root, "name", func() string { return "Ada" })
-	saved := ui.Local(root, "saved", func() string { return "Ada" })
-	root.Children(func() {
-		_, save, cancel := form.ActionBar(c, *name != *saved, form.ActionBarOptions{}, func() {
-			ui.Column(c).Padding(12).Children(func() {
-				form.FieldGroup(c, "Display name", form.FieldGroupOptions{}, func() {
-					if ui.TextInput(c, name).Changed() {
-						log(fmt.Sprintf("name: %d chars", len(*name)))
-					}
-				})
-			})
-		})
-		if save.Clicked() {
-			*saved = *name
+func demoActionBar(log func(string)) {
+	name, saved := ui.NewSignal("Ada"), ui.NewSignal("Ada")
+	ui.Column().Style(s.Size(420, 260)).Children(func() {
+		form.ActionBar(func() bool { return name.Get() != saved.Get() }, func() {
+			saved.Set(name.Peek())
 			log("save")
-		}
-		if cancel.Clicked() {
-			*name = *saved
+		}, func() {
+			name.Set(saved.Peek())
 			log("cancel")
-		}
+		}, form.ActionBarOptions{}, func() {
+			ui.Column().Style(s.Padding(12)).Children(func() { formText(log, "Display name", "name", name) })
+		})
 	})
 }
 
-func demoDirtyBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(420)
-	dirty := boolState(root, "dirty", true)
-	root.Children(func() {
-		if ui.Button(c, "Make a change").AlignSelf(ui.Start).Clicked() {
-			*dirty = true
-			log("changed")
+func demoDirtyBar(log func(string)) {
+	dirty := ui.NewSignal(true)
+	set := func(on bool, what string) func() {
+		return func() {
+			dirty.Set(on)
+			log(what)
 		}
-		_, discard, save := form.DirtyBar(c, *dirty, form.DirtyBarOptions{})
-		if discard.Clicked() {
-			*dirty = false
-			log("discard")
-		}
-		if save.Clicked() {
-			*dirty = false
-			log("save")
-		}
+	}
+	ui.Column().Style(s.Gap(12), s.Width(420)).Children(func() {
+		ui.Button("Make a change").Style(s.AlignSelf(s.Start)).OnClick(set(true, "changed"))
+		form.DirtyBar(dirty, set(false, "discard"), set(false, "save"), form.DirtyBarOptions{})
 	})
 }
 
-func demoErrorSummary(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(10).Width(400)
-	name := ui.Local(root, "name", func() string { return "" })
-	email := ui.Local(root, "email", func() string { return "ada@" })
-	nameField := ui.Local(root, "nameField", func() *ui.Handle { return new(ui.Handle) })
-	emailField := ui.Local(root, "emailField", func() *ui.Handle { return new(ui.Handle) })
-	root.Children(func() {
-		var errs []feedback.FormError
-		if *name == "" {
-			errs = append(errs, feedback.FormError{Message: "Enter your name.", Field: *nameField})
+func demoErrorSummary(log func(string)) {
+	name, email := ui.NewSignal(""), ui.NewSignal("ada@")
+	var nameField, emailField ui.Element
+	errs := func() []feedback.FormError {
+		var out []feedback.FormError
+		if name.Get() == "" {
+			out = append(out, feedback.FormError{ID: "name", Message: "Enter your name.", Field: nameField})
 		}
-		if !emailOK(*email) {
-			errs = append(errs, feedback.FormError{Message: "Finish the email address.", Field: *emailField})
+		if !emailOK(email.Get()) {
+			out = append(out, feedback.FormError{ID: "email", Message: "Finish the email address.", Field: emailField})
 		}
-		form.ErrorSummary(c, errs, form.ErrorSummaryOptions{})
-		if ui.TextInput(c.Key("name"), name).Label("Name").Bind(*nameField).Changed() {
-			log(fmt.Sprintf("name: %d chars, %d errors", len(*name), len(errs)))
-		}
-		if ui.TextInput(c.Key("email"), email).Label("Email").Bind(*emailField).Changed() {
-			log(fmt.Sprintf("email: %d chars, %d errors", len(*email), len(errs)))
-		}
+		return out
+	}
+	field := func(v *ui.Signal[string], label, key string) ui.Element {
+		return ui.TextInput(v).Label(label).OnChange(func() {
+			log(fmt.Sprintf("%s: %d chars, %d errors", key, len(v.Peek()), len(ui.Untrack(errs))))
+		})
+	}
+	ui.Column().Style(s.Gap(10), s.Width(400)).Children(func() {
+		// The summary stands above the fields it needs.
+		top := ui.Column().Style(s.Width(s.Fill))
+		nameField, emailField = field(name, "Name", "name"), field(email, "Email", "email")
+		top.Children(func() { form.ErrorSummary(errs, form.ErrorSummaryOptions{}) })
 	})
 }
 
@@ -192,168 +148,141 @@ func emailOK(s string) bool {
 	return false
 }
 
-func demoHelpPopover(c *ui.Context, log func(string)) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Slug")
-		if form.HelpPopover(c, "About the slug", "The slug is the last part of the page's link.").Clicked() {
-			log("help")
-		}
+func demoHelpPopover(log func(string)) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text("Slug")
+		form.HelpPopover("About the slug", "The slug is the last part of the page's link.",
+			form.HelpPopoverOptions{OnClick: func() { log("help") }})
 	})
 }
 
-func demoRequiredLegend(c *ui.Context, log func(string)) {
-	form.RequiredLegend(c, form.RequiredLegendOptions{})
+func demoRequiredLegend(log func(string)) {
+	form.RequiredLegend(form.RequiredLegendOptions{})
 }
 
-func demoAutosaveForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	note := ui.Local(root, "note", func() string { return "" })
-	edits := ui.Local(root, "edits", func() uint64 { return 0 })
-	root.Children(func() {
-		if form.AutosaveForm(c, edits, form.AutosaveFormOptions{}, func() {
-			form.FieldGroup(c, "Note", form.FieldGroupOptions{}, func() {
-				if ui.TextArea(c, note).Lines(3, 6).Changed() {
-					*edits++
-				}
+func demoAutosaveForm(log func(string)) {
+	note, edits := ui.NewSignal(""), ui.NewSignal(uint64(0))
+	formWide(400, func() {
+		form.AutosaveForm(edits, form.AutosaveFormOptions{}, func() {
+			form.FieldGroup("Note", form.FieldGroupOptions{}, func() {
+				ui.TextArea(note).Lines(3, 6).OnChange(func() { edits.Set(edits.Peek() + 1) })
 			})
-		}).Changed() {
-			log(fmt.Sprintf("saved %d chars", len(*note)))
-		}
+		}).OnChange(func() { log(fmt.Sprintf("saved %d chars", len(note.Peek()))) })
 	})
 }
 
-func demoReviewStep(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	edit := intState(root, "edit", -1)
-	root.Children(func() {
-		if form.ReviewStep(c, []form.ReviewSection{
-			{Title: "Contact", Items: []display.KeyValuePair{{Key: "Name", Value: "Ada Lovelace"}, {Key: "Email", Value: "ada@example.com"}}},
-			{Title: "Shipping", Items: []display.KeyValuePair{{Key: "City", Value: "London"}, {Key: "Speed", Value: "Express"}}},
-		}, edit, form.ReviewStepOptions{}).Changed() {
-			log(fmt.Sprintf("edit section %d", *edit+1))
-		}
+func demoReviewStep(log func(string)) {
+	sections := []form.ReviewSection{
+		{ID: "contact", Title: "Contact", Items: []display.KeyValuePair{{ID: "name", Key: "Name", Value: "Ada Lovelace"},
+			{ID: "email", Key: "Email", Value: "ada@example.com"}}},
+		{ID: "shipping", Title: "Shipping", Items: []display.KeyValuePair{{ID: "city", Key: "City", Value: "London"},
+			{ID: "speed", Key: "Speed", Value: "Express"}}},
+	}
+	formWide(420, func() {
+		form.ReviewStep(sections, func(id string) {
+			i := slices.IndexFunc(sections, func(p form.ReviewSection) bool { return p.ID == id })
+			log(fmt.Sprintf("edit section %d", i+1))
+		}, form.ReviewStepOptions{})
 	})
 }
 
-func demoFileField(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	path := ui.Local(root, "path", func() string { return "" })
-	root.Children(func() {
-		f, browse := form.FileField(c, "Attachment", path, form.FileFieldOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("file set: %v", *path != ""))
-		}
-		if browse.Clicked() {
-			*path = "/Users/ada/report.pdf"
+func demoFileField(log func(string)) {
+	path := ui.NewSignal("")
+	formWide(420, func() {
+		form.FileField("Attachment", path, func() {
+			path.Set("/Users/ada/report.pdf")
 			log("browse")
-		}
+		}, form.FileFieldOptions{}).OnChange(func() { log(fmt.Sprintf("file set: %v", path.Peek() != "")) })
 	})
 }
 
-func demoImageField(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	path := ui.Local(root, "path", func() string { return "photo-1.png" })
-	n := intState(root, "n", 0)
-	root.Children(func() {
-		var preview *ui.Bitmap
-		if *path != "" {
-			preview = photos()[*n%len(photos())]
+func demoImageField(log func(string)) {
+	path, n := ui.NewSignal("photo-1.png"), ui.NewSignal(0)
+	preview := func() *ui.Bitmap {
+		if path.Get() == "" {
+			return nil
 		}
-		f, pick := form.ImageField(c, "Cover photo", path, preview, form.ImageFieldOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("image set: %v", *path != ""))
-		}
-		if pick.Clicked() {
-			*n++
-			*path = fmt.Sprintf("photo-%d.png", *n+1)
+		return photos()[n.Get()%len(photos())]
+	}
+	formWide(420, func() {
+		form.ImageField("Cover photo", path, preview, func() {
+			n.Set(n.Peek() + 1)
+			path.Set(fmt.Sprintf("photo-%d.png", n.Peek()+1))
 			log("pick")
-		}
+		}, form.ImageFieldOptions{}).OnChange(func() { log(fmt.Sprintf("image set: %v", path.Peek() != "")) })
 	})
 }
 
-func demoConsent(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	agreed := boolState(root, "agreed", false)
-	root.Children(func() {
-		f, submit := form.Consent(c, "I accept the terms of service", agreed, form.ConsentOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("agreed: %v", *agreed))
-		}
-		if submit.Clicked() {
-			log("continue")
-		}
+func demoConsent(log func(string)) {
+	agreed := ui.NewSignal(false)
+	formWide(380, func() {
+		form.Consent("I accept the terms of service", agreed, func() { log("continue") }, form.ConsentOptions{}).
+			OnChange(func() { log(fmt.Sprintf("agreed: %v", agreed.Peek())) })
 	})
 }
 
-func demoScheduleField(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	at := ui.Local(root, "at", func() time.Time { return time.Date(2026, 11, 2, 9, 30, 0, 0, time.Local) })
-	root.Children(func() {
-		if form.ScheduleField(c, "Starts", at, form.ScheduleFieldOptions{}).Changed() {
-			log(at.Format("Jan 2 15:04"))
-		}
+func demoScheduleField(log func(string)) {
+	at := ui.NewSignal(time.Date(2026, 11, 2, 9, 30, 0, 0, time.Local))
+	formWide(420, func() {
+		form.ScheduleField("Starts", at, form.ScheduleFieldOptions{}).OnChange(func() { log(at.Peek().Format("Jan 2 15:04")) })
 	})
 }
 
-func demoNumberRange(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	low := ui.Local(root, "low", func() float64 { return 20 })
-	high := ui.Local(root, "high", func() float64 { return 80 })
-	root.Children(func() {
-		if form.NumberRange(c, "Price", low, high, 0, 500, 5, form.NumberRangeOptions{}).Changed() {
-			log(fmt.Sprintf("%g to %g", *low, *high))
-		}
+func demoNumberRange(log func(string)) {
+	low, high := ui.NewSignal(20.0), ui.NewSignal(80.0)
+	formWide(400, func() {
+		form.NumberRange("Price", low, high, 0, 500, 5, form.NumberRangeOptions{}).
+			OnChange(func() { log(fmt.Sprintf("%g to %g", low.Peek(), high.Peek())) })
 	})
 }
 
 // guest is one group the Repeater demo edits.
 type guest struct{ Name, Email string }
 
-func demoRepeater(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	guests := ui.Local(root, "guests", func() []guest { return []guest{{}} })
-	root.Children(func() {
-		if form.Repeater(c, guests, func(i int, g *guest) {
-			form.FieldGroup(c, fmt.Sprintf("Guest %d name", i+1), form.FieldGroupOptions{}, func() {
-				if ui.TextInput(c, &g.Name).Changed() {
-					log(fmt.Sprintf("guest %d name: %d chars", i+1, len(g.Name)))
-				}
+func demoRepeater(log func(string)) {
+	guests := ui.NewSignalFunc([]guest{{}}, nil)
+	formWide(440, func() {
+		form.Repeater(guests, func(i func() int, g *ui.Signal[guest]) {
+			name := ui.NewSignal(g.Peek().Name)
+			ui.Watch(g.Get, func(now, _ guest) { name.Set(now.Name) })
+			ui.DynamicOn(i, func(at int) {
+				form.FieldGroup(fmt.Sprintf("Guest %d name", at+1), form.FieldGroupOptions{}, func() {
+					ui.TextInput(name).OnChange(func() {
+						now := g.Peek()
+						now.Name = name.Peek()
+						g.Set(now)
+						log(fmt.Sprintf("guest %d name: %d chars", at+1, len(now.Name)))
+					})
+				})
 			})
-		}, form.RepeaterOptions{}).Changed() {
-			log(fmt.Sprintf("guests: %d", len(*guests)))
-		}
+		}, form.RepeaterOptions{}).OnChange(func() { log(fmt.Sprintf("guests: %d", len(guests.Peek()))) })
 	})
 }
 
-func demoQuestionBlock(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	answer := ui.Local(root, "answer", func() string { return "" })
-	root.Children(func() {
-		if form.QuestionBlock(c, "What should we build next?", answer,
-			form.QuestionBlockOptions{Hint: "A sentence or two is plenty."}).Changed() {
-			log(fmt.Sprintf("answer: %d chars", len(*answer)))
-		}
+func demoQuestionBlock(log func(string)) {
+	answer := ui.NewSignal("")
+	formWide(420, func() {
+		form.QuestionBlock("What should we build next?", answer, form.QuestionBlockOptions{Hint: "A sentence or two is plenty."}).
+			OnChange(func() { log(fmt.Sprintf("answer: %d chars", len(answer.Peek()))) })
 	})
 }
 
-func demoFormResult(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	outcome := ui.Local(root, "outcome", func() form.Outcome { return form.Pending })
-	tries := intState(root, "tries", 0)
-	root.Children(func() {
-		_, action := form.FormResult(c, *outcome, form.FormResultOptions{}, func() {
-			if ui.Button(c, "Send").AlignSelf(ui.Start).Clicked() {
-				*tries++
-				*outcome = form.Failed
-				if *tries > 1 {
-					*outcome = form.Succeeded
-				}
-				log(fmt.Sprintf("send, try %d", *tries))
-			}
-		})
-		if action.Clicked() {
-			*outcome = form.Pending
+func demoFormResult(log func(string)) {
+	outcome, tries := ui.NewSignal(form.Pending), 0
+	formWide(400, func() {
+		form.FormResult(outcome.Get, func() {
+			outcome.Set(form.Pending)
 			log("back to the form")
-		}
+		}, form.FormResultOptions{}, func() {
+			ui.Button("Send").Style(s.AlignSelf(s.Start)).OnClick(func() {
+				tries++
+				if tries > 1 {
+					outcome.Set(form.Succeeded)
+				} else {
+					outcome.Set(form.Failed)
+				}
+				log(fmt.Sprintf("send, try %d", tries))
+			})
+		})
 	})
 }

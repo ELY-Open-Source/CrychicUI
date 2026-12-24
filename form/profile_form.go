@@ -5,6 +5,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,10 +23,11 @@ type ProfileFormOptions struct {
 }
 
 // ProfileForm edits name, bio and links beside an avatar.
-func ProfileForm(c *ui.Context, value *Profile, o ProfileFormOptions) (root, save ui.Element) {
+func ProfileForm(value *ui.Signal[Profile], onSave func(), o ProfileFormOptions) ui.Element {
 	if value == nil {
 		panic("form: ProfileForm needs a value")
 	}
+	needs("ProfileForm", "onSave", onSave)
 	def(&o.Name, "Name")
 	def(&o.Bio, "Bio")
 	def(&o.Links, "Links")
@@ -34,56 +36,60 @@ func ProfileForm(c *ui.Context, value *Profile, o ProfileFormOptions) (root, sav
 	def(&o.AddLink, "Add link")
 	def(&o.Save, "Save profile")
 	def(&o.NameError, "Enter your name.")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(4))
-	ids := ui.Local(root, "rows", func() *rows { return &rows{} })
-	keys := (*ids).keys(len(value.Links))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(4)).AlignItems(ui.Center).Children(func() {
-			if blank(value.Name) && value.Avatar == nil {
-				display.IconBox(c, "user", display.IconBoxOptions{}).Radius(999)
-			} else {
-				display.Avatar(c, value.Name, value.Avatar)
-			}
-			ui.Box(c).Grow(1).Children(func() {
-				entry(c, o.Name, when(blank(value.Name), o.NameError), func() ui.Element {
-					in := ui.TextInput(c, &value.Name).FillWidth()
-					edited(root, in)
-					return in
+	noName := func() bool { return blank(value.Get().Name) }
+	root, all := stack(formBase), whole(value)
+	return root.Children(func() {
+		var name ui.Element
+		ui.Box().BaseStyle(across, s.Gap(16)).Style(filled).Children(func() {
+			ui.Show(func() bool { return noName() && value.Get().Avatar == nil }, func() {
+				display.IconBox("user", display.IconBoxOptions{}).Style(s.Radius(999))
+			}, func() {
+				display.Avatar(func() string { return value.Get().Name }, func() *ui.Bitmap { return value.Get().Avatar })
+			})
+			ui.Box().Style(share).Children(func() {
+				name = entry(o.Name, o.NameError, noName, func() ui.Element {
+					return piece(root, all, func(v *Profile) *string { return &v.Name }, textField)
 				})
 			})
 		})
-		FieldGroup(c, o.Bio, FieldGroupOptions{}, func() {
-			edited(root, ui.TextArea(c, &value.Bio).FillWidth().Lines(3, 6))
+		FieldGroup(o.Bio, FieldGroupOptions{}, func() {
+			piece(root, all, func(v *Profile) *string { return &v.Bio }, area(3, 6))
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			ui.Text(c, o.Links).FontWeight(500)
-			gone := -1
-			for i, key := range keys {
-				ui.Row(c).Key(key).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Transition(rowMotion(c)).Children(func() {
-					edited(root, ui.TextInput(c, &value.Links[i]).Label(o.Link).Grow(1))
-					if button.IconButton(c, o.Remove, "x").Clicked() {
-						gone = i
-					}
-				})
-			}
-			if button.Ghost(c, o.AddLink).Clicked() {
-				value.Links = append(value.Links, "")
-				(*ids).add()
-				root.SetChanged()
-				kit.Log("ProfileForm", "links", "count", len(value.Links))
-			}
-			if gone >= 0 {
-				value.Links = append(value.Links[:gone], value.Links[gone+1:]...)
-				(*ids).drop(gone)
-				root.SetChanged()
-				kit.Log("ProfileForm", "links", "count", len(value.Links))
-			}
+		links(root, value, o)
+		submits(o.Save, sound.Success, name, func() bool { return !noName() }, func() {
+			kit.Log("ProfileForm", "saved", "links", len(value.Peek().Links))
+			onSave()
 		})
-		save = primary(c, o.Save).Disabled(blank(value.Name))
 	})
-	if kit.Clicked(save, sound.Success) {
-		kit.Log("ProfileForm", "saved", "links", len(value.Links))
+}
+
+// links edits the profile's list of links.
+func links(root ui.Element, value *ui.Signal[Profile], o ProfileFormOptions) {
+	list := rowsOf(cell[[]string]{func() []string { return value.Get().Links }, func(next []string) {
+		v := value.Peek()
+		v.Links = next
+		value.Set(v)
+	}})
+	changed := func() {
+		root.SetChanged()
+		kit.Log("ProfileForm", "links", "count", list.count())
 	}
-	return root, save
+	stack(s.Gap(8)).Children(func() {
+		ui.Text(o.Links).Style(s.FontWeight(500))
+		list.each(func(key int, _ func() int, link cell[string]) {
+			line().Style(sliding).Children(func() {
+				piece(root, link, func(v *string) *string { return v }, func(v *ui.Signal[string]) ui.Element {
+					return ui.TextInput(v).Label(o.Link).Style(share)
+				})
+				button.IconButton(o.Remove, "x", func() {
+					list.drop(key)
+					changed()
+				})
+			})
+		})
+		button.Ghost(o.AddLink, func() {
+			list.add("")
+			changed()
+		})
+	})
 }

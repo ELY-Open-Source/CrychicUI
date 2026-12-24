@@ -4,23 +4,28 @@ import (
 	"math"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	typingBase = s.Size(6)
+	typingLook = s.Of(kept, pill, s.Background(s.Palette.TextMuted))
+)
+
 // Typing is three dots bouncing in a bubble.
-func Typing(c *ui.Context, label string) ui.Element {
+func Typing(label string) ui.Element {
 	if label == "" {
 		panic("chat: Typing needs a label")
 	}
-	t := c.Theme()
-	root := shell(c, false).Row().Gap(t.Space(1)).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label)
-	ph := float64(root.Loop("bounce", 900*time.Millisecond, ui.Linear))
-	return root.Children(func() {
+	return shellRow(4).Role(ui.RoleStatus).Label(label).Children(func() {
+		phase, height := looping(900*time.Millisecond), kit.Space(1.5)
 		for i := range 3 {
-			c.Key(i)
-			lift := math.Max(0, math.Sin(2*math.Pi*(ph-float64(i)*0.15)))
-			ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Radius(999).Background(t.TextMuted).
-				Translate(0, -float32(lift)*t.Space(1.5))
+			ui.Box().BaseStyle(typingBase).Style(typingLook, ui.LivePose(func() s.Transform {
+				lift := math.Max(0, math.Sin(2*math.Pi*(float64(phase.Get())-float64(i)*0.15)))
+				return s.Transform{Y: -float32(lift) * height()}
+			}))
 		}
 	})
 }

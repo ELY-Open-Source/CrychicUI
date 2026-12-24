@@ -3,6 +3,7 @@ package form
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,19 +14,23 @@ type DirtyBarOptions struct {
 }
 
 // DirtyBar slides up with Discard and Save while dirty.
-func DirtyBar(c *ui.Context, dirty bool, o DirtyBarOptions) (root, discard, save ui.Element) {
+func DirtyBar[B ui.BoolValue](dirty B, onDiscard, onSave func(), o DirtyBarOptions) ui.Element {
+	needs("DirtyBar", "dirty", dirty)
+	needs("DirtyBar", "onDiscard", onDiscard)
+	needs("DirtyBar", "onSave", onSave)
 	def(&o.Message, "Unsaved changes")
 	def(&o.Discard, "Discard")
 	def(&o.Save, "Save")
-	root = ui.Column(c).FillWidth().Clip()
-	root.Children(func() {
-		discard, save = bar(c, dirty, func() { ui.Text(c, o.Message).FontWeight(500) }, o.Discard, o.Save)
+	return ui.Column().Style(filled, s.Overflow(s.Clip)).Children(func() {
+		bar(flag(dirty), func() { ui.Text(o.Message).Style(s.FontWeight(500)) }, func() {
+			plain(o.Discard, sound.Close, func() {
+				kit.Log("DirtyBar", "discard")
+				onDiscard()
+			})
+			kit.OnClick(primary(o.Save), sound.Success, func() {
+				kit.Log("DirtyBar", "save")
+				onSave()
+			})
+		})
 	})
-	if kit.Clicked(discard, sound.Close) {
-		kit.Log("DirtyBar", "discard")
-	}
-	if kit.Clicked(save, sound.Success) {
-		kit.Log("DirtyBar", "save")
-	}
-	return root, discard, save
 }

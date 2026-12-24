@@ -18,32 +18,41 @@ type BugReportOptions struct {
 }
 
 // BugReport takes title, steps, severity and an attached file.
-func BugReport(c *ui.Context, value *Bug, severities []string, o BugReportOptions) (root, send, attach ui.Element) {
+func BugReport(value *ui.Signal[Bug], severities []string, onSend, onAttach func(), o BugReportOptions) ui.Element {
 	if value == nil || len(severities) == 0 {
 		panic("form: BugReport needs a value and severities")
 	}
+	needs("BugReport", "onSend", onSend)
+	needs("BugReport", "onAttach", onAttach)
 	def(&o.Title, "Title")
 	def(&o.Steps, "Steps to reproduce")
 	def(&o.Severity, "Severity")
 	def(&o.Attachment, "Attachment")
 	def(&o.Send, "Send report")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(4))
-	root.Children(func() {
-		FieldGroup(c, o.Title, FieldGroupOptions{}, func() { edited(root, ui.TextInput(c, &value.Title).FillWidth()) })
-		FieldGroup(c, o.Steps, FieldGroupOptions{}, func() {
-			edited(root, ui.TextArea(c, &value.Steps).FillWidth().Lines(4, 8))
+	root, bug := stack(formBase), whole(value)
+	return root.Children(func() {
+		var title ui.Element
+		FieldGroup(o.Title, FieldGroupOptions{}, func() {
+			title = piece(root, bug, func(b *Bug) *string { return &b.Title }, textField)
 		})
-		FieldGroup(c, o.Severity, FieldGroupOptions{}, func() {
-			edited(root, choice.Dropdown(c, o.Severity, severities, &value.Severity))
+		FieldGroup(o.Steps, FieldGroupOptions{}, func() {
+			piece(root, bug, func(b *Bug) *string { return &b.Steps }, area(4, 8))
 		})
-		var file ui.Element
-		file, attach = FileField(c, o.Attachment, &value.Attachment, o.Attach)
-		edited(root, file)
-		send = primary(c, o.Send).Disabled(blank(value.Title) || blank(value.Steps))
+		FieldGroup(o.Severity, FieldGroupOptions{}, func() {
+			piece(root, bug, func(b *Bug) *string { return &b.Severity }, func(v *ui.Signal[string]) ui.Element {
+				return choice.Dropdown(o.Severity, severities, v)
+			})
+		})
+		piece(root, bug, func(b *Bug) *string { return &b.Attachment }, func(v *ui.Signal[string]) ui.Element {
+			return FileField(o.Attachment, v, onAttach, o.Attach)
+		})
+		submits(o.Send, sound.Send, title, func() bool {
+			b := value.Get()
+			return !blank(b.Title) && !blank(b.Steps)
+		}, func() {
+			b := value.Peek()
+			kit.Log("BugReport", "send", "steps", len(b.Steps), "attached", b.Attachment != "")
+			onSend()
+		})
 	})
-	if kit.Clicked(send, sound.Send) {
-		kit.Log("BugReport", "send", "steps", len(value.Steps), "attached", value.Attachment != "")
-	}
-	return root, send, attach
 }

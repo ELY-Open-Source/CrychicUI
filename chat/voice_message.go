@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/media"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,55 +17,67 @@ type VoiceMessageOptions struct {
 }
 
 // VoiceMessage is play, a waveform and the time left.
-func VoiceMessage(c *ui.Context, label string, levels []float64, length time.Duration, playing *bool, o VoiceMessageOptions) ui.Element {
+func VoiceMessage(label string, levels []float64, length time.Duration, playing *ui.Signal[bool], o VoiceMessageOptions) ui.Element {
 	if label == "" || len(levels) == 0 || length <= 0 || playing == nil {
 		panic(fmt.Sprintf("chat: VoiceMessage %q needs a label, levels, a length and playing", label))
 	}
 	def(&o.Play, "Play")
 	def(&o.Pause, "Pause")
 	def(&o.Waveform, "Waveform")
-	t := c.Theme()
-	root := shell(c, false).Row().Gap(t.Space(2)).AlignItems(ui.Center).Width(t.Space(70)).Label(label)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	now := c.Now()
-	pos := ui.Local(root, "pos", func() time.Duration { return 0 })
-	last := ui.Local(root, "last", func() time.Time { return time.Time{} })
-	switch {
-	case !*playing:
-		*last = time.Time{}
-	case last.IsZero():
-		if *pos >= length {
-			*pos = 0
-		}
-		*last = now
-	default:
-		*pos = min(length, *pos+now.Sub(*last))
-		*last = now
-		if *pos >= length {
-			*playing, *last = false, time.Time{}
-			root.SetChanged()
-			kit.Log("VoiceMessage", "ended")
-		}
-	}
-	if *playing {
-		c.After(time.Second - *pos%time.Second)
-	}
-	name, glyph := o.Play, "play"
-	if *playing {
-		name, glyph = o.Pause, "pause"
-	}
-	left := (length - *pos + time.Second - 1) / time.Second * time.Second
-	var toggle ui.Element
-	root.Children(func() {
-		toggle = round(c, name, glyph)
-		media.Waveform(c, o.Waveform, levels, float64(*pos)/float64(length), media.WaveformOptions{Height: t.Space(8)}).Grow(1)
-		kit.Numeric(c, clock(left)).FontSize(t.Rem(0.85)).TextColor(t.TextMuted)
-	})
-	if toggle.Clicked() {
-		*playing = !*playing
+	root := shellRow(8).Style(s.Width(kit.Space(70))).Label(label)
+	at := playhead(playing, length, func() {
+		playing.Set(false)
 		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("VoiceMessage", "playing", *playing)
+		kit.Log("VoiceMessage", "ended")
+	})
+	name := pick(playing.Get, o.Pause, o.Play)
+	return kit.Arrive(root, rising, 0).Children(func() {
+		pressable(roundBase, name, pill, hovering).Tooltip(name).OnClick(func() {
+			playing.Set(!playing.Peek())
+			root.SetChanged()
+			sound.Play(sound.Toggle)
+			kit.Log("VoiceMessage", "playing", "on", playing.Peek())
+		}).Children(func() { swapping(pick(playing.Get, "pause", "play")) })
+		media.Waveform(o.Waveform, levels, func() float64 { return float64(at.Get()) / float64(length) }, media.WaveformOptions{}).
+			Style(flexible, s.Height(kit.Space(8)))
+		kit.Numeric(func() string { return clock((length - at.Get() + time.Second - 1) / time.Second * time.Second) }).Style(muted, rem(0.85))
+	})
+}
+
+// playhead runs to length while playing, second by second.
+func playhead(playing *ui.Signal[bool], length time.Duration, ended func()) *ui.Signal[time.Duration] {
+	c, at := ui.Current(), ui.NewSignal(time.Duration(0))
+	var since time.Time
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	move := func() {
+		now := c.Now()
+		at.Set(min(length, at.Peek()+now.Sub(since)))
+		since = now
 	}
-	return root
+	var wait func()
+	wait = func() {
+		stop = c.After(time.Second-at.Peek()%time.Second, func() {
+			move()
+			if at.Peek() < length {
+				wait()
+				return
+			}
+			ended()
+		})
+	}
+	ui.Watch(playing.Get, func(on, was bool) {
+		stop()
+		switch {
+		case on:
+			if at.Peek() >= length {
+				at.Set(0)
+			}
+			since = c.Now()
+			wait()
+		case was:
+			move()
+		}
+	})
+	return at
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,20 +15,20 @@ type HandoffOptions struct {
 	Joined string
 }
 
+var handoffBase = s.Of(across, s.Justify(s.Center), s.Gap(8))
+
 // Handoff is an "agent joined" event with an avatar.
-func Handoff(c *ui.Context, name string, image *ui.Bitmap, at time.Time, o HandoffOptions) ui.Element {
+func Handoff(name string, image func() *ui.Bitmap, at time.Time, o HandoffOptions) ui.Element {
 	if name == "" || at.IsZero() {
 		panic(fmt.Sprintf("chat: Handoff %q needs a name and a time", name))
 	}
 	def(&o.Joined, "%s joined the chat")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleStatus)
-	kit.Arrive(root, ui.Pose{Fade: 1}, 0)
-	return root.Children(func() {
-		display.Avatar(c, name, image)
-		ui.Column(c).Children(func() {
-			ui.Text(c, sprintf(o.Joined, name)).FontSize(t.Rem(0.9))
-			kit.Muted(c, when(c, at)).FontSize(t.Rem(0.75))
+	root := ui.Box().BaseStyle(handoffBase).Style(filled).Role(ui.RoleStatus)
+	return kit.Arrive(root, fadingIn, 0).Children(func() {
+		display.Avatar(name, image)
+		ui.Column().Children(func() {
+			ui.Text(sprintf(o.Joined, name)).Style(rem(0.9))
+			note(when(at), 0.75)
 		})
 	})
 }

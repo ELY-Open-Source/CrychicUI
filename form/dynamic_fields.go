@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,51 +21,43 @@ type DynamicFieldsOptions struct {
 }
 
 // DynamicFields adds and removes fields of chosen kinds.
-func DynamicFields(c *ui.Context, fields *[]DynamicField, kinds []string, o DynamicFieldsOptions) ui.Element {
+func DynamicFields(fields *ui.Signal[[]DynamicField], kinds []string, o DynamicFieldsOptions) ui.Element {
 	if fields == nil || len(kinds) == 0 {
 		panic("form: DynamicFields needs fields and kinds")
 	}
-	for _, f := range *fields {
-		if !slices.Contains(kinds, f.Kind) {
-			panic(fmt.Sprintf("form: DynamicFields kind %q is not offered", f.Kind))
+	ui.Effect(func() {
+		for _, f := range fields.Get() {
+			if !slices.Contains(kinds, f.Kind) {
+				panic(fmt.Sprintf("form: DynamicFields kind %q is not offered", f.Kind))
+			}
 		}
-	}
+	})
 	def(&o.Kind, "Field type")
 	def(&o.Add, "Add field")
 	def(&o.Remove, "Remove field")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3))
-	ids := ui.Local(root, "rows", func() *rows { return &rows{} })
-	kind := ui.Local(root, "kind", func() string { return kinds[0] })
-	keys := (*ids).keys(len(*fields))
+	root, list, kind := stack(s.Gap(12)), rowsOf(whole(fields)), ui.NewSignal(kinds[0])
 	return root.Children(func() {
-		gone := -1
-		for i, key := range keys {
-			f := &(*fields)[i]
-			ui.Row(c).Key(key).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Transition(rowMotion(c)).Children(func() {
-				kit.Muted(c, f.Kind).Width(t.Rem(6))
-				edited(root, ui.TextInput(c, &f.Value).Label(f.Kind).Grow(1))
-				if cross(c, o.Remove).Clicked() {
-					gone = i
-				}
+		list.each(func(key int, _ func() int, field cell[DynamicField]) {
+			named := func() string { return field.get().Kind }
+			line().Style(sliding).Children(func() {
+				kit.Muted(named).Style(s.Width(kit.Rem(6)), s.NoShrink(true))
+				piece(root, field, func(f *DynamicField) *string { return &f.Value }, func(v *ui.Signal[string]) ui.Element {
+					return ui.TextInput(v).Label(named).Style(share)
+				})
+				cross(o.Remove, func() {
+					list.drop(key)
+					root.SetChanged()
+					kit.Log("DynamicFields", "remove", "count", list.count())
+				})
 			})
-		}
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			choice.Dropdown(c, o.Kind, kinds, kind)
-			if plain(c, o.Add).Clicked() {
-				*fields = append(*fields, DynamicField{Kind: *kind})
-				(*ids).add()
-				root.SetChanged()
-				sound.Play(sound.Pop)
-				kit.Log("DynamicFields", "add", "count", len(*fields))
-			}
 		})
-		if gone >= 0 {
-			*fields = append((*fields)[:gone], (*fields)[gone+1:]...)
-			(*ids).drop(gone)
-			root.SetChanged()
-			sound.Play(sound.Delete)
-			kit.Log("DynamicFields", "remove", "count", len(*fields))
-		}
+		ui.Box().BaseStyle(rowBase).Children(func() {
+			choice.Dropdown(o.Kind, kinds, kind)
+			plain(o.Add, sound.Pop, func() {
+				list.add(DynamicField{Kind: kind.Peek()})
+				root.SetChanged()
+				kit.Log("DynamicFields", "add", "count", list.count())
+			})
+		})
 	})
 }

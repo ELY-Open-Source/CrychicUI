@@ -2,9 +2,10 @@ package content
 
 import (
 	"fmt"
-	"strings"
+	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,25 +24,23 @@ const (
 type AdmonitionOptions struct{ Kinds [4]string }
 
 // Admonition is a note, tip, warning or danger block.
-func Admonition(c *ui.Context, kind AdmonitionKind, title, text string, o AdmonitionOptions) ui.Element {
+func Admonition(kind AdmonitionKind, title, text string, o AdmonitionOptions) ui.Element {
 	for i, d := range [4]string{"Note", "Tip", "Warning", "Danger"} {
 		def(&o.Kinds[i], d)
 	}
-	if kind < Note || kind > Danger || strings.TrimSpace(text) == "" {
+	if kind < Note || kind > Danger || blank(text) {
 		panic(fmt.Sprintf("content: Admonition %q needs a known kind and text", title))
 	}
 	def(&title, o.Kinds[kind])
-	t := c.Theme()
-	ink := [4]ui.Color{t.Accent, t.Success, t.Warning, t.Danger}[kind]
+	ink := [4]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}[kind]
 	mark := [4]string{"info", "lightbulb", "triangle-alert", "octagon-alert"}[kind]
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3.5), t.Space(4)).Radius(t.Radius).
-		Background(ink.Alpha(0.08)).BorderWidth(0, 0, 0, t.Space(1)).BorderColor(ink).AlignItems(ui.Start).Role(ui.RoleGroup).Label(title)
-	kit.Arrive(root, ui.Pose{X: -t.Space(2), Fade: 1}, 0)
-	return root.Children(func() {
-		kit.Arrive(glyph(c, mark, 18).TextColor(ink), ui.Pose{Scale: 0.6, Fade: 1}, 120)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			ui.Text(c, title).FontSize(t.Rem(0.86)).Bold().TextColor(ink).FillWidth().Wrap()
-			ui.Text(c, text).FontSize(t.Rem(0.84)).LineHeight(1.55).FillWidth().Wrap()
+	root := ui.Box().BaseStyle(topped, s.Gap(12), s.Padding(14, 16)).
+		Style(filled, rounded(1), s.Background(ink.Alpha(0.08)), leftEdge(ink)).Role(ui.RoleGroup).Label(title)
+	return kit.Arrive(root, sliding, 0).Children(func() {
+		kit.Arrive(glyph(mark, 18).Style(s.TextColor(ink), s.AlignSelf(s.Start)), kit.From{Scale: 0.6, Fade: 1}, 120*time.Millisecond)
+		ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+			say(title, 0.86, bold, filled, s.TextColor(ink))
+			say(text, 0.84, filled, s.LineHeight(1.55))
 		})
 	})
 }

@@ -2,34 +2,35 @@ package content
 
 import (
 	"fmt"
-	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// MarkdownOptions title the view; an empty Title hides the bar.
-type MarkdownOptions struct{ Title string }
+// MarkdownOptions title the view.
+type MarkdownOptions struct {
+	// Title follows; an empty one hides the bar.
+	Title func() string
+}
 
 // Markdown is a styled view of Markdown text.
-func Markdown(c *ui.Context, src string, o MarkdownOptions) ui.Element {
-	if strings.TrimSpace(src) == "" {
-		panic(fmt.Sprintf("content: Markdown %q needs text", o.Title))
-	}
-	t := c.Theme()
-	root := card(c).Clip().Role(ui.RoleGroup)
-	opts := ui.Local(root, "md", func() *markdown.Options { return &markdown.Options{} })
-	return root.Children(func() {
-		if o.Title != "" {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(4)).
-				Background(t.SurfaceHover).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-				glyph(c, "file-text", 16).TextColor(t.TextMuted)
-				ui.Text(c, o.Title).Font("monospace").FontSize(t.Rem(0.78)).Bold().Grow(1).MinWidth(0).SingleLine()
-			})
+func Markdown[V ui.StringValue](src V, o MarkdownOptions) ui.Element {
+	read, title := str(src), str(o.Title)
+	text := ui.NewMemo(func() string {
+		v := read()
+		if blank(v) {
+			panic(fmt.Sprintf("content: Markdown %q needs text", ui.Untrack(title)))
 		}
-		c.Key("body")
-		ui.Column(c).FillWidth().Padding(t.Space(5)).Children(func() {
-			markdown.View(c, src, *opts).FillWidth()
+		return v
+	})
+	return card().Style(clipped).Role(ui.RoleGroup).Children(func() {
+		ui.Show(func() bool { return title() != "" }, func() {
+			ui.Box().BaseStyle(across, s.Gap(8), s.Padding(10, 16)).Style(barLook).Children(func() {
+				glyph("file-text", 16).Style(muted)
+				say(title, 0.78, mono, bold, restLine)
+			})
 		})
+		ui.Column().BaseStyle(s.Padding(20)).Style(filled).Children(func() { markdown.View(text, nil).Style(filled) })
 	})
 }

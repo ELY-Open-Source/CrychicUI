@@ -15,7 +15,13 @@ import (
 // Open shows view and checks its reports at the end.
 func Open(t testing.TB, view func(), width, height float32) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTester(view, width, height)
+	return OpenAt(t, time.Time{}, view, width, height)
+}
+
+// OpenAt is Open with the clock starting at now.
+func OpenAt(t testing.TB, now time.Time, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTesterWith(view, width, height, ui.TesterOptions{Now: now})
 	t.Cleanup(func() {
 		t.Helper()
 		for _, r := range []struct {

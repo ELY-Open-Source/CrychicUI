@@ -14,19 +14,18 @@ type ConsentOptions struct {
 }
 
 // Consent is a terms check that enables its submit button.
-func Consent(c *ui.Context, terms string, agreed *bool, o ConsentOptions) (root, submit ui.Element) {
+func Consent(terms string, agreed *ui.Signal[bool], onSubmit func(), o ConsentOptions) ui.Element {
 	if terms == "" || agreed == nil {
 		panic("form: Consent needs terms and a value")
 	}
+	needs("Consent", "onSubmit", onSubmit)
 	def(&o.Submit, "Continue")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(4))
-	root.Children(func() {
-		edited(root, choice.Check(c, terms, agreed))
-		submit = primary(c, o.Submit).Disabled(!*agreed)
+	root := stack(formBase)
+	return root.Children(func() {
+		check := edited(root, choice.Check(terms, agreed))
+		submits(o.Submit, sound.Tap, check, agreed.Get, func() {
+			kit.Log("Consent", "submit")
+			onSubmit()
+		})
 	})
-	if kit.Clicked(submit, sound.Tap) {
-		kit.Log("Consent", "submit")
-	}
-	return root, submit
 }

@@ -2,6 +2,7 @@ package form
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,19 +13,17 @@ type FormSectionOptions struct {
 }
 
 // FormSection groups fields under a title; it fades in.
-func FormSection(c *ui.Context, title string, o FormSectionOptions, content func()) ui.Element {
+func FormSection(title string, o FormSectionOptions, content func()) ui.Element {
 	if title == "" || content == nil {
 		panic("form: FormSection needs a title and content")
 	}
-	t := c.Theme()
-	root := kit.Arrive(ui.Column(c).FillWidth().Gap(t.Space(3)), ui.Pose{Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Column(c).Gap(t.Space(1)).Children(func() {
-			ui.Text(c, title).FontWeight(600)
+	return kit.Arrive(stack(s.Gap(12)), kit.From{Fade: 1}, 0).Children(func() {
+		ui.Column().BaseStyle(s.Gap(4)).Children(func() {
+			ui.Text(title).Style(s.FontWeight(600))
 			if o.Description != "" {
-				kit.Muted(c, o.Description)
+				kit.Muted(o.Description)
 			}
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(4)).Children(content)
+		stack(formBase).Children(content)
 	})
 }

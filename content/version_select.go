@@ -2,108 +2,121 @@ package content
 
 import (
 	"fmt"
-	"slices"
-	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // DocVersion is a docs release; one may be Latest.
 type DocVersion struct {
-	Name, Note string
-	Latest     bool
+	ID, Name, Note string
+	Latest         bool
 }
 
 // VersionSelectOptions word the picker.
 type VersionSelectOptions struct{ Label, Title, Latest string }
 
+var (
+	versionBase  = s.Of(across, s.Gap(8), s.Padding(6, 12))
+	versionPanel = s.Of(s.MinWidth(224), s.Padding(4), s.Gap(2))
+	versionLook  = s.Of(edged, s.Origin(0.5, 0), s.Background(s.Palette.Background),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: kit.Shade(0.16)}))
+	versionItem = s.Of(across, s.Gap(8), s.Padding(6, 8))
+	// itemLook lights the row under the pointer or keys.
+	itemLook = s.Of(filled, kept, hoverLook, s.Focused(s.Background(s.Palette.SurfaceHover)))
+)
+
 // VersionSelect picks a docs version; opening reports; cue Select.
-func VersionSelect(c *ui.Context, versions []DocVersion, current *string, o VersionSelectOptions) ui.Element {
+func VersionSelect[V ui.ListValue[DocVersion]](versions V, current *ui.Signal[string], o VersionSelectOptions) ui.Element {
 	def(&o.Label, "Docs version")
 	def(&o.Title, "Versions")
 	def(&o.Latest, "Latest")
-	names, latest := make([]string, len(versions)), 0
-	for i, v := range versions {
-		names[i] = v.Name
-		if v.Latest {
-			latest++
-		}
+	bad := fmt.Sprintf("content: VersionSelect %q needs a current version and at most one latest", o.Label)
+	read := kit.List[DocVersion](versions)
+	if read == nil || current == nil {
+		panic(bad)
 	}
-	unique("VersionSelect", names)
-	if current == nil || !slices.Contains(names, *current) || latest > 1 {
-		panic(fmt.Sprintf("content: VersionSelect %q needs a current version and at most one latest", o.Label))
-	}
-	at := slices.Index(names, *current)
-	t := c.Theme()
-	root := ui.Column(c).AlignItems(ui.Start).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	open := ui.Local(root, "open", func() bool { return false })
-	tag := func(v DocVersion) {
-		if v.Latest {
-			ui.Text(c, o.Latest).FontSize(t.Rem(0.62)).Bold().TextColor(t.Success).Padding(t.Space(0.25), t.Space(1.5)).Radius(999).
-				Background(t.Success.Alpha(0.12)).Shrink(0).MaxWidth(t.Space(20)).SingleLine()
-		}
-	}
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(o.Label).Padding(t.Space(1.5), t.Space(3)).Radius(999).Expanded(*open))
-		trigger.Background(trigger.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, max(unit(trigger.Hovered()), unit(*open))), ui.Snappy))
-		trigger.Border(1, trigger.AnimateColor("line", t.Border.Mix(t.Accent, unit(*open)), ui.Snappy))
-		trigger.Children(func() {
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "git-branch", 14).TextColor(t.Accent)
-				c.Key(strconv.Quote(*current))
-				kit.Arrive(ui.Text(c, *current).Font("monospace").FontSize(t.Rem(0.8)).Bold().MinWidth(0).MaxWidth(t.Space(36)).SingleLine(),
-					ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-				tag(versions[at])
-				glyph(c, "chevrons-up-down", 14).TextColor(t.TextMuted)
-			})
-		})
-		if trigger.Clicked() {
-			*open = !*open
-			if *open {
-				root.SetChanged()
-				sound.Play(sound.Open)
-				kit.Log("VersionSelect", "opened")
+	id := func(v DocVersion) string { return v.ID }
+	all := listed(read, id, func(list []DocVersion) {
+		distinct("VersionSelect", list, func(v DocVersion) string { return v.Name }, id)
+		latest := 0
+		for _, v := range list {
+			if v.Latest {
+				latest++
 			}
 		}
-		ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1), 0, 0, 0).MinWidth(t.Space(56)).Padding(t.Space(1)).Gap(t.Space(0.5)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(0.5, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			kit.Muted(c, o.Title).FontSize(t.Rem(0.72)).Bold().Padding(t.Space(1), t.Space(2))
-			ui.Scroll(c).FillWidth().MaxHeight(t.Space(72)).Gap(t.Space(0.5)).Role(ui.RoleMenu).Children(func() {
-				for i, v := range versions {
-					c.Key(strconv.Quote(v.Name))
-					on := i == at
-					item := kit.Press(ui.ButtonBase(c).Label(v.Name).FillWidth().Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-						Role(ui.RoleMenuItem).Checked(on))
-					item.Background(item.AnimateColor("bg", t.SurfaceHover.Alpha(unit(item.Hovered())), ui.Snappy))
-					item.Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-								ui.Text(c, v.Name).Font("monospace").FontSize(t.Rem(0.82)).Bold().FillWidth().MinWidth(0).SingleLine()
-								if v.Note != "" {
-									kit.Muted(c, v.Note).FontSize(t.Rem(0.72)).FillWidth().MinWidth(0).SingleLine()
-								}
-							})
-							tag(v)
-							glyph(c, "check", 14).TextColor(t.Accent).Opacity(unit(on))
-						})
-					})
-					if item.Clicked() {
-						*open = false
-						if !on {
-							*current = v.Name
-							root.SetChanged()
-							sound.Play(sound.Select)
-							kit.Log("VersionSelect", "switched", "index", i)
-						}
-					}
-				}
-			})
-		})
+		if latest > 1 {
+			panic(bad)
+		}
 	})
-	return root
+	if len(all.all.Peek()) == 0 {
+		panic(bad)
+	}
+	var last DocVersion
+	now := ui.NewMemo(func() DocVersion {
+		list, i := all.all.Get(), all.index(current.Get())
+		// A list may empty later, never lose the current version.
+		if i < 0 && len(list) > 0 {
+			panic(bad)
+		}
+		if i >= 0 {
+			last = list[i]
+		}
+		return last
+	})
+	root := ui.Column().Style(s.Align(s.Start)).Role(ui.RoleGroup)
+	newest := func(v func() DocVersion) {
+		ui.Show(func() bool { return v().Latest }, func() { tag(o.Latest, s.Palette.Success, 0.62, 20) })
+	}
+	open := ui.NewSignal(false)
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on {
+			root.SetChanged()
+			sound.Play(sound.Open)
+			kit.Log("VersionSelect", "opened")
+		}
+	})
+	pick := func(id string) {
+		if current.Peek() == id {
+			return
+		}
+		current.Set(id)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("VersionSelect", "switched", "index", ui.Untrack(func() int { return all.index(id) }))
+	}
+	return kit.Arrive(root, noted, 0).Children(func() {
+		m := ui.MenuBase(open)
+		kit.Press(m.Trigger.BaseStyle(versionBase).Label(o.Label).Value(func() string { return now.Get().Name }).Style(pill, quietLook,
+			s.When(open, s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)))).Children(func() {
+			glyph("git-branch", 14).Style(accented)
+			ui.DynamicOn(func() string { return now.Get().Name }, func(name string) {
+				kit.Arrive(say(name, 0.8, mono, bold, line, s.MinWidth(0)).BaseStyle(s.MaxWidth(144)), noted, 0)
+			})
+			newest(now.Get)
+			glyph("chevrons-up-down", 14).Style(muted)
+		})
+		m.Popup(func(panel ui.Element) {
+			panel.BaseStyle(versionPanel).Style(versionLook, rounded(1))
+			kit.Arrive(panel, kit.From{Scale: 0.95, Fade: 1}, 0)
+			mute(o.Title, 0.72, bold).BaseStyle(s.Padding(4, 8))
+			ui.Column().BaseStyle(s.Gap(2), s.MaxHeight(288)).Style(filled, s.Overflow(s.Scroll)).Children(func() {
+				all.each(func(id string, item func() DocVersion) {
+					on := func() bool { return current.Get() == id }
+					name, note := func() string { return item().Name }, func() string { return item().Note }
+					row := kit.Press(m.Item().BaseStyle(versionItem).Role(ui.RoleMenuItemRadio).Label(name).Checked(on).Style(itemLook, rounded(1)))
+					row.OnClick(func() { pick(id) }).Children(func() {
+						ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+							say(name, 0.82, mono, bold, fullLine)
+							ui.Show(func() bool { return note() != "" }, func() { mute(note, 0.72, fullLine) })
+						})
+						newest(item)
+						glyph("check", 14).Style(accented, s.Opacity(func() float32 { return unit(on()) }))
+					})
+				})
+			})
+		}, ui.Placement{Offset: 4})
+	})
 }

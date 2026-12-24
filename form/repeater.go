@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,45 +16,40 @@ type RepeaterOptions struct {
 }
 
 // Repeater adds and removes groups of fields, one per item.
-func Repeater[T comparable](c *ui.Context, items *[]T, group func(i int, item *T), o RepeaterOptions) ui.Element {
+func Repeater[T comparable](items *ui.Signal[[]T], group func(i func() int, item *ui.Signal[T]), o RepeaterOptions) ui.Element {
 	if items == nil || group == nil {
 		panic("form: Repeater needs items and a group")
 	}
 	def(&o.Add, "Add another")
 	def(&o.Remove, "Remove group %d")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3))
-	ids := ui.Local(root, "rows", func() *rows { return &rows{} })
-	keys := (*ids).keys(len(*items))
+	root, list := stack(s.Gap(12)), rowsOf(whole(items))
 	return root.Children(func() {
-		gone := -1
-		for i, key := range keys {
-			box := ui.Row(c).Key(key).FillWidth().Gap(t.Space(3)).Padding(t.Space(4)).Radius(t.Radius).Border(1, t.Border)
-			box.Transition(rowMotion(c)).Children(func() {
-				was := (*items)[i]
-				ui.Column(c).Grow(1).Gap(t.Space(3)).Children(func() { group(i, &(*items)[i]) })
-				if (*items)[i] != was {
+		list.each(func(key int, at func() int, item cell[T]) {
+			own := ui.NewSignal(ui.Untrack(item.get))
+			box := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(12), s.Padding(16)).
+				Style(filled, sliding, s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			box.Children(func() {
+				ui.Column().BaseStyle(s.Gap(12)).Style(share).Children(func() { group(at, own) })
+				cross(func() string { return fmt.Sprintf(o.Remove, at()+1) }, func() {
+					list.drop(key)
+					root.SetChanged()
+					kit.Log("Repeater", "remove", "count", list.count())
+				})
+			})
+			ui.Watch(item.get, func(v, _ T) { own.Set(v) })
+			// Only the group sets own to something new.
+			ui.Watch(own.Get, func(v, _ T) {
+				if v != ui.Untrack(item.get) {
+					item.set(v)
 					root.SetChanged()
 				}
-				if cross(c, fmt.Sprintf(o.Remove, i+1)).Clicked() {
-					gone = i
-				}
 			})
-		}
-		if plain(c, o.Add).AlignSelf(ui.Start).Clicked() {
+		})
+		plain(o.Add, sound.Pop, func() {
 			var zero T
-			*items = append(*items, zero)
-			(*ids).add()
+			list.add(zero)
 			root.SetChanged()
-			sound.Play(sound.Pop)
-			kit.Log("Repeater", "add", "count", len(*items))
-		}
-		if gone >= 0 {
-			*items = append((*items)[:gone], (*items)[gone+1:]...)
-			(*ids).drop(gone)
-			root.SetChanged()
-			sound.Play(sound.Delete)
-			kit.Log("Repeater", "remove", "count", len(*items))
-		}
+			kit.Log("Repeater", "add", "count", list.count())
+		}).Style(s.AlignSelf(s.Start))
 	})
 }

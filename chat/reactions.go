@@ -2,65 +2,69 @@ package chat
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Reaction is an emoji count; Mine when I gave it.
 type Reaction struct {
-	Emoji string
-	Count int
-	Mine  bool
+	ID, Emoji string
+	Count     int
+	Mine      bool
 }
 
+var (
+	reactionsBase = s.Of(across, s.Wrap(true), s.Gap(4))
+	reactionBase  = s.Of(across, kept, s.Gap(4), s.Padding(2, 8))
+	reactionLook  = s.Of(pill, bordered, surface, hovering,
+		s.Checked(s.Background(s.Palette.Accent.Alpha(0.12)), s.BorderColor(s.Palette.Accent)))
+	popped = []ui.Keyframe{{Value: 1.4}, {At: 220 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}
+)
+
 // Reactions shows emoji counts; a tap toggles mine.
-func Reactions(c *ui.Context, label string, items *[]Reaction) ui.Element {
-	if label == "" || items == nil || len(*items) == 0 {
-		panic(fmt.Sprintf("chat: Reactions %q needs a label and items", label))
+func Reactions(label string, items *ui.Signal[[]Reaction]) ui.Element {
+	bad := fmt.Sprintf("chat: Reactions %q needs a label and items", label)
+	if label == "" || items == nil {
+		panic(bad)
 	}
-	for _, r := range *items {
-		if r.Emoji == "" || r.Count < 0 || r.Mine && r.Count == 0 {
-			panic(fmt.Sprintf("chat: Reactions %q items need an emoji and a count covering Mine", label))
+	given := listed(items.Get, func(r Reaction) string { return r.ID }, fmt.Sprintf("chat: Reactions %q", label), func(all []Reaction) {
+		if len(all) == 0 {
+			panic(bad)
 		}
-	}
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1)).Wrap().Role(ui.RoleGroup).Label(label)
-	return root.Children(func() {
-		for i := range *items {
-			c.Key(i)
-			r := &(*items)[i]
-			b := kit.Press(ui.ButtonBase(c).Label(r.Emoji).Row().Gap(t.Space(1)).AlignItems(ui.Center).Checked(r.Mine).
-				Padding(t.Space(0.5), t.Space(2)).Radius(999))
-			bg, bd := t.Surface.Mix(t.SurfaceHover, unit(b.Hovered())), t.Border
-			if r.Mine {
-				bg, bd = t.Accent.Alpha(0.12), t.Accent
+		for _, r := range all {
+			if r.Emoji == "" || r.Count < 0 || r.Mine && r.Count == 0 {
+				panic(fmt.Sprintf("chat: Reactions %q items need an emoji and a count covering Mine", label))
 			}
-			b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Border(1, b.AnimateColor("bd", bd, ui.Snappy))
-			pops := ui.Local(b, "pops", func() int { return 0 })
-			if b.Clicked() {
+		}
+	})
+	root := ui.Box().BaseStyle(reactionsBase).Style(hugged).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		given.each(func(id string, item func() Reaction) {
+			emoji, scale := func() string { return item().Emoji }, ui.NewAnimated(1, ui.Animation{})
+			pressable(reactionBase, emoji, reactionLook).Checked(func() bool { return item().Mine }).OnClick(func() {
+				all, i := slices.Clone(items.Peek()), given.index(id)
+				r := &all[i]
 				r.Mine = !r.Mine
 				if r.Mine {
 					r.Count++
 				} else {
 					r.Count--
 				}
-				*pops++
+				items.Set(all)
+				scale.Play(popped)
 				root.SetChanged()
 				sound.Play(sound.Pop)
 				kit.Log("Reactions", "toggled", "index", i, "mine", r.Mine)
-			}
-			b.Children(func() {
-				e := ui.Text(c, r.Emoji)
-				if *pops > 0 {
-					k := 1 + 0.4*e.Keyframes(fmt.Sprint("pop.", *pops), []ui.Keyframe{{Value: 1}, {At: 220 * time.Millisecond, Value: 0, Ease: ui.EaseOut}})
-					e.Scale(k, k)
-				}
-				kit.Numeric(c, strconv.Itoa(r.Count)).FontSize(t.Rem(0.85))
+			}).Children(func() {
+				ui.Text(emoji).Style(ui.LivePose(ui.AnimatedPose{Scale: scale}))
+				kit.Numeric(func() string { return strconv.Itoa(item().Count) }).Style(rem(0.85))
 			})
-		}
+		})
 	})
 }

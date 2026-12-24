@@ -18,42 +18,55 @@ type Login struct {
 type LoginBoxOptions struct {
 	// Email, Password, Remember and Submit are labels.
 	Email, Password, Remember, Submit string
-	// Error is the caller's sign-in failure; it shakes in.
-	Error string
+	// Error follows the caller's sign-in failure; it shakes in.
+	Error func() string
 }
 
 // LoginBox takes email, password and remember on a card.
-func LoginBox(c *ui.Context, value *Login, o LoginBoxOptions) (root, submit ui.Element) {
+func LoginBox(value *ui.Signal[Login], onSubmit func(), o LoginBoxOptions) ui.Element {
 	if value == nil {
 		panic("form: LoginBox needs a value")
 	}
+	needs("LoginBox", "onSubmit", onSubmit)
 	def(&o.Email, "Email")
 	def(&o.Password, "Password")
 	def(&o.Remember, "Remember me")
 	def(&o.Submit, "Sign in")
-	t := c.Theme()
-	root = kit.Arrive(kit.Card(c).FillWidth().Gap(t.Space(4)).Padding(t.Space(6)), ui.Pose{Y: t.Space(3), Fade: 1}, 0)
-	shown := ui.Local(root, "error", func() string { return o.Error })
-	if o.Error != *shown {
-		if *shown = o.Error; o.Error != "" {
+	problem := ui.NewMemo(func() string {
+		if o.Error == nil {
+			return ""
+		}
+		return o.Error()
+	})
+	shown := problem.Peek()
+	ui.Watch(problem.Get, func(now, _ string) {
+		if now != shown && now != "" {
 			sound.Play(sound.Error)
 			kit.Log("LoginBox", "error")
 		}
-	}
-	root.Children(func() {
-		FieldGroup(c, o.Email, FieldGroupOptions{}, func() {
-			edited(root, ui.TextInput(c, &value.Email).FillWidth())
-		})
-		FieldGroup(c, o.Password, FieldGroupOptions{}, func() {
-			edited(root, ui.TextInput(c, &value.Password).Password().FillWidth())
-		})
-		edited(root, choice.Check(c, o.Remember, &value.Remember))
-		feedback.FieldError(c, o.Error)
-		ok := emailPattern.MatchString(value.Email) && value.Password != ""
-		submit = primary(c, o.Submit).FillWidth().Disabled(!ok)
+		shown = now
 	})
-	if kit.Clicked(submit, sound.Tap) {
-		kit.Log("LoginBox", "submit", "remember", value.Remember)
-	}
-	return root, submit
+	root, login := card(), whole(value)
+	return root.Children(func() {
+		var email ui.Element
+		FieldGroup(o.Email, FieldGroupOptions{}, func() {
+			email = piece(root, login, func(v *Login) *string { return &v.Email }, textField)
+		})
+		FieldGroup(o.Password, FieldGroupOptions{}, func() {
+			piece(root, login, func(v *Login) *string { return &v.Password }, func(v *ui.Signal[string]) ui.Element {
+				return ui.TextInput(v).Password(true).Style(filled)
+			})
+		})
+		piece(root, login, func(v *Login) *bool { return &v.Remember }, func(v *ui.Signal[bool]) ui.Element {
+			return choice.Check(o.Remember, v)
+		})
+		feedback.FieldError(problem)
+		submits(o.Submit, sound.Tap, email, func() bool {
+			v := value.Get()
+			return emailPattern.MatchString(v.Email) && v.Password != ""
+		}, func() {
+			kit.Log("LoginBox", "submit", "remember", value.Peek().Remember)
+			onSubmit()
+		}).Style(filled)
+	})
 }

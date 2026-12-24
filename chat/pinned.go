@@ -3,9 +3,9 @@ package chat
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,26 +15,27 @@ type PinnedOptions struct {
 	Label string
 }
 
+var (
+	pinnedBase = s.Of(across, kept, s.Gap(8), s.Padding(8, 12))
+	pinnedLook = s.Of(filled, bordered, surface, hovering)
+)
+
 // Pinned is a pinned message bar; a click jumps.
-func Pinned(c *ui.Context, sender, text string, o PinnedOptions) ui.Element {
+func Pinned(sender, text string, onJump func(), o PinnedOptions) ui.Element {
 	if sender == "" || text == "" {
 		panic(fmt.Sprintf("chat: Pinned %q needs a sender and text", sender))
 	}
+	need(fmt.Sprintf("Pinned %q", sender), "onJump", onJump)
 	def(&o.Label, "Pinned message")
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(o.Label).Row().FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).
-		Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Border(1, t.Border))
-	root.Background(root.AnimateColor("bg", t.Surface.Mix(t.SurfaceHover, unit(root.Hovered())), ui.Snappy))
-	kit.Arrive(root, ui.Pose{Y: -t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Icon(c, icon.Must("pin")).Size(16, 16).TextColor(t.Accent)
-		ui.Column(c).Grow(1).Children(func() {
-			ui.Text(c, sender).Bold().FontSize(t.Rem(0.8)).TextColor(t.Accent).SingleLine()
-			ui.Text(c, text).SingleLine().FontSize(t.Rem(0.9))
+	root := kit.Arrive(pressable(pinnedBase, o.Label, pinnedLook, rounded()), kit.From{Y: -8, Fade: 1}, 0)
+	return kit.OnClick(root, sound.Tap, func() {
+		kit.Log("Pinned", "jumped")
+		onJump()
+	}).Children(func() {
+		glyph("pin").Style(accent)
+		ui.Column().Style(flexible).Children(func() {
+			ui.Text(sender).Style(bold, accent, oneLine, rem(0.8))
+			ui.Text(text).Style(oneLine, rem(0.9))
 		})
 	})
-	if kit.Clicked(root, sound.Tap) {
-		kit.Log("Pinned", "jumped")
-	}
-	return root
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -12,185 +13,215 @@ import (
 func TestArticleMetaFits(t *testing.T) {
 	o := ArticleOptions{Author: "Aleksandra Papadopoulos", Role: "Senior ceramicist and kiln technician at Riverbend Clay",
 		Date: time.Date(2026, 10, 14, 9, 0, 0, 0, time.UTC), Minutes: 7, Read: "Approximate reading time: about %d minutes"}
-	tt := ui.NewTester(within(320, func(c *ui.Context) { Article(c, "Cone 6", []string{"A slow cool grows crystals."}, o) }), 320, 600)
-	settles(t, tt)
+	tt := uitest.Open(t, within(320, func() { Article("Cone 6", []string{"A slow cool grows crystals."}, o) }), 320, 600)
+	uitest.Settles(t, tt, "arrival")
 	// Card padding is 24 DIPs.
 	for _, s := range []string{o.Role, "Oct 14, 2026", "Approximate reading time: about 7 minutes"} {
-		inside(t, s, rectOf(t, tt, s), 0, 320-24)
+		inside(t, s, uitest.Find(t, tt, s), 0, 320-24)
 	}
-	panics(t, "blank paragraph", func(c *ui.Context) { Article(c, "Cone 6", []string{" "}, ArticleOptions{Author: "Maya"}) })
-	panics(t, "needs an author", func(c *ui.Context) { Article(c, "Cone 6", []string{"x"}, ArticleOptions{}) })
+	panics(t, `content: Article "Cone 6" has a blank paragraph`, func() { Article("Cone 6", []string{" "}, ArticleOptions{Author: "Maya"}) })
+	panics(t, `content: Article "Cone 6" needs an author, paragraphs and 0 to 600 minutes`, func() { Article("Cone 6", []string{"x"}, ArticleOptions{}) })
 }
 
 func outline() []Heading {
-	return []Heading{{Title: "Overview"}, {Title: "Install"}, {Title: "Sign in", Depth: 1}, {Title: "Book a kiln"}, {Title: "Webhooks"}}
+	return []Heading{{ID: "overview", Title: "Overview"}, {ID: "install", Title: "Install"}, {ID: "sign-in", Title: "Sign in", Depth: 1},
+		{ID: "book", Title: "Book a kiln"}, {ID: "webhooks", Title: "Webhooks"}}
 }
 
 func TestDocTOCPicks(t *testing.T) {
-	items, active, changes := outline(), 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if DocTOC(c, items, &active, DocTOCOptions{}).Changed() {
-			changes++
-		}
-	}), 400, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Book a kiln")
-	if active != 3 || changes != 1 || !tt.FramePending() {
-		t.Errorf("active %d, changes %d, marker moving %v", active, changes, tt.FramePending())
-	}
-	settles(t, tt)
-	click(t, tt, "Book a kiln")
-	cues(t, before, sound.Select)
-	if changes != 1 {
-		t.Errorf("the active heading reported again: %d", changes)
-	}
-	panics(t, "depth 0 to 2", func(c *ui.Context) { DocTOC(c, []Heading{{Title: "A", Depth: 3}}, new(int), DocTOCOptions{}) })
-	panics(t, "active one", func(c *ui.Context) { n := 9; DocTOC(c, outline(), &n, DocTOCOptions{}) })
-	panics(t, "repeated", func(c *ui.Context) { DocTOC(c, []Heading{{Title: "A"}, {Title: "A"}}, new(int), DocTOCOptions{}) })
+	active, changes := ui.NewSignal("overview"), new(int)
+	tt := open(t, func() { changes = edits(DocTOC(outline(), active, DocTOCOptions{})) }, 400, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Book a kiln")
+	keeps(t, "active", active, "book")
+	changed(t, changes, 1)
+	uitest.Settles(t, tt, "the marker")
+	uitest.Click(t, tt, "Book a kiln")
+	uitest.Cues(t, before, sound.Select)
+	changed(t, changes, 1)
+	const bad = `content: DocTOC "On this page" needs headings and an active one`
+	panics(t, `content: DocTOC heading "A" needs depth 0 to 2`, func() { DocTOC([]Heading{{ID: "a", Title: "A", Depth: 3}}, ui.NewSignal("a"), DocTOCOptions{}) })
+	panics(t, bad, func() { DocTOC(outline(), ui.NewSignal("none"), DocTOCOptions{}) })
+	panics(t, bad, func() { DocTOC([]Heading{}, ui.NewSignal(""), DocTOCOptions{}) })
+	panics(t, bad, func() { DocTOC(outline(), nil, DocTOCOptions{}) })
+	panics(t, `content: DocTOC item "A" is blank or repeated`, func() {
+		DocTOC([]Heading{{ID: "a", Title: "A"}, {ID: "b", Title: "A"}}, ui.NewSignal("a"), DocTOCOptions{})
+	})
+	panics(t, `content: DocTOC item "a" is blank or repeated`, func() {
+		DocTOC([]Heading{{ID: "a", Title: "A"}, {ID: "a", Title: "B"}}, ui.NewSignal("a"), DocTOCOptions{})
+	})
+	refuses(t, tt, bad, func() { active.Set("none") })
 }
 
 func TestDocTOCReorder(t *testing.T) {
-	items, active := outline(), 0
-	tt := ui.NewTester(padded(func(c *ui.Context) { DocTOC(c, items, &active, DocTOCOptions{}) }), 400, 400)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Book a kiln", func() { items[3], items[4] = items[4], items[3] })
-	if active != 0 {
-		t.Errorf("a reorder under the pointer picked %q", items[active].Title)
-	}
+	items, active := list(outline()...), ui.NewSignal("overview")
+	tt := open(t, func() { DocTOC(items, active, DocTOCOptions{}) }, 400, 400)
+	swapUnderPress(t, tt, "Book a kiln", func() {
+		now := outline()
+		now[3], now[4] = now[4], now[3]
+		items.Set(now)
+	})
+	keeps(t, "a reorder under the pointer: active", active, "overview")
 }
 
 func sections() []DocSection {
 	return []DocSection{
-		{Title: "Getting started", Icon: "rocket", Pages: []string{"Introduction", "Quickstart"}},
-		{Title: "Kilns", Icon: "flame", Pages: []string{"Book a kiln", "Firing logs"}},
+		{ID: "start", Title: "Getting started", Icon: "rocket", Pages: []Page{{"intro", "Introduction"}, {"quick", "Quickstart"}}},
+		{ID: "kilns", Title: "Kilns", Icon: "flame", Pages: []Page{{"book", "Book a kiln"}, {"logs", "Firing logs"}}},
 	}
 }
 
 func TestDocSidebarOpensAndPicks(t *testing.T) {
-	current, changes := "Quickstart", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if DocSidebar(c, sections(), &current).Changed() {
-			changes++
-		}
-	}), 400, 500)
-	settles(t, tt)
+	current, changes := ui.NewSignal("quick"), new(int)
+	tt := open(t, func() { changes = edits(DocSidebar(sections(), current)) }, 400, 500)
 	if r, ok := tt.Find("Firing logs"); ok && r.H > 0 {
 		t.Errorf("a closed section shows its pages: %v", r)
 	}
-	before := baseline()
-	click(t, tt, "Kilns")
-	settles(t, tt)
-	click(t, tt, "Firing logs")
-	click(t, tt, "Firing logs")
-	cues(t, before, sound.Toggle, sound.Select)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Kilns")
+	uitest.Settles(t, tt, "the fold")
+	uitest.Click(t, tt, "Firing logs")
+	uitest.Click(t, tt, "Firing logs")
+	uitest.Cues(t, before, sound.Toggle, sound.Select)
+	keeps(t, "current", current, "logs")
 	// The fold and the pick each report.
-	if current != "Firing logs" || changes != 2 {
-		t.Errorf("current %q, changes %d", current, changes)
-	}
-	panics(t, "current page", func(c *ui.Context) { s := "Nope"; DocSidebar(c, sections(), &s) })
-	panics(t, "repeated", func(c *ui.Context) {
-		s := "A"
-		DocSidebar(c, []DocSection{{Title: "X", Icon: "flame", Pages: []string{"A"}}, {Title: "Y", Icon: "flame", Pages: []string{"A"}}}, &s)
+	changed(t, changes, 2)
+	const bad = "content: DocSidebar needs sections and a current page among them"
+	panics(t, bad, func() { DocSidebar(sections(), ui.NewSignal("nope")) })
+	panics(t, bad, func() { DocSidebar([]DocSection{}, ui.NewSignal("")) })
+	panics(t, bad, func() { DocSidebar(sections(), nil) })
+	panics(t, `content: DocSidebar section "X" needs an icon and pages`, func() { DocSidebar([]DocSection{{ID: "x", Title: "X", Icon: "flame"}}, ui.NewSignal("a")) })
+	panics(t, `content: DocSidebar item "A" is blank or repeated`, func() {
+		DocSidebar([]DocSection{{ID: "x", Title: "X", Icon: "flame", Pages: []Page{{"a", "A"}}}, {ID: "y", Title: "Y", Icon: "flame", Pages: []Page{{"b", "A"}}}},
+			ui.NewSignal("a"))
 	})
+	refuses(t, tt, bad, func() { current.Set("nope") })
+}
+
+func TestDocSidebarFollows(t *testing.T) {
+	current, items := ui.NewSignal("quick"), list(sections()...)
+	tt := open(t, func() { DocSidebar(items, current) }, 400, 500)
+	checked(t, tt, "Quickstart", true)
+	redraws(t, tt, "the current page", uitest.Find(t, tt, "Introduction"), func() { current.Set("intro") })
+	checked(t, tt, "Quickstart", false)
+	checked(t, tt, "Introduction", true)
+	next := sections()
+	next[0].Title, next[0].Pages = "Basics", append(next[0].Pages, Page{"setup", "Studio setup"})
+	items.Set(next)
+	tt.Frame()
+	uitest.Rests(t, tt, "the new page")
+	shows(t, tt, "Basics", "Studio setup")
+	a, b := uitest.Find(t, tt, "Introduction"), uitest.Find(t, tt, "Studio setup")
+	if k := uitest.Find(t, tt, "Kilns"); b.Y <= a.Y || k.Y < b.Y+b.H {
+		t.Errorf("pages at %v and %v, the next section at %v", a, b, k)
+	}
 }
 
 func TestAdmonitionTitles(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Admonition(c, Warning, "", "Wax the feet.", AdmonitionOptions{})
-		Admonition(c, Tip, "", "Load by cone.", AdmonitionOptions{Kinds: [4]string{"", "Hint"}})
-	}), 400, 400)
-	settles(t, tt)
-	if !exact(tt, "Warning") || !exact(tt, "Hint") {
-		t.Errorf("titles: %q", tt.Texts())
-	}
-	panics(t, "known kind", func(c *ui.Context) { Admonition(c, 9, "", "x", AdmonitionOptions{}) })
+	tt := open(t, func() {
+		Admonition(Warning, "", "Wax the feet.", AdmonitionOptions{})
+		Admonition(Tip, "", "Load by cone.", AdmonitionOptions{Kinds: [4]string{"", "Hint"}})
+	}, 400, 400)
+	shows(t, tt, "Warning", "Hint")
+	panics(t, `content: Admonition "" needs a known kind and text`, func() { Admonition(9, "", "x", AdmonitionOptions{}) })
 }
 
 func TestDocStepsNumbers(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { DocSteps(c, []DocStep{{Title: "Install"}, {Title: "Sign in"}, {Title: "Book"}}) }), 400, 400)
-	settles(t, tt)
-	for _, n := range []string{"1", "2", "3"} {
-		if !exact(tt, n) {
-			t.Errorf("step %s missing: %q", n, tt.Texts())
-		}
-	}
-	panics(t, "1 to 20", func(c *ui.Context) { DocSteps(c, nil) })
-	panics(t, "1 to 20", func(c *ui.Context) { DocSteps(c, slices.Repeat([]DocStep{{Title: "Wedge"}}, 21)) })
-	panics(t, "needs a title", func(c *ui.Context) { DocSteps(c, []DocStep{{Title: " "}}) })
+	tt := open(t, func() {
+		DocSteps([]DocStep{{ID: "a", Title: "Install"}, {ID: "b", Title: "Sign in"}, {ID: "c", Title: "Book"}})
+	}, 400, 400)
+	shows(t, tt, "1", "2", "3")
+	panics(t, "content: DocSteps needs 1 to 20 steps, got 0", func() { DocSteps(nil) })
+	panics(t, "content: DocSteps needs 1 to 20 steps, got 21", func() { DocSteps(slices.Repeat([]DocStep{{Title: "Wedge"}}, 21)) })
+	panics(t, "content: DocSteps step needs a title", func() { DocSteps([]DocStep{{Title: " "}}) })
+	panics(t, `content: DocSteps item "a" is blank or repeated`, func() { DocSteps([]DocStep{{ID: "a", Title: "A"}, {ID: "a", Title: "B"}}) })
+}
+
+func samples() []CodeSample {
+	return []CodeSample{{ID: "curl", Name: "cURL", Lang: "bash", Code: "curl -X POST /v1/bookings"},
+		{ID: "go", Name: "Go", Lang: "go", Code: "client.Bookings.Create(ctx)"}}
 }
 
 func TestDocCodeTabsSwitchAndCopy(t *testing.T) {
-	samples := []CodeSample{{Name: "cURL", Lang: "bash", Code: "curl -X POST /v1/bookings"}, {Name: "Go", Lang: "go", Code: "client.Bookings.Create(ctx)"}}
-	picked := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) { DocCodeTabs(c, samples, &picked, DocCodeTabsOptions{}) }), 520, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Go")
-	click(t, tt, "Go")
-	cues(t, before, sound.Select)
-	settles(t, tt)
-	click(t, tt, "Copy code")
-	if picked != 1 || tt.Clipboard() != samples[1].Code {
-		t.Errorf("picked %d, copied %q", picked, tt.Clipboard())
+	all, picked, changes, copies := samples(), ui.NewSignal("curl"), new(int), 0
+	tt := open(t, func() {
+		changes = edits(DocCodeTabs(all, picked, DocCodeTabsOptions{OnCopy: func() { copies++ }}))
+	}, 520, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Go")
+	uitest.Click(t, tt, "Go")
+	uitest.Cues(t, before, sound.Select)
+	uitest.Settles(t, tt, "the code")
+	uitest.Click(t, tt, "Copy code")
+	keeps(t, "picked", picked, "go")
+	changed(t, changes, 1)
+	if tt.Clipboard() != all[1].Code || copies != 1 {
+		t.Errorf("copied %q, %d copies reported", tt.Clipboard(), copies)
 	}
-	panics(t, "repeated", func(c *ui.Context) {
-		DocCodeTabs(c, []CodeSample{samples[0], samples[0]}, new(int), DocCodeTabsOptions{})
+	picked.Set("curl")
+	tt.Frame()
+	uitest.Settles(t, tt, "the code set from outside")
+	shows(t, tt, all[0].Code)
+	lacks(t, tt, all[1].Code)
+	changed(t, changes, 1)
+	const bad = "content: DocCodeTabs needs samples and a picked one"
+	panics(t, `content: DocCodeTabs item "cURL" is blank or repeated`, func() {
+		DocCodeTabs([]CodeSample{all[0], all[0]}, ui.NewSignal("curl"), DocCodeTabsOptions{})
 	})
-	panics(t, "picked one", func(c *ui.Context) { n := 2; DocCodeTabs(c, samples, &n, DocCodeTabsOptions{}) })
-	panics(t, "needs code", func(c *ui.Context) { DocCodeTabs(c, []CodeSample{{Name: "Go"}}, new(int), DocCodeTabsOptions{}) })
+	panics(t, bad, func() { DocCodeTabs(all, ui.NewSignal("none"), DocCodeTabsOptions{}) })
+	panics(t, bad, func() { DocCodeTabs(nil, ui.NewSignal(""), DocCodeTabsOptions{}) })
+	panics(t, `content: DocCodeTabs sample "Go" needs code`, func() { DocCodeTabs([]CodeSample{{Name: "Go"}}, ui.NewSignal(""), DocCodeTabsOptions{}) })
+	refuses(t, tt, bad, func() { picked.Set("none") })
 }
 
 func TestAPIRowAndPropTable(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		APIRow(c, "get", "/v1/shelves", "Old route.", APIRowOptions{Deprecated: true})
-		PropTable(c, []Prop{{Name: "shelves", Type: "int", Default: "1"}, {Name: "kiln", Type: "string", Required: true}}, PropTableOptions{})
-	}), 520, 600)
-	settles(t, tt)
-	for _, s := range []string{"GET", "Deprecated", "Default: 1", "Required", "2"} {
-		if !exact(tt, s) {
-			t.Errorf("%q missing: %q", s, tt.Texts())
-		}
-	}
-	panics(t, "starting with /", func(c *ui.Context) { APIRow(c, "GET", "v1", "", APIRowOptions{}) })
-	panics(t, "needs a type", func(c *ui.Context) { PropTable(c, []Prop{{Name: "a"}}, PropTableOptions{}) })
-	panics(t, "repeated", func(c *ui.Context) {
-		PropTable(c, []Prop{{Name: "a", Type: "int"}, {Name: "a", Type: "int"}}, PropTableOptions{})
+	tt := open(t, func() {
+		APIRow("get", "/v1/shelves", "Old route.", APIRowOptions{Deprecated: true})
+		PropTable([]Prop{{ID: "shelves", Name: "shelves", Type: "int", Default: "1"}, {ID: "kiln", Name: "kiln", Type: "string", Required: true}}, PropTableOptions{})
+	}, 520, 600)
+	shows(t, tt, "GET", "/v1/shelves", "Deprecated", "Default: 1", "Required", "2")
+	panics(t, `content: APIRow "v1" needs a method and a path starting with /`, func() { APIRow("GET", "v1", "", APIRowOptions{}) })
+	panics(t, `content: PropTable prop "a" needs a type`, func() { PropTable([]Prop{{Name: "a"}}, PropTableOptions{}) })
+	panics(t, `content: PropTable item "a" is blank or repeated`, func() {
+		PropTable([]Prop{{ID: "a", Name: "a", Type: "int"}, {ID: "b", Name: "a", Type: "int"}}, PropTableOptions{})
 	})
 }
 
 func TestMarkdownRenders(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Markdown(c, "## Glaze CLI\n\nBook kilns.", MarkdownOptions{Title: "README.md"}) }), 480, 400)
-	settles(t, tt)
-	if !tt.HasText("Glaze CLI") || !exact(tt, "README.md") {
+	src := ui.NewSignal("## Glaze CLI\n\nBook kilns.")
+	tt := open(t, func() { Markdown(src, MarkdownOptions{Title: fixed("README.md")}) }, 480, 400)
+	shows(t, tt, "README.md")
+	if !tt.HasText("Glaze CLI") {
 		t.Errorf("texts: %q", tt.Texts())
 	}
-	panics(t, "needs text", func(c *ui.Context) { Markdown(c, "  ", MarkdownOptions{}) })
+	src.Set("## Kiln CLI")
+	tt.Frame()
+	if !tt.HasText("Kiln CLI") || tt.HasText("Book kilns.") {
+		t.Errorf("new text shows as %q", tt.Texts())
+	}
+	panics(t, `content: Markdown "" needs text`, func() { Markdown("  ", MarkdownOptions{}) })
+	refuses(t, tt, `content: Markdown "README.md" needs text`, func() { src.Set(" ") })
 }
 
 func TestFootnotesBackReportsEachClick(t *testing.T) {
-	back, changes := -1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Footnotes(c, []string{"Cone 6 is 2232°F.", "Oxidation leaves speckles brown."}, &back, FootnotesOptions{}).Changed() {
-			changes++
-		}
-	}), 480, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Back to reference 2")
-	click(t, tt, "Back to reference 2")
-	cues(t, before, sound.Tap, sound.Tap)
-	if back != 1 || changes != 2 {
-		t.Errorf("back %d, changes %d", back, changes)
-	}
-	panics(t, "is blank", func(c *ui.Context) { Footnotes(c, []string{"a", ""}, new(int), FootnotesOptions{}) })
+	back, changes := ui.NewSignal(""), new(int)
+	tt := open(t, func() {
+		changes = edits(Footnotes([]Footnote{{"cone", "Cone 6 is 2232°F."}, {"oxidation", "Oxidation leaves speckles brown."}}, back, FootnotesOptions{}))
+	}, 480, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Back to reference 2")
+	uitest.Click(t, tt, "Back to reference 2")
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	keeps(t, "back", back, "oxidation")
+	changed(t, changes, 2)
+	panics(t, `content: Footnotes "Notes" note 2 is blank`, func() { Footnotes([]Footnote{{"a", "a"}, {"b", ""}}, back, FootnotesOptions{}) })
+	panics(t, `content: Footnotes "Notes" needs notes and a back index`, func() { Footnotes([]Footnote{{"a", "a"}}, nil, FootnotesOptions{}) })
 }
 
 func TestGlossaryGroupsByLetter(t *testing.T) {
-	terms := []Term{{Word: "ırmak glaze", Meaning: "A Turkish river glaze."}, {Word: "Iron red", Meaning: "A red from iron."},
-		{Word: "Irene's slip", Meaning: "A house slip."}, {Word: "3D printing", Meaning: "Clay printed in layers."}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Glossary(c, terms, GlossaryOptions{}) }), 480, 800)
-	settles(t, tt)
+	terms := []Term{{ID: "irmak", Word: "ırmak glaze", Meaning: "A Turkish river glaze."}, {ID: "iron", Word: "Iron red", Meaning: "A red from iron."},
+		{ID: "irene", Word: "Irene's slip", Meaning: "A house slip."}, {ID: "3d", Word: "3D printing", Meaning: "Clay printed in layers."}}
+	tt := open(t, func() { Glossary(terms, GlossaryOptions{}) }, 480, 800)
 	n := 0
 	for _, s := range tt.Texts() {
 		if s == "I" {
@@ -198,48 +229,69 @@ func TestGlossaryGroupsByLetter(t *testing.T) {
 		}
 	}
 	// One letter chip and one heading.
-	if n != 2 || !exact(tt, "#") {
+	if n != 2 || !tt.HasExactText("#") {
 		t.Errorf("letter I shows %d times, texts %q", n, tt.Texts())
 	}
 	// As text ırmak follows zinc; its group is I.
-	pair := []Term{{Word: "Zinc white", Meaning: "A matte glaze."}, {Word: "ırmak glaze", Meaning: "A river glaze."}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Glossary(c, pair, GlossaryOptions{}) }), 480, 600)
-	settles(t, tt)
-	if i, z := rectOf(t, tt, "ırmak glaze"), rectOf(t, tt, "Zinc white"); i.Y > z.Y {
+	pair := []Term{{ID: "zinc", Word: "Zinc white", Meaning: "A matte glaze."}, {ID: "irmak", Word: "ırmak glaze", Meaning: "A river glaze."}}
+	tt = open(t, func() { Glossary(pair, GlossaryOptions{}) }, 480, 600)
+	if i, z := uitest.Find(t, tt, "ırmak glaze"), uitest.Find(t, tt, "Zinc white"); i.Y > z.Y {
 		t.Errorf("group I sits below group Z: %v, %v", i, z)
 	}
-	panics(t, "needs a meaning", func(c *ui.Context) { Glossary(c, []Term{{Word: "Slip"}}, GlossaryOptions{}) })
-	panics(t, "repeated", func(c *ui.Context) { Glossary(c, []Term{{"Slip", "a"}, {"Slip", "b"}}, GlossaryOptions{}) })
+	panics(t, `content: Glossary term "Slip" needs a meaning`, func() { Glossary([]Term{{Word: "Slip"}}, GlossaryOptions{}) })
+	panics(t, `content: Glossary item "Slip" is blank or repeated`, func() { Glossary([]Term{{"a", "Slip", "a"}, {"b", "Slip", "b"}}, GlossaryOptions{}) })
+	panics(t, `content: Glossary "Glossary" needs terms`, func() { Glossary(nil, GlossaryOptions{}) })
+}
+
+func docPages() []DocPage {
+	return []DocPage{{ID: "logs", Section: "Guides", Title: "Firing logs", Text: "Temperatures."},
+		{ID: "hooks", Section: "API", Title: "Webhooks", Text: "A POST when a firing cools."}}
 }
 
 func TestDocSearchFiltersAndPicks(t *testing.T) {
-	pages := []DocPage{{Section: "Guides", Title: "Firing logs", Text: "Temperatures."}, {Section: "API", Title: "Webhooks", Text: "A POST when a firing cools."}}
-	query, picked, changes := "", "", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if DocSearch(c, &query, pages, &picked, DocSearchOptions{}).Changed() {
-			changes++
-		}
-	}), 480, 500)
-	settles(t, tt)
-	click(t, tt, "Search docs")
+	query, picked, changes := ui.NewSignal(""), ui.NewSignal(""), new(int)
+	tt := open(t, func() { changes = edits(DocSearch(query, docPages(), picked, DocSearchOptions{})) }, 480, 500)
+	uitest.Click(t, tt, "Search docs")
 	tt.Type("hook")
-	settles(t, tt)
-	if tt.HasText("Firing logs") || !tt.HasText("Webhooks") || changes != 1 {
-		t.Errorf("query %q, changes %d, texts %q", query, changes, tt.Texts())
+	uitest.Rests(t, tt, "the hits")
+	if tt.HasText("Firing logs") || !tt.HasText("Webhooks") {
+		t.Errorf("query %q, texts %q", query.Peek(), tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Webhooks")
-	cues(t, before, sound.Select)
-	if picked != "Webhooks" {
-		t.Errorf("picked %q", picked)
-	}
-	click(t, tt, "Search docs")
+	changed(t, changes, 1)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Webhooks")
+	uitest.Click(t, tt, "Webhooks")
+	uitest.Cues(t, before, sound.Select)
+	keeps(t, "picked", picked, "hooks")
+	changed(t, changes, 2)
+	uitest.Click(t, tt, "Search docs")
 	tt.Type("zzz")
-	settles(t, tt)
-	if !exact(tt, "No pages match") {
-		t.Errorf("no empty state: %q", tt.Texts())
-	}
-	panics(t, "needs a section", func(c *ui.Context) {
-		DocSearch(c, new(string), []DocPage{{Title: "A"}}, new(string), DocSearchOptions{})
+	uitest.Rests(t, tt, "no hits")
+	shows(t, tt, "No pages match")
+	panics(t, `content: DocSearch page "A" needs a section`, func() {
+		DocSearch(ui.NewSignal(""), []DocPage{{Title: "A"}}, ui.NewSignal(""), DocSearchOptions{})
 	})
+	panics(t, "content: DocSearch needs a query and a picked page", func() { DocSearch(nil, docPages(), picked, DocSearchOptions{}) })
+	panics(t, "content: DocSearch requires non-nil pages", func() {
+		DocSearch(query, (func() []DocPage)(nil), picked, DocSearchOptions{})
+	})
+}
+
+func TestDocSearchFollows(t *testing.T) {
+	query, picked, pages := ui.NewSignal(""), ui.NewSignal(""), list(docPages()...)
+	tt := open(t, func() { DocSearch(query, pages, picked, DocSearchOptions{}) }, 480, 500)
+	redraws(t, tt, "the picked page", uitest.Find(t, tt, "Webhooks"), func() { picked.Set("hooks") })
+	checked(t, tt, "Webhooks", true)
+	query.Set("firing")
+	tt.Frame()
+	uitest.Rests(t, tt, "both hits")
+	if !tt.HasText("Firing logs") || !tt.HasText("Webhooks") {
+		t.Errorf("text and title both match: %q", tt.Texts())
+	}
+	pages.Set([]DocPage{{ID: "logs", Section: "Guides", Title: "Firing history"}})
+	tt.Frame()
+	uitest.Rests(t, tt, "the new pages")
+	if !tt.HasText("Firing history") || tt.HasText("Webhooks") || tt.HasText("API") {
+		t.Errorf("new pages show as %q", tt.Texts())
+	}
 }

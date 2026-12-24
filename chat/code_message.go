@@ -5,33 +5,36 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// CodeMessageOptions name the copy button.
+// CodeMessageOptions name the copy button and hear it.
 type CodeMessageOptions struct {
 	Copy string
+	// OnCopy runs once the code is on the clipboard.
+	OnCopy func()
 }
 
+var codeBase = s.Of(s.MaxWidth(400), s.Gap(4), s.Padding(8, 12))
+
 // CodeMessage is a code block bubble with copy.
-func CodeMessage(c *ui.Context, lang, code string, o CodeMessageOptions) (root, copy ui.Element) {
+func CodeMessage(lang, code string, o CodeMessageOptions) ui.Element {
 	if code == "" {
 		panic("chat: CodeMessage needs code")
 	}
 	def(&o.Copy, "Copy")
-	t := c.Theme()
-	root = ui.Column(c).AlignSelf(ui.Start).MaxWidth(t.Space(100)).Gap(t.Space(1)).Padding(t.Space(2), t.Space(3)).
-		Radius(t.Radius*2).Background(t.Surface).Border(1, t.Border).Role(ui.RoleGroup).Label(lang)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			kit.Muted(c, lang).FontSize(t.Rem(0.75)).Bold().Grow(1).SingleLine()
-			copy = button.CopyButton(c, o.Copy, code)
+	root := surfaced(codeBase, theirLook).Role(ui.RoleGroup).Label(lang)
+	return kit.Arrive(root, rising, 0).Children(func() {
+		ui.Box().BaseStyle(across).Style(filled).Children(func() {
+			note(lang, 0.75).Style(bold, restLine)
+			button.CopyButton(o.Copy, code, button.CopyButtonOptions{OnCopy: func() {
+				kit.Log("CodeMessage", "copied", "runes", utf8.RuneCountInString(code))
+				if o.OnCopy != nil {
+					o.OnCopy()
+				}
+			}})
 		})
-		ui.Text(c, code).Font("monospace").FontSize(t.Rem(0.85)).Wrap()
+		ui.Text(code).Style(s.Font("monospace"), rem(0.85))
 	})
-	if copy.Clicked() {
-		kit.Log("CodeMessage", "copied", "runes", utf8.RuneCountInString(code))
-	}
-	return root, copy
 }

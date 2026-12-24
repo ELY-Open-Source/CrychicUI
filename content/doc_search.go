@@ -3,109 +3,131 @@ package content
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // DocPage is a searchable page in a section.
-type DocPage struct{ Section, Title, Text string }
+type DocPage struct{ ID, Section, Title, Text string }
 
 // DocSearchOptions word the search.
 type DocSearchOptions struct{ Placeholder, Empty string }
 
+var (
+	searchBase = s.Of(across, s.Gap(8), s.Padding(8, 12))
+	searchLook = s.Of(filled, pill, edged, snappy, s.Background(s.Palette.Background), s.FocusWithin(s.BorderColor(s.Palette.Accent)))
+	hitBase    = s.Of(across, s.Gap(10), s.Padding(8))
+)
+
 // DocSearch filters pages by query, grouped by section; cue Select.
-func DocSearch(c *ui.Context, query *string, pages []DocPage, picked *string, o DocSearchOptions) ui.Element {
+func DocSearch[V ui.ListValue[DocPage]](query *ui.Signal[string], pages V, picked *ui.Signal[string], o DocSearchOptions) ui.Element {
 	def(&o.Placeholder, "Search docs")
 	def(&o.Empty, "No pages match")
-	titles := make([]string, len(pages))
-	for i, p := range pages {
-		if strings.TrimSpace(p.Section) == "" {
-			panic(fmt.Sprintf("content: DocSearch page %q needs a section", p.Title))
-		}
-		titles[i] = p.Title
+	read := kit.List[DocPage](pages)
+	if read == nil {
+		panic("content: DocSearch requires non-nil pages")
 	}
-	unique("DocSearch", titles)
 	if query == nil || picked == nil {
 		panic("content: DocSearch needs a query and a picked page")
 	}
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		frame := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(999).Background(t.Background)
-		frame.Border(1, frame.AnimateColor("ring", t.Border.Mix(t.Accent, unit(frame.FocusWithin())), ui.Snappy))
-		frame.Children(func() {
-			glyph(c, "search", 16).TextColor(t.TextMuted)
-			in := ui.TextInputBase(c, query).Label(o.Placeholder).Placeholder(o.Placeholder).FontSize(t.Rem(0.86)).Grow(1).MinWidth(0)
-			if in.Changed() {
-				root.SetChanged()
-				kit.Log("DocSearch", "query", "runes", utf8.RuneCountInString(*query))
-			}
-		})
-		q := strings.TrimSpace(*query)
-		var hits []DocPage
-		var sections []string
-		for _, p := range pages {
-			if lo, _ := kit.IndexFold(p.Title, q); q != "" && lo < 0 {
-				if lo, _ := kit.IndexFold(p.Text, q); lo < 0 {
-					continue
-				}
-			}
-			hits = append(hits, p)
-			if !slices.Contains(sections, p.Section) {
-				sections = append(sections, p.Section)
+	id := func(p DocPage) string { return p.ID }
+	all := listed(read, id, func(list []DocPage) {
+		for _, p := range list {
+			if blank(p.Section) {
+				panic(fmt.Sprintf("content: DocSearch page %q needs a section", p.Title))
 			}
 		}
-		if len(hits) == 0 {
-			ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(6), 0).Children(func() {
-				kit.Arrive(glyph(c, "search-x", 24).TextColor(t.TextMuted), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-				kit.Muted(c, o.Empty).FontSize(t.Rem(0.84)).FillWidth().TextAlign(ui.Center).Wrap()
-			})
+		distinct("DocSearch", list, func(p DocPage) string { return p.Title }, id)
+	})
+	wanted := ui.NewMemo(func() string { return strings.TrimSpace(query.Get()) })
+	hits := ui.NewMemoFunc(func() []DocPage { return matching(all.all.Get(), wanted.Get()) }, nil)
+	root := card(s.Gap(12), s.Padding(16)).Role(ui.RoleGroup)
+	pick := func(id string) {
+		if picked.Peek() == id {
 			return
 		}
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Role(ui.RoleList)
-		list.Children(func() {
-			for _, sec := range sections {
-				c.Key(strconv.Quote(sec))
-				ui.Column(c).FillWidth().Gap(t.Space(0.5)).Children(func() {
-					kit.Muted(c, sec).FontSize(t.Rem(0.7)).Bold().FillWidth().MinWidth(0).SingleLine().Padding(0, t.Space(2))
-					for _, p := range hits {
-						if p.Section != sec {
-							continue
-						}
-						c.Key(strconv.Quote(p.Title))
-						on := p.Title == *picked
-						b := kit.Press(ui.ButtonBase(c).Label(p.Title).FillWidth().Padding(t.Space(2)).Radius(t.Radius).Checked(on))
-						b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-						b.Children(func() {
-							ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-								glyph(c, "file-text", 16).TextColor(t.TextMuted.Mix(t.Accent, unit(on)))
-								ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-									lo, hi := kit.IndexFold(p.Title, q)
-									ui.RichText(c, kit.Marked(t, p.Title, lo, hi)...).FontSize(t.Rem(0.84)).Bold().FillWidth().MinWidth(0).SingleLine()
-									if p.Text != "" {
-										lo, hi := kit.IndexFold(p.Text, q)
-										ui.RichText(c, kit.Marked(t, p.Text, lo, hi)...).FontSize(t.Rem(0.74)).TextColor(t.TextMuted).
-											FillWidth().MinWidth(0).SingleLine()
-									}
-								})
-								glyph(c, "corner-down-left", 14).TextColor(t.TextMuted).Opacity(unit(b.Hovered() || on))
-							})
-						})
-						if b.Clicked() && !on {
-							*picked = p.Title
-							root.SetChanged()
-							sound.Play(sound.Select)
-							kit.Log("DocSearch", "picked")
-						}
+		picked.Set(id)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("DocSearch", "picked")
+	}
+	return root.Children(func() {
+		ui.Box().BaseStyle(searchBase).Style(searchLook).Children(func() {
+			glyph("search", 16).Style(muted)
+			ui.TextInputBase(query).Placeholder(o.Placeholder).Label(o.Placeholder).Style(rem(0.86), flexible).OnChange(func() {
+				root.SetChanged()
+				kit.Log("DocSearch", "query", "runes", utf8.RuneCountInString(query.Peek()))
+			})
+		})
+		ui.Show(func() bool { return len(hits.Get()) == 0 }, func() {
+			ui.Column().BaseStyle(s.Gap(8), s.Padding(24, 0), s.Align(s.Center)).Style(filled).Children(func() {
+				kit.Arrive(glyph("search-x", 24).Style(muted), kit.From{Scale: 0.7, Fade: 1}, 0)
+				mute(o.Empty, 0.84, filled, middle)
+			})
+		}, func() {
+			ui.Column().BaseStyle(s.Gap(12)).Style(filled).Role(ui.RoleList).Children(func() {
+				ui.For(func() []string { return sectionsOf(hits.Get()) }, same, func(section string) {
+					within := func() []string {
+						return column(slices.DeleteFunc(slices.Clone(hits.Get()), func(p DocPage) bool { return p.Section != section }), id)
 					}
+					ui.Column().BaseStyle(s.Gap(2)).Style(filled).Children(func() {
+						mute(section, 0.7, bold, fullLine).BaseStyle(s.Padding(0, 8))
+						ui.For(within, same, func(id string) {
+							hitRow(all.at(id), wanted.Get, func() bool { return picked.Get() == id }, func() { pick(id) })
+						})
+					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// matching keeps the pages whose title or text holds q.
+func matching(pages []DocPage, q string) []DocPage {
+	var hits []DocPage
+	for _, p := range pages {
+		title, _ := kit.IndexFold(p.Title, q)
+		text, _ := kit.IndexFold(p.Text, q)
+		if q == "" || title >= 0 || text >= 0 {
+			hits = append(hits, p)
+		}
+	}
+	return hits
+}
+
+// sectionsOf lists sections in the order they first come.
+func sectionsOf(pages []DocPage) []string {
+	var names []string
+	for _, p := range pages {
+		if !slices.Contains(names, p.Section) {
+			names = append(names, p.Section)
+		}
+	}
+	return names
+}
+
+// hitRow is a page's button, its match marked.
+func hitRow(page func() DocPage, wanted func() string, on func() bool, pick func()) {
+	title, text := func() string { return page().Title }, func() string { return page().Text }
+	b := kit.Press(ui.ButtonBase().BaseStyle(hitBase).Style(filled, rounded(1), either(on, pickedLook, hoverLook)).Label(title).Checked(on).Group())
+	b.OnClick(pick).Children(func() {
+		glyph("file-text", 16).Style(muted, s.When(on, accented))
+		ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+			markedLine(title, wanted).Style(rem(0.84), bold)
+			ui.Show(func() bool { return text() != "" }, func() { markedLine(text, wanted).Style(rem(0.74), muted) })
+		})
+		glyph("corner-down-left", 14).Style(muted, s.Opacity(0), s.GroupHover(s.Opacity(1)), s.When(on, s.Opacity(1)))
+	})
+}
+
+func markedLine(text, wanted func() string) ui.Element {
+	return ui.Spans(func() []ui.Span {
+		lo, hi := kit.IndexFold(text(), wanted())
+		return kit.Marked(text(), lo, hi)
+	}).Style(fullLine)
 }

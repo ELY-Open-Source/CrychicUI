@@ -10,37 +10,34 @@ import (
 
 func TestGeofenceRejectsSteps(t *testing.T) {
 	for _, step := range []float64{math.Inf(1), 5000} {
-		panics(t, "steps", func(c *ui.Context) { r := 500.0; Geofence(c, studio, &r, GeofenceOptions{Step: step}) })
+		panics(t, "steps", func() { Geofence(always(studio), ui.NewSignal(500.0), GeofenceOptions{Step: step}) })
 	}
 }
 
 func TestMapCanvasPanWrapsAndClamps(t *testing.T) {
-	view := View{Center: Point{Lat: 85, Lng: 0}, Zoom: 3}
+	view := ui.NewSignal(View{Center: Point{Lat: 85, Lng: 0}, Zoom: 3})
 	changes := 0
-	tt := ui.NewTester(padded(within(400, func(c *ui.Context) {
-		if MapCanvas(c, &view, nil, MapCanvasOptions{MinZoom: 3}).Changed() {
-			changes++
-		}
-	})), 520, 500)
+	tt := open(t, within(400, func() {
+		MapCanvas(view, []MapPin(nil), MapCanvasOptions{MinZoom: 3}).OnChange(func() { changes++ })
+	}), 520, 500)
 	settles(t, tt)
 	r := rectOf(t, tt, "Map")
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	drag := func(dx, dy float32) {
-		tt.Press(x, y)
-		tt.Move(x+dx, y+dy)
+		press(tt, x, y)
+		tt.MoveTo(ui.Point{X: x + dx, Y: y + dy})
 		tt.Frame()
-		tt.Release(x+dx, y+dy)
-		tt.Frame()
+		release(tt, x+dx, y+dy)
 	}
 	drag(0, 60)
-	if changes != 0 || view.Center != (Point{Lat: 85, Lng: 0}) {
-		t.Errorf("a pan clamped at the pole reported %d changes, center %v", changes, view.Center)
+	if got := view.Peek().Center; changes != 0 || got != (Point{Lat: 85, Lng: 0}) {
+		t.Errorf("a pan clamped at the pole reported %d changes, center %v", changes, got)
 	}
 	// One long drag passes 540 degrees here.
 	x = r.X + 10
 	drag(400, 0)
-	if !(view.Center.Lng >= -180 && view.Center.Lng <= 180) || changes == 0 {
-		t.Errorf("a long pan left longitude %v, %d changes", view.Center.Lng, changes)
+	if lng := view.Peek().Center.Lng; !(lng >= -180 && lng <= 180) || lng == 0 || changes == 0 {
+		t.Errorf("a long pan left longitude %v, %d changes", lng, changes)
 	}
 }
 
@@ -61,32 +58,31 @@ func TestLongCopyStaysInside(t *testing.T) {
 	walk := "Estimated walking time %d minutes"
 	for _, c := range []struct {
 		name  string
-		view  func(c *ui.Context)
+		view  func()
 		texts []string
 	}{
-		{"Directions", func(c *ui.Context) {
-			Directions(c, []Step{{Text: "Head north", Turn: "arrow-up", Meters: 2000, Minutes: 7}}, DirectionsOptions{Time: walk, Units: u})
+		{"Directions", func() {
+			Directions([]Step{{ID: "north", Text: "Head north", Turn: "arrow-up", Meters: 2000, Minutes: 7}}, DirectionsOptions{Time: walk, Units: u})
 		}, []string{"Directions", "Approximately 2.0 kilometers", "Estimated walking time 7 minutes"}},
-		{"Distance", func(c *ui.Context) {
-			Distance(c, 2000, DistanceOptions{Minutes: 7, Time: walk, Units: u})
+		{"Distance", func() {
+			Distance(2000, DistanceOptions{Minutes: always(7), Time: walk, Units: u})
 		}, []string{"Approximately 2.0 kilometers", "Estimated walking time 7 minutes"}},
-		{"Elevation", func(c *ui.Context) {
-			Elevation(c, []float64{100, 180}, 2000, ElevationOptions{High: "Highest point on the whole route %s", Low: "Lowest point on the whole route %s", Units: u})
+		{"Elevation", func() {
+			Elevation([]float64{100, 180}, 2000, ElevationOptions{High: "Highest point on the whole route %s", Low: "Lowest point on the whole route %s", Units: u})
 		}, []string{"Highest point on the whole route Approximately 180 meters", "Lowest point on the whole route Approximately 100 meters", "Approximately 2.0 kilometers"}},
-		{"Geofence", func(c *ui.Context) {
-			r := 500.0
-			Geofence(c, studio, &r, GeofenceOptions{Units: Units{Meters: "Approximately %s meters from the studio", Kilometers: "Approximately %s kilometers from the studio"}})
+		{"Geofence", func() {
+			Geofence(always(studio), ui.NewSignal(500.0), GeofenceOptions{Units: Units{Meters: "Approximately %s meters from the studio", Kilometers: "Approximately %s kilometers from the studio"}})
 		}, []string{"Approximately 100 meters from the studio", "Approximately 2.0 kilometers from the studio"}},
 	} {
-		tt := ui.NewTester(padded(within(320, c.view)), 520, 900)
+		tt := open(t, within(320, c.view), 520, 900)
 		settles(t, tt)
-		for _, s := range c.texts {
-			r, ok := tt.Find(s)
+		for _, text := range c.texts {
+			r, ok := tt.Find(text)
 			if !ok {
-				t.Errorf("%s: %q missing: %q", c.name, s, tt.Texts())
+				t.Errorf("%s: %q missing: %q", c.name, text, tt.Texts())
 				continue
 			}
-			inside(t, c.name+" "+s, r, 10, 330)
+			inside(t, c.name+" "+text, r, 10, 330)
 		}
 		if c.name == "Geofence" {
 			lo, _ := tt.Find(c.texts[0])
@@ -100,8 +96,8 @@ func TestLongCopyStaysInside(t *testing.T) {
 
 func TestTerrainSeamless(t *testing.T) {
 	shot := func(lat, lng float64) *image.RGBA {
-		view := View{Center: Point{Lat: lat, Lng: lng}, Zoom: 14}
-		tt := ui.NewTester(padded(within(400, func(c *ui.Context) { MapCanvas(c, &view, nil, MapCanvasOptions{}) })), 420, 400)
+		view := ui.NewSignal(View{Center: Point{Lat: lat, Lng: lng}, Zoom: 14})
+		tt := open(t, within(400, func() { MapCanvas(view, []MapPin(nil), MapCanvasOptions{}) }), 420, 400)
 		settles(t, tt)
 		return tt.Image()
 	}
@@ -121,7 +117,7 @@ func TestTerrainSeamless(t *testing.T) {
 }
 
 func TestPinPaintsInsideItsBox(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Pin(c, "Studio", PinOptions{}) }), 400, 300)
+	tt := open(t, func() { Pin("Studio", PinOptions{}) }, 400, 300)
 	settles(t, tt)
 	b := rectOf(t, tt, "Studio")
 	img := tt.Image()

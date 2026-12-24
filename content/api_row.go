@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,42 +14,47 @@ type APIRowOptions struct {
 	Label      string
 }
 
+var methodInks = map[string]s.Color{"GET": s.Palette.Success, "POST": s.Palette.Accent, "PUT": s.Palette.Warning,
+	"PATCH": s.Palette.Warning, "DELETE": s.Palette.Danger}
+
 // APIRow is a method, a path and a description.
-func APIRow(c *ui.Context, method, path, text string, o APIRowOptions) ui.Element {
+func APIRow(method, path, text string, o APIRowOptions) ui.Element {
 	def(&o.Label, "Deprecated")
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" || !strings.HasPrefix(path, "/") {
 		panic(fmt.Sprintf("content: APIRow %q needs a method and a path starting with /", path))
 	}
-	t := c.Theme()
-	ink := map[string]ui.Color{"GET": t.Success, "POST": t.Accent, "PUT": t.Warning, "PATCH": t.Warning, "DELETE": t.Danger}[method]
-	if ink.A == 0 {
-		ink = t.TextMuted
+	ink, known := methodInks[method]
+	if !known {
+		ink = s.Palette.TextMuted
 	}
-	root := card(c).Row().Gap(t.Space(3)).Padding(t.Space(3), t.Space(4)).AlignItems(ui.Start).Role(ui.RoleGroup)
-	return root.Children(func() {
-		ui.Text(c, method).Font("monospace").FontSize(t.Rem(0.7)).Bold().TextColor(ink).Width(t.Space(16)).Shrink(0).TextAlign(ui.Center).
-			Padding(t.Space(0.75), t.Space(1)).Radius(t.Radius).Background(ink.Alpha(0.12)).SingleLine()
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				var spans []ui.Span
-				for _, seg := range strings.Split(path[1:], "/") {
-					col := t.Text
-					if strings.HasPrefix(seg, "{") || strings.HasPrefix(seg, ":") {
-						col = t.Accent
-					}
-					spans = append(spans, ui.Span{Text: "/", Color: t.TextMuted}, ui.Span{Text: seg, Color: col, Weight: 600})
-				}
-				p := ui.RichText(c, spans...).Font("monospace").FontSize(t.Rem(0.84)).Grow(1).MinWidth(0).Wrap()
+	return card(topped, s.Gap(12), s.Padding(12, 16)).Role(ui.RoleGroup).Children(func() {
+		say(method, 0.7, mono, bold, kept, middle, line, rounded(1), s.TextColor(ink), s.Background(ink.Alpha(0.12))).
+			BaseStyle(s.Width(64), s.Padding(3, 4))
+		ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+				route := ui.Spans(routeSpans(path)).Style(mono, rem(0.84), flexible)
 				if o.Deprecated {
-					p.Strikethrough().Opacity(0.7)
-					ui.Text(c, o.Label).FontSize(t.Rem(0.66)).Bold().TextColor(t.Warning).Padding(t.Space(0.25), t.Space(1.5)).Radius(999).
-						Background(t.Warning.Alpha(0.12)).Shrink(0).MaxWidth(t.Space(24)).SingleLine()
+					route.Style(s.Strikethrough(true), s.Opacity(0.7))
+					tag(o.Label, s.Palette.Warning, 0.66, 24)
 				}
 			})
 			if text != "" {
-				kit.Muted(c, text).FontSize(t.Rem(0.8)).FillWidth().Wrap()
+				mute(text, 0.8, filled)
 			}
 		})
 	})
+}
+
+// routeSpans tints a path's parameters.
+func routeSpans(path string) []ui.Span {
+	var spans []ui.Span
+	for _, seg := range strings.Split(path[1:], "/") {
+		ink := s.Palette.Text
+		if strings.HasPrefix(seg, "{") || strings.HasPrefix(seg, ":") {
+			ink = s.Palette.Accent
+		}
+		spans = append(spans, ui.Span{Text: "/", Style: muted}, ui.Span{Text: seg, Style: s.Of(s.TextColor(ink), s.FontWeight(600))})
+	}
+	return spans
 }

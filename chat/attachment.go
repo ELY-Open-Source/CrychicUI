@@ -3,33 +3,41 @@ package chat
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	fileBase = s.Of(across, kept, s.Gap(8), s.Padding(8, 12))
+	fileLook = s.Of(hugged, bordered, surface, hovering)
+	tileBase = s.Of(centered, s.Size(32))
+	tileLook = s.Of(kept, accent, s.Background(s.Palette.Accent.Alpha(0.12)))
+)
+
 // Attachment is a file chip showing its size.
-func Attachment(c *ui.Context, name string, bytes int64) ui.Element {
-	if name == "" || bytes < 0 {
-		panic(fmt.Sprintf("chat: Attachment %q needs a name and a size", name))
+func Attachment(name string, bytes func() int64, onOpen func()) ui.Element {
+	bad := fmt.Sprintf("chat: Attachment %q needs a name and a size", name)
+	if name == "" || bytes == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(name).Row().AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center).
-		Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Border(1, t.Border))
-	root.Background(root.AnimateColor("bg", t.Surface.Mix(t.SurfaceHover, unit(root.Hovered())), ui.Snappy))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(t.Radius).Background(t.Accent.Alpha(0.12)).
-			TextColor(t.Accent).Children(func() { ui.Icon(c, icon.Must("file")).Size(16, 16) })
-		ui.Column(c).Children(func() {
-			ui.Text(c, name).Bold().SingleLine()
-			typography.Bytes(c, bytes).FontSize(t.Rem(0.8)).TextColor(t.TextMuted)
+	need(fmt.Sprintf("Attachment %q", name), "onOpen", onOpen)
+	weight := valid(bytes, func(n int64) {
+		if n < 0 {
+			panic(bad)
+		}
+	})
+	root := kit.Arrive(pressable(fileBase, name, fileLook, rounded()), rising, 0)
+	return kit.OnClick(root, sound.Tap, func() {
+		kit.Log("Attachment", "opened", "bytes", weight.Peek())
+		onOpen()
+	}).Children(func() {
+		ui.Box().BaseStyle(tileBase).Style(tileLook, rounded()).Children(func() { glyph("file") })
+		ui.Column().Children(func() {
+			ui.Text(name).Style(bold, oneLine)
+			typography.Bytes(weight.Get).Style(muted, rem(0.8))
 		})
 	})
-	if kit.Clicked(root, sound.Tap) {
-		kit.Log("Attachment", "opened", "bytes", bytes)
-	}
-	return root
 }

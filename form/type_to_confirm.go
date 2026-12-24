@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,22 +16,23 @@ type TypeToConfirmOptions struct {
 }
 
 // TypeToConfirm enables a destructive action once name is typed exactly.
-func TypeToConfirm(c *ui.Context, name string, typed *string, o TypeToConfirmOptions) (root, confirm ui.Element) {
+func TypeToConfirm(name string, typed *ui.Signal[string], onConfirm func(), o TypeToConfirmOptions) ui.Element {
 	if name == "" || typed == nil {
 		panic("form: TypeToConfirm needs a name and a value")
 	}
+	needs(fmt.Sprintf("TypeToConfirm %q", name), "onConfirm", onConfirm)
 	def(&o.Prompt, "Type %s to confirm.")
 	def(&o.Action, "Delete")
-	t := c.Theme()
-	prompt := fmt.Sprintf(o.Prompt, name)
-	root = ui.Column(c).FillWidth().Gap(t.Space(3))
-	root.Children(func() {
-		ui.Text(c, prompt)
-		edited(root, ui.TextInput(c, typed).Label(prompt).FillWidth())
-		confirm = button.Destructive(c, o.Action).Disabled(*typed != name)
+	prompt, same := fmt.Sprintf(o.Prompt, name), func() bool { return typed.Get() == name }
+	root := stack(s.Gap(12))
+	return root.Children(func() {
+		ui.Text(prompt)
+		in := edited(root, ui.TextInput(typed).Label(prompt).Style(filled))
+		var confirm ui.Element
+		confirm = button.Destructive(o.Action, func() {
+			kit.Log("TypeToConfirm", "confirmed")
+			onConfirm()
+			handOn(confirm, in, same)
+		}).Disabled(func() bool { return !same() })
 	})
-	if confirm.Clicked() {
-		kit.Log("TypeToConfirm", "confirmed")
-	}
-	return root, confirm
 }

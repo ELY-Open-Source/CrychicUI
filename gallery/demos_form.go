@@ -1,13 +1,13 @@
-//go:build demos_form
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/form"
 	"github.com/ELY-Open-Source/CrychicUI/input"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,297 +36,225 @@ var formEntries = []Entry{
 
 func init() { register(formEntries...) }
 
-func demoFormCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	name := ui.Local(root, "name", func() string { return "" })
-	root.Children(func() {
-		_, save, cancel := form.FormCard(c, "Workspace", form.FormCardOptions{Description: "Shown to your team."}, func() {
-			form.FieldGroup(c, "Name", form.FieldGroupOptions{}, func() {
-				if ui.TextInput(c, name).Changed() {
-					log(fmt.Sprintf("name: %d chars", len(*name)))
-				}
-			})
-		})
-		if save.Clicked() {
-			log(fmt.Sprintf("save: %d chars", len(*name)))
-		}
-		if cancel.Clicked() {
-			log("cancel")
-		}
+// formWide is a column of width w.
+func formWide(w float32, content func()) { ui.Column().Style(s.Width(w)).Children(content) }
+
+// formText is a labeled input that logs its length.
+func formText(log func(string), label, key string, v *ui.Signal[string]) {
+	form.FieldGroup(label, form.FieldGroupOptions{}, func() { formInput(log, key, v) })
+}
+
+func formInput(log func(string), key string, v *ui.Signal[string]) {
+	ui.TextInput(v).OnChange(func() { log(fmt.Sprintf("%s: %d chars", key, len(v.Peek()))) })
+}
+
+func demoFormCard(log func(string)) {
+	name := ui.NewSignal("")
+	formWide(380, func() {
+		form.FormCard("Workspace", func() { log(fmt.Sprintf("save: %d chars", len(name.Peek()))) }, func() { log("cancel") },
+			form.FormCardOptions{Description: "Shown to your team."}, func() { formText(log, "Name", "name", name) })
 	})
 }
 
-func demoFormSection(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	city := ui.Local(root, "city", func() string { return "" })
-	root.Children(func() {
-		form.FormSection(c, "Billing", form.FormSectionOptions{Description: "Where we send invoices."}, func() {
-			form.FieldGroup(c, "City", form.FieldGroupOptions{}, func() {
-				if ui.TextInput(c, city).Changed() {
-					log(fmt.Sprintf("city: %d chars", len(*city)))
-				}
-			})
+func demoFormSection(log func(string)) {
+	city := ui.NewSignal("")
+	formWide(380, func() {
+		form.FormSection("Billing", form.FormSectionOptions{Description: "Where we send invoices."},
+			func() { formText(log, "City", "city", city) })
+	})
+}
+
+func demoFormRow(log func(string)) {
+	first, last := ui.NewSignal(""), ui.NewSignal("")
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		form.FormRow([]func(){
+			func() { formText(log, "First name", "First name", first) },
+			func() { formText(log, "Last name", "Last name", last) },
 		})
 	})
 }
 
-func demoFormRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).FillWidth()
-	first := ui.Local(root, "first", func() string { return "" })
-	last := ui.Local(root, "last", func() string { return "" })
-	field := func(label string, v *string) func() {
-		return func() {
-			form.FieldGroup(c, label, form.FieldGroupOptions{}, func() {
-				if ui.TextInput(c, v).Changed() {
-					log(fmt.Sprintf("%s: %d chars", label, len(*v)))
-				}
-			})
+func demoFieldGroup(log func(string)) {
+	handle := ui.NewSignal("ada")
+	problem := func() string {
+		if len(handle.Get()) < 3 {
+			return "Use three letters or more."
 		}
+		return ""
 	}
-	root.Children(func() { form.FormRow(c, []func(){field("First name", first), field("Last name", last)}) })
+	formWide(320, func() {
+		form.FieldGroup("Handle", form.FieldGroupOptions{Help: "Your public name.", Error: problem},
+			func() { formInput(log, "handle", handle) })
+	})
 }
 
-func demoFieldGroup(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	handle := ui.Local(root, "handle", func() string { return "ada" })
-	root.Children(func() {
-		problem := ""
-		if len(*handle) < 3 {
-			problem = "Use three letters or more."
-		}
-		form.FieldGroup(c, "Handle", form.FieldGroupOptions{Help: "Your public name.", Error: problem}, func() {
-			if ui.TextInput(c, handle).Changed() {
-				log(fmt.Sprintf("handle: %d chars", len(*handle)))
-			}
+func demoFieldBox(log func(string)) {
+	off, mail := ui.NewSignal(false), ui.NewSignal(true)
+	ui.Column().Style(s.Gap(12), s.Width(360)).Children(func() {
+		choice.Toggle("Lock notifications", off).OnChange(func() { log(fmt.Sprintf("locked: %v", off.Peek())) })
+		form.FieldBox("Notifications", func() {
+			ui.Checkbox(mail, "Weekly summary").OnChange(func() { log(fmt.Sprintf("summary: %v", mail.Peek())) })
+		}).Disabled(off)
+	})
+}
+
+func demoInlineForm(log func(string)) {
+	email := ui.NewSignal("")
+	formWide(380, func() {
+		form.InlineForm("Invite by email", email, func() { log(fmt.Sprintf("invite: %d chars", len(email.Peek()))) },
+			form.InlineFormOptions{Placeholder: "name@team.com", Submit: "Invite"}).
+			OnChange(func() { log(fmt.Sprintf("email: %d chars", len(email.Peek()))) })
+	})
+}
+
+func demoWizard(log func(string)) {
+	at := ui.NewSignal("account")
+	steps := []form.Step{{ID: "account", Title: "Account"}, {ID: "team", Title: "Team"}, {ID: "done", Title: "Done"}}
+	pages := map[string]string{"account": "Create your account.", "team": "Invite your team.", "done": "All set."}
+	formWide(440, func() {
+		form.Wizard(steps, at, func(id string) { ui.Text(pages[id]) }, func() { log("finish") }, form.WizardOptions{}).
+			OnChange(func() {
+				i := slices.IndexFunc(steps, func(p form.Step) bool { return p.ID == at.Peek() })
+				log(fmt.Sprintf("step %d", i+1))
+			})
+	})
+}
+
+func demoStepHeader(log func(string)) {
+	steps := []form.Step{{ID: "cart", Title: "Cart"}, {ID: "address", Title: "Address"}, {ID: "pay", Title: "Pay"}}
+	at := ui.NewSignal(1)
+	ui.Column().Style(s.Gap(12), s.Width(440)).Children(func() {
+		form.StepHeader(steps, func() string { return steps[at.Get()].ID })
+		ui.Button("Next step").Style(s.AlignSelf(s.Start)).OnClick(func() {
+			at.Set((at.Peek() + 1) % len(steps))
+			log(fmt.Sprintf("step %d", at.Peek()+1))
 		})
 	})
 }
 
-func demoFieldBox(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(360)
-	off := boolState(root, "off", false)
-	mail := boolState(root, "mail", true)
-	root.Children(func() {
-		if choice.Toggle(c, "Lock notifications", off).Changed() {
-			log(fmt.Sprintf("locked: %v", *off))
+func demoSurvey(log func(string)) {
+	answers := ui.NewSignalFunc(map[string]string{}, nil)
+	qs := []form.Question{
+		{ID: "pace", Text: "How often do you ship?", Options: []form.Answer{{ID: "daily", Text: "Daily"},
+			{ID: "weekly", Text: "Weekly"}, {ID: "monthly", Text: "Monthly"}}},
+		{ID: "size", Text: "Team size?", Options: []form.Answer{{ID: "one", Text: "Just me"},
+			{ID: "few", Text: "2 to 10"}, {ID: "many", Text: "More"}}},
+	}
+	formWide(380, func() {
+		form.Survey(qs, answers, form.SurveyOptions{OnBack: func() { log("back") }}).
+			OnChange(func() { log(fmt.Sprintf("answers: %v", answers.Peek())) })
+	})
+}
+
+func demoContactForm(log func(string)) {
+	v := ui.NewSignal(form.Contact{})
+	formWide(380, func() {
+		form.ContactForm(v, func() { log(fmt.Sprintf("send: %d chars", len(v.Peek().Message))) }, form.ContactFormOptions{}).
+			OnChange(func() {
+				now := v.Peek()
+				log(fmt.Sprintf("edit: %d, %d, %d chars", len(now.Name), len(now.Email), len(now.Message)))
+			})
+	})
+}
+
+func demoLoginBox(log func(string)) {
+	v, failed := ui.NewSignal(form.Login{}), ui.NewSignal(false)
+	problem := func() string {
+		if failed.Get() {
+			return "That password is wrong."
 		}
-		form.FieldBox(c, "Notifications", form.FieldBoxOptions{Disabled: *off}, func() {
-			if ui.Checkbox(c, mail, "Weekly summary").Changed() {
-				log(fmt.Sprintf("summary: %v", *mail))
-			}
+		return ""
+	}
+	formWide(360, func() {
+		form.LoginBox(v, func() {
+			failed.Set(!failed.Peek())
+			log(fmt.Sprintf("sign in, remember %v", v.Peek().Remember))
+		}, form.LoginBoxOptions{Error: problem}).OnChange(func() {
+			log(fmt.Sprintf("edit: email %d chars, remember %v", len(v.Peek().Email), v.Peek().Remember))
 		})
 	})
 }
 
-func demoInlineForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	email := ui.Local(root, "email", func() string { return "" })
-	root.Children(func() {
-		f, send := form.InlineForm(c, "Invite by email", email, form.InlineFormOptions{Placeholder: "name@team.com",
-			Submit: "Invite"})
-		if f.Changed() {
-			log(fmt.Sprintf("email: %d chars", len(*email)))
-		}
-		if send.Clicked() {
-			log(fmt.Sprintf("invite: %d chars", len(*email)))
-		}
+func demoFeedbackForm(log func(string)) {
+	v := ui.NewSignal(form.Feedback{})
+	formWide(380, func() {
+		form.FeedbackForm(v, func() { log(fmt.Sprintf("send: %d stars", v.Peek().Rating)) }, form.FeedbackFormOptions{}).
+			OnChange(func() { log(fmt.Sprintf("rating %d", v.Peek().Rating)) })
 	})
 }
 
-func demoWizard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	at := intState(root, "at", 0)
-	root.Children(func() {
-		w, finish := form.Wizard(c, []string{"Account", "Team", "Done"}, at, func(i int) {
-			ui.Text(c, []string{"Create your account.", "Invite your team.", "All set."}[i])
-		}, form.WizardOptions{})
-		if w.Changed() {
-			log(fmt.Sprintf("step %d", *at+1))
-		}
-		if finish.Clicked() {
-			log("finish")
-		}
+func demoNewsletterForm(log func(string)) {
+	email := ui.NewSignal("")
+	formWide(400, func() {
+		form.NewsletterForm(email, func() { log("subscribed") }, form.NewsletterFormOptions{}).
+			OnChange(func() { log(fmt.Sprintf("email: %d chars", len(email.Peek()))) })
 	})
 }
 
-func demoStepHeader(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12).Width(440)
-	at := intState(root, "at", 1)
-	root.Children(func() {
-		form.StepHeader(c, []string{"Cart", "Address", "Pay"}, *at)
-		if ui.Button(c, "Next step").AlignSelf(ui.Start).Clicked() {
-			*at = (*at + 1) % 3
-			log(fmt.Sprintf("step %d", *at+1))
-		}
+func demoAdvancedSearch(log func(string)) {
+	rules := ui.NewSignalFunc([]form.Rule{{Field: "Title", Op: "contains"}}, nil)
+	formWide(560, func() {
+		form.AdvancedSearch([]string{"Title", "Author", "Tag"}, rules,
+			func() { log(fmt.Sprintf("search with %d rules", len(rules.Peek()))) }, form.AdvancedSearchOptions{}).
+			OnChange(func() { log(fmt.Sprintf("rules: %d", len(rules.Peek()))) })
 	})
 }
 
-func demoSurvey(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	answers := ui.Local(root, "answers", func() []int { return []int{-1, -1} })
-	qs := []form.Question{{Text: "How often do you ship?", Options: []string{"Daily", "Weekly", "Monthly"}},
-		{Text: "Team size?", Options: []string{"Just me", "2 to 10", "More"}}}
-	root.Children(func() {
-		s, back := form.Survey(c, qs, answers, form.SurveyOptions{})
-		if s.Changed() {
-			log(fmt.Sprintf("answers: %v", *answers))
-		}
-		if back.Clicked() {
-			log("back")
-		}
+func demoFilterPanel(log func(string)) {
+	picked := ui.NewSignalFunc([]form.Filter(nil), nil)
+	facets := []form.Facet{{ID: "color", Title: "Color", Options: []string{"Red", "Blue", "Green"}, Counts: []int{12, 8, 3}},
+		{ID: "size", Title: "Size", Options: []string{"S", "M", "L"}, Counts: []int{4, 9, 6}}}
+	formWide(300, func() {
+		form.FilterPanel(facets, picked, form.FilterPanelOptions{}).
+			OnChange(func() { log(fmt.Sprintf("filters: %d", len(picked.Peek()))) })
 	})
 }
 
-func demoContactForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	v := ui.Local(root, "v", func() form.Contact { return form.Contact{} })
-	root.Children(func() {
-		f, send := form.ContactForm(c, v, form.ContactFormOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("edit: %d, %d, %d chars", len(v.Name), len(v.Email), len(v.Message)))
-		}
-		if send.Clicked() {
-			log(fmt.Sprintf("send: %d chars", len(v.Message)))
-		}
-	})
-}
-
-func demoLoginBox(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	v := ui.Local(root, "v", func() form.Login { return form.Login{} })
-	failed := boolState(root, "failed", false)
-	root.Children(func() {
-		problem := ""
-		if *failed {
-			problem = "That password is wrong."
-		}
-		f, submit := form.LoginBox(c, v, form.LoginBoxOptions{Error: problem})
-		if f.Changed() {
-			log(fmt.Sprintf("edit: email %d chars, remember %v", len(v.Email), v.Remember))
-		}
-		if submit.Clicked() {
-			*failed = !*failed
-			log(fmt.Sprintf("sign in, remember %v", v.Remember))
-		}
-	})
-}
-
-func demoFeedbackForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	v := ui.Local(root, "v", func() form.Feedback { return form.Feedback{} })
-	root.Children(func() {
-		f, send := form.FeedbackForm(c, v, form.FeedbackFormOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("rating %d", v.Rating))
-		}
-		if send.Clicked() {
-			log(fmt.Sprintf("send: %d stars", v.Rating))
-		}
-	})
-}
-
-func demoNewsletterForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	email := ui.Local(root, "email", func() string { return "" })
-	root.Children(func() {
-		f, sub := form.NewsletterForm(c, email, form.NewsletterFormOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("email: %d chars", len(*email)))
-		}
-		if sub.Clicked() {
-			log("subscribed")
-		}
-	})
-}
-
-func demoAdvancedSearch(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(560)
-	rules := ui.Local(root, "rules", func() []form.Rule { return []form.Rule{{Field: "Title", Op: "contains"}} })
-	root.Children(func() {
-		s, search := form.AdvancedSearch(c, []string{"Title", "Author", "Tag"}, rules, form.AdvancedSearchOptions{})
-		if s.Changed() {
-			log(fmt.Sprintf("rules: %d", len(*rules)))
-		}
-		if search.Clicked() {
-			log(fmt.Sprintf("search with %d rules", len(*rules)))
-		}
-	})
-}
-
-func demoFilterPanel(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(300)
-	picked := ui.Local(root, "picked", func() []form.Filter { return nil })
-	facets := []form.Facet{{Title: "Color", Options: []string{"Red", "Blue", "Green"}, Counts: []int{12, 8, 3}},
-		{Title: "Size", Options: []string{"S", "M", "L"}, Counts: []int{4, 9, 6}}}
-	root.Children(func() {
-		if form.FilterPanel(c, facets, picked, form.FilterPanelOptions{}).Changed() {
-			log(fmt.Sprintf("filters: %d", len(*picked)))
-		}
-	})
-}
-
-func demoSettingsForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	sounds := boolState(root, "sounds", true)
-	mail := boolState(root, "mail", false)
-	theme := ui.Local(root, "theme", func() string { return "System" })
-	root.Children(func() {
-		if form.SettingsForm(c, []form.SettingGroup{
+func demoSettingsForm(log func(string)) {
+	sounds, mail, theme := ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal("System")
+	formWide(440, func() {
+		form.SettingsForm([]form.SettingGroup{
 			{Title: "General", Settings: []form.Setting{{Title: "Sounds", Description: "Play cues on actions.", On: sounds},
 				{Title: "Theme", Choice: theme, Choices: []string{"System", "Light", "Dark"}}}},
 			{Title: "Email", Settings: []form.Setting{{Title: "Digest", Description: "A weekly summary.", On: mail}}},
-		}).Changed() {
-			log(fmt.Sprintf("sounds %v, theme %s, digest %v", *sounds, *theme, *mail))
-		}
+		}).OnChange(func() {
+			log(fmt.Sprintf("sounds %v, theme %s, digest %v", sounds.Peek(), theme.Peek(), mail.Peek()))
+		})
 	})
 }
 
-func demoProfileForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	v := ui.Local(root, "v", func() form.Profile { return form.Profile{Name: "Ada Lovelace"} })
-	root.Children(func() {
-		f, save := form.ProfileForm(c, v, form.ProfileFormOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("edit: name %d chars, %d links", len(v.Name), len(v.Links)))
-		}
-		if save.Clicked() {
-			log(fmt.Sprintf("saved with %d links", len(v.Links)))
-		}
+func demoProfileForm(log func(string)) {
+	v := ui.NewSignalFunc(form.Profile{Name: "Ada Lovelace"}, nil)
+	formWide(420, func() {
+		form.ProfileForm(v, func() { log(fmt.Sprintf("saved with %d links", len(v.Peek().Links))) }, form.ProfileFormOptions{}).
+			OnChange(func() { log(fmt.Sprintf("edit: name %d chars, %d links", len(v.Peek().Name), len(v.Peek().Links))) })
 	})
 }
 
-func demoAddressForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	addr := ui.Local(root, "addr", func() input.Address { return input.Address{} })
-	country := ui.Local(root, "country", func() string { return "Canada" })
-	root.Children(func() {
-		if form.AddressForm(c, addr, country, []string{"Canada", "Japan", "Germany"}, form.AddressFormOptions{}).Changed() {
-			log(fmt.Sprintf("%s, street %d chars", *country, len(addr.Street)))
-		}
+func demoAddressForm(log func(string)) {
+	addr, country := ui.NewSignal(input.Address{}), ui.NewSignal("Canada")
+	formWide(420, func() {
+		form.AddressForm(addr, country, []string{"Canada", "Japan", "Germany"}, form.AddressFormOptions{}).
+			OnChange(func() { log(fmt.Sprintf("%s, street %d chars", country.Peek(), len(addr.Peek().Street))) })
 	})
 }
 
-func demoPaymentForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	v := ui.Local(root, "v", func() form.Payment { return form.Payment{} })
-	root.Children(func() {
-		f, pay := form.PaymentForm(c, v, form.PaymentFormOptions{})
-		if f.Changed() {
-			log(fmt.Sprintf("edit: card number %d chars", len(v.Number)))
-		}
-		if pay.Clicked() {
-			log("pay")
-		}
+func demoPaymentForm(log func(string)) {
+	v := ui.NewSignal(form.Payment{})
+	formWide(420, func() {
+		form.PaymentForm(v, func() { log("pay") }, form.PaymentFormOptions{}).
+			OnChange(func() { log(fmt.Sprintf("edit: card number %d chars", len(v.Peek().Number))) })
 	})
 }
 
-func demoShippingForm(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	v := ui.Local(root, "v", func() form.Shipping { return form.Shipping{Speed: "Standard"} })
-	root.Children(func() {
-		if form.ShippingForm(c, v, []form.Speed{{Name: "Standard", Detail: "Free, 5 to 7 days"},
-			{Name: "Express", Detail: "$12, next day"}}, form.ShippingFormOptions{}).Changed() {
-			log(fmt.Sprintf("speed %s", v.Speed))
-		}
+func demoShippingForm(log func(string)) {
+	v := ui.NewSignal(form.Shipping{Speed: "standard"})
+	speeds := []form.Speed{{ID: "standard", Name: "Standard", Detail: "Free, 5 to 7 days"},
+		{ID: "express", Name: "Express", Detail: "$12, next day"}}
+	formWide(420, func() {
+		form.ShippingForm(v, speeds, form.ShippingFormOptions{}).OnChange(func() {
+			i := slices.IndexFunc(speeds, func(p form.Speed) bool { return p.ID == v.Peek().Speed })
+			log("speed " + speeds[i].Name)
+		})
 	})
 }

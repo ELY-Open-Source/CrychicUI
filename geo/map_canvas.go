@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,8 +21,8 @@ type View struct {
 
 // MapPin is a named place painted on a map.
 type MapPin struct {
-	Name string
-	At   Point
+	ID, Name string
+	At       Point
 }
 
 // MapCanvasOptions size and word the map; zoom 10 to 18.
@@ -33,7 +34,7 @@ type MapCanvasOptions struct {
 }
 
 // MapCanvas is a drawn map; drag pans; cue Tick.
-func MapCanvas(c *ui.Context, view *View, pins []MapPin, o MapCanvasOptions) ui.Element {
+func MapCanvas[V ui.ListValue[MapPin]](view *ui.Signal[View], pins V, o MapCanvasOptions) ui.Element {
 	def(&o.Label, "Map")
 	def(&o.ZoomIn, "Zoom in")
 	def(&o.ZoomOut, "Zoom out")
@@ -47,75 +48,126 @@ func MapCanvas(c *ui.Context, view *View, pins []MapPin, o MapCanvasOptions) ui.
 		o.MaxZoom = 18
 	}
 	o.Units.fill()
-	if view == nil || !(o.MinZoom >= 3 && o.MinZoom < o.MaxZoom && o.MaxZoom <= 20) || !(view.Zoom >= o.MinZoom && view.Zoom <= o.MaxZoom) {
-		panic(fmt.Sprintf("geo: MapCanvas %q needs a view zoomed within 3 <= MinZoom < MaxZoom <= 20", o.Label))
+	bad := fmt.Sprintf("geo: MapCanvas %q needs a view zoomed within 3 <= MinZoom < MaxZoom <= 20", o.Label)
+	if view == nil || !(o.MinZoom >= 3 && o.MinZoom < o.MaxZoom && o.MaxZoom <= 20) {
+		panic(bad)
 	}
-	valid("MapCanvas", o.Label, view.Center)
-	names := make([]string, len(pins))
-	for i, m := range pins {
-		valid("MapCanvas", m.Name, m.At)
-		names[i] = m.Name
+	now := checked(func() View {
+		v := view.Get()
+		if !(v.Zoom >= o.MinZoom && v.Zoom <= o.MaxZoom) {
+			panic(bad)
+		}
+		valid("MapCanvas", o.Label, v.Center)
+		return v
+	})
+	list := listed(pins, func(m MapPin) string { return m.ID }, fmt.Sprintf("geo: MapCanvas %q", o.Label), func(all []MapPin) {
+		for _, m := range all {
+			valid("MapCanvas", m.Name, m.At)
+		}
+		unique("MapCanvas", column(all, func(m MapPin) string { return m.Name }))
+	})
+	root := ui.Box().BaseStyle(s.Height(o.Height*4)).
+		Style(filled, round(1.5), clip, edge, s.Cursor(s.CursorGrab)).Role(ui.RoleGroup).Label(o.Label)
+	kit.Arrive(root, kit.From{Scale: 0.98, Fade: 1}, 0)
+	set := func(v View) {
+		view.Set(v)
+		root.SetChanged()
 	}
-	unique("MapCanvas", names)
-	t := c.Theme()
-	root := ui.Box(c).FillWidth().Height(t.Space(o.Height)).Radius(t.Radius*1.5).Clip().Border(1, t.Border).
-		Cursor(ui.CursorGrab).Role(ui.RoleGroup).Label(o.Label)
-	kit.Arrive(root, ui.Pose{Scale: 0.98, Fade: 1}, 0)
-	if dx, dy, held := root.Dragged(); held && (dx != 0 || dy != 0) {
-		k := scale(view.Zoom)
-		lat := min(85, max(-85, view.Center.Lat+float64(dy)/k))
-		lng := wrap(view.Center.Lng - float64(dx)/(k*math.Cos(view.Center.Lat*math.Pi/180)))
-		if moved := (Point{lat, lng}); moved != view.Center {
-			view.Center = moved
-			root.SetChanged()
+	panning(root, func(dx, dy float32) {
+		v := view.Peek()
+		k := scale(v.Zoom)
+		lat := min(85, max(-85, v.Center.Lat+float64(dy)/k))
+		lng := wrap(v.Center.Lng - float64(dx)/(k*math.Cos(v.Center.Lat*math.Pi/180)))
+		if moved := (Point{lat, lng}); moved != v.Center {
+			set(View{moved, v.Zoom})
 			kit.Log("MapCanvas", "panned")
 		}
-	}
-	zoom := root.AnimateTo("zoom", float32(view.Zoom), ui.Smooth)
-	center := view.Center
-	root.Draw(kit.Inside(t.Radius*1.5, func(p *ui.Painter, r ui.Rect) {
-		terrain(p, r, t, center, float64(zoom))
-		for _, m := range pins {
-			x, y := project(center, m.At, float64(zoom), r)
-			pin(p, x, y, t.Space(3), t.Danger, t.Background)
-		}
-	}))
-	root.Children(func() {
-		c.Key("zoom")
-		ui.Column(c).Absolute().Top(t.Space(2)).Right(t.Space(2)).Gap(t.Space(1)).Children(func() {
-			for i, step := range [2]float64{1, -1} {
-				label, mark := o.ZoomIn, "plus"
-				if i == 1 {
-					label, mark = o.ZoomOut, "minus"
-				}
-				next := min(o.MaxZoom, max(o.MinZoom, view.Zoom+step))
-				b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(8), t.Space(8)).Center().Radius(t.Radius).
-					Border(1, t.Border).Disabled(next == view.Zoom))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-				b.Shadow(0, 1, 3, 0, kit.Shade(0.1)).Children(func() { glyph(c, mark, 16) })
-				if b.Clicked() && next != view.Zoom {
-					view.Zoom = next
-					root.SetChanged()
-					sound.Play(sound.Tick)
-					kit.Log("MapCanvas", "zoomed", "zoom", next)
-				}
-			}
-		})
-		// The scale bar spans a round distance under 96 DIP.
-		mpp := metersPerDegree / scale(view.Zoom)
-		long := 10.0
-		for _, n := range []float64{20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000} {
-			if n/mpp <= float64(t.Space(24)) {
-				long = n
-			}
-		}
-		c.Key("scale")
-		ui.Column(c).Absolute().Left(t.Space(2)).Bottom(t.Space(2)).Gap(t.Space(0.5)).Padding(t.Space(1), t.Space(1.5)).
-			Radius(t.Radius).Background(t.Background.Alpha(0.85)).Children(func() {
-			ui.Text(c, span(long, false, o.Units)).FontSize(t.Rem(0.66)).Bold().Shrink(0).MaxWidth(t.Space(30)).SingleLine().ContentTransition(ui.ContentTransition{})
-			bar := ui.Box(c).Height(t.Space(0.75)).Radius(999).Background(t.Text)
-			bar.Width(bar.AnimateTo("w", float32(long/mpp), ui.Smooth))
-		})
 	})
-	return root
+	zoom := ui.AnimateTo(func() float32 { return float32(now.Get().Zoom) }, ui.Smooth)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		t, center, z := p.Theme(), now.Peek().Center, float64(zoom.Peek())
+		kit.Inside(t.Radius*1.5, func(p *ui.Painter, r ui.Rect) {
+			terrain(p, r, t, center, z)
+			for _, m := range list.all.Peek() {
+				x, y := project(center, m.At, z, r)
+				pin(p, x, y, t.Space(3), t.Danger, t.Background)
+			}
+		})(p, r)
+	})
+	repaint(root, now.Get)
+	repaint(root, list.all.Get)
+	repaint(root, zoom.Get)
+	return root.Children(func() {
+		zoomButtons(now, o, set)
+		scaleBar(now, o.Units)
+	})
+}
+
+// panning hands on how far the primary button drags e.
+func panning(e ui.Element, move func(dx, dy float32)) {
+	var x, y float32
+	held := false
+	e.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		if held && (ev.Kind == ui.PointerMove || ev.Kind == ui.PointerRelease) && (ev.X != x || ev.Y != y) {
+			move(ev.X-x, ev.Y-y)
+		}
+		held = ev.Kind == ui.PointerPress || held && ev.Kind == ui.PointerMove
+		x, y = ev.X, ev.Y
+	})
+}
+
+// zoomButtons step the zoom until its limits.
+func zoomButtons(now *ui.Memo[View], o MapCanvasOptions, set func(View)) {
+	ui.Column().BaseStyle(s.Gap(4)).Style(s.Position(s.Absolute), s.Top(kit.Space(2)), s.Right(kit.Space(2))).Children(func() {
+		var sides [2]ui.Element
+		for i, step := range [2]float64{1, -1} {
+			label, mark := o.ZoomIn, "plus"
+			if i == 1 {
+				label, mark = o.ZoomOut, "minus"
+			}
+			next := func(v View) float64 { return min(o.MaxZoom, max(o.MinZoom, v.Zoom+step)) }
+			b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Size(32)).Label(label).Style(round(1), edge, plain,
+				s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.1)})).
+				Disabled(func() bool { return next(now.Get()) == now.Get().Zoom }))
+			sides[i] = b.OnClick(func() {
+				v := now.Peek()
+				if next(v) == v.Zoom {
+					return
+				}
+				v.Zoom = next(v)
+				set(v)
+				sound.Play(sound.Tick)
+				kit.Log("MapCanvas", "zoomed", "zoom", v.Zoom)
+				// A side that turns off hands its focus on.
+				if next(v) == v.Zoom && b.Focused() {
+					sides[1-i].Focus()
+				}
+			}).Children(func() { glyph(mark, 16) })
+		}
+	})
+}
+
+// scaleBar spans a round distance under 24 spacing units.
+func scaleBar(now *ui.Memo[View], u Units) {
+	c := ui.Current()
+	perDIP := func() float64 { return metersPerDegree / scale(now.Get().Zoom) }
+	long := func() float64 {
+		best := 10.0
+		for _, n := range []float64{20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000} {
+			if n/perDIP() <= float64(c.Theme().Space(24)) {
+				best = n
+			}
+		}
+		return best
+	}
+	ui.Column().BaseStyle(s.Gap(2), s.Padding(4, 6)).Style(s.Position(s.Absolute), s.Left(kit.Space(2)), s.Bottom(kit.Space(2)),
+		round(1), s.Background(s.Palette.Background.Alpha(0.85))).Children(func() {
+		capped(ui.Text(func() string { return span(long(), false, u) }), 30).Style(rem(0.66), bold).
+			ContentTransition(ui.ContentTransition{})
+		wide := ui.AnimateTo(func() float32 { return float32(long() / perDIP()) }, ui.Smooth)
+		ui.Box().BaseStyle(s.Height(3)).Style(pill, s.Background(s.Palette.Text), s.Width(wide.Get))
+	})
 }

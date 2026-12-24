@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,20 +12,17 @@ type ForwardedOptions struct {
 }
 
 // Forwarded is a "forwarded from" header in a bubble.
-func Forwarded(c *ui.Context, from string, m Message, o ForwardedOptions) ui.Element {
+func Forwarded(from string, m func() Message, o ForwardedOptions) ui.Element {
 	if from == "" {
 		panic("chat: Forwarded needs a source")
 	}
-	messages("Forwarded", []Message{m})
+	now := message("Forwarded", m)
 	def(&o.From, "Forwarded from %s")
-	t := c.Theme()
-	root := shell(c, m.Mine)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	return root.Children(func() {
-		ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Opacity(0.75).Children(func() {
-			ui.Icon(c, icon.Must("forward")).Size(16, 16)
-			ui.Text(c, sprintf(o.From, from)).Italic().FontSize(t.Rem(0.75)).SingleLine()
+	return kit.Arrive(sided(now), rising, 0).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(4)).Style(s.Opacity(0.75)).Children(func() {
+			glyph("forward")
+			ui.Text(sprintf(o.From, from)).Style(italic, oneLine, rem(0.75))
 		})
-		ui.Text(c, m.Text).Wrap()
+		ui.Text(func() string { return now.Get().Text })
 	})
 }

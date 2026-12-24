@@ -1,15 +1,14 @@
-//go:build demos_chat
-
 package gallery
 
 import (
 	"fmt"
-	"time"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/chat"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,206 +39,167 @@ var chatEntries2 = []Entry{
 
 func init() { register(chatEntries2...) }
 
-func demoPollMessage(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	votes := ui.Local(root, "votes", func() []int { return []int{3, 2, 1} })
-	chosen := intState(root, "chosen", -1)
-	root.Children(func() {
-		if chat.PollMessage(c, "Lunch on Friday?", []string{"Pizza", "Sushi", "Salad"}, votes, chosen, chat.PollMessageOptions{}).Changed() {
-			log(fmt.Sprintf("votes %v", *votes))
-		}
+func demoPollMessage(log func(string)) {
+	votes, chosen := ui.NewSignalFunc([]int{3, 2, 1}, slices.Equal), ui.NewSignal("")
+	options := []chat.PollOption{{ID: "pizza", Text: "Pizza"}, {ID: "sushi", Text: "Sushi"}, {ID: "salad", Text: "Salad"}}
+	ui.Column().Children(func() {
+		chat.PollMessage("Lunch on Friday?", options, votes, chosen, chat.PollMessageOptions{}).
+			OnChange(func() { log(fmt.Sprintf("votes %v", votes.Peek())) })
 	})
 }
 
-func demoLocationMessage(c *ui.Context, log func(string)) {
-	ui.Column(c).Children(func() { chat.LocationMessage(c, "471 Harbor Road, Duluth") })
+func demoLocationMessage(log func(string)) {
+	ui.Column().Children(func() { chat.LocationMessage("471 Harbor Road, Duluth") })
 }
 
-func demoContactMessage(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	added := boolState(root, "added", false)
-	root.Children(func() {
-		if chat.ContactMessage(c, "Ana Reyes", photos()[0], added, chat.ContactMessageOptions{}).Changed() {
-			log(fmt.Sprintf("added %v", *added))
-		}
+func demoContactMessage(log func(string)) {
+	added := ui.NewSignal(false)
+	ui.Column().Children(func() {
+		chat.ContactMessage("Ana Reyes", chatPhoto(0), added, chat.ContactMessageOptions{}).OnChange(func() { log(fmt.Sprintf("added %v", added.Peek())) })
 	})
 }
 
-func demoSticker(c *ui.Context, log func(string)) {
-	ui.Column(c).Children(func() { chat.Sticker(c, "Sunset sticker", photos()[0], chat.StickerOptions{}) })
+func demoSticker(log func(string)) {
+	ui.Column().Children(func() { chat.Sticker("Sunset sticker", photos()[0], chat.StickerOptions{}) })
 }
 
-func demoEmojiBurst(c *ui.Context, log func(string)) {
-	ui.Column(c).Children(func() { chat.EmojiBurst(c, "🎉") })
+func demoEmojiBurst(log func(string)) {
+	ui.Column().Children(func() { chat.EmojiBurst("🎉") })
 }
 
-func demoChannelList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(280)
-	selected := intState(root, "selected", 0)
-	channels := []chat.Channel{{Name: "general", Unread: 2}, {Name: "random"}, {Name: "design", Unread: 5}}
-	root.Children(func() {
-		if chat.ChannelList(c, "Channels", channels, selected).Changed() {
-			log("selected " + channels[*selected].Name)
-		}
-	})
-}
-
-func demoMembers(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(280)
-	chosen := intState(root, "chosen", -1)
-	names := []string{"Ana Reyes", "Kai Mori", "Bo Tan"}
-	root.Children(func() {
-		if chat.Members(c, "Members", names[:2], names[2:], chosen, chat.MembersOptions{}).Changed() {
-			log("picked " + names[*chosen])
-		}
-	})
-}
-
-func demoCallBanner(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	joined := boolState(root, "joined", false)
-	root.Children(func() {
-		if chat.CallBanner(c, "Call in progress · 12:04", joined, chat.CallBannerOptions{}).Changed() {
-			log(fmt.Sprintf("joined %v", *joined))
-		}
-	})
-}
-
-func demoJumpToLatest(c *ui.Context, log func(string)) {
-	ui.Column(c).Children(func() {
-		if chat.JumpToLatest(c, 5, chat.JumpToLatestOptions{}).Changed() {
-			log("jumped to latest")
-		}
-	})
-}
-
-func demoMessageStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	state := ui.Local(root, "state", func() chat.SendState { return chat.Failed })
-	root.Children(func() {
-		box := chat.MessageStatus(c, *state, func() {
-			*state = chat.Sending
-			log("retried")
-		}, chat.MessageStatusOptions{})
-		if box.Changed() {
-			log(fmt.Sprintf("state %d", *state))
-		}
-		if button.Outline(c, "Fail").Clicked() {
-			*state = chat.Failed
-			sound.Play(sound.Error)
-			log("failed")
-		}
-	})
-}
-
-func demoTranslate(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	shown := boolState(root, "shown", false)
-	root.Children(func() {
-		if chat.Translate(c, "The harbor shots came out well.", "Les photos du port sont réussies.", shown, chat.TranslateOptions{}).Changed() {
-			log(fmt.Sprintf("translated %v", *shown))
-		}
-	})
-}
-
-func demoCodeMessage(c *ui.Context, log func(string)) {
-	code := "fmt.Println(\"harbor\")"
-	ui.Column(c).Children(func() {
-		if _, cp := chat.CodeMessage(c, "go", code, chat.CodeMessageOptions{}); cp.Clicked() {
-			log(fmt.Sprintf("copied %d runes", utf8.RuneCountInString(code)))
-		}
-	})
-}
-
-func demoMarkdownMessage(c *ui.Context, log func(string)) {
-	m := chat.Message{Sender: "Ana", Text: "Ship it **today**:\n\n- run the tests\n- tag `v0.6`", At: time.Now()}
-	ui.Column(c).Width(320).Children(func() { chat.MarkdownMessage(c, m) })
-}
-
-func demoForwarded(c *ui.Context, log func(string)) {
-	m := chat.Message{Sender: "Kai", Text: "Standup moved to 10 on Fridays", At: time.Now()}
-	ui.Column(c).Width(320).Children(func() { chat.Forwarded(c, "Kai Mori", m, chat.ForwardedOptions{}) })
-}
-
-func demoChatEmpty(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(360).Children(func() {
-		if _, act := chat.ChatEmpty(c, "No messages yet", "Say something nice to Ana.", "Say hi"); act.Clicked() {
-			log("waved hello")
-		}
-	})
-}
-
-func demoOnlineBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	names := ui.Local(root, "names", func() []string { return []string{"Ana Reyes"} })
-	root.Children(func() {
-		chat.OnlineBar(c, "Online now", *names)
-		if button.Outline(c, "Kai joins").Clicked() {
-			*names = append(*names, "Kai Mori")
-			log(fmt.Sprintf("%d online", len(*names)))
-		}
-	})
-}
-
-func demoHoldToRecord(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	recording := boolState(root, "recording", false)
-	root.Children(func() {
-		box := chat.HoldToRecord(c, "Voice note", recording, func() { log("cancelled") }, chat.HoldToRecordOptions{})
-		if box.Changed() {
-			log(fmt.Sprintf("recording %v", *recording))
-		}
-	})
-}
-
-func demoMessageTime(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	base := timeState(root, "base", c)
-	root.Children(func() {
-		chat.MessageTime(c, *base, func() {
-			chat.Bubble(c, chat.Message{Sender: "Ana", Text: "Lunch at noon?", At: *base}, chat.BubbleOptions{})
+func demoChannelList(log func(string)) {
+	selected := ui.NewSignal("general")
+	channels := []chat.Channel{{ID: "general", Name: "general", Unread: 2}, {ID: "random", Name: "random"}, {ID: "design", Name: "design", Unread: 5}}
+	chatColumn(280, 0, func() {
+		chat.ChannelList("Channels", channels, selected).OnChange(func() {
+			i := slices.IndexFunc(channels, func(ch chat.Channel) bool { return ch.ID == selected.Peek() })
+			log("selected " + channels[i].Name)
 		})
 	})
 }
 
-func demoHandoff(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	base := timeState(root, "base", c)
-	root.Children(func() { chat.Handoff(c, "Ana Reyes", photos()[0], *base, chat.HandoffOptions{}) })
-}
-
-func demoChatHeader(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(360).Children(func() {
-		_, voice, video := chat.ChatHeader(c, "Ana Reyes", "Online", photos()[0], chat.ChatHeaderOptions{})
-		if voice.Clicked() {
-			log("voice call")
-		}
-		if video.Clicked() {
-			log("video call")
-		}
+func demoMembers(log func(string)) {
+	chosen := ui.NewSignal("")
+	people := []chat.Member{{ID: "ana", Name: "Ana Reyes"}, {ID: "kai", Name: "Kai Mori"}, {ID: "bo", Name: "Bo Tan"}}
+	chatColumn(280, 0, func() {
+		chat.Members("Members", people[:2], people[2:], chosen, chat.MembersOptions{}).OnChange(func() {
+			i := slices.IndexFunc(people, func(m chat.Member) bool { return m.ID == chosen.Peek() })
+			log("picked " + people[i].Name)
+		})
 	})
 }
 
-func demoUnreadDivider(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(360).Children(func() { chat.UnreadDivider(c, "New messages") })
+func demoCallBanner(log func(string)) {
+	joined := ui.NewSignal(false)
+	chatColumn(360, 0, func() {
+		chat.CallBanner("Call in progress · 12:04", joined, chat.CallBannerOptions{}).OnChange(func() { log(fmt.Sprintf("joined %v", joined.Peek())) })
+	})
 }
 
-func demoChatWindow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	base := timeState(root, "base", c)
-	list := chatSample(*base)
-	root.Children(func() {
-		_, _, voice, video, attach := chat.ChatWindow(c, "Ana Reyes", "Online", list, func(s string) {
-			log(fmt.Sprintf("sent %d runes", utf8.RuneCountInString(s)))
-		}, chat.ChatWindowOptions{Height: 300, Avatar: photos()[0]})
-		if voice.Clicked() {
-			log("voice call")
-		}
-		if video.Clicked() {
-			log("video call")
-		}
-		if attach.Clicked() {
-			log("attach")
-		}
+func demoJumpToLatest(log func(string)) {
+	ui.Column().Children(func() {
+		chat.JumpToLatest(func() int { return 5 }, func() { log("jumped to latest") }, chat.JumpToLatestOptions{})
+	})
+}
+
+func demoMessageStatus(log func(string)) {
+	state := ui.NewSignal(chat.Failed)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		chat.MessageStatus(state.Get, func() {
+			state.Set(chat.Sending)
+			log("retried")
+		}, chat.MessageStatusOptions{}).OnChange(func() { log(fmt.Sprintf("state %d", state.Peek())) })
+		button.Outline("Fail", func() {
+			state.Set(chat.Failed)
+			sound.Play(sound.Error)
+			log("failed")
+		})
+	})
+}
+
+func demoTranslate(log func(string)) {
+	shown := ui.NewSignal(false)
+	ui.Column().Children(func() {
+		chat.Translate("The harbor shots came out well.", "Les photos du port sont réussies.", shown, chat.TranslateOptions{}).
+			OnChange(func() { log(fmt.Sprintf("translated %v", shown.Peek())) })
+	})
+}
+
+func demoCodeMessage(log func(string)) {
+	code := "fmt.Println(\"harbor\")"
+	ui.Column().Children(func() {
+		chat.CodeMessage("go", code, chat.CodeMessageOptions{OnCopy: func() { log(fmt.Sprintf("copied %d runes", utf8.RuneCountInString(code))) }})
+	})
+}
+
+func demoMarkdownMessage(log func(string)) {
+	m := chat.Message{ID: "ship", Sender: "Ana", Text: "Ship it **today**:\n\n- run the tests\n- tag `v0.6`", At: ui.Current().Now()}
+	chatColumn(320, 0, func() { chat.MarkdownMessage(chatMessage(m), chat.MarkdownMessageOptions{}) })
+}
+
+func demoForwarded(log func(string)) {
+	m := chat.Message{ID: "standup", Sender: "Kai", Text: "Standup moved to 10 on Fridays", At: ui.Current().Now()}
+	chatColumn(320, 0, func() { chat.Forwarded("Kai Mori", chatMessage(m), chat.ForwardedOptions{}) })
+}
+
+func demoChatEmpty(log func(string)) {
+	chatColumn(360, 0, func() {
+		chat.ChatEmpty("No messages yet", "Say something nice to Ana.", "Say hi", func() { log("waved hello") })
+	})
+}
+
+func demoOnlineBar(log func(string)) {
+	people := ui.NewSignalFunc([]chat.Member{{ID: "ana", Name: "Ana Reyes"}}, slices.Equal)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		chat.OnlineBar("Online now", people)
+		// Kai joins once: names in the bar are unique.
+		button.Outline("Kai joins", func() {
+			people.Set(append(slices.Clone(people.Peek()), chat.Member{ID: "kai", Name: "Kai Mori"}))
+			log(fmt.Sprintf("%d online", len(people.Peek())))
+		}).Disabled(func() bool { return len(people.Get()) > 1 })
+	})
+}
+
+func demoHoldToRecord(log func(string)) {
+	recording := ui.NewSignal(false)
+	ui.Column().Children(func() {
+		chat.HoldToRecord("Voice note", recording, func() { log("cancelled") }, chat.HoldToRecordOptions{}).
+			OnChange(func() { log(fmt.Sprintf("recording %v", recording.Peek())) })
+	})
+}
+
+func demoMessageTime(log func(string)) {
+	base := ui.Current().Now()
+	chatColumn(320, 0, func() {
+		chat.MessageTime(base, func() {
+			chat.Bubble(chatMessage(chat.Message{ID: "lunch", Sender: "Ana", Text: "Lunch at noon?", At: base}), chat.BubbleOptions{})
+		})
+	})
+}
+
+func demoHandoff(log func(string)) {
+	base := ui.Current().Now()
+	chatColumn(360, 0, func() { chat.Handoff("Ana Reyes", chatPhoto(0), base, chat.HandoffOptions{}) })
+}
+
+func demoChatHeader(log func(string)) {
+	chatColumn(360, 0, func() {
+		chat.ChatHeader("Ana Reyes", "Online", chatPhoto(0), chat.ChatHeaderOptions{
+			OnVoice: func() { log("voice call") }, OnVideo: func() { log("video call") }})
+	})
+}
+
+func demoUnreadDivider(log func(string)) {
+	chatColumn(360, 0, func() { chat.UnreadDivider("New messages") })
+}
+
+func demoChatWindow(log func(string)) {
+	list := chatSample(ui.Current().Now())
+	chatColumn(420, 0, func() {
+		chat.ChatWindow("Ana Reyes", "Online", list, func(text string) {
+			log(fmt.Sprintf("sent %d runes", utf8.RuneCountInString(text)))
+		}, chat.ChatWindowOptions{Height: 300, Avatar: chatPhoto(0),
+			Header:   chat.ChatHeaderOptions{OnVoice: func() { log("voice call") }, OnVideo: func() { log("video call") }},
+			Composer: chat.ComposerOptions{OnAttach: func() { log("attach") }}})
 	})
 }

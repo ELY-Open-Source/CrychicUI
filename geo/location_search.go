@@ -1,103 +1,105 @@
 package geo
 
 import (
-	"strconv"
+	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// LocationSearchOptions word the search; From adds distances.
+// LocationSearchOptions word the search.
 type LocationSearchOptions struct {
 	Placeholder, Empty string
-	From               *Point
-	Imperial           bool
-	Units              Units
+	// From follows and adds distances; nil shows none.
+	From     func() Point
+	Imperial bool
+	Units    Units
 }
 
-// LocationSearch filters places by name or address; cue Select.
-func LocationSearch(c *ui.Context, query *string, places []Place, picked *string, o LocationSearchOptions) ui.Element {
+// LocationSearch filters by name or address; picked is an ID.
+func LocationSearch[V ui.ListValue[Place]](query *ui.Signal[string], places V, picked *ui.Signal[string], o LocationSearchOptions) ui.Element {
 	def(&o.Placeholder, "Search places")
 	def(&o.Empty, "No places found")
 	o.Units.fill()
-	names := make([]string, len(places))
-	for i, p := range places {
-		checkPlace("LocationSearch", p)
-		names[i] = p.Name
-	}
-	unique("LocationSearch", names)
+	list := listed(places, func(p Place) string { return p.ID }, fmt.Sprintf("geo: LocationSearch %q", o.Placeholder), func(all []Place) {
+		for _, p := range all {
+			checkPlace("LocationSearch", p)
+		}
+		unique("LocationSearch", column(all, func(p Place) string { return p.Name }))
+	})
 	if query == nil || picked == nil {
 		panic("geo: LocationSearch needs a query and a picked place")
 	}
-	if o.From != nil {
-		valid("LocationSearch", o.Placeholder, *o.From)
-	}
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(3)).Role(ui.RoleGroup)
-	return root.Children(func() {
-		c.Key("field")
-		frame := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(999).Background(t.Background)
-		frame.Border(1, frame.AnimateColor("ring", t.Border.Mix(t.Accent, unit(frame.FocusWithin())), ui.Snappy))
-		frame.Children(func() {
-			glyph(c, "search", 16).TextColor(t.TextMuted)
-			in := ui.TextInputBase(c, query).Label(o.Placeholder).Placeholder(o.Placeholder).FontSize(t.Rem(0.86)).Grow(1).MinWidth(0)
-			if in.Changed() {
-				root.SetChanged()
-				kit.Log("LocationSearch", "query", "runes", utf8.RuneCountInString(*query))
-			}
-		})
-		q := strings.TrimSpace(*query)
-		var hits []Place
-		for _, p := range places {
-			if lo, _ := kit.IndexFold(p.Name, q); lo >= 0 {
-				hits = append(hits, p)
-			} else if lo, _ := kit.IndexFold(p.Address, q); lo >= 0 {
-				hits = append(hits, p)
+	from := origin("LocationSearch", o.Placeholder, o.From)
+	asked := func() string { return strings.TrimSpace(query.Get()) }
+	hits := ui.NewMemoFunc(func() []string {
+		q := asked()
+		var ids []string
+		for _, p := range list.all.Get() {
+			name, _ := kit.IndexFold(p.Name, q)
+			address, _ := kit.IndexFold(p.Address, q)
+			if name >= 0 || address >= 0 {
+				ids = append(ids, p.ID)
 			}
 		}
-		c.Key("list")
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Role(ui.RoleList)
-		list.Children(func() {
-			if len(hits) == 0 {
-				ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(5), 0).Children(func() {
-					kit.Arrive(glyph(c, "search-x", 24).TextColor(t.TextMuted), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-					kit.Muted(c, o.Empty).FontSize(t.Rem(0.84)).FillWidth().TextAlign(ui.Center).Wrap()
-				})
-				return
-			}
-			for i, p := range hits {
-				def(&p.Icon, "map-pin")
-				c.Key(strconv.Quote(p.Name))
-				on := p.Name == *picked
-				b := kit.Press(ui.ButtonBase(c).Label(p.Name).FillWidth().Padding(t.Space(2)).Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-						tile(c, p.Icon, t.Accent, t.Space(8))
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-							lo, hi := kit.IndexFold(p.Name, q)
-							ui.RichText(c, kit.Marked(t, p.Name, lo, hi)...).FontSize(t.Rem(0.84)).Bold().FillWidth().MinWidth(0).SingleLine()
-							if p.Address != "" {
-								lo, hi := kit.IndexFold(p.Address, q)
-								ui.RichText(c, kit.Marked(t, p.Address, lo, hi)...).FontSize(t.Rem(0.74)).TextColor(t.TextMuted).
-									FillWidth().MinWidth(0).SingleLine()
-							}
-						})
-						if o.From != nil {
-							kit.Muted(c, span(haversine(*o.From, p.At), o.Imperial, o.Units)).FontSize(t.Rem(0.74)).Shrink(0).MaxWidth(t.Space(20)).SingleLine()
-						}
-					})
-				})
-				if b.Clicked() && !on {
-					*picked = p.Name
+		return ids
+	}, slices.Equal)
+	root := card(s.Gap(12), s.Padding(12))
+	return root.Children(func() {
+		field("search", o.Placeholder, query, pill).OnChange(func() {
+			root.SetChanged()
+			kit.Log("LocationSearch", "query", "runes", utf8.RuneCountInString(query.Peek()))
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Role(ui.RoleList).Label(o.Placeholder).Children(func() {
+			arrive := kit.Stagger()
+			list.each(hits.Get, func(id string, place func() Place) {
+				b := kit.Press(ui.ButtonBase().BaseStyle(pickBase).Style(filled, round(1), lit, chosen).
+					Label(func() string { return place().Name }).Checked(func() bool { return picked.Get() == id }))
+				b.OnClick(func() {
+					if picked.Peek() == id {
+						return
+					}
+					picked.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Select)
 					kit.Log("LocationSearch", "picked")
-				}
-			}
+				})
+				arrive(b).Children(func() {
+					tile(func() string { return placeMark(place().Icon) }, always(s.Palette.Accent), 8)
+					ui.Column().BaseStyle(s.Gap(1)).Style(rest).Children(func() {
+						marking(func() string { return place().Name }, asked).Style(rem(0.84), bold)
+						address := func() string { return place().Address }
+						when(address, func() { marking(address, asked).Style(rem(0.74), muted) })
+					})
+					if from != nil {
+						capped(kit.Muted(func() string { return span(haversine(from.Get(), place().At), o.Imperial, o.Units) }), 20).
+							Style(rem(0.74))
+					}
+				})
+			})
+			ui.Show(func() bool { return len(hits.Get()) == 0 }, func() {
+				ui.Column().BaseStyle(s.Gap(8), s.Align(s.Center), s.Padding(20, 0)).Style(filled).Children(func() {
+					kit.Arrive(glyph("search-x", 24).Style(muted), kit.From{Scale: 0.7, Fade: 1}, 0)
+					kit.Muted(o.Empty).Style(rem(0.84), filled, s.TextAlign(s.Center))
+				})
+			})
 		})
+	})
+}
+
+// origin follows a checked starting point; nil is none.
+func origin(component, label string, from func() Point) *ui.Memo[Point] {
+	if from == nil {
+		return nil
+	}
+	return checked(func() Point {
+		at := from()
+		valid(component, label, at)
+		return at
 	})
 }

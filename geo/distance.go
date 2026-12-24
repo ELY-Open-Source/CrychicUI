@@ -4,38 +4,47 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// DistanceOptions dress the badge; zero Minutes hides the time.
+// DistanceOptions dress the badge.
 type DistanceOptions struct {
 	Icon, Time, Hours string
-	Minutes           int
-	Imperial          bool
-	Units             Units
+	// Minutes follows; nil or zero hides the time.
+	Minutes  func() int
+	Imperial bool
+	Units    Units
 }
 
 // Distance is a pill with distance and optional time.
-func Distance(c *ui.Context, m float64, o DistanceOptions) ui.Element {
+func Distance[V ui.FloatValue](m V, o DistanceOptions) ui.Element {
 	def(&o.Icon, "navigation")
 	def(&o.Time, "%d min")
 	def(&o.Hours, "%d h %d min")
 	o.Units.fill()
-	meters("Distance", o.Icon, m)
-	if o.Minutes < 0 {
-		panic(fmt.Sprintf("geo: Distance %q needs minutes >= 0, got %d", o.Icon, o.Minutes))
-	}
-	t := c.Theme()
-	root := ui.Row(c).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(2.5)).Radius(999).
-		Background(t.Accent.Alpha(0.1)).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Scale: 0.9, Fade: 1}, 0)
-	return root.Children(func() {
-		glyph(c, o.Icon, 14).TextColor(t.Accent)
-		kit.Numeric(c, span(m, o.Imperial, o.Units)).FontSize(t.Rem(0.8)).Bold().TextColor(t.Accent).Shrink(0).MaxWidth(t.Space(28)).SingleLine()
-		if o.Minutes > 0 {
-			c.Key("time")
-			ui.Box(c).Size(t.Space(0.75), t.Space(0.75)).Shrink(0).Radius(999).Background(t.Accent.Alpha(0.5))
-			kit.Numeric(c, duration(o.Minutes, o.Time, o.Hours)).FontSize(t.Rem(0.78)).TextColor(t.Text.Mix(t.Accent, 0.4)).Shrink(0).MaxWidth(t.Space(28)).SingleLine()
+	read, time := num(m), optional(o.Minutes)
+	long := checked(func() float64 {
+		v := read()
+		meters("Distance", o.Icon, v)
+		return v
+	})
+	minutes := checked(func() int {
+		v := time()
+		if v < 0 {
+			panic(fmt.Sprintf("geo: Distance %q needs minutes >= 0, got %d", o.Icon, v))
 		}
+		return v
+	})
+	root := ui.Box().BaseStyle(row, s.Gap(6), s.Padding(4, 10)).
+		Style(kept, pill, s.Background(s.Palette.Accent.Alpha(0.1))).Role(ui.RoleGroup)
+	return kit.Arrive(root, kit.From{Scale: 0.9, Fade: 1}, 0).Children(func() {
+		glyph(o.Icon, 14).Style(accent)
+		capped(kit.Numeric(func() string { return span(long.Get(), o.Imperial, o.Units) }), 28).Style(rem(0.8), bold, accent)
+		ui.Show(func() bool { return minutes.Get() > 0 }, func() {
+			ui.Box().BaseStyle(s.Size(3)).Style(kept, pill, s.Background(s.Palette.Accent.Alpha(0.5)))
+			capped(kit.Numeric(func() string { return duration(minutes.Get(), o.Time, o.Hours) }), 28).
+				Style(rem(0.78), s.TextColor(blend(s.Palette.Text, s.Palette.Accent, 0.4)))
+		})
 	})
 }

@@ -2,79 +2,96 @@ package content
 
 import (
 	"fmt"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CodeSample is one language's code under a tab name.
-type CodeSample struct{ Name, Lang, Code string }
+type CodeSample struct{ ID, Name, Lang, Code string }
 
 // DocCodeTabsOptions word the copy button.
-type DocCodeTabsOptions struct{ Copy string }
+type DocCodeTabsOptions struct {
+	Copy string
+	// OnCopy runs once the shown code is copied.
+	OnCopy func()
+}
+
+var (
+	tabStrip = s.Of(across, s.Overflow(s.ScrollX))
+	tabRow   = s.Of(across, s.Padding(0, 8))
+	tabBase  = s.Of(s.Gap(8), s.Align(s.Stretch), s.Padding(10, 12, 0, 12))
+	tabLit   = s.Of(kept, snappy, accented)
+	tabDim   = s.Of(kept, snappy, muted, s.Hover(s.TextColor(s.Palette.Text)))
+	tabLine  = s.Of(filled, pill, snappy, s.Background(s.Palette.Accent.Alpha(0)))
+	codeText = s.Of(mono, filled, s.LineHeight(1.6))
+)
 
 // DocCodeTabs shows code per language tab; cue Select.
-func DocCodeTabs(c *ui.Context, samples []CodeSample, picked *int, o DocCodeTabsOptions) (root, copy ui.Element) {
+func DocCodeTabs(samples []CodeSample, picked *ui.Signal[string], o DocCodeTabsOptions) ui.Element {
 	def(&o.Copy, "Copy code")
-	names := make([]string, len(samples))
-	for i, s := range samples {
-		if strings.TrimSpace(s.Code) == "" {
-			panic(fmt.Sprintf("content: DocCodeTabs sample %q needs code", s.Name))
+	for _, smp := range samples {
+		if blank(smp.Code) {
+			panic(fmt.Sprintf("content: DocCodeTabs sample %q needs code", smp.Name))
 		}
-		names[i] = s.Name
 	}
-	unique("DocCodeTabs", names)
-	if len(samples) == 0 || picked == nil || *picked < 0 || *picked >= len(samples) {
-		panic("content: DocCodeTabs needs samples and a picked one")
+	distinct("DocCodeTabs", samples, func(c CodeSample) string { return c.Name }, func(c CodeSample) string { return c.ID })
+	const bad = "content: DocCodeTabs needs samples and a picked one"
+	if len(samples) == 0 || picked == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	s := samples[*picked]
-	root = card(c).Clip().Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Background(t.SurfaceHover).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).FocusGroup(ui.Horizontal).Role(ui.RoleTabList).Children(func() {
-				ui.Row(c).Padding(0, t.Space(2)).Children(func() {
+	at := ui.NewMemo(func() CodeSample {
+		i := slices.IndexFunc(samples, func(c CodeSample) bool { return c.ID == picked.Get() })
+		if i < 0 {
+			panic(bad)
+		}
+		return samples[i]
+	})
+	root := card().Style(clipped).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across).Style(barLook).Children(func() {
+			ui.ScrollView().BaseStyle(tabStrip).Style(flexible).FocusGroup(ui.Horizontal).Role(ui.RoleTabList).Children(func() {
+				ui.Box().BaseStyle(tabRow).Style(kept).Children(func() {
 					for i, smp := range samples {
-						c.Key(strconv.Quote(smp.Name))
-						on := i == *picked
-						b := ui.ButtonBase(c).Label(smp.Name).Role(ui.RoleTab).Checked(on).Padding(t.Space(2.5), t.Space(3), 0, t.Space(3))
-						b.Children(func() {
-							ui.Column(c).Gap(t.Space(2)).AlignItems(ui.Stretch).Children(func() {
-								ink := t.TextMuted.Mix(t.Text, unit(b.Hovered())).Mix(t.Accent, unit(on))
-								ui.Text(c, smp.Name).FontSize(t.Rem(0.8)).Bold().TextColor(b.AnimateColor("ink", ink, ui.Snappy)).Shrink(0)
-								ui.Box(c).FillWidth().Height(t.Space(0.5)).Radius(999).Background(b.AnimateColor("line", t.Accent.Alpha(unit(on)), ui.Snappy))
-							})
-						})
-						if b.Clicked() && !on {
-							*picked = i
+						codeTab(smp.Name, func() bool { return at.Get().ID == smp.ID }, func() {
+							if picked.Peek() == smp.ID {
+								return
+							}
+							picked.Set(smp.ID)
 							root.SetChanged()
 							sound.Play(sound.Select)
 							kit.Log("DocCodeTabs", "picked", "index", i)
-						}
+						})
 					}
 				})
 			})
-			ui.Row(c).Shrink(0).Padding(0, t.Space(2)).Children(func() {
-				c.Key(strconv.Quote(s.Code))
-				copy = button.CopyButton(c, o.Copy, s.Code)
+			ui.Box().BaseStyle(tabRow).Style(kept).Children(func() {
+				ui.DynamicOn(func() string { return at.Get().Code }, func(code string) {
+					button.CopyButton(o.Copy, code, button.CopyButtonOptions{OnCopy: o.OnCopy})
+				})
 			})
 		})
-		c.Key(strconv.Quote(s.Name))
-		body := ui.Column(c).FillWidth().Padding(t.Space(3), 0)
-		kit.Arrive(body, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() {
-			h := newHighlighter(c, s.Lang)
-			state := uint64(0)
-			for i, line := range strings.Split(strings.TrimRight(s.Code, "\n"), "\n") {
-				c.Key(i)
-				var spans []ui.Span
-				spans, state = h.line(state, line)
-				ui.RichText(c, spans...).Font("monospace").FontSize(t.Rem(0.8)).LineHeight(1.6).FillWidth().Padding(0, t.Space(4)).Wrap()
-			}
+		ui.DynamicOn(at.Get, func(smp CodeSample) {
+			body := ui.Column().BaseStyle(s.Padding(12, 0)).Style(filled)
+			kit.Arrive(body, noted, 0).Children(func() {
+				for _, toks := range tokenize(smp.Lang, strings.Split(strings.TrimRight(smp.Code, "\n"), "\n")) {
+					codeLine(toks).BaseStyle(s.Padding(0, 16)).Style(codeText, rem(0.8))
+				}
+			})
 		})
 	})
-	return root, copy
+}
+
+// codeTab is a tab whose line lights while on.
+func codeTab(name string, on func() bool, pick func()) {
+	b := ui.ButtonBase().BaseStyle(tabBase).Style(either(on, tabLit, tabDim)).Label(name).Role(ui.RoleTab).Checked(on)
+	b.OnClick(pick).Children(func() {
+		say(name, 0.8, bold, kept)
+		ui.Box().BaseStyle(s.Height(2)).Style(tabLine, s.When(on, s.Background(s.Palette.Accent)))
+	})
 }

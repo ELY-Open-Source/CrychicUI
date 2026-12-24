@@ -9,120 +9,135 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPrevNextSteps(t *testing.T) {
-	pages, current, changes := []string{"Quickstart", "Studio setup", "Book a kiln"}, 0, 0
-	tt := ui.NewTester(within(480, func(c *ui.Context) {
-		if PrevNext(c, pages, &current, PrevNextOptions{}).Changed() {
-			changes++
-		}
-	}), 480, 300)
-	settles(t, tt)
-	if exact(tt, "Previous") {
-		t.Errorf("the first page offers a previous one: %q", tt.Texts())
+	pages, current, changes := []Page{{"quick", "Quickstart"}, {"setup", "Studio setup"}, {"book", "Book a kiln"}}, ui.NewSignal("quick"), new(int)
+	tt := uitest.Open(t, within(480, func() { changes = edits(PrevNext(pages, current, PrevNextOptions{})) }), 480, 300)
+	uitest.Rests(t, tt, "the links")
+	lacks(t, tt, "Previous")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Studio setup")
+	uitest.Click(t, tt, "Book a kiln")
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	keeps(t, "current", current, "book")
+	changed(t, changes, 2)
+	lacks(t, tt, "Next")
+	current.Set("setup")
+	tt.Frame()
+	shows(t, tt, "Previous", "Quickstart", "Next", "Book a kiln")
+	changed(t, changes, 2)
+	const bad = "content: PrevNext needs pages and a current one, got 3 pages"
+	panics(t, bad, func() { PrevNext(pages, ui.NewSignal("none"), PrevNextOptions{}) })
+	panics(t, "content: PrevNext needs pages and a current one, got 0 pages", func() { PrevNext(nil, ui.NewSignal(""), PrevNextOptions{}) })
+	panics(t, `content: PrevNext item "A" is blank or repeated`, func() { PrevNext([]Page{{"a", "A"}, {"b", "A"}}, ui.NewSignal("a"), PrevNextOptions{}) })
+	refuses(t, tt, bad, func() { current.Set("none") })
+}
+
+func TestPrevNextKeepsFocus(t *testing.T) {
+	pages, current := []Page{{"a", "One"}, {"b", "Two"}, {"c", "Three"}}, ui.NewSignal("a")
+	tt := uitest.Open(t, within(480, func() { PrevNext(pages, current, PrevNextOptions{}) }), 480, 300)
+	uitest.Click(t, tt, "Two")
+	if !tt.Focused("Three") {
+		t.Error("the next link lost the focus as its page changed")
 	}
-	before := baseline()
-	click(t, tt, "Studio setup")
-	click(t, tt, "Book a kiln")
-	cues(t, before, sound.Tap, sound.Tap)
-	if current != 2 || changes != 2 || exact(tt, "Next") {
-		t.Errorf("current %d, changes %d, texts %q", current, changes, tt.Texts())
-	}
-	panics(t, "current one", func(c *ui.Context) { n := 3; PrevNext(c, pages, &n, PrevNextOptions{}) })
-	panics(t, "repeated", func(c *ui.Context) { PrevNext(c, []string{"A", "A"}, new(int), PrevNextOptions{}) })
 }
 
 func TestEditLinkOpens(t *testing.T) {
-	url := "https://github.com/glaze-studio/docs/edit/main/kilns.md"
-	tt := ui.NewTester(padded(func(c *ui.Context) { EditLink(c, url, time.Time{}, EditLinkOptions{}) }), 480, 200)
-	settles(t, tt)
+	url, opened := "https://github.com/glaze-studio/docs/edit/main/kilns.md", 0
+	tt := open(t, func() { EditLink(url, time.Time{}, EditLinkOptions{OnOpen: func() { opened++ }}) }, 480, 200)
 	if tt.HasText("Updated") {
 		t.Errorf("a zero date still shows: %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Edit this page")
-	cues(t, before, sound.Tap)
-	if !slices.Equal(tt.OpenedURLs(), []string{url}) {
-		t.Errorf("opened %q", tt.OpenedURLs())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Edit this page")
+	uitest.Cues(t, before, sound.Tap)
+	if !slices.Equal(tt.OpenedURLs(), []string{url}) || opened != 1 {
+		t.Errorf("opened %q, reported %d", tt.OpenedURLs(), opened)
 	}
-	panics(t, "needs a url", func(c *ui.Context) { EditLink(c, " ", time.Time{}, EditLinkOptions{}) })
+	panics(t, `content: EditLink "Edit this page" needs a url`, func() { EditLink(" ", time.Time{}, EditLinkOptions{}) })
 }
 
 func TestWasHelpfulVotes(t *testing.T) {
-	vote, changes := Unrated, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if WasHelpful(c, &vote, WasHelpfulOptions{}).Changed() {
-			changes++
-		}
-	}), 480, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Yes")
-	click(t, tt, "Yes")
-	click(t, tt, "No")
-	cues(t, before, sound.Pop, sound.Pop)
-	if vote != NotHelped || changes != 2 || !exact(tt, "Thanks for the feedback.") {
-		t.Errorf("vote %d, changes %d, texts %q", vote, changes, tt.Texts())
-	}
-	panics(t, "known vote", func(c *ui.Context) { v := Helpful(7); WasHelpful(c, &v, WasHelpfulOptions{}) })
+	vote, changes := ui.NewSignal(Unrated), new(int)
+	tt := open(t, func() { changes = edits(WasHelpful(vote, WasHelpfulOptions{})) }, 480, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Yes")
+	uitest.Click(t, tt, "Yes")
+	uitest.Click(t, tt, "No")
+	uitest.Cues(t, before, sound.Pop, sound.Pop)
+	keeps(t, "vote", vote, NotHelped)
+	changed(t, changes, 2)
+	shows(t, tt, "Thanks for the feedback.")
+	uitest.Rests(t, tt, "the vote")
+	redraws(t, tt, "Yes", uitest.Find(t, tt, "Yes"), func() { vote.Set(Helped) })
+	checked(t, tt, "Yes", true)
+	checked(t, tt, "No", false)
+	vote.Set(Unrated)
+	tt.Frame()
+	lacks(t, tt, "Thanks for the feedback.")
+	changed(t, changes, 2)
+	const bad = `content: WasHelpful "Was this page helpful?" needs a known vote`
+	panics(t, bad, func() { WasHelpful(ui.NewSignal(Helpful(7)), WasHelpfulOptions{}) })
+	panics(t, bad, func() { WasHelpful(nil, WasHelpfulOptions{}) })
+	refuses(t, tt, bad, func() { vote.Set(7) })
 }
 
 func TestDocCrumbsAndEmbed(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		DocCrumbs(c, []string{"Docs", "API", "Webhooks"})
-		Embed(c, "Kiln 2", EmbedOptions{Host: "glaze.studio"}, func() { ui.Text(c, "Peak 2232°F") })
-	}), 480, 400)
-	settles(t, tt)
-	for _, s := range []string{"Webhooks", "glaze.studio", "Peak 2232°F"} {
-		if !exact(tt, s) {
-			t.Errorf("%q missing: %q", s, tt.Texts())
-		}
-	}
-	panics(t, "blank part", func(c *ui.Context) { DocCrumbs(c, []string{"Docs", ""}) })
-	panics(t, "needs a title and a body", func(c *ui.Context) { Embed(c, "Kiln", EmbedOptions{}, nil) })
+	tt := open(t, func() {
+		DocCrumbs([]string{"Docs", "API", "Webhooks"})
+		Embed("Kiln 2", EmbedOptions{Host: "glaze.studio"}, func() { ui.Text("Peak 2232°F") })
+	}, 480, 400)
+	shows(t, tt, "Webhooks", "glaze.studio", "Peak 2232°F")
+	panics(t, "content: DocCrumbs has a blank part", func() { DocCrumbs([]string{"Docs", ""}) })
+	panics(t, `content: Embed "Kiln" needs a title and a body`, func() { Embed("Kiln", EmbedOptions{}, nil) })
+}
+
+func versions() []DocVersion {
+	return []DocVersion{{ID: "32", Name: "v3.2", Latest: true}, {ID: "31", Name: "v3.1"}, {ID: "30", Name: "v3.0"}}
 }
 
 func TestVersionSelectPicks(t *testing.T) {
-	versions := []DocVersion{{Name: "v3.2", Latest: true}, {Name: "v3.1"}, {Name: "v3.0"}}
-	current, changes := "v3.2", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if VersionSelect(c, versions, &current, VersionSelectOptions{}).Changed() {
-			changes++
-		}
-	}), 400, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Docs version")
-	settles(t, tt)
-	click(t, tt, "v3.1")
-	cues(t, before, sound.Open, sound.Select)
+	current, changes := ui.NewSignal("32"), new(int)
+	tt := open(t, func() { changes = edits(VersionSelect(versions(), current, VersionSelectOptions{})) }, 400, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Docs version")
+	uitest.Settles(t, tt, "the menu")
+	uitest.Click(t, tt, "v3.1")
+	uitest.Cues(t, before, sound.Open, sound.Select)
+	keeps(t, "current", current, "31")
 	// Opening and picking each report.
-	if current != "v3.1" || changes != 2 {
-		t.Errorf("current %q, changes %d", current, changes)
-	}
-	panics(t, "at most one latest", func(c *ui.Context) {
-		s := "a"
-		VersionSelect(c, []DocVersion{{Name: "a", Latest: true}, {Name: "b", Latest: true}}, &s, VersionSelectOptions{})
+	changed(t, changes, 2)
+	uitest.Rests(t, tt, "the choice")
+	shows(t, tt, "v3.1")
+	lacks(t, tt, "Latest", "Versions")
+	current.Set("32")
+	tt.Frame()
+	uitest.Rests(t, tt, "the version set from outside")
+	shows(t, tt, "v3.2", "Latest")
+	changed(t, changes, 2)
+	const bad = `content: VersionSelect "Docs version" needs a current version and at most one latest`
+	panics(t, bad, func() {
+		VersionSelect([]DocVersion{{ID: "a", Name: "a", Latest: true}, {ID: "b", Name: "b", Latest: true}}, ui.NewSignal("a"), VersionSelectOptions{})
 	})
-	panics(t, "current version", func(c *ui.Context) { s := "v9"; VersionSelect(c, versions, &s, VersionSelectOptions{}) })
+	panics(t, bad, func() { VersionSelect(versions(), ui.NewSignal("v9"), VersionSelectOptions{}) })
+	refuses(t, tt, bad, func() { current.Set("v9") })
 }
 
 func TestVersionSelectLongListScrolls(t *testing.T) {
 	var versions []DocVersion
 	for i := 40; i >= 1; i-- {
-		versions = append(versions, DocVersion{Name: fmt.Sprintf("v%d.0", i)})
+		versions = append(versions, DocVersion{ID: fmt.Sprint(i), Name: fmt.Sprintf("v%d.0", i)})
 	}
-	current := "v40.0"
-	tt := ui.NewTester(padded(func(c *ui.Context) { VersionSelect(c, versions, &current, VersionSelectOptions{}) }), 400, 420)
-	settles(t, tt)
-	click(t, tt, "Docs version")
-	settles(t, tt)
-	r := rectOf(t, tt, "v39.0")
+	tt := open(t, func() { VersionSelect(versions, ui.NewSignal("40"), VersionSelectOptions{}) }, 400, 420)
+	uitest.Click(t, tt, "Docs version")
+	uitest.Settles(t, tt, "the menu")
+	at := uitest.Find(t, tt, "v39.0").Center()
 	for range 8 {
-		tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 400)
+		tt.Scroll(at, 0, 400)
 		tt.Advance(500 * time.Millisecond)
 	}
 	if l, ok := tt.Find("v1.0"); !ok || l.H == 0 || l.Y+l.H > 420 {
@@ -131,35 +146,36 @@ func TestVersionSelectLongListScrolls(t *testing.T) {
 }
 
 func TestLinkCardOpens(t *testing.T) {
-	url := "https://docs.glaze.studio/api"
-	tt := ui.NewTester(padded(func(c *ui.Context) { LinkCard(c, "API reference", "Every endpoint.", url, LinkCardOptions{}) }), 480, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "API reference")
-	cues(t, before, sound.Tap)
-	if !exact(tt, "docs.glaze.studio") || !slices.Equal(tt.OpenedURLs(), []string{url}) {
-		t.Errorf("texts %q, opened %q", tt.Texts(), tt.OpenedURLs())
+	url, opened := "https://docs.glaze.studio/api", 0
+	tt := open(t, func() {
+		LinkCard("API reference", "Every endpoint.", url, LinkCardOptions{OnOpen: func() { opened++ }})
+	}, 480, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "API reference")
+	uitest.Cues(t, before, sound.Tap)
+	shows(t, tt, "docs.glaze.studio")
+	if !slices.Equal(tt.OpenedURLs(), []string{url}) || opened != 1 {
+		t.Errorf("opened %q, reported %d", tt.OpenedURLs(), opened)
 	}
-	panics(t, "absolute url", func(c *ui.Context) { LinkCard(c, "API", "", "/api", LinkCardOptions{}) })
+	panics(t, `content: LinkCard "API" needs a title and an absolute url: <nil>`, func() { LinkCard("API", "", "/api", LinkCardOptions{}) })
 }
 
 func TestCaptionedImageChecks(t *testing.T) {
 	img := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4)))
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		CaptionedImage(c, img, "A mug after a cone 6 firing.", CaptionedImageOptions{Credit: "Photo: Daniel"})
-	}), 480, 500)
-	settles(t, tt)
-	if !exact(tt, "Photo: Daniel") {
-		t.Errorf("credit missing: %q", tt.Texts())
-	}
-	panics(t, "needs an image", func(c *ui.Context) { CaptionedImage(c, nil, "Mug", CaptionedImageOptions{}) })
-	panics(t, "0.25 to 4", func(c *ui.Context) { CaptionedImage(c, img, "Mug", CaptionedImageOptions{Ratio: 5}) })
+	tt := open(t, func() {
+		CaptionedImage(img, "A mug after a cone 6 firing.", CaptionedImageOptions{Credit: "Photo: Daniel"})
+	}, 480, 500)
+	shows(t, tt, "Photo: Daniel")
+	const bad = `content: CaptionedImage "Mug" needs an image, a caption and a ratio of 0.25 to 4`
+	panics(t, bad, func() { CaptionedImage(nil, "Mug", CaptionedImageOptions{}) })
+	panics(t, bad, func() { CaptionedImage(img, "Mug", CaptionedImageOptions{Ratio: 5}) })
 }
 
 func TestReadingTimeMinutes(t *testing.T) {
+	ran := 0
 	for _, c := range []struct {
 		words    int
-		progress float32
+		progress float64
 		want     []string
 	}{
 		{1611, 0, []string{"8 min read"}},
@@ -167,72 +183,89 @@ func TestReadingTimeMinutes(t *testing.T) {
 		{1611, 0.4, []string{"8 min read", "5 min left"}},
 		{1611, 1, []string{"8 min read", "0 min left"}},
 	} {
-		tt := ui.NewTester(padded(func(ctx *ui.Context) { ReadingTime(ctx, c.words, ReadingTimeOptions{Progress: c.progress}) }), 400, 200)
-		settles(t, tt)
-		for _, w := range c.want {
-			if !exact(tt, w) {
-				t.Errorf("%d words at %v: %q missing from %q", c.words, c.progress, w, tt.Texts())
-			}
-		}
+		ran++
+		tt := uitest.Open(t, uitest.Padded(func() { ReadingTime(c.words, ReadingTimeOptions{Progress: fixed(c.progress)}) }), 400, 200)
+		uitest.Rests(t, tt, "the texts")
+		shows(t, tt, c.want...)
 		if c.progress == 0 && tt.HasText("left") {
 			t.Errorf("no progress still shows time left: %q", tt.Texts())
 		}
 	}
-	panics(t, "50 to 1000 wpm", func(c *ui.Context) { ReadingTime(c, 10, ReadingTimeOptions{WPM: 10}) })
-	panics(t, "progress 0 to 1", func(c *ui.Context) { ReadingTime(c, 10, ReadingTimeOptions{Progress: float32(math.NaN())}) })
+	if ran != 4 {
+		t.Errorf("%d cases ran", ran)
+	}
+	panics(t, "content: ReadingTime needs 0 to 10M words, 50 to 1000 wpm and progress 0 to 1, got 10, 10, 0", func() { ReadingTime(10, ReadingTimeOptions{WPM: 10}) })
+	panics(t, "content: ReadingTime needs 0 to 10M words, 50 to 1000 wpm and progress 0 to 1, got 10, 230, NaN", func() {
+		ReadingTime(10, ReadingTimeOptions{Progress: fixed(math.NaN())})
+	})
+}
+
+func TestReadingTimeFollows(t *testing.T) {
+	words, share := ui.NewSignal(1611), ui.NewSignal(0.0)
+	tt := uitest.Open(t, uitest.Padded(func() {
+		ReadingTime(func() float64 { return float64(words.Get()) }, ReadingTimeOptions{Progress: share.Get})
+	}), 400, 200)
+	uitest.Rests(t, tt, "the texts")
+	// The gauge lies left of the text.
+	r := uitest.Find(t, tt, "8 min read")
+	gauge := ui.Rect{X: 14, Y: r.Y - 4, W: 24, H: 24}
+	redraws(t, tt, "the gauge", gauge, func() { share.Set(0.4) })
+	shows(t, tt, "5 min left")
+	words.Set(230)
+	tt.Frame()
+	uitest.Rests(t, tt, "the new texts")
+	shows(t, tt, "1 min read", "1 min left")
+	refuses(t, tt, "content: ReadingTime needs 0 to 10M words, 50 to 1000 wpm and progress 0 to 1, got 230, 230, 2", func() { share.Set(2) })
 }
 
 func TestStickyNoteKeepsTilt(t *testing.T) {
 	shot := func(tilt float32) []byte {
-		tt := ui.NewTester(padded(func(c *ui.Context) { StickyNote(c, "Wax the feet.", StickyNoteOptions{Tilt: tilt}) }), 300, 300)
-		settles(t, tt)
-		return tt.Image().Pix
+		return open(t, func() { StickyNote("Wax the feet.", StickyNoteOptions{Tilt: tilt}) }, 300, 300).Image().Pix
 	}
 	if bytes.Equal(shot(8), shot(-8)) {
 		t.Error("tilts 8 and -8 render the same")
 	}
-	panics(t, "tint 0 to 3", func(c *ui.Context) { StickyNote(c, "x", StickyNoteOptions{Tint: 4}) })
-	panics(t, "tilt -8 to 8", func(c *ui.Context) { StickyNote(c, "x", StickyNoteOptions{Tilt: 9}) })
+	const bad = `content: StickyNote "x" needs text, tint 0 to 3 and tilt -8 to 8`
+	panics(t, bad, func() { StickyNote("x", StickyNoteOptions{Tint: 4}) })
+	panics(t, bad, func() { StickyNote("x", StickyNoteOptions{Tilt: 9}) })
 }
 
 func TestQuoteAndTimelineChecks(t *testing.T) {
 	d := func(day int) time.Time { return time.Date(2026, 10, day, 9, 0, 0, 0, time.UTC) }
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Quote(c, "We stopped double-booking.", "Priya Nair", QuoteOptions{Role: "Owner"})
-		StoryTimeline(c, []Beat{{Date: d(2), Title: "Thrown", Icon: "hand"}, {Date: d(9), Title: "Fired", Icon: "flame"}}, StoryTimelineOptions{})
-	}), 480, 500)
-	settles(t, tt)
-	for _, s := range []string{"Owner", "Oct 2026", "Fired"} {
-		if !exact(tt, s) {
-			t.Errorf("%q missing: %q", s, tt.Texts())
-		}
-	}
-	panics(t, "a source", func(c *ui.Context) { Quote(c, "x", "", QuoteOptions{}) })
-	panics(t, "comes before", func(c *ui.Context) {
-		StoryTimeline(c, []Beat{{Date: d(9), Title: "B", Icon: "flame"}, {Date: d(2), Title: "A", Icon: "hand"}}, StoryTimelineOptions{})
+	tt := open(t, func() {
+		Quote("We stopped double-booking.", "Priya Nair", QuoteOptions{Role: "Owner"})
+		StoryTimeline([]Beat{{ID: "a", Date: d(2), Title: "Thrown", Icon: "hand"}, {ID: "b", Date: d(9), Title: "Fired", Icon: "flame"}}, StoryTimelineOptions{})
+	}, 480, 500)
+	shows(t, tt, "Owner", "Oct 2026", "Fired")
+	panics(t, `content: Quote by "" needs text and a source`, func() { Quote("x", "", QuoteOptions{}) })
+	panics(t, `content: StoryTimeline beat "A" comes before the one above it`, func() {
+		StoryTimeline([]Beat{{ID: "b", Date: d(9), Title: "B", Icon: "flame"}, {ID: "a", Date: d(2), Title: "A", Icon: "hand"}}, StoryTimelineOptions{})
 	})
 }
 
 func TestPrintBarCopies(t *testing.T) {
-	link := "https://docs.glaze.studio/kilns"
-	tt := ui.NewTester(padded(func(c *ui.Context) { PrintBar(c, link, PrintBarOptions{}) }), 480, 200)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Print")
-	click(t, tt, "Copy link")
-	cues(t, before, sound.Tap, sound.Tap)
-	if tt.Clipboard() != link || !exact(tt, "Link copied") {
-		t.Errorf("clipboard %q, texts %q", tt.Clipboard(), tt.Texts())
+	const kilns = "https://docs.glaze.studio/kilns"
+	link, prints, copies := ui.NewSignal(kilns), 0, 0
+	tt := open(t, func() {
+		PrintBar(link, func() { prints++ }, PrintBarOptions{OnCopy: func() { copies++ }})
+	}, 480, 200)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Print")
+	uitest.Click(t, tt, "Copy link")
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	shows(t, tt, "Link copied")
+	if tt.Clipboard() != kilns || prints != 1 || copies != 1 {
+		t.Errorf("clipboard %q, %d prints, %d copies", tt.Clipboard(), prints, copies)
 	}
-	link = "https://docs.glaze.studio/logs"
+	link.Set("https://docs.glaze.studio/logs")
 	tt.Frame()
-	if exact(tt, "Link copied") {
-		t.Error("a new link still says copied")
-	}
-	link = "https://docs.glaze.studio/kilns"
+	lacks(t, tt, "Link copied")
+	link.Set(kilns)
+	tt.Frame()
+	shows(t, tt, "Link copied")
 	tt.Advance(2100 * time.Millisecond)
-	if exact(tt, "Link copied") {
-		t.Error("the copied note never clears")
-	}
-	panics(t, "needs a link", func(c *ui.Context) { PrintBar(c, "", PrintBarOptions{}) })
+	lacks(t, tt, "Link copied")
+	panics(t, `content: PrintBar "Copy link" needs a link`, func() { PrintBar("", func() {}, PrintBarOptions{}) })
+	panics(t, "content: PrintBar requires non-nil onPrint", func() { PrintBar(kilns, nil, PrintBarOptions{}) })
+	refuses(t, tt, `content: PrintBar "Copy link" needs a link`, func() { link.Set("") })
 }

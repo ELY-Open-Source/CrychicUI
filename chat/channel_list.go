@@ -4,60 +4,62 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Channel is one row of a ChannelList.
 type Channel struct {
-	Name   string
-	Unread int
+	ID, Name string
+	Unread   int
 }
 
+var (
+	rowsBase    = s.Gap(2)
+	channelBase = s.Of(across, kept, s.Gap(8), s.Padding(6, 10))
+	channelLook = s.Of(filled, chosen, s.Checked(accent))
+	unreadLook  = s.Of(kept, pill, s.Background(s.Palette.Accent))
+)
+
 // ChannelList shows "#" channels with unread dots.
-func ChannelList(c *ui.Context, label string, channels []Channel, selected *int) ui.Element {
-	if label == "" || len(channels) == 0 || selected == nil || *selected < -1 || *selected >= len(channels) {
-		panic(fmt.Sprintf("chat: ChannelList %q needs a label, channels and a choice or -1", label))
+func ChannelList[V ui.ListValue[Channel]](label string, channels V, selected *ui.Signal[string]) ui.Element {
+	bad := fmt.Sprintf("chat: ChannelList %q needs a label, channels and a choice or -1", label)
+	read, id := kit.List[Channel](channels), func(ch Channel) string { return ch.ID }
+	if label == "" || read == nil || selected == nil {
+		panic(bad)
 	}
-	for _, ch := range channels {
-		if ch.Name == "" || ch.Unread < 0 {
-			panic(fmt.Sprintf("chat: ChannelList %q channels need a name and a count", label))
+	rows := listed(read, id, fmt.Sprintf("chat: ChannelList %q", label), func(all []Channel) {
+		if len(all) == 0 || !offers(all, id, selected.Get()) {
+			panic(bad)
 		}
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
+		for _, ch := range all {
+			if ch.Name == "" || ch.Unread < 0 {
+				panic(fmt.Sprintf("chat: ChannelList %q channels need a name and a count", label))
+			}
+		}
+	})
+	root := ui.Column().BaseStyle(rowsBase).Style(filled).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
 	return root.Children(func() {
-		for i, ch := range channels {
-			c.Key(i)
-			on := i == *selected
-			b := kit.Press(ui.ButtonBase(c).Label(ch.Name).Row().FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).
-				Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Checked(on))
-			kit.Arrive(b, ui.Pose{Y: t.Space(1.5), Fade: 1}, time.Duration(i)*30*time.Millisecond)
-			bg := t.SurfaceHover.Alpha(unit(b.Hovered()))
-			if on {
-				bg = t.Accent.Alpha(0.1)
-			}
-			fg := t.Text
-			if on {
-				fg = t.Accent
-			}
-			b.Background(b.AnimateColor(fmt.Sprint("bg.", i), bg, ui.Snappy)).TextColor(b.AnimateColor(fmt.Sprint("fg.", i), fg, ui.Snappy)).
-				Children(func() {
-					ui.Icon(c, icon.Must("hash")).Size(16, 16).TextColor(t.TextMuted)
-					ui.Text(c, ch.Name).Grow(1).SingleLine()
-					if ch.Unread > 0 {
-						dot := ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999).Background(t.Accent)
-						kit.Arrive(dot, ui.Pose{Scale: 0.5, Fade: 1}, 0)
-					}
-				})
-			if b.Clicked() && !on {
-				*selected = i
+		arrive := staggered(kit.From{Y: 6, Fade: 1}, 30*time.Millisecond)
+		rows.each(func(id string, channel func() Channel) {
+			name := func() string { return channel().Name }
+			arrive(pressable(channelBase, name, channelLook, rounded())).Checked(func() bool { return selected.Get() == id }).OnClick(func() {
+				if selected.Peek() == id {
+					return
+				}
+				selected.Set(id)
 				root.SetChanged()
 				sound.Play(sound.Select)
-				kit.Log("ChannelList", "selected", "index", i)
-			}
-		}
+				kit.Log("ChannelList", "selected", "index", rows.index(id))
+			}).Children(func() {
+				glyph("hash").Style(muted)
+				ui.Text(name).Style(restLine)
+				ui.Show(func() bool { return channel().Unread > 0 }, func() {
+					kit.Arrive(ui.Box().BaseStyle(dotBase).Style(unreadLook), kit.From{Scale: 0.5, Fade: 1}, 0)
+				})
+			})
+		})
 	})
 }

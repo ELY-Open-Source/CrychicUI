@@ -4,6 +4,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,50 +14,61 @@ type ImageFieldOptions struct {
 	Empty, Choose, Replace, Remove string
 }
 
-// ImageField previews the caller's decoded image; pick opens its picker.
-func ImageField(c *ui.Context, label string, path *string, preview *ui.Bitmap, o ImageFieldOptions) (root, pick ui.Element) {
+// ImageField previews the caller's decoded image; onPick opens its picker.
+func ImageField(label string, path *ui.Signal[string], preview func() *ui.Bitmap, onPick func(), o ImageFieldOptions) ui.Element {
 	if label == "" || path == nil {
 		panic("form: ImageField needs a label and a path")
 	}
+	needs("ImageField", "onPick", onPick)
 	def(&o.Empty, "Drop an image")
 	def(&o.Choose, "Choose image")
 	def(&o.Replace, "Replace")
 	def(&o.Remove, "Remove image")
-	t := c.Theme()
-	root = ui.Row(c).Label(label).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center)
-	take(root, path, root.DroppedFiles(), "ImageField")
-	root.Children(func() {
-		frame := ui.Box(c).Size(t.Space(20), t.Space(20)).Shrink(0).Radius(t.Radius).Clip().Center().Background(t.Surface)
-		border := t.Border
-		if root.FileDragOver() {
-			border = t.Accent
-		}
-		frame.Border(1, frame.AnimateColor("border", border, ui.Snappy)).Children(func() {
-			if preview != nil {
-				ui.Image(c, preview).Fill().Fit(ui.Cover).ContentTransition(ui.ContentTransition{})
-			} else {
-				ui.Icon(c, icon.Must("image")).Size(16, 16).TextColor(t.TextMuted)
-			}
-		})
-		ui.Column(c).Grow(1).Gap(t.Space(2)).Children(func() {
-			if *path == "" {
-				kit.Muted(c, o.Empty)
-			}
-			ui.Row(c).Key("actions").Gap(t.Space(2)).Children(func() {
-				if *path == "" {
-					pick = plain(c, o.Choose)
-					return
-				}
-				pick = plain(c, o.Replace)
-				if plain(c, o.Remove).Clicked() {
-					*path = ""
-					root.SetChanged()
-					sound.Play(sound.Delete)
-					kit.Log("ImageField", "removed")
-				}
+	over, none := ui.NewSignal(false), func() bool { return path.Get() == "" }
+	root := ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Role(ui.RoleGroup).Label(label).OnFileDragOver(over.Set)
+	takes(root, path, "ImageField")
+	return root.Children(func() {
+		ui.Box().BaseStyle(centered, s.Size(80, 80)).Style(eased, s.Radius(kit.Radius(1)), s.Overflow(s.Clip),
+			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.When(over, s.BorderColor(s.Palette.Accent))).Children(func() { picture(preview) })
+		ui.Column().BaseStyle(s.Gap(8)).Style(share).Children(func() {
+			ui.Show(none, func() { kit.Muted(o.Empty) })
+			ui.Box().BaseStyle(rowBase).Children(func() {
+				plain(func() string {
+					if none() {
+						return o.Choose
+					}
+					return o.Replace
+				}, sound.Open, onPick)
+				ui.Show(none, func() {}, func() {
+					plain(o.Remove, sound.Delete, func() {
+						path.Set("")
+						root.SetChanged()
+						kit.Log("ImageField", "removed")
+					})
+				})
 			})
 		})
 	})
-	kit.Clicked(pick, sound.Open)
-	return root, pick
+}
+
+// picture is the preview, or an icon without one.
+func picture(preview func() *ui.Bitmap) {
+	var last *ui.Bitmap
+	now := ui.NewMemo(func() *ui.Bitmap {
+		if preview == nil {
+			return nil
+		}
+		return preview()
+	})
+	ui.Show(func() bool { return now.Get() != nil }, func() {
+		ui.Image(func() ui.ImageSource {
+			if b := now.Get(); b != nil {
+				last = b
+			}
+			return last
+		}).Fit(ui.Cover).ContentTransition(ui.ContentTransition{}).Style(filled, s.Height(s.Fill))
+	}, func() {
+		ui.Icon(icon.Must("image")).Style(small, s.TextColor(s.Palette.TextMuted))
+	})
 }

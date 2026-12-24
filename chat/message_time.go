@@ -3,20 +3,22 @@ package chat
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	timeBase = s.Of(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(8))
+	timeLook = s.Of(kept, snappy, s.Opacity(0), s.GroupHover(s.Opacity(1)))
+)
+
 // MessageTime shows a message's time on hover.
-func MessageTime(c *ui.Context, at time.Time, content func()) ui.Element {
+func MessageTime(at time.Time, content func()) ui.Element {
 	if at.IsZero() || content == nil {
 		panic("chat: MessageTime needs a time and content")
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.End)
-	show := root.AnimateTo("show", unit(root.Hovered()), ui.Snappy)
-	return root.Children(func() {
+	return ui.Box().BaseStyle(timeBase).Style(filled).Group().Children(func() {
 		content()
-		kit.Muted(c, when(c, at)).FontSize(t.Rem(0.75)).Shrink(0).Opacity(show)
+		note(when(at), 0.75).Style(timeLook)
 	})
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +18,8 @@ import (
 type CoordinatesOptions struct {
 	Lat, Lng, Invalid, Copy, Copied string
 	Sides                           [4]string
+	// OnCopy runs once the point is on the clipboard.
+	OnCopy func()
 }
 
 // dms words v as degrees, minutes and seconds.
@@ -29,8 +32,19 @@ func dms(v float64, pos, neg string) string {
 	return fmt.Sprintf("%d°%02d′%02d″%s", secs/3600, secs/60%60, secs%60, side)
 }
 
+// degrees writes v in as few digits as it needs.
+func degrees(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// axis is one of a point's two numbers.
+func (p *Point) axis(i int) *float64 {
+	if i == 0 {
+		return &p.Lat
+	}
+	return &p.Lng
+}
+
 // Coordinates edits a point as numbers; Copy cues Pop.
-func Coordinates(c *ui.Context, at *Point, o CoordinatesOptions) (root, copy ui.Element) {
+func Coordinates(at *ui.Signal[Point], o CoordinatesOptions) ui.Element {
 	def(&o.Lat, "Latitude")
 	def(&o.Lng, "Longitude")
 	def(&o.Invalid, "Enter a number from %s to %s")
@@ -42,81 +56,94 @@ func Coordinates(c *ui.Context, at *Point, o CoordinatesOptions) (root, copy ui.
 	if at == nil {
 		panic("geo: Coordinates needs a point")
 	}
-	valid("Coordinates", o.Lat, *at)
-	t := c.Theme()
-	text := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
-	root = card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	texts := ui.Local(root, "texts", func() [2]string { return [2]string{text(at.Lat), text(at.Lng)} })
-	bad := ui.Local(root, "bad", func() [2]bool { return [2]bool{} })
-	// A point set from outside rewrites both fields.
-	last := ui.Local(root, "last", func() Point { return *at })
-	if *at != *last {
-		*texts, *bad, *last = [2]string{text(at.Lat), text(at.Lng)}, [2]bool{}, *at
-	}
-	root.Children(func() {
-		c.Key("fields")
-		ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).Children(func() {
+	place := checked(func() Point {
+		p := at.Get()
+		valid("Coordinates", o.Lat, p)
+		return p
+	})
+	root := card(s.Gap(12), s.Padding(16))
+	return root.Children(func() {
+		// last is the point that the fields show.
+		last := place.Peek()
+		texts := [2]*ui.Signal[string]{ui.NewSignal(degrees(last.Lat)), ui.NewSignal(degrees(last.Lng))}
+		bad := [2]*ui.Signal[bool]{ui.NewSignal(false), ui.NewSignal(false)}
+		// A point set from outside rewrites both fields.
+		ui.Watch(place.Get, func(p, _ Point) {
+			if p == last {
+				return
+			}
+			last = p
+			for i := range texts {
+				texts[i].Set(degrees(*p.axis(i)))
+				bad[i].Set(false)
+			}
+		})
+		ui.Box().BaseStyle(row, s.Gap(12)).Style(filled, s.Wrap(true)).Children(func() {
 			for i, label := range [2]string{o.Lat, o.Lng} {
-				limit := [2]float64{85, 180}[i]
-				c.Key(i)
-				ui.Column(c).Grow(1).Basis(t.Space(40)).MinWidth(0).Gap(t.Space(1)).Children(func() {
-					kit.Muted(c, label).FontSize(t.Rem(0.72)).Bold().FillWidth().MinWidth(0).SingleLine()
-					frame := ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Background)
-					frame.Border(1, frame.AnimateColor("ring", t.Border.Mix(t.Accent, unit(frame.FocusWithin())).Mix(t.Danger, unit(bad[i])), ui.Snappy))
-					frame.Children(func() {
-						in := ui.TextInputBase(c, &texts[i]).Label(label).Font("monospace").FontSize(t.Rem(0.84)).Grow(1).MinWidth(0)
-						if in.Changed() {
-							v, err := strconv.ParseFloat(strings.TrimSpace(texts[i]), 64)
-							bad[i] = err != nil || !(v >= -limit && v <= limit)
-							if !bad[i] {
-								if i == 0 {
-									at.Lat = v
-								} else {
-									at.Lng = v
-								}
-								*last = *at
-							}
-							root.SetChanged()
-							kit.Log("Coordinates", "edited", "field", i, "runes", utf8.RuneCountInString(texts[i]), "valid", !bad[i])
-						}
-					})
-					if bad[i] {
-						c.Key("bad")
-						ui.Text(c, fmt.Sprintf(o.Invalid, text(-limit), text(limit))).FontSize(t.Rem(0.7)).TextColor(t.Danger).FillWidth().Wrap()
+				degreeField(i, label, o.Invalid, texts[i], bad[i], func(v float64) {
+					*last.axis(i) = v
+					if last != at.Peek() {
+						at.Set(last)
+						root.SetChanged()
 					}
 				})
 			}
 		})
-		c.Key("foot")
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			glyph(c, "map-pin", 14).TextColor(t.Accent)
-			ui.Text(c, dms(at.Lat, o.Sides[0], o.Sides[1])).Font("monospace").FontSize(t.Rem(0.76)).Shrink(0).SingleLine()
-			ui.Text(c, dms(at.Lng, o.Sides[2], o.Sides[3])).Font("monospace").FontSize(t.Rem(0.76)).Grow(1).MinWidth(0).SingleLine()
-			value := text(at.Lat) + "," + text(at.Lng)
-			copy = kit.Press(ui.ButtonBase(c).Label(o.Copy).Row().Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).
-				Padding(t.Space(1), t.Space(2.5)).Radius(999).Border(1, t.Border))
-			copy.Background(copy.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(copy.Hovered())), ui.Snappy))
-			done := ui.Local(copy, "until", func() time.Time { return time.Time{} })
-			held := ui.Local(copy, "held", func() string { return "" })
-			if copy.Clicked() {
-				c.WriteClipboard(value)
-				*done, *held = c.Now().Add(2*time.Second), value
-				sound.Play(sound.Pop)
-				kit.Log("Coordinates", "copied")
-			}
-			copied := c.Now().Before(*done) && *held == value
-			if copied {
-				c.After(done.Sub(c.Now()))
-			}
-			copy.Children(func() {
-				shown, mark := o.Copy, "copy"
-				if copied {
-					shown, mark = o.Copied, "check"
-				}
-				glyph(c, mark, 12).ContentTransition(ui.ContentTransition{})
-				ui.Text(c, shown).FontSize(t.Rem(0.74)).Bold().Shrink(0).MaxWidth(t.Space(24)).SingleLine().ContentTransition(ui.ContentTransition{})
-			})
+		ui.Box().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+			glyph("map-pin", 14).Style(accent)
+			ui.Text(func() string { return dms(place.Get().Lat, o.Sides[0], o.Sides[1]) }).Style(mono, rem(0.76), kept, s.SingleLine(true))
+			ui.Text(func() string { return dms(place.Get().Lng, o.Sides[2], o.Sides[3]) }).Style(mono, rem(0.76), rest, s.SingleLine(true))
+			copyButton(func() string { return degrees(place.Get().Lat) + "," + degrees(place.Get().Lng) }, o)
 		})
 	})
-	return root, copy
+}
+
+// degreeField edits one axis; set takes a valid number.
+func degreeField(axis int, label, invalid string, text *ui.Signal[string], bad *ui.Signal[bool], set func(float64)) {
+	limit := [2]float64{85, 180}[axis]
+	ui.Column().BaseStyle(s.Gap(4)).Style(rest, s.Basis(kit.Space(40))).Children(func() {
+		kit.Muted(label).Style(rem(0.72), bold, filled, single)
+		wrong := s.Of(s.BorderColor(s.Palette.Danger), s.FocusWithin(s.BorderColor(s.Palette.Danger)))
+		frame := ui.Box().BaseStyle(frameBase).Style(frameLook, round(1), s.Dynamic(func() s.Attr {
+			if bad.Get() {
+				return wrong
+			}
+			return s.Of()
+		}))
+		var in ui.Element
+		frame.Children(func() {
+			in = ui.TextInputBase(text).Label(label).Style(mono, rem(0.84), rest).Invalid(bad)
+		})
+		in.OnChange(func() {
+			v, err := strconv.ParseFloat(strings.TrimSpace(text.Peek()), 64)
+			bad.Set(err != nil || !(v >= -limit && v <= limit))
+			if !bad.Peek() {
+				set(v)
+			}
+			kit.Log("Coordinates", "edited", "field", axis, "runes", utf8.RuneCountInString(text.Peek()), "valid", !bad.Peek())
+		})
+		in.ErrorMessage(ui.Text(fmt.Sprintf(invalid, degrees(-limit), degrees(limit))).
+			Style(rem(0.7), filled, s.TextColor(s.Palette.Danger)).Hidden(func() bool { return !bad.Get() }))
+	})
+}
+
+// copyButton copies value and says so for two seconds.
+func copyButton(value func() string, o CoordinatesOptions) {
+	c, held, stop := ui.Current(), ui.NewSignal(""), func() {}
+	ui.OnCleanup(func() { stop() })
+	copied := func() bool { return held.Get() == value() }
+	b := kit.Press(ui.ButtonBase().BaseStyle(row, s.Gap(4), s.Padding(4, 10)).Label(o.Copy).Style(kept, pill, edge, plain))
+	kit.OnClick(b, sound.Pop, func() {
+		c.WriteClipboard(value())
+		held.Set(value())
+		stop()
+		stop = c.After(2*time.Second, func() { held.Set("") })
+		kit.Log("Coordinates", "copied")
+		if o.OnCopy != nil {
+			o.OnCopy()
+		}
+	}).Children(func() {
+		swap(pick(copied, "check", "copy"), 12)
+		capped(ui.Text(pick(copied, o.Copied, o.Copy)), 24).Style(rem(0.74), bold).ContentTransition(ui.ContentTransition{})
+	})
 }

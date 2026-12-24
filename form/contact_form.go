@@ -17,10 +17,11 @@ type ContactFormOptions struct {
 }
 
 // ContactForm takes name, email and message; Send enables when valid.
-func ContactForm(c *ui.Context, value *Contact, o ContactFormOptions) (root, send ui.Element) {
+func ContactForm(value *ui.Signal[Contact], onSend func(), o ContactFormOptions) ui.Element {
 	if value == nil {
 		panic("form: ContactForm needs a value")
 	}
+	needs("ContactForm", "onSend", onSend)
 	def(&o.Name, "Name")
 	def(&o.Email, "Email")
 	def(&o.Message, "Message")
@@ -28,29 +29,23 @@ func ContactForm(c *ui.Context, value *Contact, o ContactFormOptions) (root, sen
 	def(&o.NameError, "Enter your name.")
 	def(&o.EmailError, "Enter a valid email address.")
 	def(&o.MessageError, "Write a message.")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(4))
-	root.Children(func() {
-		entry(c, o.Name, when(blank(value.Name), o.NameError), func() ui.Element {
-			in := ui.TextInput(c, &value.Name).FillWidth()
-			edited(root, in)
-			return in
+	noName := func() bool { return blank(value.Get().Name) }
+	badEmail := func() bool { return !emailPattern.MatchString(value.Get().Email) }
+	noMessage := func() bool { return blank(value.Get().Message) }
+	root, contact := stack(formBase), whole(value)
+	return root.Children(func() {
+		name := entry(o.Name, o.NameError, noName, func() ui.Element {
+			return piece(root, contact, func(v *Contact) *string { return &v.Name }, textField)
 		})
-		entry(c, o.Email, when(!emailPattern.MatchString(value.Email), o.EmailError), func() ui.Element {
-			in := ui.TextInput(c, &value.Email).FillWidth()
-			edited(root, in)
-			return in
+		entry(o.Email, o.EmailError, badEmail, func() ui.Element {
+			return piece(root, contact, func(v *Contact) *string { return &v.Email }, textField)
 		})
-		entry(c, o.Message, when(blank(value.Message), o.MessageError), func() ui.Element {
-			in := ui.TextArea(c, &value.Message).FillWidth().Lines(4, 8)
-			edited(root, in)
-			return in
+		entry(o.Message, o.MessageError, noMessage, func() ui.Element {
+			return piece(root, contact, func(v *Contact) *string { return &v.Message }, area(4, 8))
 		})
-		ok := !blank(value.Name) && emailPattern.MatchString(value.Email) && !blank(value.Message)
-		send = primary(c, o.Send).Disabled(!ok)
+		submits(o.Send, sound.Send, name, func() bool { return !noName() && !badEmail() && !noMessage() }, func() {
+			kit.Log("ContactForm", "send", "message", len(value.Peek().Message))
+			onSend()
+		})
 	})
-	if kit.Clicked(send, sound.Send) {
-		kit.Log("ContactForm", "send", "message", len(value.Message))
-	}
-	return root, send
 }

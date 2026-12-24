@@ -4,12 +4,14 @@ package geo
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,33 +31,123 @@ func unit(v bool) float32 {
 	return 0
 }
 
-// glyph is a Lucide icon size DIP square.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+// always reads a value that never changes.
+func always[T any](v T) func() T { return func() T { return v } }
+
+// pick follows on with one of two values.
+func pick[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
+		}
+		return no
+	}
 }
 
-// card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return kit.Arrive(ui.Column(c).FillWidth().Radius(t.Radius*1.5).Border(1, t.Border).Background(t.Background).
-		Shadow(0, 1, 3, 0, t.Text.Alpha(0.06)), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+// num reads any number value; nil is NaN.
+func num[V ui.FloatValue](v V) func() float64 {
+	if kit.IsNil(v) {
+		return math.NaN
+	}
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
+	}
+	return always(reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float())
 }
 
-// tile is a tinted icon square.
-func tile(c *ui.Context, mark string, ink ui.Color, size float32) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).Size(size, size).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink)
-	return box.Children(func() { glyph(c, mark, size*0.5) })
+// whole reads any count; nil is 0.
+func whole[V s.IntValue](v V) func() int {
+	if kit.IsNil(v) {
+		return always(0)
+	}
+	switch x := any(v).(type) {
+	case func() int:
+		return x
+	case ui.Reader[int]:
+		return x.Get
+	}
+	return always(int(reflect.ValueOf(v).Int()))
 }
+
+// optional reads an option; nil is the zero.
+func optional[T any](read func() T) func() T {
+	if read == nil {
+		var none T
+		return always(none)
+	}
+	return read
+}
+
+// items reads any list value; nil is an empty list.
+func items[T any, V ui.ListValue[T]](list V) func() []T { return optional(kit.List[T](list)) }
+
+// checked follows read, which panics on bad data, here first.
+func checked[T any](read func() T) *ui.Memo[T] {
+	m := ui.NewMemoFunc(read, nil)
+	m.Peek()
+	return m
+}
+
+func column[T, R any](list []T, of func(T) R) []R {
+	out := make([]R, len(list))
+	for i, it := range list {
+		out[i] = of(it)
+	}
+	return out
+}
+
+// roster is a checked list whose rows go by ID.
+type roster[T any] struct {
+	all *ui.Memo[[]T]
+	id  func(T) string
+}
+
+// listed checks the list as it changes; name labels twins.
+func listed[T any, V ui.ListValue[T]](list V, id func(T) string, name string, check func([]T)) roster[T] {
+	read := items[T](list)
+	return roster[T]{checked(func() []T {
+		all := read()
+		check(all)
+		kit.Unique(all, id, name)
+		return all
+	}), id}
+}
+
+// index is where an item stands, -1 for none.
+func (l roster[T]) index(id string) int {
+	return slices.IndexFunc(l.all.Get(), func(it T) bool { return l.id(it) == id })
+}
+
+// follow reads an item; a row leaving keeps its last.
+func (l roster[T]) follow(id string) func() T {
+	var last T
+	return ui.NewMemoFunc(func() T {
+		if i := l.index(id); i >= 0 {
+			last = l.all.Get()[i]
+		}
+		return last
+	}, nil).Get
+}
+
+// each keeps a row for every ID that ids lists.
+func (l roster[T]) each(ids func() []string, line func(id string, item func() T)) {
+	ui.For(ids, func(id string) string { return id }, func(id string) { line(id, l.follow(id)) })
+}
+
+// ids lists every item's ID.
+func (l roster[T]) ids() []string { return column(l.all.Get(), l.id) }
 
 // unique panics when items repeat or are blank.
 func unique(component string, items []string) {
 	seen := map[string]bool{}
-	for _, s := range items {
-		if strings.TrimSpace(s) == "" || seen[s] {
-			panic(fmt.Sprintf("geo: %s item %q is blank or repeated", component, s))
+	for _, name := range items {
+		if strings.TrimSpace(name) == "" || seen[name] {
+			panic(fmt.Sprintf("geo: %s item %q is blank or repeated", component, name))
 		}
-		seen[s] = true
+		seen[name] = true
 	}
 }
 
@@ -85,9 +177,14 @@ func project(center, at Point, zoom float64, r ui.Rect) (float32, float32) {
 	return r.X + r.W/2 + float32(wrap(at.Lng-center.Lng)*k*cos), r.Y + r.H/2 - float32((at.Lat-center.Lat)*k)
 }
 
+// mix goes k of the way between two theme colors.
+func mix(t *ui.Theme, from, to s.Color, k float32) s.Color {
+	return t.Resolve(from).Mix(t.Resolve(to), k)
+}
+
 // terrain paints land, parks, a river and streets.
 func terrain(p *ui.Painter, r ui.Rect, t *ui.Theme, center Point, zoom float64) {
-	p.Fill(r, t.SurfaceHover.Mix(t.Success, 0.08), 0)
+	p.Fill(r, mix(t, t.SurfaceHover, t.Success, 0.08), 0)
 	k := scale(zoom)
 	cos := math.Cos(center.Lat * math.Pi / 180)
 	lat0, lat1 := center.Lat-float64(r.H/2)/k, center.Lat+float64(r.H/2)/k
@@ -117,9 +214,9 @@ func terrain(p *ui.Painter, r ui.Rect, t *ui.Theme, center Point, zoom float64) 
 				river.LineTo(x, y)
 			}
 		}
-		p.StrokePath(&river, max(4, float32(k*0.0012)), t.Accent.Mix(t.Background, 0.7))
+		p.StrokePath(&river, max(4, float32(k*0.0012)), mix(t, t.Accent, t.Background, 0.7))
 	}
-	road := func(step float64, width float32, ink ui.Color) {
+	road := func(step float64, width float32, ink s.Color) {
 		if k*step < 18 {
 			return
 		}
@@ -133,11 +230,11 @@ func terrain(p *ui.Painter, r ui.Rect, t *ui.Theme, center Point, zoom float64) 
 		}
 	}
 	road(0.004, 2, t.Background)
-	road(0.02, 5, t.Background.Mix(t.Warning, 0.25))
+	road(0.02, 5, mix(t, t.Background, t.Warning, 0.25))
 }
 
 // pin paints a map pin tipped at x, y.
-func pin(p *ui.Painter, x, y, size float32, ink, hole ui.Color) {
+func pin(p *ui.Painter, x, y, size float32, ink, hole s.Color) {
 	head := y - size
 	var tip ui.Path
 	tip.MoveTo(x-size*0.5, head+size*0.3).LineTo(x+size*0.5, head+size*0.3).LineTo(x, y).Close()
@@ -231,9 +328,12 @@ func fit(pts []Point, r ui.Rect) (Point, float64) {
 	return mid, math.Min(18, math.Log2(k*360/256))
 }
 
-// number groups n's digits for the locale.
-func number(c *ui.Context, n any) string {
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+// number returns what groups digits for the locale.
+func number() func(n int) string {
+	c := ui.Current()
+	return func(n int) string {
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+	}
 }
 
 // star is a filled five-point star inside r.
@@ -255,20 +355,4 @@ func star(r ui.Rect) *ui.Path {
 		}
 	}
 	return p.Close()
-}
-
-// rating draws five stars filled to score of 5.
-func rating(c *ui.Context, score float64, size float32) {
-	t := c.Theme()
-	ui.Row(c).Gap(size * 0.15).Shrink(0).Children(func() {
-		for i := range 5 {
-			fill := float32(max(0, min(1, score-float64(i))))
-			ui.Box(c).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillPath(star(r), t.TextMuted.Alpha(0.25))
-				if fill > 0 {
-					p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, 0, func() { p.FillPath(star(r), t.Warning) })
-				}
-			})
-		}
-	})
 }

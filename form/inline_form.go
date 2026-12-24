@@ -1,6 +1,8 @@
 package form
 
 import (
+	"fmt"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
@@ -13,19 +15,18 @@ type InlineFormOptions struct {
 }
 
 // InlineForm is an input and a submit for non-blank text.
-func InlineForm(c *ui.Context, label string, value *string, o InlineFormOptions) (root, send ui.Element) {
+func InlineForm(label string, value *ui.Signal[string], onSend func(), o InlineFormOptions) ui.Element {
 	if label == "" || value == nil {
 		panic("form: InlineForm needs a label and a value")
 	}
+	needs(fmt.Sprintf("InlineForm %q", label), "onSend", onSend)
 	def(&o.Submit, "Submit")
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-	root.Children(func() {
-		edited(root, ui.TextInput(c, value).Label(label).Placeholder(o.Placeholder).Grow(1))
-		send = primary(c, o.Submit).Disabled(blank(*value))
+	root := line()
+	return root.Children(func() {
+		in := edited(root, ui.TextInput(value).Placeholder(o.Placeholder).Label(label).Style(share))
+		submits(o.Submit, sound.Send, in, func() bool { return !blank(value.Get()) }, func() {
+			kit.Log("InlineForm", "send", "length", len(value.Peek()))
+			onSend()
+		})
 	})
-	if kit.Clicked(send, sound.Send) {
-		kit.Log("InlineForm", "send", "length", len(*value))
-	}
-	return root, send
 }

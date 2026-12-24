@@ -2,14 +2,18 @@ package chat
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// PollOption is one answer of a PollMessage.
+type PollOption struct{ ID, Text string }
 
 // PollMessageOptions tune a PollMessage.
 type PollMessageOptions struct {
@@ -17,73 +21,101 @@ type PollMessageOptions struct {
 	Total string
 }
 
+var (
+	pollBase   = s.Of(s.Width(304), s.Gap(6), s.Padding(12))
+	answerBase = s.Of(across, kept, s.Gap(8), s.Padding(6, 8))
+	answerLook = s.Of(filled, bordered, s.Background(s.Palette.Background), chosen)
+)
+
 // PollMessage shows options with vote bars; bars grow.
-func PollMessage(c *ui.Context, question string, options []string, votes *[]int, chosen *int, o PollMessageOptions) ui.Element {
-	if question == "" || len(options) == 0 || votes == nil || len(*votes) != len(options) || chosen == nil || *chosen < -1 || *chosen >= len(options) {
-		panic(fmt.Sprintf("chat: PollMessage %q needs a question, options, votes each and a choice or -1", question))
+func PollMessage(question string, options []PollOption, votes *ui.Signal[[]int], chosenID *ui.Signal[string], o PollMessageOptions) ui.Element {
+	bad := fmt.Sprintf("chat: PollMessage %q needs a question, options, votes each and a choice or -1", question)
+	if question == "" || len(options) == 0 || votes == nil || chosenID == nil {
+		panic(bad)
 	}
-	if *chosen >= 0 && (*votes)[*chosen] == 0 {
-		panic(fmt.Sprintf("chat: PollMessage %q votes must cover the choice", question))
+	id := func(p PollOption) string { return p.ID }
+	kit.Unique(options, id, fmt.Sprintf("chat: PollMessage %q", question))
+	index := func(pick string) int {
+		return slices.IndexFunc(options, func(p PollOption) bool { return p.ID == pick })
 	}
-	total := 0
-	for _, v := range *votes {
-		if v < 0 {
+	counts := ui.NewMemoFunc(func() []int {
+		now, pick := votes.Get(), chosenID.Get()
+		if len(now) != len(options) || !offers(options, id, pick) {
+			panic(bad)
+		}
+		if i := index(pick); i >= 0 && now[i] == 0 {
+			panic(fmt.Sprintf("chat: PollMessage %q votes must cover the choice", question))
+		}
+		if slices.Min(now) < 0 {
 			panic(fmt.Sprintf("chat: PollMessage %q votes must not be negative", question))
 		}
-		total += v
+		return now
+	}, nil)
+	counts.Peek()
+	for _, p := range options {
+		if p.Text == "" {
+			panic(fmt.Sprintf("chat: PollMessage %q options must not be empty", question))
+		}
 	}
 	def(&o.Total, "%d votes")
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).Width(t.Space(76)).Gap(t.Space(1.5)).Padding(t.Space(3)).Radius(t.Radius*2).
-		Background(t.Surface).Border(1, t.Border).FocusGroup(ui.Vertical).Role(ui.RoleGroup).Label(question)
-	g := root.Keyframes("crychic.grow", []ui.Keyframe{{Value: 0}, {At: 500 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-	root.Children(func() {
-		ui.Text(c, question).Bold().Wrap()
-		for i, opt := range options {
-			if opt == "" {
-				panic(fmt.Sprintf("chat: PollMessage %q options must not be empty", question))
+	total := ui.NewMemo(func() int {
+		n := 0
+		for _, v := range counts.Get() {
+			n += v
+		}
+		return n
+	})
+	root := surfaced(pollBase, theirLook).FocusGroup(ui.Vertical).Role(ui.RoleGroup).Label(question)
+	return root.Children(func() {
+		grow := ui.Keyframes([]ui.Keyframe{{}, {At: 500 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+		ui.Text(question).Style(bold)
+		for i, p := range options {
+			share := func() float64 {
+				if total.Get() == 0 {
+					return 0
+				}
+				return float64(counts.Get()[i]) / float64(total.Get())
 			}
-			c.Key(i)
-			frac := float32(0)
-			if total > 0 {
-				frac = float32((*votes)[i]) / float32(total)
-			}
-			b := kit.Press(ui.ButtonBase(c).Label(opt).Row().FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).
-				Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Checked(i == *chosen))
-			bar := b.AnimateTo(fmt.Sprint("bar.", i), frac, ui.Smooth) * g
-			bg := t.Background.Mix(t.SurfaceHover, unit(b.Hovered()))
-			if i == *chosen {
-				bg = t.Accent.Alpha(0.1)
-			}
-			b.Background(b.AnimateColor(fmt.Sprint("bg.", i), bg, ui.Snappy)).Border(1, t.Border)
-			b.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-				if bar > 0 {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * bar, H: r.H}, t.Accent.Alpha(0.18), t.Radius)
+			answer(p.Text, share, func() bool { return chosenID.Get() == p.ID }, grow).OnClick(func() {
+				was := chosenID.Peek()
+				if was == p.ID {
+					return
 				}
-			}))
-			b.Children(func() {
-				if i == *chosen {
-					ui.Icon(c, icon.Must("check")).Size(16, 16).TextColor(t.Accent)
+				next := slices.Clone(votes.Peek())
+				if was != "" {
+					next[index(was)]--
 				}
-				ui.Text(c, opt).Grow(1).SingleLine()
-				pct := 0
-				if total > 0 {
-					pct = int(float64((*votes)[i])*100/float64(total) + 0.5)
-				}
-				kit.Numeric(c, strconv.Itoa(pct)+"%").FontSize(t.Rem(0.85)).TextColor(t.TextMuted)
-			})
-			if b.Clicked() && i != *chosen {
-				if *chosen >= 0 {
-					(*votes)[*chosen]--
-				}
-				(*votes)[i]++
-				*chosen = i
+				next[i]++
+				votes.Set(next)
+				chosenID.Set(p.ID)
 				root.SetChanged()
 				sound.Play(sound.Select)
 				kit.Log("PollMessage", "voted", "index", i)
-			}
+			})
 		}
-		kit.Muted(c, fmt.Sprintf(o.Total, total)).FontSize(t.Rem(0.8)).ContentTransition(ui.ContentTransition{})
+		note(func() string { return sprintf(o.Total, total.Get()) }, 0.8).ContentTransition(ui.ContentTransition{})
 	})
-	return root
+}
+
+// answer is an option over a bar of its share.
+func answer(text string, share func() float64, on func() bool, grow *ui.Animated) ui.Element {
+	b := pressable(answerBase, text, answerLook, rounded()).Checked(on)
+	part := ui.AnimateTo(func() float32 { return float32(share()) }, ui.Smooth)
+	ui.Effect(func() {
+		part.Get()
+		grow.Get()
+		b.Repaint()
+	})
+	return b.Draw(func(p *ui.Painter, r ui.Rect) {
+		bar, radius := part.Peek()*grow.Peek(), p.Theme().Radius
+		if bar > 0 {
+			kit.Inside(radius, func(p *ui.Painter, r ui.Rect) {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * bar, H: r.H}, s.Palette.Accent.Alpha(0.18), radius)
+			})(p, r)
+		}
+	}).Children(func() {
+		ui.Show(on, func() { glyph("check").Style(accent) })
+		ui.Text(text).Style(restLine)
+		kit.Numeric(func() string { return strconv.Itoa(int(share()*100+0.5)) + "%" }).Style(muted, rem(0.85))
+	})
 }

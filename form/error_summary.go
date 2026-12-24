@@ -16,20 +16,31 @@ type ErrorSummaryOptions struct {
 }
 
 // ErrorSummary counts the form's errors; each focuses its field.
-func ErrorSummary(c *ui.Context, errors []feedback.FormError, o ErrorSummaryOptions) ui.Element {
+func ErrorSummary[V ui.ListValue[feedback.FormError]](errors V, o ErrorSummaryOptions) ui.Element {
+	needs("ErrorSummary", "errors", errors)
 	def(&o.Title, "Fix %d problems")
-	root := ui.Column(c).FillWidth()
-	shown := ui.Local(root, "count", func() int { return 0 })
-	if n := len(errors); n > *shown {
-		sound.Play(sound.Error)
-		kit.Log("ErrorSummary", "errors", "count", n)
-	}
-	*shown = len(errors)
-	return root.Children(func() {
-		if len(errors) > 0 {
-			ui.Box(c).FillWidth().Transition(ui.ElementTransition{Exit: &ui.Motion{}}).Children(func() {
-				feedback.ErrorList(c, errors, feedback.ErrorListOptions{Title: fmt.Sprintf(o.Title, len(errors))})
-			})
+	read := kit.List[feedback.FormError](errors)
+	count := ui.NewMemo(func() int { return len(read()) })
+	ui.Watch(count.Get, func(now, before int) {
+		if now > before {
+			sound.Play(sound.Error)
+			kit.Log("ErrorSummary", "errors", "count", now)
 		}
+	})
+	// The list on its way out keeps the last errors.
+	var last []feedback.FormError
+	shown := ui.NewMemoFunc(func() []feedback.FormError {
+		if now := read(); len(now) > 0 {
+			last = now
+		}
+		return last
+	}, nil)
+	return ui.Column().Style(filled).Children(func() {
+		ui.Show(func() bool { return count.Get() > 0 }, func() {
+			ui.Box().Style(filled, swapped).Children(func() {
+				feedback.ErrorList(shown, feedback.ErrorListOptions{
+					Title: func() string { return fmt.Sprintf(o.Title, len(shown.Get())) }})
+			})
+		})
 	})
 }

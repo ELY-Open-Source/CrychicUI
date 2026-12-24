@@ -80,7 +80,9 @@ func Lightbox(label string, photos []Photo, at *ui.Signal[string], open *ui.Sign
 			}).Disabled(func() bool { return p.index() == 0 })
 			ui.Box().BaseStyle(s.MaxWidth(560)).Style(growing).Children(func() {
 				kit.Slide(p.index, func(i int) {
-					ui.Image(photos[i].Image).Style(filled, s.AspectRatio(1.4))
+					ui.Box().Style(filled, s.AspectRatio(1.4)).Children(func() {
+						ui.Image(photos[i].Image).Fit(ui.Contain).Style(filled, s.Height(s.Fill))
+					})
 				}).Style(filled)
 			})
 			next = arrow(o.Forth, names[1], ink, func() {

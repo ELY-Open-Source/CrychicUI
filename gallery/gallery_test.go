@@ -36,7 +36,7 @@ func withEntry(t testing.TB) {
 func open(t testing.TB, path string) (*App, *ui.Tester) {
 	t.Helper()
 	a := New(path)
-	return a, uitest.Open(t, a.View, 1280, 820)
+	return a, uitest.OpenAt(t, time.Date(2026, 3, 12, 10, 0, 0, 0, time.Local), a.View, 1280, 820)
 }
 
 func TestHome(t *testing.T) {

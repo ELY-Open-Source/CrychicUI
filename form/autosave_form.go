@@ -17,36 +17,36 @@ type AutosaveFormOptions struct {
 	Saving, Saved string
 }
 
-// AutosaveForm reports Changed a pause after content bumps *edits.
-func AutosaveForm(c *ui.Context, edits *uint64, o AutosaveFormOptions, content func()) ui.Element {
+// AutosaveForm reports a change a pause after content bumps edits.
+func AutosaveForm(edits *ui.Signal[uint64], o AutosaveFormOptions, content func()) ui.Element {
 	if edits == nil || content == nil || o.Delay < 0 {
 		panic(fmt.Sprintf("form: AutosaveForm needs edits, content and a delay of 0 or more, not %v", o.Delay))
 	}
 	if o.Delay == 0 {
 		o.Delay = time.Second
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(4))
-	seen := ui.Local(root, "seen", func() uint64 { return *edits })
-	last := ui.Local(root, "last", func() time.Time { return time.Time{} })
-	saving := ui.Local(root, "saving", func() bool { return false })
+	c, root := ui.Current(), stack(formBase)
+	saving, touched := ui.NewSignal(false), ui.NewSignal(false)
+	seen, stop := edits.Peek(), func() {}
+	ui.OnCleanup(func() { stop() })
+	ui.Watch(edits.Get, func(n, _ uint64) {
+		if n == seen {
+			return
+		}
+		seen = n
+		touched.Set(true)
+		saving.Set(true)
+		stop()
+		stop = c.After(o.Delay, func() {
+			saving.Set(false)
+			root.SetChanged()
+			kit.Log("AutosaveForm", "saved", "edits", edits.Peek())
+		})
+	})
 	return root.Children(func() {
 		content()
-		now := c.Now()
-		if *edits != *seen {
-			*seen, *last, *saving = *edits, now, true
-		}
-		if *saving {
-			if left := o.Delay - now.Sub(*last); left > 0 {
-				c.After(left)
-			} else {
-				*saving = false
-				root.SetChanged()
-				kit.Log("AutosaveForm", "saved", "edits", *edits)
-			}
-		}
-		if !last.IsZero() {
-			feedback.SaveStatus(c, *saving, feedback.SaveStatusOptions{Saving: o.Saving, Saved: o.Saved})
-		}
+		ui.Show(touched, func() {
+			feedback.SaveStatus(saving, feedback.SaveStatusOptions{Saving: o.Saving, Saved: o.Saved})
+		})
 	})
 }

@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"image"
 	"image/color"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,45 +29,21 @@ var redInk = color.RGBA{220, 40, 40, 255}
 
 var now = time.Date(2026, 10, 22, 9, 30, 0, 0, time.UTC)
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+func fixed[T any](v T) func() T { return func() T { return v } }
+
+// open shows view padded.
+func open(t *testing.T, view func(), w, h float32) *ui.Tester {
+	t.Helper()
+	return uitest.Open(t, uitest.Padded(view), w, h)
 }
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
-	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
-}
+// counts counts e's edits in n.
+func counts(e ui.Element, n *int) { e.OnChange(func() { *n++ }) }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
+// rejects checks that view panics with want.
+func rejects(t *testing.T, want string, view func()) {
 	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
-	}
-	tt.Frame()
-}
-
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
-}
-
-func render(view func(c *ui.Context)) { ui.Render(view, 500, 400, 1) }
-
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
+	uitest.Panics(t, want, func() { ui.NewTester(view, 500, 400).Close() })
 }
 
 // moves reports whether the frame changes over d.
@@ -75,30 +51,6 @@ func moves(tt *ui.Tester, d time.Duration) bool {
 	a := bytes.Clone(tt.Image().Pix)
 	tt.Advance(d)
 	return !bytes.Equal(a, tt.Image().Pix)
-}
-
-// baseline fills Recent with Warning, which chat never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
 }
 
 func near(a, b uint8) bool { return a-b < 24 || b-a < 24 }
@@ -109,18 +61,7 @@ func at(tt *ui.Tester, x, y float32, c color.RGBA) bool {
 	return near(p.R, c.R) && near(p.G, c.G) && near(p.B, c.B)
 }
 
-func rgba(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
-
-// count is how many shown texts equal s.
-func count(tt *ui.Tester, s string) int {
-	n := 0
-	for _, x := range tt.Texts() {
-		if x == s {
-			n++
-		}
-	}
-	return n
-}
+func rgba(c s.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
 
 // hasInk scans r for a pixel near c.
 func hasInk(tt *ui.Tester, r ui.Rect, c color.RGBA) bool {
