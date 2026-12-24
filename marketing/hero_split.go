@@ -2,70 +2,61 @@ package marketing
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // HeroSplitOptions word the hero; Points list under the text.
 type HeroSplitOptions struct {
-	Eyebrow string
+	// Eyebrow follows; it shows above the title.
+	Eyebrow func() string
 	Points  []string
 }
 
 // HeroSplit is a hero with media beside; cue Tap.
-func HeroSplit(c *ui.Context, title, text, act string, media *ui.Bitmap, o HeroSplitOptions) (root, button ui.Element) {
-	if strings.TrimSpace(title) == "" || strings.TrimSpace(act) == "" || media == nil {
+func HeroSplit(title, text, act string, media *ui.Bitmap, onAct func(), o HeroSplitOptions) ui.Element {
+	if blank(title) || blank(act) || media == nil || onAct == nil {
 		panic(fmt.Sprintf("marketing: HeroSplit %q needs a title, an action and media", title))
 	}
 	unique("HeroSplit", o.Points)
-	t := c.Theme()
-	root = card(c).Clip()
-	root.Children(func() {
-		ui.Row(c).FillWidth().Wrap().Gap(t.Space(6)).AlignItems(ui.Center).Padding(t.Space(6)).Children(func() {
-			col := ui.Column(c).Grow(1).Basis(t.Space(48)).MinWidth(0).Gap(t.Space(3))
-			w := col.LayoutBounds().W
-			kit.Settle(c, col, []float32{w}, func() []float32 { return []float32{col.LayoutBounds().W} })
-			room := t.Space(60)
-			if w > 0 {
-				room = max(t.Space(10), min(room, w-2*t.Space(4)-16-t.Space(1.5)))
-			}
-			col.Children(func() {
-				if o.Eyebrow != "" {
-					kit.Arrive(ui.Text(c, o.Eyebrow).FontSize(t.Rem(0.74)).Bold().TextColor(t.Accent).FillWidth().MinWidth(0).SingleLine(),
-						ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-				}
-				kit.Arrive(ui.Text(c, title).FontSize(t.Rem(1.5)).Bold().FillWidth().Wrap(), ui.Pose{Y: t.Space(3), Fade: 1}, 60*time.Millisecond)
-				if text != "" {
-					kit.Muted(c, text).FontSize(t.Rem(0.88)).FillWidth().Wrap()
-				}
-				list := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				list.Children(func() {
-					for i, p := range o.Points {
-						r := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-						kit.Stagger(c, list, r, i).Children(func() {
-							ui.Box(c).Size(t.Space(5), t.Space(5)).Shrink(0).Center().Radius(999).Background(t.Success.Alpha(0.14)).
-								TextColor(t.Success).Children(func() { glyph(c, "check", 12) })
-							ui.Text(c, p).FontSize(t.Rem(0.82)).Grow(1).MinWidth(0).Wrap()
-						})
-					}
+	eyebrow := orZero(o.Eyebrow)
+	return card().Style(clipped).Children(func() {
+		ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(24), s.Padding(24)).Style(filled).Children(func() {
+			ui.Column().BaseStyle(s.Gap(12)).Style(flexible, s.Basis(kit.Space(48))).Children(func() {
+				ui.Show(func() bool { return eyebrow() != "" }, func() {
+					kit.Arrive(say(eyebrow, 0.74, bold, accented, fullLine), rising, 0)
 				})
-				c.Key("act")
-				ui.Row(c).Padding(t.Space(1), 0, 0, 0).Children(func() { button = action(c, act, "arrow-right", true, room) })
+				kit.Arrive(say(title, 1.5, bold, filled), kit.From{Y: 12, Fade: 1}, 60*time.Millisecond)
+				if text != "" {
+					mute(text, 0.88, filled)
+				}
+				ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() { heroPoints(o.Points) })
+				ui.Box().BaseStyle(across, s.Padding(4, 0, 0, 0)).Style(filled).Children(func() {
+					kit.OnClick(action(act, "arrow-right", true, 60).Style(fitting), sound.Tap, func() {
+						kit.Log("HeroSplit", "action")
+						onAct()
+					})
+				})
 			})
-			frame := ui.Box(c).Grow(1).Basis(t.Space(48)).MinWidth(0).AspectRatio(4.0 / 3).Radius(t.Radius * 1.5).Clip().
-				Background(t.SurfaceHover)
-			kit.Arrive(frame, ui.Pose{X: t.Space(4), Scale: 0.96, Fade: 1}, 120*time.Millisecond).Children(func() {
-				ui.Image(c, media).Fill().Fit(ui.Cover)
-			})
+			frame := ui.Box().Style(flexible, s.Basis(kit.Space(48)), s.AspectRatio(4.0/3), s.Radius(kit.Radius(1.5)), clipped,
+				s.Background(s.Palette.SurfaceHover))
+			kit.Arrive(frame, kit.From{X: 16, Scale: 0.96, Fade: 1}, 120*time.Millisecond).Children(func() { cover(always(media)) })
 		})
 	})
-	if button.Clicked() {
-		sound.Play(sound.Tap)
-		kit.Log("HeroSplit", "action")
+}
+
+func heroPoints(points []string) {
+	arrive := kit.Stagger()
+	for _, p := range points {
+		arrive(ui.Box().BaseStyle(across, s.Gap(8)).Style(filled)).Children(func() {
+			ui.Box().BaseStyle(centered, s.Size(20, 20)).
+				Style(kept, pill, s.Background(s.Palette.Success.Alpha(0.14)), s.TextColor(s.Palette.Success)).
+				Children(func() { glyph("check", 12) })
+			say(p, 0.82, flexible)
+		})
 	}
-	return root, button
 }

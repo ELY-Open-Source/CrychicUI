@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,102 +20,123 @@ type Span struct {
 // TracesOptions word the panel.
 type TracesOptions struct{ Title string }
 
-// Traces is a span waterfall that picks spans; cue Select.
-func Traces(c *ui.Context, spans []Span, selected *string, o TracesOptions) ui.Element {
-	if len(spans) == 0 || selected == nil {
-		panic("devtools: Traces needs spans and a selection")
-	}
-	def(&o.Title, "Trace")
-	ids := make([]string, len(spans))
-	depth := map[string]int{}
-	var total time.Duration
-	for i, s := range spans {
-		if s.Name == "" || s.Service == "" || s.Start < 0 || s.Duration < 0 {
-			panic(fmt.Sprintf("devtools: Traces span %q needs a name, service and non-negative times", s.ID))
+// trace is the spans with depth, total and service order.
+type trace struct {
+	spans    []Span
+	depth    map[string]int
+	services map[string]int
+	total    time.Duration
+}
+
+// newTrace checks spans; parents come first.
+func newTrace(title string, spans []Span) trace {
+	v := trace{spans: spans, depth: map[string]int{}, services: map[string]int{}}
+	for _, p := range spans {
+		if p.Name == "" || p.Service == "" || p.Start < 0 || p.Duration < 0 {
+			panic(fmt.Sprintf("devtools: Traces span %q needs a name, service and non-negative times", p.ID))
 		}
-		if s.Parent != "" {
-			d, ok := depth[s.Parent]
-			if !ok {
-				panic(fmt.Sprintf("devtools: Traces span %q comes before its parent %q", s.ID, s.Parent))
+		v.depth[p.ID] = 0
+		if p.Parent != "" {
+			d, ok := v.depth[p.Parent]
+			if !ok || p.Parent == p.ID {
+				panic(fmt.Sprintf("devtools: Traces span %q comes before its parent %q", p.ID, p.Parent))
 			}
-			depth[s.ID] = d + 1
-		} else {
-			depth[s.ID] = 0
+			v.depth[p.ID] = d + 1
 		}
-		if s.Start > math.MaxInt64-s.Duration {
-			panic(fmt.Sprintf("devtools: Traces span %q ends past the largest duration", s.ID))
+		if p.Start > math.MaxInt64-p.Duration {
+			panic(fmt.Sprintf("devtools: Traces span %q ends past the largest duration", p.ID))
 		}
-		ids[i] = s.ID
-		total = max(total, s.Start+s.Duration)
-	}
-	unique("Traces", ids)
-	if total <= 0 {
-		panic(fmt.Sprintf("devtools: Traces %q needs a span with time", o.Title))
-	}
-	t := c.Theme()
-	inks := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger.Mix(t.Accent, 0.5)}
-	services := map[string]ui.Color{}
-	for _, s := range spans {
-		if _, ok := services[s.Service]; !ok {
-			services[s.Service] = inks[len(services)%len(inks)]
+		if _, ok := v.services[p.Service]; !ok {
+			v.services[p.Service] = len(v.services)
 		}
+		v.total = max(v.total, p.Start+p.Duration)
 	}
-	name := t.Space(44)
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "waypoints", o.Title, func() { kit.Chip(c, took(total), t.Accent) })
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Box(c).Width(name).Shrink(0)
-			ui.Row(c).Grow(1).MinWidth(0).Children(func() {
-				// Each quarter starts with its tick and label.
-				for k := range 4 {
-					tick := total/4*time.Duration(k) + total%4*time.Duration(k)/4
-					ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(1, t.Space(2.5)).Shrink(0).Background(t.Border)
-						kit.Muted(c, took(tick)).Font("monospace").FontSize(t.Rem(0.65)).MinWidth(0).SingleLine()
-					})
-				}
-			})
-			ui.Box(c).Width(t.Space(14)).Shrink(0)
+	unique("Traces", column(spans, func(p Span) string { return p.ID }))
+	if v.total <= 0 {
+		panic(fmt.Sprintf("devtools: Traces %q needs a span with time", title))
+	}
+	return v
+}
+
+// Traces is a span waterfall that picks spans; cue Select.
+func Traces[V ui.ListValue[Span]](spans V, selected *ui.Signal[string], o TracesOptions) ui.Element {
+	def(&o.Title, "Trace")
+	read, id := listed[Span](spans), func(p Span) string { return p.ID }
+	now := checked(func() trace {
+		all := read()
+		if len(all) == 0 || selected == nil {
+			panic("devtools: Traces needs spans and a selection")
+		}
+		return newTrace(o.Title, all)
+	})
+	all := func() []Span { return now.Get().spans }
+	fourth := blend(s.Palette.Danger, s.Palette.Accent, 0.5)
+	root := card(ui.RoleList)
+	return root.Children(func() {
+		kit.CardHead("waypoints", o.Title, func() {
+			kit.Chip(func() string { return took(now.Get().total) }, s.Palette.Accent)
 		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(1))
-		list.Children(func() {
-			for i, s := range spans {
-				on := *selected == s.ID
-				ink := services[s.Service]
-				if s.Error {
-					ink = t.Danger
-				}
-				c.Key(s.ID)
-				b := kit.Press(ui.ButtonBase(c).Label(s.Name).FillWidth().Padding(t.Space(1), t.Space(2)).Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent.Alpha(0.08), unit(on)), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Row(c).Width(name).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).
-							Padding(0, 0, 0, t.Space(3)*float32(depth[s.ID])).Children(func() {
-							ui.Box(c).Size(t.Space(2), t.Space(2)).Shrink(0).Radius(999).Background(ink)
-							ui.Text(c, s.Name).Font("monospace").FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).SingleLine()
-						})
-						lane := ui.Box(c).Grow(1).MinWidth(0).Height(t.Space(5))
-						grow := lane.Keyframes("grow", []ui.Keyframe{{Value: 0}, {At: 500 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-						x0 := float32(float64(s.Start) / float64(total))
-						w := float32(float64(s.Duration) / float64(total))
-						lane.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-							bw := max(r.W*w*grow, t.Space(0.5))
-							p.Fill(ui.Rect{X: r.X + r.W*x0, Y: r.Y + r.H*0.2, W: bw, H: r.H * 0.6}, ink.Alpha(0.85), t.Radius*0.5)
-						}))
-						kit.Numeric(c, took(s.Duration)).Font("monospace").FontSize(t.Rem(0.68)).TextColor(t.TextMuted).
-							Width(t.Space(14)).Shrink(0).TextAlign(ui.End)
+		traceAxis(func() time.Duration { return now.Get().total })
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(all, id, func(k string, p func() Span) {
+				b := pickRow(root, "Traces", k, selected, place(all, id, k)).BaseStyle(across, s.Gap(8), s.Padding(4, 8)).
+					Label(func() string { return p().Name })
+				arrive(b).Children(func() {
+					spanRow(p, now.Get, func() s.Color {
+						if p().Error {
+							return s.Palette.Danger
+						}
+						switch now.Get().services[p().Service] % 4 {
+						case 0:
+							return s.Palette.Accent
+						case 1:
+							return s.Palette.Success
+						case 2:
+							return s.Palette.Warning
+						}
+						return fourth()
 					})
 				})
-				if b.Clicked() && !on {
-					*selected = s.ID
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("Traces", "selected", "index", i)
-				}
-			}
+			})
 		})
 	})
-	return root
+}
+
+// traceAxis marks the quarters of the total time.
+func traceAxis(total func() time.Duration) {
+	ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8), s.Padding(6, 12)).Style(underRule).Children(func() {
+		ui.Box().BaseStyle(s.Width(176)).Style(kept)
+		ui.Box().BaseStyle(s.Direction(s.Horizontal)).Style(flexible).Children(func() {
+			// Each quarter starts with its tick and label.
+			for k := range time.Duration(4) {
+				ui.Box().BaseStyle(across, s.Gap(4)).Style(flexible, s.Basis(0)).Children(func() {
+					ui.Box().BaseStyle(s.Height(10)).Style(s.Width(1), kept, s.Background(s.Palette.Border))
+					kit.Muted(func() string { return took(total()/4*k + total()%4*k/4) }).Style(mono, rem(0.65), thin)
+				})
+			}
+		})
+		ui.Box().BaseStyle(s.Width(56)).Style(kept)
+	})
+}
+
+// spanRow is a span's name, bar and time.
+func spanRow(p func() Span, now func() trace, ink func() s.Color) {
+	step := kit.Space(3)
+	ui.Box().BaseStyle(across, s.Width(176), s.Gap(6)).Style(kept, s.Dynamic(func() s.Attr {
+		return s.Padding(0, 0, 0, step()*float32(now().depth[p().ID]))
+	})).Children(func() {
+		light(ink, 2)
+		ui.Text(func() string { return p().Name }).Style(mono, rem(0.75), restLine)
+	})
+	lane := ui.Box().BaseStyle(s.Height(20)).Style(flexible).Role(ui.RoleImage).Label(func() string { return took(p().Duration) })
+	grow, corner := drawIn(500*time.Millisecond), kit.Radius(0.5)
+	paints(lane, 0, func() { p(); now(); ink(); corner(); grow.Get() }, func(d *ui.Painter, r ui.Rect) {
+		v, total := ui.Untrack(p), float64(ui.Untrack(now).total)
+		x, w := float32(float64(v.Start)/total), float32(float64(v.Duration)/total)
+		d.Fill(ui.Rect{X: r.X + r.W*x, Y: r.Y + r.H*0.2, W: max(r.W*w*grow.Peek(), r.H/10), H: r.H * 0.6},
+			ui.Untrack(ink).Alpha(0.85), ui.Untrack(corner))
+	})
+	kit.Numeric(func() string { return took(p().Duration) }).BaseStyle(s.Width(56)).
+		Style(mono, rem(0.68), muted, kept, s.TextAlign(s.End))
 }

@@ -3,73 +3,71 @@ package dashboard
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Goal is one quarter's current and target values.
 type Goal struct {
-	Quarter string
-	Current float64
-	Target  float64
+	ID, Quarter string
+	Current     float64
+	Target      float64
 }
 
 // GoalProgressOptions word the card; Of takes current and target.
 type GoalProgressOptions struct{ Title, Of, Met string }
 
 // GoalProgress shows goal bars by quarter; met goals turn green.
-func GoalProgress(c *ui.Context, goals []Goal, o GoalProgressOptions) ui.Element {
-	if len(goals) == 0 {
-		panic("dashboard: GoalProgress needs goals")
-	}
-	names := make([]string, len(goals))
-	for i, goal := range goals {
-		if goal.Current < 0 || goal.Target <= 0 || !finite(goal.Current) || !finite(goal.Target) {
-			panic(fmt.Sprintf("dashboard: GoalProgress %q needs current of zero or more and a positive target", goal.Quarter))
-		}
-		if !finite(100 * (goal.Current / goal.Target)) {
-			panic(fmt.Sprintf("dashboard: GoalProgress %q percent overflows", goal.Quarter))
-		}
-		names[i] = goal.Quarter
-	}
-	unique("GoalProgress", names)
+func GoalProgress[V ui.ListValue[Goal]](goals V, o GoalProgressOptions) ui.Element {
 	def(&o.Title, "Goals")
 	def(&o.Of, "%s of %s")
 	def(&o.Met, "%d of %d met")
-	met := 0
-	for _, goal := range goals {
-		if goal.Current >= goal.Target {
-			met++
+	list := listed(items[Goal](goals), func(g Goal) string { return g.ID }, fmt.Sprintf("dashboard: GoalProgress %q", o.Title), func(all []Goal) {
+		if len(all) == 0 {
+			panic("dashboard: GoalProgress needs goals")
 		}
-	}
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "target", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Met, met, len(goals)), t.Success) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(3.5)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, goal := range goals {
-				c.Key(goal.Quarter)
-				share := goal.Current / goal.Target
-				done := share >= 1
-				ink := t.Accent.Mix(t.Success, unit(done))
-				line := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				kit.Stagger(c, list, line, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, goal.Quarter).Bold().FontSize(t.Rem(0.85)).Shrink(0)
-						kit.Muted(c, fmt.Sprintf(o.Of, number(c, goal.Current), number(c, goal.Target))).FontSize(t.Rem(0.75)).
-							Grow(1).MinWidth(0).SingleLine()
-						if done {
-							ui.Icon(c, icon.Must("circle-check")).Size(14, 14).Shrink(0).TextColor(t.Success)
-						}
-						kit.Numeric(c, fmt.Sprintf("%.0f%%", 100*share)).Bold().FontSize(t.Rem(0.85)).TextColor(ink).Shrink(0).
-							ContentTransition(ui.ContentTransition{Numeric: true})
-					})
-					progress(c, min(1, share), ink)
-				})
+		for _, g := range all {
+			if g.Current < 0 || g.Target <= 0 || !finite(g.Current) || !finite(g.Target) {
+				panic(fmt.Sprintf("dashboard: GoalProgress %q needs current of zero or more and a positive target", g.Quarter))
 			}
+			if !finite(100 * (g.Current / g.Target)) {
+				panic(fmt.Sprintf("dashboard: GoalProgress %q percent overflows", g.Quarter))
+			}
+		}
+		unique("GoalProgress", column(all, func(g Goal) string { return g.Quarter }))
+	})
+	number := numbers()
+	return card().Children(func() {
+		kit.CardHead("target", o.Title, func() {
+			kit.Chip(func() string {
+				met := 0
+				for _, g := range list.all.Get() {
+					if g.Current >= g.Target {
+						met++
+					}
+				}
+				return fmt.Sprintf(o.Met, met, len(list.all.Get()))
+			}, s.Palette.Success)
+		})
+		stack(s.Gap(14), s.Padding(12)).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, goal func() Goal, _ func() int) {
+				name := func() string { return goal().Quarter }
+				reached := func() float64 { return goal().Current / goal().Target }
+				done := func() bool { return reached() >= 1 }
+				ink := either(done, s.Palette.Success, s.Palette.Accent)
+				arrive(stack(s.Gap(6))).Children(func() {
+					line().Children(func() {
+						ui.Text(name).Style(rem(0.85), bold, kept)
+						kit.Muted(func() string { return fmt.Sprintf(o.Of, number(goal().Current), number(goal().Target)) }).
+							Style(rem(0.75), restLine)
+						ui.Show(done, func() { glyph("circle-check", 14).Style(s.TextColor(s.Palette.Success)) })
+						kit.Numeric(func() string { return percent(reached()) }).Style(rem(0.85), bold, kept, s.TextColor(ink))
+					})
+					progress(name, func() float64 { return min(1, reached()) }, ui.AnimateColorTo(ink, ui.Snappy))
+				})
+			})
 		})
 	})
-	return root
 }

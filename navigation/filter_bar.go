@@ -6,6 +6,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,28 +17,25 @@ type FilterBarOptions struct {
 }
 
 // FilterBar is filter chips with a clear-all.
-func FilterBar(c *ui.Context, label string, options []string, selected *[]string, o FilterBarOptions) ui.Element {
+func FilterBar[V ui.ListValue[string]](label string, options V, selected *ui.Signal[[]string], o FilterBarOptions) ui.Element {
 	if selected == nil {
 		panic(fmt.Sprintf("navigation: FilterBar %q needs a selection", label))
 	}
 	def(&o.Clear, "Clear all")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
+	root := ui.Row().BaseStyle(across, s.Gap(8)).Style(fill)
 	return root.Children(func() {
-		if choice.FilterChips(c, label, options, selected).Changed() {
+		choice.FilterChips(label, options, selected).OnChange(func() {
 			root.SetChanged()
-			kit.Log("FilterBar", "filtered", "count", len(*selected))
-		}
-		if len(*selected) == 0 {
-			return
-		}
-		c.Key("clear")
-		ui.Box(c).Shrink(0).Transition(kit.Enter).Children(func() {
-			if button.Ghost(c, o.Clear).Clicked() {
-				*selected = nil
-				root.SetChanged()
-				kit.Log("FilterBar", "cleared")
-			}
+			kit.Log("FilterBar", "filtered", "count", len(selected.Peek()))
+		})
+		ui.Show(func() bool { return len(selected.Get()) > 0 }, func() {
+			ui.Box().Style(s.NoShrink(true), kit.Enter).Children(func() {
+				button.Ghost(o.Clear, func() {
+					selected.Set(nil)
+					root.SetChanged()
+					kit.Log("FilterBar", "cleared")
+				})
+			})
 		})
 	})
 }

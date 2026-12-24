@@ -7,82 +7,115 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // RevenueOptions word the card.
 type RevenueOptions struct{ Title string }
 
+var (
+	switchBase = s.Of(s.Padding(12, 12, 0, 12))
+	periodBase = s.Of(middle, s.Direction(s.Horizontal), s.Padding(3, 4))
+	periodLook = s.Of(share, pill, muted, s.Hover(s.TextColor(s.Palette.Text)), s.Checked(s.TextColor(s.Palette.Text)))
+)
+
+// takings is a period's points, their sum and change.
+type takings struct {
+	points []Point
+	total  float64
+	change string
+}
+
 // Revenue charts a period with its total; cue Select.
-func Revenue(c *ui.Context, points []Point, currency string, period *string, periods []string, o RevenueOptions) ui.Element {
-	if len(points) < 2 || currency == "" || period == nil || len(periods) == 0 {
-		panic("dashboard: Revenue needs two points, a currency and periods")
+func Revenue[P ui.ListValue[Point], N ui.ListValue[string]](points P, currency string, period *ui.Signal[string], periods N, o RevenueOptions) ui.Element {
+	const bad = "dashboard: Revenue needs two points, a currency and periods"
+	if currency == "" || period == nil {
+		panic(bad)
 	}
-	unique("Revenue", periods)
-	at := slices.Index(periods, *period)
-	if at < 0 {
-		panic(fmt.Sprintf("dashboard: Revenue period %q is not among %q", *period, periods))
+	def(&o.Title, "Revenue")
+	readPoints, readPeriods := items[Point](points), items[string](periods)
+	choices := ui.NewMemoFunc(func() []string {
+		all := readPeriods()
+		if len(all) == 0 {
+			panic(bad)
+		}
+		unique("Revenue", all)
+		return all
+	}, slices.Equal[[]string])
+	at := ui.NewMemo(func() int {
+		i := slices.Index(choices.Get(), period.Get())
+		if i < 0 {
+			panic(fmt.Sprintf("dashboard: Revenue period %q is not among %q", period.Get(), choices.Get()))
+		}
+		return i
+	})
+	now := ui.NewMemoFunc(func() takings { return takingsOf(readPoints(), bad) }, nil)
+	root := card()
+	choose := func(name string) {
+		if period.Peek() == name {
+			return
+		}
+		period.Set(name)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("Revenue", "period", "index", slices.Index(choices.Peek(), name))
 	}
-	total := 0.0
+	return root.Children(func() {
+		kit.CardHead("chart-line", o.Title, nil)
+		ui.Box().BaseStyle(switchBase).Style(filled).Children(func() { periodSwitch(choices, at, choose) })
+		stack(tightBox).Children(func() {
+			line().Children(func() {
+				typography.Money(func() float64 { return now.Get().total }, currency).Style(rem(1.6), bold, flexible)
+				deltaChip(func() string { return now.Get().change })
+			})
+			series(always("Revenue"), always(o.Title), func() []Point { return now.Get().points }, ui.NewAnimatedColor(s.Palette.Accent, ui.Snappy), 30)
+			ends(func() string { return now.Get().points[0].Label }, func() string { return now.Get().points[len(now.Get().points)-1].Label })
+		})
+	})
+}
+
+// takingsOf checks and sums points; bad words too few.
+func takingsOf(points []Point, bad string) takings {
+	if len(points) < 2 {
+		panic(bad)
+	}
+	v := takings{points: points}
 	for _, p := range points {
 		if p.Value < 0 || !finite(p.Value) {
 			panic(fmt.Sprintf("dashboard: Revenue point %q needs a finite value of zero or more", p.Label))
 		}
-		total += p.Value
+		v.total += p.Value
 	}
-	if !finite(total) {
+	if !finite(v.total) {
 		panic("dashboard: Revenue total overflows")
 	}
-	def(&o.Title, "Revenue")
-	first, last := points[0].Value, points[len(points)-1].Value
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "chart-line", o.Title, nil)
-		ui.Row(c).FillWidth().Padding(t.Space(3), t.Space(3), 0, t.Space(3)).Children(func() {
-			seg := ui.Row(c).FillWidth().Padding(t.Space(0.5)).Radius(999).Background(t.Surface)
-			x := seg.AnimateTo("thumb", float32(at), ui.Snappy)
-			seg.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-				w := (r.W - t.Space(1)) / float32(len(periods))
-				p.Fill(ui.Rect{X: r.X + t.Space(0.5) + x*w, Y: r.Y + t.Space(0.5), W: w, H: r.H - t.Space(1)}, t.Background, 999)
-			}))
-			seg.Children(func() {
-				for i, choice := range periods {
-					c.Key(choice)
-					on := i == at
-					b := kit.Press(ui.ButtonBase(c).Label(choice).Grow(1).Basis(0).MinWidth(0).Padding(t.Space(0.75), t.Space(1)).
-						Radius(999).Checked(on))
-					b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Text, unit(on || b.Hovered())), ui.Snappy))
-					b.Children(func() {
-						ui.Text(c, choice).FontSize(t.Rem(0.75)).Bold().Grow(1).MinWidth(0).TextAlign(ui.Center).SingleLine()
-					})
-					if b.Clicked() && !on {
-						*period = choice
-						root.SetChanged()
-						sound.Play(sound.Select)
-						kit.Log("Revenue", "period", "index", i)
-					}
-				}
-			})
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				typography.Money(c, total, currency).Bold().FontSize(t.Rem(1.6)).Grow(1).MinWidth(0).
-					ContentTransition(ui.ContentTransition{Numeric: true})
-				if first > 0 {
-					change := 100 * ((last - first) / first)
-					if !finite(change) {
-						panic("dashboard: Revenue change overflows")
-					}
-					deltaChip(c, fmt.Sprintf("%+.1f%%", change))
-				}
-			})
-			series(c, "Revenue", points, t.Accent).Height(t.Space(30))
-			ui.Row(c).FillWidth().Children(func() {
-				kit.Muted(c, points[0].Label).FontSize(t.Rem(0.7)).Grow(1).ContentTransition(ui.ContentTransition{})
-				kit.Muted(c, points[len(points)-1].Label).FontSize(t.Rem(0.7)).Shrink(0).ContentTransition(ui.ContentTransition{})
+	if first, last := points[0].Value, points[len(points)-1].Value; first > 0 {
+		change := 100 * ((last - first) / first)
+		if !finite(change) {
+			panic("dashboard: Revenue change overflows")
+		}
+		v.change = fmt.Sprintf("%+.1f%%", change)
+	}
+	return v
+}
+
+// periodSwitch is a row of periods over a sliding thumb.
+func periodSwitch(choices *ui.Memo[[]string], at *ui.Memo[int], choose func(name string)) {
+	x := ui.AnimateTo(func() float32 { return float32(at.Get()) }, ui.Snappy)
+	ui.Box().BaseStyle(s.Padding(2)).Style(filled, pill, s.Background(s.Palette.Surface)).Children(func() {
+		seg := ui.Box().BaseStyle(across).Style(filled).Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
+			w := r.W / float32(len(choices.Peek()))
+			p.Fill(ui.Rect{X: r.X + x.Peek()*w, Y: r.Y, W: w, H: r.H}, s.Palette.Background, 999)
+		}))
+		repaint(seg, x.Get)
+		repaint(seg, choices.Get)
+		seg.Children(func() {
+			ui.For(choices, func(name string) string { return name }, func(name string) {
+				b := kit.Press(ui.ButtonBase().BaseStyle(periodBase).Style(periodLook)).Label(name)
+				b.Checked(func() bool { return choices.Get()[at.Get()] == name }).OnClick(func() { choose(name) })
+				b.Children(func() { ui.Text(name).Style(rem(0.75), bold, restLine, s.TextAlign(s.Center)) })
 			})
 		})
 	})
-	return root
 }

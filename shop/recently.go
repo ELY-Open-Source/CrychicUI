@@ -2,47 +2,55 @@ package shop
 
 import (
 	"fmt"
-	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Recently is a scrolling strip of recently viewed products.
-func Recently(c *ui.Context, label string, products []Product, currency string) ui.Element {
-	if label == "" || len(products) == 0 || currency == "" {
-		panic(fmt.Sprintf("shop: Recently %q needs products and a currency", label))
+func Recently[V ui.ListValue[Product]](label string, products V, currency string) ui.Element {
+	text := fmt.Sprintf("shop: Recently %q needs products and a currency", label)
+	read := kit.List[Product](products)
+	if label == "" || read == nil || currency == "" {
+		panic(text)
 	}
-	for i, p := range products {
-		validProduct("Recently", p)
-		if p.Image == nil || slices.IndexFunc(products, func(q Product) bool { return q.Name == p.Name }) != i {
-			panic(fmt.Sprintf("shop: Recently %q product %q needs an image and a unique name", label, p.Name))
-		}
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2.5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon.Must("history")).Size(16, 16).TextColor(t.TextMuted)
-			ui.Text(c, label).Bold().Shrink(0)
-			kit.Chip(c, fmt.Sprint(len(products)), t.TextMuted)
+	list := pictured("Recently", label, text, read, func() {})
+	return ui.Column().BaseStyle(s.Gap(10)).Style(filled).Role(ui.RoleGroup).Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(8)).Children(func() {
+			glyph("history", 16).Style(muted)
+			ui.Text(label).Style(bold, kept)
+			kit.Chip(func() string { return fmt.Sprint(list.count()) }, s.Palette.TextMuted)
 		})
-		strip := ui.ScrollHorizontal(c).FillWidth().Gap(t.Space(2.5)).Padding(0, 0, t.Space(1), 0)
-		strip.Children(func() {
-			for i, p := range products {
-				c.Key(p.Name)
-				card := ui.Column(c).Width(t.Space(28)).Shrink(0).Gap(t.Space(1))
-				kit.Stagger(c, strip, card, i).Children(func() {
-					ui.Image(c, p.Image).FillWidth().AspectRatio(1).Fit(ui.Cover).Radius(t.Radius)
-					ui.Text(c, p.Name).FontSize(t.Rem(0.8)).FillWidth().SingleLine()
-					if p.Reviews > 0 {
-						stars(c, p.Rating, t.Space(2.5))
-					}
-					money(c, p.Price, currency).Bold().FontSize(t.Rem(0.8))
+		strip := ui.ScrollView().Label(label).Focusable().FocusRingOffset(-2)
+		strip.Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), filled, round()).Children(func() {
+			ui.Row().BaseStyle(topRow, s.Gap(10), s.Padding(0, 0, 4, 0)).Style(kept).Children(func() {
+				stagger := kit.Stagger()
+				list.each(func(_ string, p func() Product) {
+					stagger(ui.Column().BaseStyle(s.Width(112), s.Gap(4)).Style(kept)).Children(func() {
+						picture(func() *ui.Bitmap { return p().Image }).Style(framed(1), round())
+						ui.Text(func() string { return p().Name }).Style(size(0.8), line)
+						ui.Show(func() bool { return p().Reviews > 0 }, func() { stars(func() float64 { return p().Rating }, 2.5) })
+						money(func() float64 { return p().Price }, currency).Style(bold, size(0.8))
+					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// pictured checks products with images; more checks what follows them.
+func pictured(component, label, text string, read func() []Product, more func()) rows[Product] {
+	return listed(read, productID, fmt.Sprintf("shop: %s %q", component, label), func(all []Product) {
+		if len(all) == 0 {
+			panic(text)
+		}
+		for i, p := range all {
+			validProduct(component, p)
+			if p.Image == nil || repeats(all, i, func(p Product) string { return p.Name }) {
+				panic(fmt.Sprintf("shop: %s %q product %q needs an image and a unique name", component, label, p.Name))
+			}
+		}
+		more()
+	})
 }

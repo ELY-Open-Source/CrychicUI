@@ -2,11 +2,12 @@ package files
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,73 +19,60 @@ type MoveDialogOptions struct {
 }
 
 // MoveDialog chooses a target folder from a tree; cue Drop.
-func MoveDialog(c *ui.Context, label string, folders []string, target *int, o MoveDialogOptions) (root, move ui.Element) {
-	if label == "" || len(folders) == 0 || target == nil || *target < -1 || *target >= len(folders) {
-		panic(fmt.Sprintf("files: MoveDialog %q needs folders and a target or -1", label))
+func MoveDialog[V ui.ListValue[string]](label string, folders V, target *ui.Signal[string], onMove func(folder string), o MoveDialogOptions) ui.Element {
+	bad := fmt.Sprintf("files: MoveDialog %q needs folders and a target or -1", label)
+	read := kit.List[string](folders)
+	if read == nil {
+		panic(bad)
 	}
-	seen := map[string]bool{}
-	for _, f := range folders {
-		if f == "" || seen[f] || strings.HasPrefix(f, "/") || strings.HasSuffix(f, "/") {
-			panic(fmt.Sprintf("files: MoveDialog %q needs unique relative folder paths", label))
+	all := follow("MoveDialog", label, bad, func() []string {
+		now := read()
+		for i, f := range now {
+			if f == "" || slices.Contains(now[:i], f) || strings.HasPrefix(f, "/") || strings.HasSuffix(f, "/") {
+				panic(fmt.Sprintf("files: MoveDialog %q needs unique relative folder paths", label))
+			}
 		}
-		seen[f] = true
+		return now
+	}, same, func([]string) {})
+	oneOf(all, target, bad)
+	if onMove == nil {
+		panic(fmt.Sprintf("files: MoveDialog %q requires non-nil onMove", label))
 	}
 	def(&o.Title, "Choose a destination")
 	def(&o.Move, "Move")
 	def(&o.To, "Move to %s")
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Role(ui.RoleDialog).Label(label)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Scale: 0.98, Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "folder-input", o.Title, nil)
-		ui.Column(c).FillWidth().Padding(t.Space(1)).FocusGroup(ui.Vertical).Role(ui.RoleTree).Children(func() {
-			for i, folder := range folders {
-				c.Key(folder)
-				depth := strings.Count(folder, "/")
-				name := folder[strings.LastIndex(folder, "/")+1:]
-				on := i == *target
-				row := kit.Press(ui.ButtonBase(c).Label(folder).FillWidth().AlignItems(ui.Stretch).Radius(t.Radius).Checked(on).
-					Padding(t.Space(1.25), t.Space(2), t.Space(1.25), t.Space(2)+float32(depth)*t.Space(5)).Role(ui.RoleTreeItem))
-				kit.Stagger(c, root, row, i)
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())).Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-				row.Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						glyph, ink := "folder", t.Warning
-						if on {
-							glyph, ink = "folder-open", t.Accent
+	root, stagger := card().Role(ui.RoleDialog).Label(label), kit.Stagger()
+	return kit.Arrive(root, kit.From{Y: 8, Scale: 0.98, Fade: 1}, 0).Children(func() {
+		kit.CardHead("folder-input", o.Title, nil)
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).FocusGroup(ui.Vertical).Role(ui.RoleTree).Label(o.Title).Children(func() {
+			ui.For(func() []string { return all.Get().ids }, same, func(folder string) {
+				depth, on := strings.Count(folder, "/"), is(target, folder)
+				row := ui.ButtonBase().Label(folder).Checked(on).Role(ui.RoleTreeItem).Level(depth+1).
+					BaseStyle(line, s.Gap(8), s.Padding(5, 8, 5, 8+20*float32(depth))).Style(rowLook, s.Radius(kit.Radius(1)))
+				pick(root, row, target, folder, sound.Select, func() { kit.Log("MoveDialog", "target", "index", all.Peek().place(folder)) })
+				stagger(kit.Press(row)).Children(func() {
+					swap(folderGlyph(on), 16, s.TextColor(func() s.Color {
+						if on() {
+							return s.Palette.Accent
 						}
-						ui.Icon(c, icon.Must(glyph)).Size(16, 16).Shrink(0).TextColor(ink).ContentTransition(ui.ContentTransition{})
-						txt := ui.Text(c, name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-						if on {
-							txt.Bold()
-						}
-					})
+						return s.Palette.Warning
+					}))
+					text(folder[strings.LastIndex(folder, "/")+1:], 0.85, grown, single, s.When(on, bold))
 				})
-				if row.Clicked() && !on {
-					*target = i
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("MoveDialog", "target", "index", i)
-				}
-			}
+			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Background(t.Surface).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			to := ""
-			if *target >= 0 {
-				to = fmt.Sprintf(o.To, folders[*target])
-			}
-			kit.Muted(c, to).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine().ContentTransition(ui.ContentTransition{})
-			c.Key("move")
-			move = kit.Press(ui.ButtonBase(c).Label(o.Move).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius)).Disabled(*target < 0)
-			move.Background(move.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(move.Hovered())), ui.Snappy)).TextColor(t.AccentText).
-				Children(func() { ui.Text(c, o.Move).Bold().Shrink(0) })
+		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(filled, above, s.Background(s.Palette.Surface)).Children(func() {
+			muted(func() string {
+				if target.Get() == "" {
+					return ""
+				}
+				return fmt.Sprintf(o.To, target.Get())
+			}, 0.8, grown, single).ContentTransition(ui.ContentTransition{})
+			solid(o.Move, func() {
+				sound.Play(sound.Drop)
+				kit.Log("MoveDialog", "moved", "target", all.Peek().place(target.Peek()))
+				onMove(target.Peek())
+			}).Disabled(func() bool { return target.Get() == "" })
 		})
 	})
-	if move.Clicked() && *target >= 0 {
-		root.SetChanged()
-		sound.Play(sound.Drop)
-		kit.Log("MoveDialog", "moved", "target", *target)
-	}
-	return root, move
 }

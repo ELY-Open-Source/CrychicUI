@@ -2,11 +2,14 @@ package account
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,107 +23,92 @@ type Org struct {
 type OrgSwitcherOptions struct{ Label, Title string }
 
 // OrgSwitcher switches organizations; cue Open, Select.
-func OrgSwitcher(c *ui.Context, orgs []Org, current *string, o OrgSwitcherOptions) ui.Element {
-	if len(orgs) == 0 || current == nil {
-		panic("account: OrgSwitcher needs organizations and a current one")
+func OrgSwitcher[V ui.ListValue[Org]](orgs V, current *ui.Signal[string], o OrgSwitcherOptions) ui.Element {
+	const bad = "account: OrgSwitcher needs organizations and a current one"
+	read := kit.List[Org](orgs)
+	if read == nil || current == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(orgs))
-	at := -1
-	for i, org := range orgs {
-		if org.Name == "" || org.Plan == "" {
-			panic(fmt.Sprintf("account: OrgSwitcher %q needs a name and plan", org.ID))
+	id := func(it Org) string { return it.ID }
+	all := listed("OrgSwitcher", read, id, func(list []Org) {
+		if len(list) == 0 {
+			panic(bad)
 		}
-		ids[i] = org.ID
-		if org.ID == *current {
-			at = i
+		for _, it := range list {
+			if it.Name == "" || it.Plan == "" {
+				panic(fmt.Sprintf("account: OrgSwitcher %q needs a name and plan", it.ID))
+			}
 		}
-	}
-	unique("OrgSwitcher", ids)
-	if at < 0 {
-		panic(fmt.Sprintf("account: OrgSwitcher current %q is not an organization", *current))
-	}
+	})
+	now := ui.NewMemo(func() Org {
+		list := all.all.Get()
+		i := slices.IndexFunc(list, func(it Org) bool { return it.ID == current.Get() })
+		if i < 0 {
+			panic(fmt.Sprintf("account: OrgSwitcher current %q is not an organization", current.Get()))
+		}
+		return list[i]
+	})
 	def(&o.Label, "Switch organization")
 	def(&o.Title, "Organizations")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(o.Label).FillWidth().Padding(t.Space(2), t.Space(2.5)).Radius(t.Radius).Expanded(*open))
-		trigger.Background(trigger.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, max(unit(trigger.Hovered()), unit(*open))), ui.Snappy))
-		trigger.Border(1, trigger.AnimateColor("line", t.Border.Mix(t.Accent, unit(*open)), ui.Snappy))
-		trigger.Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-				c.Key(orgs[at].ID)
-				kit.Arrive(logo(c, orgs[at], t.Space(9)), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, orgs[at].Name).FontSize(t.Rem(0.88)).Bold().FillWidth().MinWidth(0).SingleLine()
-					kit.Muted(c, orgs[at].Plan).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
-				})
-				glyph(c, "chevrons-up-down", 16).TextColor(t.TextMuted)
+	root := kit.Arrive(ui.Column().Style(filled).Role(ui.RoleGroup), kit.From{Y: 4, Fade: 1}, 0)
+	return root.Children(func() {
+		m, open := menu("OrgSwitcher")
+		name := func() string { return now.Get().Name }
+		kit.Press(m.Trigger.BaseStyle(row, s.Gap(10), s.Padding(8, 10)).Label(o.Label).Value(name).Style(filled, rounded(1), openLook,
+			s.When(open, s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)))).Children(func() {
+			ui.DynamicOn(func() string { return now.Get().ID }, func(string) {
+				kit.Arrive(logo(now.Get, 9), kit.From{Scale: 0.7, Fade: 1}, 0)
 			})
+			lines(func() {
+				headline(name).Style(size(0.88))
+				meta(func() string { return now.Get().Plan }).Style(filled)
+			})
+			glyph("chevrons-up-down", 16).Style(muted)
 		})
-		if trigger.Clicked() {
-			*open = !*open
-			if *open {
-				sound.Play(sound.Open)
-				kit.Log("OrgSwitcher", "opened")
-			}
-		}
-		ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1), 0, 0, 0).MinWidth(t.Space(64)).Padding(t.Space(1)).Gap(t.Space(0.5)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(0.5, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			kit.Muted(c, o.Title).FontSize(t.Rem(0.72)).Bold().Padding(t.Space(1), t.Space(2))
-			ui.Scroll(c).FillWidth().MaxHeight(t.Space(72)).Gap(t.Space(0.5)).Role(ui.RoleMenu).Children(func() {
-				for i, org := range orgs {
-					c.Key(org.ID)
-					on := org.ID == *current
-					item := kit.Press(ui.ButtonBase(c).Label(org.Name).FillWidth().Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-						Role(ui.RoleMenuItem).Checked(on))
-					item.Background(item.AnimateColor("bg", t.SurfaceHover.Alpha(unit(item.Hovered())), ui.Snappy))
-					item.Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							logo(c, org, t.Space(7))
-							ui.Text(c, org.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							glyph(c, "check", 14).TextColor(t.Accent).Opacity(unit(on))
-						})
-					})
-					if item.Clicked() {
-						*open = false
-						if !on {
-							*current = org.ID
+		m.Popup(func(panel ui.Element) {
+			menuPanel(panel, s.MinWidth(256), 0.5)
+			kit.Muted(o.Title).BaseStyle(s.Padding(4, 8)).Style(muted, size(0.72), bold)
+			menuRows(288, func() {
+				all.each(func(id string, item func() Org) {
+					choiceItem(m, func() string { return item().Name }, func() bool { return current.Get() == id },
+						func() { logo(item, 7) }, func() {
+							if current.Peek() == id {
+								return
+							}
+							current.Set(id)
 							root.SetChanged()
 							sound.Play(sound.Select)
-							kit.Log("OrgSwitcher", "switched", "index", i)
-						}
-					}
-				}
+							kit.Log("OrgSwitcher", "switched", "index", all.index(id))
+						})
+				})
 			})
 		})
 	})
-	return root
 }
 
-// logo is an organization image or its initials.
-func logo(c *ui.Context, org Org, size float32) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).Size(size, size).Shrink(0).Center().Radius(t.Radius).Clip().Background(t.Accent.Alpha(0.14)).TextColor(t.Accent)
+// logo is an organization image or its initials, n units.
+func logo(org func() Org, n float32) ui.Element {
+	box := ui.Box().BaseStyle(middle, s.Size(n*4, s.Px(n*4))).Style(kept, rounded(1), s.Overflow(s.Clip),
+		s.Background(s.Palette.Accent.Alpha(0.14)), s.TextColor(s.Palette.Accent))
 	return box.Children(func() {
-		if org.Logo != nil {
-			ui.Image(c, org.Logo).Fill().Fit(ui.Cover)
-			return
-		}
-		letters := ""
-		for _, w := range strings.Fields(org.Name) {
-			if r := []rune(w)[0]; unicode.IsLetter(r) && len([]rune(letters)) < 2 {
-				letters += strings.ToUpper(string(r))
-			}
-		}
-		if letters == "" {
-			glyph(c, "building-2", size*0.5)
-			return
-		}
-		ui.Text(c, letters).FontSize(size * 0.38).Bold().Shrink(0)
+		ui.Show(func() bool { return org().Logo != nil }, func() {
+			ui.Image(func() ui.ImageSource { return org().Logo }).Fit(ui.Cover).Style(whole)
+		}, func() {
+			letters := func() string { return orgInitials(org().Name) }
+			ui.Show(func() bool { return letters() == "" }, func() {
+				ui.Icon(icon.Must("building-2")).Style(s.Size(kit.Space(n/2)), kept)
+			}, func() { ui.Text(letters).Style(s.FontSize(kit.Space(n*0.38)), bold, kept) })
+		})
 	})
+}
+
+// orgInitials are up to two letters, skipping symbols.
+func orgInitials(name string) string {
+	var letters []rune
+	for _, word := range strings.Fields(name) {
+		if r := []rune(word)[0]; unicode.IsLetter(r) && len(letters) < 2 {
+			letters = append(letters, []rune(strings.ToUpper(string(r)))...)
+		}
+	}
+	return string(letters)
 }

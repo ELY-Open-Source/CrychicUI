@@ -2,17 +2,19 @@ package game
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Item is one inventory item; blank Name means empty.
 type Item struct {
-	Name, Icon string
-	Count      int
-	Rarity     Rarity
+	ID, Name, Icon string
+	Count          int
+	Rarity         Rarity
 }
 
 // InventoryOptions word the grid; Slot takes name and count.
@@ -21,83 +23,143 @@ type InventoryOptions struct {
 	Columns                  int
 }
 
+type slotDrag struct {
+	grid *int
+	from int
+}
+
 // Inventory is a slot grid; dragging swaps slots; cue Drop.
-func Inventory(c *ui.Context, slots *[]Item, o InventoryOptions) ui.Element {
+func Inventory(slots *ui.Signal[[]Item], o InventoryOptions) ui.Element {
 	def(&o.Title, "Inventory")
-	if slots == nil || len(*slots) == 0 || o.Columns < 0 {
-		panic(fmt.Sprintf("game: Inventory %q needs slots", o.Title))
+	bad := fmt.Sprintf("game: Inventory %q needs slots", o.Title)
+	if slots == nil || o.Columns < 0 {
+		panic(bad)
 	}
-	used := 0
-	for i, it := range *slots {
-		if it.Name == "" {
-			continue
+	now := ui.NewMemoFunc(func() []Item {
+		all := slots.Get()
+		if len(all) == 0 {
+			panic(bad)
 		}
-		validRarity("Inventory", it.Name, it.Rarity)
-		if it.Icon == "" || it.Count < 1 {
-			panic(fmt.Sprintf("game: Inventory %q slot %d needs an icon and a count of at least 1", it.Name, i))
+		for i, it := range all {
+			if it.Name == "" {
+				continue
+			}
+			validRarity("Inventory", it.Name, it.Rarity)
+			if it.Icon == "" || it.Count < 1 {
+				panic(fmt.Sprintf("game: Inventory %q slot %d needs an icon and a count of at least 1", it.Name, i))
+			}
 		}
-		used++
-	}
+		return all
+	}, nil)
 	def(&o.Empty, "Empty slot %d")
 	def(&o.Slot, "%s × %d")
 	def(&o.Used, "%d / %d")
 	if o.Columns == 0 {
 		o.Columns = 5
 	}
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	id := ui.Local(root, "id", func() *int { return new(int) })
-	from, to := -1, -1
-	root.Children(func() {
-		kit.CardHead(c, "backpack", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Used, used, len(*slots)), t.Accent) })
-		grid := ui.Grid(c).Columns(o.Columns).FillWidth().Gap(t.Space(2)).Padding(t.Space(3))
-		grid.Children(func() {
-			for i, it := range *slots {
-				c.Key(i)
-				slot := ui.Box(c).AspectRatio(1).Center().Radius(t.Radius).Focusable()
-				_, over := ui.DragOver[slotDrag](slot)
-				ink := rarityInk(t, it.Rarity)
-				if it.Name == "" {
-					ink = t.Border
-					slot.Label(fmt.Sprintf(o.Empty, i+1))
-				} else {
-					label := it.Name
-					if it.Count > 1 {
-						label = fmt.Sprintf(o.Slot, it.Name, it.Count)
-					}
-					slot.Label(label).Cursor(ui.CursorGrab).Drag(slotDrag{grid: *id, from: i})
-				}
-				slot.Background(slot.AnimateColor("bg", t.SurfaceHover.Alpha(0.5).Mix(ink.Alpha(0.12), unit(it.Name != "")).
-					Mix(t.Accent.Alpha(0.2), unit(over)), ui.Snappy))
-				slot.Border(1, slot.AnimateColor("line", ink.Alpha(0.6).Mix(t.Accent, unit(over)), ui.Snappy))
-				kit.Stagger(c, grid, slot, i).Children(func() {
-					if it.Name == "" {
-						return
-					}
-					c.Key(it.Name)
-					kit.Arrive(glyph(c, it.Icon, 22).TextColor(ink), ui.Pose{Scale: 0.6, Fade: 1}, 0)
-					if it.Count > 1 {
-						ui.Box(c).Absolute().Right(t.Space(1)).Bottom(t.Space(0.5)).Children(func() {
-							kit.Numeric(c, fmt.Sprint(it.Count)).Font("monospace").FontSize(t.Rem(0.62)).Bold().Shrink(0)
-						})
-					}
-				})
-				if d, ok := ui.Drop[slotDrag](slot); ok && d.grid == *id && d.from != i {
-					from, to = d.from, i
-				}
-			}
-		})
-	})
-	if from >= 0 {
-		(*slots)[from], (*slots)[to] = (*slots)[to], (*slots)[from]
+	grid, root := new(int), card().Role(ui.RoleGroup).Label(o.Title)
+	swap := func(from, to int) {
+		all := slices.Clone(slots.Peek())
+		all[from], all[to] = all[to], all[from]
+		slots.Set(all)
 		root.SetChanged()
 		sound.Play(sound.Drop)
 		kit.Log("Inventory", "moved", "from", from, "to", to)
 	}
-	return root
+	return root.Children(func() {
+		kit.CardHead("backpack", o.Title, func() {
+			kit.Chip(func() string {
+				used := 0
+				for _, it := range now.Get() {
+					if it.Name != "" {
+						used++
+					}
+				}
+				return fmt.Sprintf(o.Used, used, len(now.Get()))
+			}, s.Palette.Accent)
+		})
+		ui.Box().BaseStyle(s.Columns(s.Repeat(o.Columns, s.Fr(1))), s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			places(always(0), func() int { return len(now.Get()) }, func(i int) {
+				item := func() Item {
+					if all := now.Get(); i < len(all) {
+						return all[i]
+					}
+					return Item{}
+				}
+				slot := inventorySlot(item, func() string {
+					switch it := item(); {
+					case it.Name == "":
+						return fmt.Sprintf(o.Empty, i+1)
+					case it.Count > 1:
+						return fmt.Sprintf(o.Slot, it.Name, it.Count)
+					default:
+						return it.Name
+					}
+				})
+				slot.DragFrom(func() any {
+					if slots.Peek()[i].Name == "" {
+						return nil
+					}
+					return slotDrag{grid, i}
+				}).OnDrop(func(d slotDrag, _ ui.Point) {
+					if d.grid == grid && d.from != i {
+						swap(d.from, i)
+					}
+				})
+				arrive(slot)
+			})
+		})
+	})
 }
 
-type slotDrag struct {
-	grid *int
-	from int
+// inventorySlot is one square with its item, if any.
+func inventorySlot(item func() Item, label func() string) ui.Element {
+	of, over := rarityInks(), ui.NewSignal(false)
+	has := func() bool { return item().Name != "" }
+	ink := func() s.Color {
+		if has() {
+			return of(item().Rarity)
+		}
+		return s.Palette.Border
+	}
+	slot := ui.Box().Style(centered, s.AspectRatio(1), eased, s.Radius(kit.Radius(1)), s.BorderWidth(1),
+		s.When(has, s.Cursor(s.CursorGrab)),
+		s.BorderColor(func() s.Color {
+			if over.Get() {
+				return s.Palette.Accent
+			}
+			return ink().Alpha(0.6)
+		}),
+		s.Background(func() s.Color {
+			switch {
+			case over.Get():
+				return s.Palette.Accent.Alpha(0.2)
+			case has():
+				return ink().Alpha(0.12)
+			}
+			return s.Palette.SurfaceHover.Alpha(0.5)
+		})).Focusable().Label(label)
+	slot.OnDragOver(func(_ slotDrag, in bool) { over.Set(in) })
+	type kind struct{ id, name string }
+	return slot.Children(func() {
+		ui.DynamicOn(func() kind { return kind{item().ID, item().Name} }, func(k kind) {
+			if k.name == "" {
+				return
+			}
+			icon := ui.Untrack(item).Icon
+			kit.Arrive(glyph(func() string {
+				// A slot emptied keeps its icon as it goes.
+				if has() {
+					icon = item().Icon
+				}
+				return icon
+			}, 22).Style(s.TextColor(ink)), kit.From{Scale: 0.6, Fade: 1}, 0)
+			ui.Show(func() bool { return item().Count > 1 }, func() {
+				ui.Box().Style(placed, s.Right(kit.Space(1)), s.Bottom(kit.Space(0.5))).Children(func() {
+					kit.Numeric(func() string { return fmt.Sprint(item().Count) }).Style(mono, rem(0.62), bold, kept)
+				})
+			})
+		})
+	})
 }

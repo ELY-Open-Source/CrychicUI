@@ -7,105 +7,114 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // WatchItem is one watched symbol and its recent prices.
 type WatchItem struct {
-	Symbol, Name  string
-	Price, Change float64
-	Points        []float64
+	ID, Symbol, Name string
+	Price, Change    float64
+	Points           []float64
 }
 
 // WatchlistOptions word the card.
 type WatchlistOptions struct{ Title string }
 
-// Watchlist lists symbols with sparklines and change; cue Select.
-func Watchlist(c *ui.Context, items []WatchItem, currency string, selected *int, o WatchlistOptions) ui.Element {
-	if len(items) == 0 || currency == "" || selected == nil || *selected < -1 || *selected >= len(items) {
-		panic("finance: Watchlist needs items, a currency and a selection or -1")
-	}
-	for i, item := range items {
-		if item.Symbol == "" || item.Price < 0 || !finite(item.Price) || !finite(item.Change) || len(item.Points) < 2 ||
-			slices.IndexFunc(items, func(w WatchItem) bool { return w.Symbol == item.Symbol }) != i {
-			panic(fmt.Sprintf("finance: Watchlist item %q needs a unique symbol, finite values and two points", item.Symbol))
-		}
+// Watchlist lists symbols and picks an ID; cue Select.
+func Watchlist[V ui.ListValue[WatchItem]](items V, currency string, selected *ui.Signal[string], o WatchlistOptions) ui.Element {
+	const short = "finance: Watchlist needs items, a currency and a selection or -1"
+	if currency == "" || selected == nil {
+		panic(short)
 	}
 	def(&o.Title, "Watchlist")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "activity", o.Title, func() { kit.Chip(c, fmt.Sprint(len(items)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5)).FocusGroup(ui.Vertical)
-		list.Children(func() {
-			for i, item := range items {
-				c.Key(item.Symbol)
-				on := i == *selected
-				row := kit.Press(ui.ButtonBase(c).Label(item.Symbol).Row().FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).
-					Padding(t.Space(2)).Radius(t.Radius).Checked(on))
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					symbolTile(c, item.Symbol)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, item.Symbol).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-						if item.Name != "" {
-							kit.Muted(c, item.Name).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-						}
-					})
-					sparkline(c, item.Points, changeInk(t, item.Change))
-					ui.Column(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-						money(c, item.Price, currency).Bold().FontSize(t.Rem(0.85))
-						changePill(c, item.Change)
-					})
-				})
-				if row.Clicked() && !on {
-					*selected = i
+	symbol := func(it WatchItem) string { return it.Symbol }
+	list := listed(items, func(it WatchItem) string { return it.ID }, fmt.Sprintf("finance: Watchlist %q", o.Title), func(all []WatchItem) {
+		if len(all) == 0 {
+			panic(short)
+		}
+		for i, it := range all {
+			if it.ID == "" || it.Symbol == "" || it.Price < 0 || !finite(it.Price) || !finite(it.Change) || len(it.Points) < 2 || twins(all, i, symbol) {
+				panic(fmt.Sprintf("finance: Watchlist item %q needs a unique symbol, finite values and two points", it.Symbol))
+			}
+		}
+	})
+	ui.Effect(func() {
+		if at := selected.Get(); at != "" && !list.has(at) {
+			panic(short)
+		}
+	})
+	root := card(8)
+	return root.Children(func() {
+		kit.CardHead("activity", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(list.count()) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(6)).Style(filled).FocusGroup(ui.Vertical).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(id string, item func() WatchItem, _ func() int) {
+				b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Gap(12), s.Padding(8)).
+					Style(filled, corners(), lit, s.Checked(s.Background(s.Palette.Accent.Alpha(0.1))))).
+					Label(func() string { return item().Symbol }).Checked(func() bool { return selected.Get() == id }).OnClick(func() {
+					if selected.Peek() == id {
+						return
+					}
+					selected.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Select)
-					kit.Log("Watchlist", "selected", "index", i)
-				}
-			}
+					kit.Log("Watchlist", "selected", "index", list.index(id))
+				})
+				arrive(b).Children(func() { watchRow(item, currency) })
+			})
 		})
 	})
-	return root
+}
+
+func watchRow(item func() WatchItem, currency string) {
+	symbol := func() string { return item().Symbol }
+	symbolTile(symbol)
+	stack(2, func() {
+		line(symbol, 0.9).Style(bold, filled)
+		optional(func() string { return item().Name }, 0.75)
+	})
+	sparkline("", func() []float64 { return item().Points }, func() s.Color { return changeInk(item().Change) }, s.Size(72, 32)).Style(kept)
+	ui.Column().BaseStyle(s.Align(s.End), s.Gap(4)).Style(kept).Children(func() {
+		money(func() float64 { return item().Price }, currency, 0.85).Style(bold)
+		changePill(func() float64 { return item().Change })
+	})
 }
 
 // sparkline draws points as a line over a faint area.
-func sparkline(c *ui.Context, points []float64, ink ui.Color) ui.Element {
-	lo, hi := points[0], points[0]
-	for _, point := range points {
-		if !finite(point) {
-			panic("finance: sparkline points must be finite")
+func sparkline(label string, points func() []float64, ink func() s.Color, base s.Attr) ui.Element {
+	now := checked(func() []float64 {
+		all := points()
+		for _, v := range all {
+			if !finite(v) {
+				panic("finance: sparkline points must be finite")
+			}
 		}
-		lo, hi = min(lo, point), max(hi, point)
+		if len(all) > 0 && !finite(slices.Max(all)-slices.Min(all)) {
+			panic("finance: sparkline range overflows")
+		}
+		return all
+	})
+	unitOf, tint := ui.NewMemo(kit.Space(1)), ui.NewMemo(ink)
+	box := ui.Box().BaseStyle(base)
+	if label != "" {
+		box.Role(ui.RoleImage).Label(label)
 	}
-	span := hi - lo
-	if !finite(span) {
-		panic("finance: sparkline range overflows")
-	}
-	t := c.Theme()
-	box := ui.Box(c).Size(t.Space(18), t.Space(8)).Shrink(0)
-	draw := box.Keyframes("crychic.draw", []ui.Keyframe{{Value: 0}, {At: 800 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+	draw := drawIn(800 * time.Millisecond)
+	repaint(box, now.Get)
+	repaint(box, unitOf.Get)
+	repaint(box, tint.Get)
+	repaint(box, draw.Get)
 	return box.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-		var line, area ui.Path
-		pad := t.Space(0.5)
-		area.MoveTo(r.X, r.Y+r.H)
-		for i, point := range points {
-			x := r.X + r.W*float32(i)/float32(len(points)-1)
-			y := r.Y + r.H/2
-			if hi > lo {
-				y = r.Y + pad + (r.H-2*pad)*(1-float32((point-lo)/span))
-			}
-			if i == 0 {
-				line.MoveTo(x, y)
-			} else {
-				line.LineTo(x, y)
-			}
-			area.LineTo(x, y)
+		all, k, u := now.Peek(), draw.Peek(), unitOf.Peek()
+		if len(all) < 2 {
+			return
 		}
-		area.LineTo(r.X+r.W, r.Y+r.H).Close()
-		p.FillPath(&area, ink.Alpha(0.12*draw))
-		p.StrokePath(line.Trim(0, draw), t.Space(0.4), ink)
+		in := ui.Rect{X: r.X, Y: r.Y + u/2, W: r.W, H: r.H - u}
+		line, area, _, _ := trace(in, r.Y+r.H, all, slices.Min(all), slices.Max(all))
+		p.FillPath(area, tint.Peek().Alpha(0.12*k))
+		p.StrokePath(line.Trim(0, k), 0.4*u, tint.Peek())
 	}))
 }

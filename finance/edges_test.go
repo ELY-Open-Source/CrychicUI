@@ -8,8 +8,8 @@ import (
 )
 
 func TestBillsBannerKeyFreeOfNames(t *testing.T) {
-	bills, paid := []Bill{{Name: "all", Due: "Nov 1", Amount: 900}, {Name: "Phone", Due: "Nov 4", Amount: 40}}, []bool{true, true}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Bills(c, bills, &paid, "USD", BillsOptions{}) }), 500, 400)
+	bills, paid := []Bill{{ID: "all", Name: "all", Due: "Nov 1", Amount: 900}, {ID: "Phone", Name: "Phone", Due: "Nov 4", Amount: 40}}, ui.NewSignalFunc([]string{"all", "Phone"}, nil)
+	tt := show(t, func() { Bills(bills, paid, "USD", BillsOptions{}) }, 500, 400)
 	settles(t, tt)
 	if !tt.HasText("All bills paid") {
 		t.Errorf("no banner: %q", tt.Texts())
@@ -17,12 +17,10 @@ func TestBillsBannerKeyFreeOfNames(t *testing.T) {
 }
 
 func TestOrderTicketChangedOnlyOnQuantity(t *testing.T) {
-	quantity, changed := 1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if root, _, _ := OrderTicket(c, &quantity, 100, "USD", OrderTicketOptions{}); root.Changed() {
-			changed++
-		}
-	}), 500, 400)
+	quantity, changed := ui.NewSignal(1), 0
+	tt := show(t, func() {
+		OrderTicket(quantity, 100, "USD", func() {}, func() {}, OrderTicketOptions{}).OnChange(func() { changed++ })
+	}, 500, 400)
 	settles(t, tt)
 	click(t, tt, "Buy")
 	click(t, tt, "Sell")
@@ -30,34 +28,34 @@ func TestOrderTicketChangedOnlyOnQuantity(t *testing.T) {
 		t.Errorf("Buy and Sell reported %d quantity changes", changed)
 	}
 	click(t, tt, "Increase")
-	if changed != 1 || quantity != 2 {
-		t.Errorf("Increase: changed %d, quantity %d", changed, quantity)
+	if changed != 1 || quantity.Peek() != 2 {
+		t.Errorf("Increase: changed %d, quantity %d", changed, quantity.Peek())
 	}
 }
 
 func TestBookMidpointNearMaxFloat(t *testing.T) {
 	bids, asks := []BookLevel{{Price: 1e308, Amount: 1}}, []BookLevel{{Price: 1.1e308, Amount: 1}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		OrderBook(c, bids, asks, "USD", OrderBookOptions{})
-		Depth(c, bids, asks, "USD", DepthOptions{})
-	}), 500, 700)
+	tt := show(t, func() {
+		OrderBook(bids, asks, "USD", OrderBookOptions{})
+		Depth(bids, asks, "USD", DepthOptions{})
+	}, 500, 700)
 	settles(t, tt)
 }
 
 func TestNetWorthChangeNearMaxFloat(t *testing.T) {
-	points := []NetPoint{{Label: "Jan", Assets: 1e308}, {Label: "Feb", Assets: 1.1e308}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { NetWorth(c, points, "USD", NetWorthOptions{}) }), 500, 500)
+	points := []NetPoint{{ID: "Jan", Label: "Jan", Assets: 1e308}, {ID: "Feb", Label: "Feb", Assets: 1.1e308}}
+	tt := show(t, func() { NetWorth(points, "USD", NetWorthOptions{}) }, 500, 500)
 	settles(t, tt)
 	if !tt.HasText("+10.00%") {
 		t.Errorf("change: %q", tt.Texts())
 	}
-	tiny := []NetPoint{{Label: "Jan", Assets: 1e-306}, {Label: "Feb", Assets: 10}}
-	panics(t, func() { ui.Render(func(c *ui.Context) { NetWorth(c, tiny, "USD", NetWorthOptions{}) }, 500, 500, 1) })
+	tiny := []NetPoint{{ID: "Jan", Label: "Jan", Assets: 1e-306}, {ID: "Feb", Label: "Feb", Assets: 10}}
+	panics(t, "finance: NetWorth change overflows", func() { NetWorth(tiny, "USD", NetWorthOptions{}) })
 }
 
 func TestDepthCenterLabelMatchesAxis(t *testing.T) {
 	bids, asks := []BookLevel{{Price: 90, Amount: 1}, {Price: 99, Amount: 1}}, []BookLevel{{Price: 101, Amount: 1}, {Price: 102, Amount: 1}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Depth(c, bids, asks, "USD", DepthOptions{}) }), 500, 400)
+	tt := show(t, func() { Depth(bids, asks, "USD", DepthOptions{}) }, 500, 400)
 	settles(t, tt)
 	if !tt.HasText("USD 96.00") || tt.HasText("USD 100.00") {
 		t.Errorf("axis labels: %q", tt.Texts())
@@ -70,7 +68,7 @@ func TestOrderBookRowsStagger(t *testing.T) {
 		bids = append(bids, BookLevel{Price: float64(90 + i), Amount: 1})
 		asks = append(asks, BookLevel{Price: float64(110 + i), Amount: 1})
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) { OrderBook(c, bids, asks, "USD", OrderBookOptions{}) }), 500, 600)
+	tt := show(t, func() { OrderBook(bids, asks, "USD", OrderBookOptions{}) }, 500, 600)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	early := tt.Image()

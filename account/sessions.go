@@ -2,10 +2,10 @@ package account
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,73 +19,55 @@ type Session struct {
 type SessionsOptions struct{ Title, SignOut, Current, Empty, Label string }
 
 // Sessions signs out other sessions; cue Close.
-func Sessions(c *ui.Context, sessions *[]Session, o SessionsOptions) ui.Element {
+func Sessions(sessions *ui.Signal[[]Session], o SessionsOptions) ui.Element {
 	if sessions == nil {
 		panic("account: Sessions needs sessions")
 	}
-	ids := make([]string, len(*sessions))
-	for i, s := range *sessions {
-		if s.Device == "" || s.Last == "" {
-			panic(fmt.Sprintf("account: Sessions %q needs a device and last seen", s.ID))
-		}
-		ids[i] = s.ID
-	}
-	unique("Sessions", ids)
 	def(&o.Title, "Active sessions")
 	def(&o.SignOut, "Sign out")
 	def(&o.Current, "This device")
 	def(&o.Empty, "No other sessions")
 	def(&o.Label, "%s %s")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	remove := -1
-	root.Children(func() {
-		kit.CardHead(c, "monitor-smartphone", o.Title, func() { kit.Chip(c, fmt.Sprint(len(*sessions)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			if len(*sessions) == 0 {
-				empty(c, "monitor-smartphone", o.Empty)
+	all := listed("Sessions", sessions.Get, func(it Session) string { return it.ID }, func(list []Session) {
+		for _, it := range list {
+			if it.Device == "" || it.Last == "" {
+				panic(fmt.Sprintf("account: Sessions %q needs a device and last seen", it.ID))
 			}
-			for i, s := range *sessions {
-				c.Key(s.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius).
-					Transition(rowExit)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					mark := s.Icon
-					def(&mark, "monitor")
-					ink := t.TextMuted
-					if s.Current {
-						ink = t.Success
-					}
-					tile(c, mark, ink, t.Space(9))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, s.Device).FontSize(t.Rem(0.85)).Bold().FillWidth().MinWidth(0).SingleLine()
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							if s.Location != "" {
-								kit.Muted(c, s.Location).FontSize(t.Rem(0.75)).MinWidth(0).SingleLine()
-								dot(c)
-							}
-							kit.Muted(c, s.Last).FontSize(t.Rem(0.75)).MinWidth(0).SingleLine()
+		}
+	})
+	root := card().Role(ui.RoleList)
+	return root.Children(func() {
+		counted("monitor-smartphone", o.Title, all.size)
+		list(all.empty, "monitor-smartphone", o.Empty, func(stagger func(ui.Element) ui.Element) {
+			all.each(func(id string, item func() Session) {
+				current := func() bool { return item().Current }
+				stagger(listRow()).Children(func() {
+					tile(func() string {
+						mark := item().Icon
+						def(&mark, "monitor")
+						return mark
+					}, pick(current, s.Palette.Success, s.Palette.TextMuted), 9)
+					lines(func() {
+						headline(func() string { return item().Device })
+						metas(func() {
+							ui.Show(func() bool { return item().Location != "" }, func() {
+								meta(func() string { return item().Location })
+								dot()
+							})
+							meta(func() string { return item().Last })
 						})
 					})
-					if s.Current {
-						kit.Chip(c, o.Current, t.Success)
-						return
-					}
-					b := outline(c, fmt.Sprintf(o.Label, o.SignOut, s.Device), o.SignOut, "log-out", t.Danger)
-					if b.Clicked() {
-						remove = i
-					}
+					ui.Show(current, func() { kit.Chip(o.Current, s.Palette.Success) }, func() {
+						label := func() string { return fmt.Sprintf(o.Label, o.SignOut, item().Device) }
+						outline(label, o.SignOut, "log-out", s.Palette.Danger).OnClick(func() {
+							remove(sessions, all.index(id))
+							root.SetChanged()
+							sound.Play(sound.Close)
+							kit.Log("Sessions", "signedOut", "count", len(sessions.Peek()))
+						})
+					})
 				})
-			}
+			})
 		})
 	})
-	if remove >= 0 {
-		*sessions = slices.Delete(slices.Clone(*sessions), remove, remove+1)
-		root.SetChanged()
-		sound.Play(sound.Close)
-		kit.Log("Sessions", "signedOut", "count", len(*sessions))
-	}
-	return root
 }

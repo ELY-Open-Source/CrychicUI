@@ -3,6 +3,7 @@ package mail
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,7 +16,7 @@ type CallState struct {
 type CallControlsOptions struct{ Mute, Video, Share, End string }
 
 // CallControls toggles call controls; cue Toggle.
-func CallControls(c *ui.Context, state *CallState, o CallControlsOptions) ui.Element {
+func CallControls(state *ui.Signal[CallState], o CallControlsOptions) ui.Element {
 	if state == nil {
 		panic("mail: CallControls needs state")
 	}
@@ -23,44 +24,53 @@ func CallControls(c *ui.Context, state *CallState, o CallControlsOptions) ui.Ele
 	def(&o.Video, "Video")
 	def(&o.Share, "Share")
 	def(&o.End, "End")
-	t := c.Theme()
-	root := card(c).Row().Gap(t.Space(5)).Justify(ui.Center).Padding(t.Space(3), t.Space(4))
-	root.Children(func() {
-		quiet := t.SurfaceHover
+	root := card(s.Direction(s.Horizontal), s.Gap(20), s.Justify(s.Center), s.Padding(12, 16))
+	ended := func() bool { return state.Get().Ended }
+	return root.Children(func() {
 		controls := []struct {
 			label, on, off string
-			value          *bool
-			ink            ui.Color
-			alarm          bool
+			value          func(*CallState) *bool
+			ink            s.Color
+			alarm          bool // the value that tints it
 		}{
-			{o.Mute, "mic-off", "mic", &state.Muted, t.Danger, state.Muted},
-			{o.Video, "video", "video-off", &state.Video, t.Danger, !state.Video},
-			{o.Share, "monitor-up", "monitor-up", &state.Sharing, t.Accent, state.Sharing},
+			{o.Mute, "mic-off", "mic", func(v *CallState) *bool { return &v.Muted }, s.Palette.Danger, true},
+			{o.Video, "video", "video-off", func(v *CallState) *bool { return &v.Video }, s.Palette.Danger, false},
+			{o.Share, "monitor-up", "monitor-up", func(v *CallState) *bool { return &v.Sharing }, s.Palette.Accent, true},
 		}
 		for i, control := range controls {
-			c.Key(i)
-			mark, bg, ink := control.off, quiet, t.Text
-			if *control.value {
-				mark = control.on
+			on := func() bool {
+				v := state.Get()
+				return *control.value(&v)
 			}
-			if control.alarm {
-				bg, ink = control.ink.Alpha(0.14), control.ink
+			look := func() (s.Color, s.Color) {
+				if on() == control.alarm {
+					return control.ink.Alpha(0.14), control.ink
+				}
+				return s.Palette.SurfaceHover, s.Palette.Text
 			}
-			b := roundAction(c, control.label, mark, bg, ink).Checked(*control.value).Disabled(state.Ended)
-			if b.Clicked() && !state.Ended {
-				*control.value = !*control.value
+			roundAction(control.label, pick(on, control.on, control.off), look, func() {
+				v := state.Peek()
+				if v.Ended {
+					return
+				}
+				value := control.value(&v)
+				*value = !*value
+				state.Set(v)
 				root.SetChanged()
 				sound.Play(sound.Toggle)
-				kit.Log("CallControls", "toggled", "control", i, "on", *control.value)
-			}
+				kit.Log("CallControls", "toggled", "control", i, "on", *value)
+			}).Checked(on).Disabled(ended)
 		}
-		end := roundAction(c, o.End, "phone-off", t.Danger, t.AccentText).Disabled(state.Ended)
-		if end.Clicked() && !state.Ended {
-			state.Ended = true
+		roundAction(o.End, always("phone-off"), paint(s.Palette.Danger, s.Palette.AccentText), func() {
+			v := state.Peek()
+			if v.Ended {
+				return
+			}
+			v.Ended = true
+			state.Set(v)
 			root.SetChanged()
 			sound.Play(sound.Toggle)
 			kit.Log("CallControls", "ended")
-		}
+		}).Disabled(ended)
 	})
-	return root
 }

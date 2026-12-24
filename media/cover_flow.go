@@ -1,13 +1,12 @@
 package media
 
 import (
-	"cmp"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,78 +19,83 @@ type CoverFlowOptions struct {
 }
 
 // CoverFlow turns covers in 3D around the chosen one.
-func CoverFlow(c *ui.Context, label string, covers []*ui.Bitmap, at *int, o CoverFlowOptions) ui.Element {
-	pictures("CoverFlow", label, covers)
-	chosen("CoverFlow", label, at, 0, len(covers))
+func CoverFlow[V ui.ListValue[Photo]](label string, covers V, at *ui.Signal[string], o CoverFlowOptions) ui.Element {
+	all := pictures("CoverFlow", label, covers)
+	shown := chosen("CoverFlow", label, all, photoID, at, false)
 	def(&o.Item, "Cover %d")
-	t := c.Theme()
-	size("CoverFlow", label, &o.Size, t.Space(36))
-	sz, n := o.Size, len(covers)
-	root := ui.Box(c).FillWidth().Height(sz * 1.3).Clip().Focusable().Label(label)
-	b := root.LayoutBounds()
-	kit.Settle(c, root, []float32{b.W}, func() []float32 { return []float32{root.LayoutBounds().W} })
-	pos := root.AnimateTo("pos", float32(*at), ui.Snappy)
-	rtl := c.Direction() == ui.RightToLeft
-	place := func(d float32) (x, turn, scale float32) {
-		a, sign := min(abs(d), 1), float32(1)
-		if d < 0 {
-			sign = -1
-		}
-		x = sign * (a*sz*0.62 + max(abs(d)-1, 0)*sz*0.3)
-		turn, scale = -sign*a*55, 1-0.18*a
-		if rtl {
-			x, turn = -x, -turn
-		}
-		return x, turn, scale
-	}
-	fade := func(d float32) float32 { return max(0, min(1, 3-abs(d))) }
+	side, rtl := size("CoverFlow", label, o.Size, 36), mirrored()
+	root := group(ui.Box(), label).Focusable().Style(wide, s.Height(times(side, 1.3)), clip)
+	pos := ui.AnimateTo(func() float32 { return float32(shown()) }, ui.Snappy)
+	now := func() int { return place(all(), photoID, at.Peek()) }
 	set := func(to int) {
-		to = max(0, min(n-1, to))
-		if to == *at {
+		list := all()
+		to = min(len(list)-1, max(0, to))
+		if to < 0 || to == now() {
 			return
 		}
-		*at = to
+		at.Set(list[to].ID)
 		root.SetChanged()
 		sound.Play(sound.Swipe)
 		kit.Log("CoverFlow", "shown", "index", to)
 	}
-	order := make([]int, n)
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(i, j int) int { return cmp.Compare(abs(float32(j)-pos), abs(float32(i)-pos)) })
-	_, _, prev, next := ends(c)
-	switch {
-	case root.Shortcut(0, ui.KeyEnter), root.Shortcut(0, ui.KeySpace):
-		// Keys never pick under the pointer.
-	case root.Shortcut(0, prev):
-		set(*at - 1)
-	case root.Shortcut(0, next):
-		set(*at + 1)
-	case root.Shortcut(0, ui.KeyHome):
-		set(0)
-	case root.Shortcut(0, ui.KeyEnd):
-		set(n - 1)
-	case root.Clicked():
-		px, _, _ := root.PointerPosition()
-		for k := len(order) - 1; k >= 0; k-- {
-			d := float32(order[k]) - pos
-			x, turn, s := place(d)
-			if fade(d) > 0 && abs(px-(b.W/2+x)) <= sz*s*float32(math.Cos(float64(turn)*math.Pi/180))/2 {
-				set(order[k])
-				break
-			}
-		}
-	}
-	return root.Children(func() {
-		for _, i := range order {
-			c.Key(i)
-			d := float32(i) - pos
-			x, turn, s := place(d)
-			card := ui.Box(c).Absolute().Left(b.W/2+x-sz/2).Top(sz*0.15).Size(sz, sz).Radius(t.Radius).Clip().Background(t.Surface).
-				Perspective(sz*3).RotateY(turn).Scale(s, s).Opacity(fade(d)).
-				Role(ui.RoleImage).Label(fmt.Sprintf(o.Item, i+1))
-			card.Children(func() { ui.Image(c, covers[i]).Fill().Fit(ui.Cover) })
+	sideways(root, rtl, func() { set(now() - 1) }, func() { set(now() + 1) })
+	root.OnShortcut(0, ui.KeyHome, func() { set(0) }).OnShortcut(0, ui.KeyEnd, func() { set(len(all()) - 1) })
+	// Keys never pick under the pointer.
+	root.OnShortcut(0, ui.KeyEnter, func() {}).OnShortcut(0, ui.KeySpace, func() {})
+	var pressed float32
+	byPointer := false
+	root.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 {
+			pressed, byPointer = ev.X, true
 		}
 	})
+	root.OnClick(func() {
+		if !byPointer {
+			return
+		}
+		byPointer = false
+		best, mid, sz := -1, root.LayoutBounds().W/2, side()
+		dist := func(i int) float32 { return abs(float32(i) - pos.Peek()) }
+		for i := range all() {
+			x, turn, k := flow(float32(i)-pos.Peek(), sz, rtl())
+			half := sz * k * float32(math.Cos(float64(turn)*math.Pi/180)) / 2
+			if faded(dist(i)) > 0 && abs(pressed-(mid+x)) <= half && (best < 0 || dist(i) < dist(best)) {
+				best = i
+			}
+		}
+		if best >= 0 {
+			set(best)
+		}
+	})
+	return root.Children(func() {
+		ui.For(all, photoID, func(p Photo) {
+			index := func() int { return place(all(), photoID, p.ID) }
+			away := func() float32 { return float32(index()) - pos.Get() }
+			ui.Box().Style(absolute, s.Left(s.Percent(50)), s.Top(times(side, 0.15)), s.Size(side), s.Radius(kit.Radius(1)), clip, sunk,
+				s.ZIndex(func() int { return -int(abs(away()) * 1000) }),
+				ui.LivePose(func() s.Transform {
+					sz := side()
+					x, turn, k := flow(away(), sz, rtl())
+					return s.Transform{X: x - sz/2, RotateY: turn, Scale: k, Perspective: sz * 3}
+				}), ui.LiveOpacity(func() float32 { return faded(away()) })).
+				Role(ui.RoleImage).Label(func() string { return fmt.Sprintf(o.Item, index()+1) }).
+				Children(func() { shot(p.Image) })
+		})
+	})
 }
+
+// flow places a cover d away from the front.
+func flow(d, sz float32, rtl bool) (x, turn, scale float32) {
+	a, sign := min(abs(d), 1), float32(1)
+	if d < 0 {
+		sign = -1
+	}
+	x = sign * (a*sz*0.62 + max(abs(d)-1, 0)*sz*0.3)
+	turn, scale = -sign*a*55, 1-0.18*a
+	if rtl {
+		x, turn = -x, -turn
+	}
+	return x, turn, scale
+}
+
+func faded(d float32) float32 { return max(0, min(1, 3-abs(d))) }

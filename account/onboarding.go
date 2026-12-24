@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,75 +19,62 @@ type Step struct {
 type OnboardingOptions struct{ Title, Count, Finished string }
 
 // Onboarding is a getting-started checklist; cue Toggle.
-func Onboarding(c *ui.Context, steps *[]Step, o OnboardingOptions) ui.Element {
-	if steps == nil || len(*steps) == 0 {
-		panic("account: Onboarding needs steps")
+func Onboarding(steps *ui.Signal[[]Step], o OnboardingOptions) ui.Element {
+	const bad = "account: Onboarding needs steps"
+	if steps == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(*steps))
-	done := 0
-	for i, s := range *steps {
-		if s.Title == "" {
-			panic(fmt.Sprintf("account: Onboarding %q needs a title", s.ID))
+	all := listed("Onboarding", steps.Get, func(it Step) string { return it.ID }, func(list []Step) {
+		if len(list) == 0 {
+			panic(bad)
 		}
-		ids[i] = s.ID
-		if s.Done {
-			done++
+		for _, it := range list {
+			if it.Title == "" {
+				panic(fmt.Sprintf("account: Onboarding %q needs a title", it.ID))
+			}
 		}
-	}
-	unique("Onboarding", ids)
+	})
 	def(&o.Title, "Get started")
 	def(&o.Count, "%d of %d done")
 	def(&o.Finished, "You're all set")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(4), t.Space(4), t.Space(2), t.Space(4)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-				tile(c, "rocket", t.Accent, t.Space(10))
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, o.Title).FontSize(t.Rem(1.02)).Bold().Wrap().FillWidth()
-					kit.Numeric(c, fmt.Sprintf(o.Count, done, len(*steps))).FontSize(t.Rem(0.78)).TextColor(t.TextMuted)
+	total := func() int { return len(all.all.Get()) }
+	done := func() int { return all.count(func(it Step) bool { return it.Done }) }
+	finished := func() bool { return done() == total() }
+	root := card().Role(ui.RoleList)
+	return root.Children(func() {
+		ui.Column().BaseStyle(s.Gap(10), s.Padding(16, 16, 8, 16)).Style(filled).Children(func() {
+			ui.Row().BaseStyle(row, s.Gap(12)).Style(filled).Children(func() {
+				tile(always("rocket"), always(s.Palette.Accent), 10)
+				lines(func() {
+					ui.Text(o.Title).Style(size(1.02), bold, filled)
+					kit.Numeric(func() string { return fmt.Sprintf(o.Count, done(), total()) }).Style(size(0.78), muted)
 				})
 			})
-			ink := t.Accent
-			if done == len(*steps) {
-				ink = t.Success
-			}
-			meter(c, float32(done)/float32(len(*steps)), ink)
-			if done == len(*steps) {
-				c.Key("finished")
-				note(c, "party-popper", o.Finished, t.Success)
-			}
+			meter(func() float32 { return float32(done()) / float32(total()) }, pick(finished, s.Palette.Success, s.Palette.Accent))
+			ui.Show(finished, func() { note("party-popper", o.Finished, s.Palette.Success) })
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, s := range *steps {
-				c.Key(s.ID)
-				b := kit.Press(ui.ButtonBase(c).Label(s.Title).FillWidth().Padding(t.Space(2)).Radius(t.Radius).Checked(s.Done))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Start).Children(func() {
-						tick(c, s.Done, b.Hovered())
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-							title := ui.Text(c, s.Title).FontSize(t.Rem(0.85)).Bold().Wrap().FillWidth()
-							title.TextColor(title.AnimateColor("ink", t.Text.Mix(t.TextMuted, unit(s.Done)), ui.Snappy))
-							if s.Done {
-								title.Strikethrough()
-							}
-							if s.Detail != "" {
-								kit.Muted(c, s.Detail).FontSize(t.Rem(0.75)).Wrap().FillWidth()
-							}
-						})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			all.each(func(id string, item func() Step) {
+				ticked := func() bool { return item().Done }
+				b := kit.Press(ui.ButtonBase().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(10), s.Padding(8)).
+					Role(ui.RoleCheckBox).Label(func() string { return item().Title }).Checked(ticked).Group().Style(filled, rounded(1), plain))
+				stagger(b).Children(func() {
+					tick(ticked)
+					lines(func() {
+						ui.Text(func() string { return item().Title }).
+							Style(size(0.85), bold, filled, eased, s.When(ticked, muted, s.Strikethrough(true)))
+						kit.Muted(func() string { return item().Detail }).Style(size(0.75), filled).
+							Hidden(func() bool { return item().Detail == "" })
 					})
-				})
-				if b.Clicked() {
-					(*steps)[i].Done = !s.Done
+				}).OnClick(func() {
+					i := all.index(id)
+					change(steps, i, func(it *Step) { it.Done = !it.Done })
 					root.SetChanged()
 					sound.Play(sound.Toggle)
-					kit.Log("Onboarding", "toggled", "index", i, "done", !s.Done)
-				}
-			}
+					kit.Log("Onboarding", "toggled", "index", i, "done", ui.Untrack(ticked))
+				})
+			})
 		})
 	})
-	return root
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,78 +21,76 @@ type Comment struct {
 // CommentThreadOptions are the reply labels.
 type CommentThreadOptions struct{ Placeholder, Reply string }
 
-// CommentThread shows nested comments and sends replies; cue Send.
-func CommentThread(c *ui.Context, comments []Comment, draft *string, o CommentThreadOptions) (root, send ui.Element) {
-	if len(comments) == 0 || draft == nil {
-		panic("social: CommentThread needs comments and draft")
+func commentID(c Comment) string { return c.ID }
+
+// CommentThread shows nested comments; onSend hears a reply; cue Send.
+func CommentThread[V ui.ListValue[Comment]](comments V, draft *ui.Signal[string], onSend func(), o CommentThreadOptions) ui.Element {
+	const bad = "social: CommentThread needs comments and draft"
+	if draft == nil {
+		panic(bad)
 	}
-	unique("CommentThread", commentIDs(comments, nil))
+	needed(onSend, "CommentThread", "onSend")
+	all := listed(comments, commentID, bad, func(all []Comment) {
+		unique("CommentThread", commentIDs(all, nil))
+		validComments(all)
+	})
 	def(&o.Placeholder, "Write a reply")
 	def(&o.Reply, "Reply")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(3)).Role(ui.RoleGroup)
-	root.Children(func() {
-		list := ui.Column(c).FillWidth().Gap(t.Space(3))
-		list.Children(func() {
-			for i, comment := range comments {
-				commentView(c, list, comment, i)
-			}
-		})
-		ui.Column(c).FillWidth().Children(func() {
-			field := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.End).Padding(t.Space(2), t.Space(2), t.Space(2), t.Space(3)).
-				Radius(t.Radius).Background(t.Background)
-			field.Border(1, field.AnimateColor("ring", t.Border.Mix(t.Accent, unit(field.FocusWithin())), ui.Snappy))
-			field.Children(func() {
-				in := ui.TextAreaBase(c, draft).Label(o.Placeholder).Placeholder(o.Placeholder).Grow(1).MinWidth(0).Lines(1, 5).FontSize(t.Rem(0.85))
-				if in.Changed() {
-					root.SetChanged()
-				}
-				send = kit.Press(ui.ButtonBase(c).Label(o.Reply).Size(t.Space(8), t.Space(8)).Shrink(0).Radius(999).TextColor(t.AccentText).
-					Disabled(strings.TrimSpace(*draft) == ""))
-				send.Background(send.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(send.Hovered())), ui.Snappy))
-				send.Children(func() { glyph(c, "send", 16) })
+	root := ui.Column().BaseStyle(s.Gap(12)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		commentList(all, s.Gap(12))
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(8), s.Padding(8, 8, 8, 12)).
+			Style(filled, field, s.Radius(kit.Radius(1))).Children(func() {
+			in := ui.TextAreaBase(draft).Placeholder(o.Placeholder).Lines(1, 5)
+			in.Label(o.Placeholder).Style(flexible, size(0.85)).OnChange(func() { root.SetChanged() })
+			send := ui.ButtonBase().BaseStyle(centered, s.Size(32)).Label(o.Reply).
+				Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" })
+			kit.Press(send.Style(kept, round, solid)).Children(func() { glyph("send", 16) })
+			kit.OnClick(send, sound.Send, func() {
+				kit.Log("CommentThread", "replied", "runes", utf8.RuneCountInString(draft.Peek()))
+				onSend()
+				root.SetChanged()
 			})
 		})
 	})
-	if send.Clicked() {
-		send.SetChanged()
-		root.SetChanged()
-		sound.Play(sound.Send)
-		kit.Log("CommentThread", "replied", "runes", utf8.RuneCountInString(*draft))
-	}
-	return root, send
 }
 
-func commentView(c *ui.Context, list ui.Element, comment Comment, i int) {
-	validUser("CommentThread", comment.Author)
-	if comment.ID == "" || comment.Text == "" {
-		panic(fmt.Sprintf("social: CommentThread comment %q needs id and text", comment.ID))
-	}
-	t := c.Theme()
-	c.Key(comment.ID)
-	row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Start)
-	kit.Stagger(c, list, row, i).Children(func() {
-		avatar(c, comment.Author, t.Space(8)).AlignSelf(ui.Start)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			ui.Column(c).Gap(t.Space(0.5)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius * 1.5).Background(t.Surface).Children(func() {
-				ui.Text(c, comment.Author.Name).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-				ui.Text(c, comment.Text).FontSize(t.Rem(0.85)).Wrap().FillWidth()
-			})
-			if comment.Time != "" {
-				kit.Muted(c, comment.Time).FontSize(t.Rem(0.7)).Padding(0, t.Space(3))
-			}
-			if len(comment.Replies) == 0 {
-				return
-			}
-			replies := ui.Column(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(1), 0, 0, t.Space(3)).
-				BorderWidth(0, 0, 0, 1).BorderColor(t.Border)
-			replies.Children(func() {
-				for j, reply := range comment.Replies {
-					commentView(c, replies, reply, j)
-				}
+// commentList shows comments, each with its replies.
+func commentList(all *ui.Memo[list[Comment]], base ...s.Attr) {
+	ui.Column().BaseStyle(base...).Style(filled).Children(func() {
+		arrive := kit.Stagger()
+		each(all, func(_ string, at func() spot[Comment]) {
+			arrive(ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(10)).Style(filled)).Children(func() {
+				avatar(func() User { return at().item.Author }, 8).Style(s.AlignSelf(s.Start))
+				ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() { commentBody(at) })
 			})
 		})
 	})
+}
+
+func commentBody(at func() spot[Comment]) {
+	ui.Column().BaseStyle(s.Gap(2), s.Padding(8, 12)).Style(s.Radius(kit.Radius(1.5)), s.Background(s.Palette.Surface)).Children(func() {
+		ui.Text(func() string { return at().item.Author.Name }).Style(size(0.8), bold, kept)
+		ui.Text(func() string { return at().item.Text }).Style(size(0.85), filled)
+	})
+	ui.Show(func() bool { return at().item.Time != "" }, func() {
+		kit.Muted(func() string { return at().item.Time }).BaseStyle(s.Padding(0, 12)).Style(size(0.7))
+	})
+	ui.Show(func() bool { return len(at().item.Replies) > 0 }, func() {
+		ui.Box().Style(filled, s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border)).Children(func() {
+			commentList(indexed(func() []Comment { return at().item.Replies }, commentID), s.Gap(10), s.Padding(4, 0, 0, 12))
+		})
+	})
+}
+
+func validComments(all []Comment) {
+	for _, comment := range all {
+		validUser("CommentThread", comment.Author)
+		if comment.ID == "" || comment.Text == "" {
+			panic(fmt.Sprintf("social: CommentThread comment %q needs id and text", comment.ID))
+		}
+		validComments(comment.Replies)
+	}
 }
 
 // commentIDs collects every comment and reply id.

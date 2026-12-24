@@ -2,73 +2,103 @@ package schedule
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Calendar is one calendar and color index.
 type Calendar struct {
-	Name string
-	Tint int
+	ID, Name string
+	Tint     int
 }
 
 // CalendarListOptions word the list; Shown takes shown and total.
 type CalendarListOptions struct{ Title, Shown string }
 
-// CalendarList toggles calendar colors; cue Toggle.
-func CalendarList(c *ui.Context, calendars []Calendar, visible *[]bool, o CalendarListOptions) ui.Element {
-	if len(calendars) == 0 || visible == nil || len(*visible) != len(calendars) {
+var (
+	calendarBase = s.Of(across, s.Gap(10), s.Padding(6, 8))
+	calendarLook = s.Of(filled, s.Background(s.Palette.SurfaceHover.Alpha(0)), s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.7))))
+)
+
+// CalendarList toggles the IDs of visible calendars; cue Toggle.
+func CalendarList[V ui.ListValue[Calendar]](calendars V, visible *ui.Signal[[]string], o CalendarListOptions) ui.Element {
+	read := kit.List[Calendar](calendars)
+	if read == nil || visible == nil {
 		panic("schedule: CalendarList needs calendars and visibility")
 	}
 	def(&o.Title, "My calendars")
 	def(&o.Shown, "%d of %d")
-	t := c.Theme()
-	shown := 0
-	seen := map[string]bool{}
-	for i, calendar := range calendars {
-		if calendar.Name == "" || calendar.Tint < 0 || calendar.Tint > 3 || seen[calendar.Name] {
-			panic(fmt.Sprintf("schedule: CalendarList has an invalid or repeated calendar %q", calendar.Name))
+	id := func(v Calendar) string { return v.ID }
+	all := ui.NewMemoFunc(func() []Calendar {
+		list := read()
+		if len(list) == 0 {
+			panic("schedule: CalendarList needs calendars and visibility")
 		}
-		seen[calendar.Name] = true
-		if (*visible)[i] {
-			shown++
+		seen := map[string]bool{}
+		for _, calendar := range list {
+			if calendar.Name == "" || calendar.Tint < 0 || calendar.Tint > 3 || seen[calendar.Name] {
+				panic(fmt.Sprintf("schedule: CalendarList has an invalid or repeated calendar %q", calendar.Name))
+			}
+			seen[calendar.Name] = true
 		}
-	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "calendars", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Shown, shown, len(calendars)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1))
-		list.Children(func() {
-			for i, calendar := range calendars {
-				ink, on := inks(t)[calendar.Tint], (*visible)[i]
-				c.Key(calendar.Name)
-				b := kit.Press(ui.ButtonBase(c).Label(calendar.Name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1.5), t.Space(2)).
-					Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(0.7*unit(b.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-						box := ui.Box(c).Size(t.Space(4.5), t.Space(4.5)).Shrink(0).Center().Radius(t.Space(1)).Border(1, ink).
-							TextColor(t.AccentText)
-						box.Background(box.AnimateColor("fill", ink.Alpha(unit(on)), ui.Snappy)).Children(func() {
-							if on {
-								c.Key("check")
-								kit.Arrive(glyph(c, "check", 12), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-							}
-						})
-						ui.Text(c, calendar.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine().
-							TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Text, unit(on)), ui.Snappy))
-					})
-				})
-				if b.Clicked() {
-					(*visible)[i] = !on
+		kit.Unique(list, id, fmt.Sprintf("schedule: CalendarList %q", o.Title))
+		subset("schedule: CalendarList needs calendars and visibility", list, id, visible.Get())
+		return list
+	}, nil)
+	root := card()
+	return root.Children(func() {
+		kit.CardHead("calendars", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Shown, len(visible.Get()), len(all.Get())) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(all.Get, id, func(id string, calendar func() Calendar) {
+				name := func() string { return calendar().Name }
+				on := func() bool { return slices.Contains(visible.Get(), id) }
+				b := kit.Press(ui.ButtonBase().BaseStyle(calendarBase).Label(name).Checked(on)).Style(calendarLook, s.Radius(kit.Radius(1)))
+				b.OnClick(func() {
+					shown := toggle(visible, id)
 					root.SetChanged()
 					sound.Play(sound.Toggle)
-					kit.Log("CalendarList", "toggled", "index", i, "visible", !on)
-				}
-			}
+					kit.Log("CalendarList", "toggled", "index", slices.IndexFunc(all.Peek(), func(v Calendar) bool { return v.ID == id }), "visible", shown)
+				})
+				arrive(b).Children(func() {
+					ink := func() s.Color { return inks[calendar().Tint] }
+					ui.Box().BaseStyle(centered, s.Size(18)).Style(kept, eased, s.Radius(kit.Space(1)), s.BorderWidth(1), s.BorderColor(ink),
+						s.TextColor(s.Palette.AccentText), s.Background(func() s.Color {
+							if on() {
+								return ink()
+							}
+							return ink().Alpha(0)
+						})).Children(func() { check(on, "check", 12) })
+					ui.Text(name).Style(rem(0.85), restLine, eased, s.TextColor(pick(on, s.Palette.Text, s.Palette.TextMuted)))
+				})
+			})
 		})
 	})
-	return root
+}
+
+// subset panics for a twin or unknown chosen ID.
+func subset[T any](text string, list []T, id func(T) string, chosen []string) {
+	for i, v := range chosen {
+		if slices.Contains(chosen[:i], v) || !slices.ContainsFunc(list, func(it T) bool { return id(it) == v }) {
+			panic(text)
+		}
+	}
+}
+
+// toggle adds or removes id; on means added.
+func toggle(chosen *ui.Signal[[]string], id string) (on bool) {
+	ids := slices.Clone(chosen.Peek())
+	i := slices.Index(ids, id)
+	if i < 0 {
+		chosen.Set(append(ids, id))
+		return true
+	}
+	chosen.Set(slices.Delete(ids, i, i+1))
+	return false
 }

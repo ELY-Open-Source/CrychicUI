@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,73 +16,69 @@ type Event struct {
 	ID, Time, Name, Detail string
 }
 
+// ink is the same for the same name.
+func (e Event) ink() s.Color {
+	h := fnv.New32a()
+	h.Write([]byte(e.Name))
+	return [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}[h.Sum32()%4]
+}
+
 // EventsOptions word the panel.
 type EventsOptions struct{ Title, Filter, Empty string }
 
 // Events is an event stream with a filter; cue Tick.
-func Events(c *ui.Context, events []Event, filter *string, o EventsOptions) ui.Element {
+func Events[V ui.ListValue[Event]](events V, filter *ui.Signal[string], o EventsOptions) ui.Element {
 	if filter == nil {
 		panic("devtools: Events needs a filter")
 	}
-	ids := make([]string, len(events))
-	for i, e := range events {
-		if e.Time == "" || e.Name == "" {
-			panic(fmt.Sprintf("devtools: Events %q needs a time and name", e.ID))
+	read, id := listed[Event](events), func(e Event) string { return e.ID }
+	now := checked(func() []Event {
+		all := read()
+		for _, e := range all {
+			if e.Time == "" || e.Name == "" {
+				panic(fmt.Sprintf("devtools: Events %q needs a time and name", e.ID))
+			}
 		}
-		ids[i] = e.ID
-	}
-	if len(events) > 0 {
-		unique("Events", ids)
-	}
+		unique("Events", column(all, id))
+		return all
+	})
 	def(&o.Title, "Events")
 	def(&o.Filter, "Filter events")
 	def(&o.Empty, "No matching events")
-	t := c.Theme()
-	inks := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger}
-	var shown []Event
-	for _, e := range events {
-		if lo, _ := kit.IndexFold(e.Name, *filter); *filter == "" || lo >= 0 {
-			shown = append(shown, e)
+	shown := ui.NewMemoFunc(func() (out []Event) {
+		for _, e := range now.Get() {
+			if lo, _ := kit.IndexFold(e.Name, filter.Get()); filter.Get() == "" || lo >= 0 {
+				out = append(out, e)
+			}
 		}
-	}
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "radio", o.Title, func() { kit.Chip(c, fmt.Sprint(len(shown)), t.Accent) })
-		frame := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border)
-		frame.Children(func() {
-			glyph(c, "filter", 14).TextColor(t.TextMuted)
-			in := ui.TextInputBase(c, filter).Label(o.Filter).Placeholder(o.Filter).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0)
-			if in.Changed() {
+		return out
+	}, nil)
+	root := card(ui.RoleList)
+	return root.Children(func() {
+		kit.CardHead("radio", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(shown.Get())) }, s.Palette.Accent)
+		})
+		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(underRule).Children(func() {
+			glyph("filter", 14).Style(muted)
+			in := ui.TextInputBase(filter).Placeholder(o.Filter)
+			in.Label(o.Filter).Style(rem(0.8), flexible)
+			in.OnChange(func() {
 				root.SetChanged()
 				sound.Play(sound.Tick)
-				kit.Log("Events", "filtered", "runes", utf8.RuneCountInString(*filter))
-			}
+				kit.Log("Events", "filtered", "runes", utf8.RuneCountInString(filter.Peek()))
+			})
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			if len(shown) == 0 {
-				empty(c, "radio", o.Empty)
-			}
-			for i, e := range shown {
-				h := fnv.New32a()
-				h.Write([]byte(e.Name))
-				ink := inks[h.Sum32()%uint32(len(inks))]
-				c.Key(e.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					kit.Muted(c, e.Time).Font("monospace").FontSize(t.Rem(0.7)).Shrink(0)
-					ui.Box(c).Padding(t.Space(0.5), t.Space(1.5)).Radius(t.Radius * 0.6).Background(ink.Alpha(0.12)).TextColor(ink).
-						Shrink(0).Children(func() {
-						ui.Text(c, e.Name).Font("monospace").FontSize(t.Rem(0.72)).Bold().Shrink(0).MaxWidth(t.Space(36)).SingleLine()
-					})
-					if e.Detail != "" {
-						kit.Muted(c, e.Detail).Font("monospace").FontSize(t.Rem(0.72)).Grow(1).MinWidth(0).SingleLine()
-					}
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(shown.Get()) == 0 }, func() { empty("radio", o.Empty) })
+			arrive := kit.Stagger()
+			rows(shown.Get, id, func(_ string, e func() Event) {
+				arrive(hoverRow(across, s.Gap(10), s.Padding(6, 8))).Children(func() {
+					kit.Muted(func() string { return e().Time }).Style(mono, rem(0.7), kept)
+					tag(func() string { return e().Name }, func() s.Color { return e().ink() }, 0.12, 0.72, 144)
+					detail := func() string { return e().Detail }
+					given(detail, func() { kit.Muted(detail).Style(mono, rem(0.72), restLine) })
 				})
-			}
+			})
 		})
 	})
-	return root
 }

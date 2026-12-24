@@ -4,72 +4,72 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Model is one choice of a ModelPicker.
 type Model struct {
-	Name, Description, Speed, Cost string
+	ID, Name, Description, Speed, Cost string
 }
 
+var modelBase = s.Of(across, s.Gap(12), s.Padding(8, 10))
+
 // ModelPicker lists models with speed and cost tags.
-func ModelPicker(c *ui.Context, label string, models []Model, selected *int) ui.Element {
-	if label == "" || len(models) == 0 || selected == nil || *selected < -1 || *selected >= len(models) {
-		panic(fmt.Sprintf("agent: ModelPicker %q needs a label, models and a choice or -1", label))
+func ModelPicker[V ui.ListValue[Model]](label string, models V, selected *ui.Signal[string]) ui.Element {
+	missing := fmt.Sprintf("agent: ModelPicker %q needs a label, models and a choice or -1", label)
+	read, id := kit.List[Model](models), func(m Model) string { return m.ID }
+	if label == "" || read == nil || selected == nil {
+		panic(missing)
 	}
-	seen := map[string]bool{}
-	for _, m := range models {
-		if m.Name == "" || seen[m.Name] {
-			panic(fmt.Sprintf("agent: ModelPicker %q models need unique names", label))
+	choices := listed(read, id, fmt.Sprintf("agent: ModelPicker %q", label), func(all []Model) {
+		if len(all) == 0 || !offers(all, id, selected.Get()) {
+			panic(missing)
 		}
-		seen[m.Name] = true
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1)).Radius(t.Radius).Background(t.Background).
-		Border(1, t.Border).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
-	return root.Children(func() {
-		for i, m := range models {
-			c.Key(m.Name)
-			on := i == *selected
-			b := kit.Press(ui.ButtonBase(c).Label(m.Name).Row().FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).
-				Padding(t.Space(2), t.Space(2.5)).Radius(t.Radius).Checked(on))
-			kit.Arrive(b, ui.Pose{Y: t.Space(1.5), Fade: 1}, time.Duration(i)*30*time.Millisecond)
-			bg := t.SurfaceHover.Alpha(unit(b.Hovered()))
-			if on {
-				bg = t.Accent.Alpha(0.1)
+		seen := map[string]bool{}
+		for _, m := range all {
+			if m.Name == "" || seen[m.Name] {
+				panic(fmt.Sprintf("agent: ModelPicker %q models need unique names", label))
 			}
-			b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-				ink := t.TextMuted
-				if on {
-					ink = t.Accent
+			seen[m.Name] = true
+		}
+	})
+	root := ui.Column().BaseStyle(s.Gap(2), s.Padding(4)).Style(panel, rounded()).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
+	return root.Children(func() {
+		arrive := staggered(kit.From{Y: 6, Fade: 1}, 0, 30*time.Millisecond)
+		choices.each(func(id string, model func() Model) {
+			arrive(modelRow(model, func() bool { return selected.Get() == id })).OnClick(func() {
+				if selected.Peek() == id {
+					return
 				}
-				tile(c, "sparkles", ink, t.Space(8))
-				ui.Column(c).Grow(1).Gap(t.Space(0.5)).Children(func() {
-					ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, m.Name).Bold().SingleLine()
-						if m.Speed != "" {
-							tag(c, m.Speed)
-						}
-						if m.Cost != "" {
-							tag(c, m.Cost)
-						}
-					})
-					if m.Description != "" {
-						kit.Muted(c, m.Description).FontSize(t.Rem(0.8)).SingleLine()
-					}
-				})
-				check := ui.Icon(c, icon.Must("check")).Size(16, 16).TextColor(t.Accent)
-				check.Opacity(check.AnimateTo("on", unit(on), ui.Snappy))
-			})
-			if b.Clicked() && !on {
-				*selected = i
+				selected.Set(id)
 				root.SetChanged()
 				sound.Play(sound.Select)
-				kit.Log("ModelPicker", "selected", "index", i)
-			}
-		}
+				kit.Log("ModelPicker", "selected", "index", choices.index(id))
+			})
+		})
+	})
+}
+
+// modelRow is a model's name, tags, description and check.
+func modelRow(model func() Model, on func() bool) ui.Element {
+	name := func() string { return model().Name }
+	b := kit.Press(ui.ButtonBase().BaseStyle(modelBase).Style(filled, chosen, rounded()).Label(name).Checked(on))
+	return b.Children(func() {
+		tile("sparkles", pick(on, s.Palette.Accent, s.Palette.TextMuted), 8)
+		ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+			ui.Row().BaseStyle(across, s.Gap(6)).Children(func() {
+				ui.Text(name).Style(bold, oneLine)
+				for _, word := range []func() string{func() string { return model().Speed }, func() string { return model().Cost }} {
+					ui.Show(func() bool { return word() != "" }, func() { tag(word) })
+				}
+			})
+			ui.Show(func() bool { return model().Description != "" }, func() {
+				note(func() string { return model().Description }, 0.8).Style(oneLine)
+			})
+		})
+		glyph("check").Style(accent, s.Opacity(0), s.When(on, s.Opacity(1)), snappy)
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,63 +13,81 @@ import (
 type HealthBarOptions struct{ Label, Count string }
 
 // HealthBar shows hit points; damage leaves a trail that drains.
-func HealthBar(c *ui.Context, hp, most int, o HealthBarOptions) ui.Element {
+func HealthBar[H, M ui.FloatValue](hp H, most M, o HealthBarOptions) ui.Element {
 	def(&o.Label, "HP")
-	if most <= 0 || hp < 0 || hp > most {
-		panic(fmt.Sprintf("game: HealthBar %q needs 0 <= hp <= max and a positive max", o.Label))
-	}
-	def(&o.Count, "%d / %d")
-	t := c.Theme()
-	share := float32(float64(hp) / float64(most))
-	ink := t.Success
-	switch {
-	case share <= 0.25:
-		ink = t.Danger
-	case share <= 0.5:
-		ink = t.Warning
-	}
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Role(ui.RoleMeter).Label(o.Label)
-	prev := ui.Local(root, "prev", func() float32 { return share })
-	held := ui.Local(root, "held", func() float32 { return share })
-	hit := ui.Local(root, "hit", func() time.Time { return time.Time{} })
-	now := c.Now()
-	if share < *prev {
-		// The trail holds where the bar was, then drains.
-		*held = max(*held, *prev)
-		if now.Sub(*hit) > 450*time.Millisecond {
-			*held = *prev
+	type points struct{ hp, most int }
+	readHP, readMost := whole(hp), whole(most)
+	now := ui.NewMemo(func() points {
+		v := points{readHP(), readMost()}
+		if v.most <= 0 || v.hp < 0 || v.hp > v.most {
+			panic(fmt.Sprintf("game: HealthBar %q needs 0 <= hp <= max and a positive max", o.Label))
 		}
-		*hit = now
-	}
-	*prev = share
-	trail := share
-	if wait := 450*time.Millisecond - now.Sub(*hit); wait > 0 {
-		trail = *held
-		c.After(wait)
-	}
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			g := glyph(c, "heart", 14)
-			g.TextColor(g.AnimateColor("ink", ink, ui.Snappy))
-			if share <= 0.25 && hp > 0 {
-				s := 1 + 0.15*float32(g.Loop("beat", 900*time.Millisecond, ui.EaseInOut))
-				g.Scale(s, s)
-			}
-			ui.Text(c, o.Label).FontSize(t.Rem(0.75)).Bold().Grow(1).MinWidth(0).SingleLine()
-			kit.Numeric(c, fmt.Sprintf(o.Count, hp, most)).Font("monospace").FontSize(t.Rem(0.75)).Bold().Shrink(0).
-				ContentTransition(ui.ContentTransition{Numeric: true})
-		})
-		bar := ui.Box(c).FillWidth().Height(t.Space(3.5)).Radius(999).Background(t.SurfaceHover)
-		fill := bar.AnimateTo("fill", share, ui.Snappy)
-		lag := bar.AnimateTo("trail", trail, ui.Smooth)
-		col := bar.AnimateColor("ink", ink, ui.Snappy)
-		bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-			if lag > fill {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * lag, H: r.H}, t.Danger.Alpha(0.35), 999)
-			}
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, col, 999)
-			p.Fill(ui.Rect{X: r.X + r.H/2, Y: r.Y + r.H*0.18, W: max(0, r.W*fill-r.H), H: r.H * 0.22}, t.Background.Alpha(0.3), 999)
-		}))
+		return v
 	})
-	return root
+	def(&o.Count, "%d / %d")
+	share := ui.NewMemo(func() float32 { return float32(float64(now.Get().hp) / float64(now.Get().most)) })
+	ink := func() s.Color {
+		switch v := share.Get(); {
+		case v <= 0.25:
+			return s.Palette.Danger
+		case v <= 0.5:
+			return s.Palette.Warning
+		}
+		return s.Palette.Success
+	}
+	count := func() string { return fmt.Sprintf(o.Count, now.Get().hp, now.Get().most) }
+	root := ui.Column().BaseStyle(s.Gap(6)).Style(filled).Role(ui.RoleMeter).Label(o.Label).
+		Range(0, 1, func() float64 { return float64(share.Get()) }).Value(count)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(6)).Style(filled).Children(func() {
+			beat := pulse(func() bool { return share.Get() <= 0.25 && now.Get().hp > 0 }, 900*time.Millisecond)
+			glyph("heart", 14).Style(eased, s.TextColor(ink), ui.LivePose(func() s.Transform { return s.Transform{Scale: 1 + 0.15*beat.Get()} }))
+			ui.Text(o.Label).Style(rem(0.75), bold, restLine)
+			kit.Numeric(count).Style(mono, rem(0.75), bold, kept)
+		})
+		healthTrack(share, ink)
+	})
+}
+
+// healthTrack draws the bar over its draining trail.
+func healthTrack(share *ui.Memo[float32], ink func() s.Color) {
+	const wait = 450 * time.Millisecond
+	fill, col := ui.AnimateTo(share.Get, ui.Snappy), ui.AnimateColorTo(ink, ui.Snappy)
+	c, later := ui.Current(), timer()
+	trail, made := ui.NewAnimated(ui.Untrack(share.Get), ui.Smooth), false
+	var held float32
+	var hit time.Time
+	ui.Watch(share.Get, func(v, prev float32) {
+		if !made {
+			made = true
+			return
+		}
+		now := c.Now()
+		if v < prev {
+			// The trail holds where the bar was, then drains.
+			if now.Sub(hit) > wait {
+				held = prev
+			}
+			held, hit = max(held, prev), now
+		}
+		rest := wait - now.Sub(hit)
+		if rest <= 0 {
+			trail.Set(v)
+			return
+		}
+		trail.Set(held)
+		later(rest, func() { trail.Set(share.Peek()) })
+	})
+	b := ui.Box().BaseStyle(s.Height(14)).Style(filled, pill, s.Background(s.Palette.SurfaceHover))
+	b.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
+		at, lag := fill.Peek(), trail.Peek()
+		if lag > at {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * lag, H: r.H}, s.Palette.Danger.Alpha(0.35), 999)
+		}
+		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * at, H: r.H}, col.Peek(), 999)
+		p.Fill(ui.Rect{X: r.X + r.H/2, Y: r.Y + r.H*0.18, W: max(0, r.W*at-r.H), H: r.H * 0.22}, s.Palette.Background.Alpha(0.3), 999)
+	}))
+	repaint(b, fill.Get)
+	repaint(b, trail.Get)
+	repaint(b, col.Get)
 }

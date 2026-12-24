@@ -3,96 +3,96 @@ package dashboard
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AnomalyOptions word the card; Flagged takes the count.
 type AnomalyOptions struct{ Title, Flagged string }
 
+// flagged is a point out of line and its index.
+type flagged struct {
+	Point
+	index int
+}
+
+// readings is a series, its heights and its flags.
+type readings struct {
+	points []Point
+	ys     []float32
+	flags  []int
+}
+
+var flagBase = s.Of(across, s.Gap(8), s.Padding(6, 8))
+
 // Anomaly charts a series with flagged points pulsing and listed.
-func Anomaly(c *ui.Context, points []Point, flags []int, o AnomalyOptions) ui.Element {
-	if len(points) < 2 || len(flags) == 0 {
-		panic("dashboard: Anomaly needs two points and a flag")
-	}
-	for i, index := range flags {
-		if index < 0 || index >= len(points) || slices.Index(flags, index) != i {
-			panic(fmt.Sprintf("dashboard: Anomaly flag %d must be a unique point index", index))
-		}
-	}
-	lo, hi := points[0].Value, points[0].Value
-	for _, point := range points {
-		if !finite(point.Value) {
-			panic(fmt.Sprintf("dashboard: Anomaly value at %q must be finite", point.Label))
-		}
-		lo, hi = min(lo, point.Value), max(hi, point.Value)
-	}
-	span := hi - lo
-	if !finite(span) {
-		panic("dashboard: Anomaly range overflows")
-	}
+func Anomaly[V ui.ListValue[Point], F ui.ListValue[int]](points V, flags F, o AnomalyOptions) ui.Element {
 	def(&o.Title, "Anomalies")
 	def(&o.Flagged, "%d flagged")
-	t := c.Theme()
-	root := card(c)
-	phase := root.Loop("pulse", 1400*time.Millisecond, ui.Linear)
-	root.Children(func() {
-		kit.CardHead(c, "radar", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Flagged, len(flags)), t.Danger) })
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			chart := ui.Box(c).FillWidth().Height(t.Space(28))
-			draw := chart.Keyframes("crychic.draw", []ui.Keyframe{{Value: 0}, {At: 800 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				pad := t.Space(3)
-				at := func(i int) (float32, float32) {
-					x := r.X + pad + (r.W-2*pad)*float32(i)/float32(len(points)-1)
-					y := r.Y + r.H/2
-					if span > 0 {
-						y = r.Y + pad + (r.H-2*pad)*(1-float32((points[i].Value-lo)/span))
-					}
-					return x, y
-				}
-				var line, area ui.Path
-				x0, _ := at(0)
-				xn, _ := at(len(points) - 1)
-				area.MoveTo(x0, r.Y+r.H)
-				for i := range points {
-					x, y := at(i)
-					if i == 0 {
-						line.MoveTo(x, y)
-					} else {
-						line.LineTo(x, y)
-					}
-					area.LineTo(x, y)
-				}
-				area.LineTo(xn, r.Y+r.H).Close()
-				p.FillPath(&area, t.Accent.Alpha(0.1*draw))
-				p.StrokePath(line.Trim(0, draw), t.Space(0.5), t.Accent)
-				for _, index := range flags {
-					x, y := at(index)
-					halo := t.Space(1.5) + t.Space(2)*phase
-					p.Fill(ui.Rect{X: x - halo, Y: y - halo, W: 2 * halo, H: 2 * halo}, t.Danger.Alpha(0.3*(1-phase)*draw), 999)
-					d := t.Space(2.5)
-					p.Fill(ui.Rect{X: x - d/2, Y: y - d/2, W: d, H: d}, t.Danger.Alpha(draw), 999)
-				}
-			}))
-			list := ui.Column(c).FillWidth().Gap(t.Space(0.5))
-			list.Children(func() {
-				for i, index := range flags {
-					c.Key(index)
-					point := points[index]
-					row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-						Background(t.Danger.Alpha(0.06))
-					kit.Stagger(c, list, row, i).Children(func() {
-						ui.Icon(c, icon.Must("triangle-alert")).Size(14, 14).Shrink(0).TextColor(t.Danger)
-						ui.Text(c, point.Label).FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
-						kit.Numeric(c, number(c, point.Value)).FontSize(t.Rem(0.8)).Shrink(0)
+	readPoints, readFlags := items[Point](points), items[int](flags)
+	now := ui.NewMemoFunc(func() readings {
+		v := readings{points: readPoints(), flags: readFlags()}
+		if len(v.points) < 2 || len(v.flags) == 0 {
+			panic("dashboard: Anomaly needs two points and a flag")
+		}
+		for i, index := range v.flags {
+			if index < 0 || index >= len(v.points) || slices.Index(v.flags, index) != i {
+				panic(fmt.Sprintf("dashboard: Anomaly flag %d must be a unique point index", index))
+			}
+		}
+		v.ys = heights("Anomaly", v.points)
+		return v
+	}, nil)
+	list := listed(func() []flagged {
+		var all []flagged
+		for _, index := range now.Get().flags {
+			all = append(all, flagged{now.Get().points[index], index})
+		}
+		return all
+	}, func(f flagged) string { return strconv.Itoa(f.index) }, fmt.Sprintf("dashboard: Anomaly %q", o.Title), func([]flagged) {})
+	number := numbers()
+	return card().Children(func() {
+		kit.CardHead("radar", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Flagged, len(now.Get().flags)) }, s.Palette.Danger)
+		})
+		stack(tightBox).Children(func() {
+			anomalyChart(o.Title, now)
+			stack(s.Gap(2)).Children(func() {
+				arrive := kit.Stagger()
+				list.each(func(_ string, flag func() flagged, _ func() int) {
+					row := ui.Box().BaseStyle(flagBase).Style(filled, s.Radius(kit.Radius(1)), s.Background(s.Palette.Danger.Alpha(0.06)))
+					arrive(row).Children(func() {
+						glyph("triangle-alert", 14).Style(s.TextColor(s.Palette.Danger))
+						ui.Text(func() string { return flag().Label }).Style(rem(0.8), bold, restLine)
+						kit.Numeric(func() string { return number(flag().Value) }).Style(rem(0.8), kept)
 					})
-				}
+				})
 			})
 		})
 	})
-	return root
+}
+
+// anomalyChart is the line with a pulsing dot per flag.
+func anomalyChart(name string, now *ui.Memo[readings]) {
+	const units = 28
+	chart := plot(always(name), units)
+	draw, phase := drawIn(800*time.Millisecond), ui.Loop(1400*time.Millisecond, ui.Linear)
+	chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		u, k, beat := r.H/units, draw.Peek(), phase.Peek()
+		line, area, at := trace(r, 3*u, now.Peek().ys)
+		p.FillPath(&area, s.Palette.Accent.Alpha(0.1*k))
+		p.StrokePath(line.Trim(0, k), u/2, s.Palette.Accent)
+		for _, index := range now.Peek().flags {
+			x, y := at(index)
+			disc(p, x, y, 2*(1.5*u+2*u*beat), s.Palette.Danger.Alpha(0.3*(1-beat)*k))
+			disc(p, x, y, 2.5*u, s.Palette.Danger.Alpha(k))
+		}
+	}))
+	repaint(chart, now.Get)
+	repaint(chart, draw.Get)
+	repaint(chart, phase.Get)
 }

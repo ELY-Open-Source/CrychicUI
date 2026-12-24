@@ -5,13 +5,14 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Resource is one room and its events.
 type Resource struct {
-	Name   string
-	Events []Event
+	ID, Name string
+	Events   []Event
 }
 
 // ResourceRowsOptions set the title and hour window (default 8-20).
@@ -20,9 +21,16 @@ type ResourceRowsOptions struct {
 	From, To int
 }
 
+var (
+	roomsBase = s.Of(s.Gap(6), s.Padding(8, 12, 12, 12))
+	roomBase  = s.Of(across, s.Gap(8))
+	nameBase  = s.Of(across, s.Gap(6), s.Width(88))
+)
+
 // ResourceRows shows rooms as rows on a time axis.
-func ResourceRows(c *ui.Context, resources []Resource, o ResourceRowsOptions) ui.Element {
-	if len(resources) == 0 {
+func ResourceRows[V ui.ListValue[Resource]](resources V, o ResourceRowsOptions) ui.Element {
+	read := kit.List[Resource](resources)
+	if read == nil {
 		panic("schedule: ResourceRows needs resources")
 	}
 	if o.From == 0 && o.To == 0 {
@@ -32,60 +40,80 @@ func ResourceRows(c *ui.Context, resources []Resource, o ResourceRowsOptions) ui
 		panic(fmt.Sprintf("schedule: ResourceRows window %d-%d is invalid", o.From, o.To))
 	}
 	def(&o.Title, "Rooms")
-	t := c.Theme()
-	n := float32(o.To - o.From)
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "door-open", o.Title, nil)
-		list := ui.Column(c).FillWidth().Padding(t.Space(2), t.Space(3), t.Space(3), t.Space(3)).Gap(t.Space(1.5))
-		list.Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				ui.Box(c).Width(t.Space(22)).Shrink(0)
-				ui.Row(c).Grow(1).MinWidth(0).Children(func() {
+	id := func(r Resource) string { return r.ID }
+	all := ui.NewMemoFunc(func() []Resource {
+		list := read()
+		if len(list) == 0 {
+			panic("schedule: ResourceRows needs resources")
+		}
+		for _, resource := range list {
+			if resource.Name == "" {
+				panic("schedule: ResourceRows room must not be empty")
+			}
+			validEvents("ResourceRows", resource.Events)
+		}
+		kit.Unique(list, id, fmt.Sprintf("schedule: ResourceRows %q", o.Title))
+		return list
+	}, nil)
+	return card().Children(func() {
+		kit.CardHead("door-open", o.Title, nil)
+		ui.Column().BaseStyle(roomsBase).Style(filled).Children(func() {
+			ui.Row().Style(filled, s.Gap(kit.Space(2))).Children(func() {
+				ui.Box().BaseStyle(s.Width(88)).Style(kept)
+				ui.Row().Style(flexible).Children(func() {
 					for h := o.From; h < o.To; h++ {
-						ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							kit.Muted(c, fmt.Sprintf("%02d", h)).FontSize(t.Rem(0.6))
-						})
+						ui.Box().Style(share).Children(func() { kit.Muted(fmt.Sprintf("%02d", h)).Style(rem(0.6)) })
 					}
 				})
 			})
-			for i, resource := range resources {
-				if resource.Name == "" {
-					panic("schedule: ResourceRows room must not be empty")
-				}
-				validEvents("ResourceRows", resource.Events)
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Row(c).Width(t.Space(22)).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-						glyph(c, "door-closed", 14)
-						ui.Text(c, resource.Name).FontSize(t.Rem(0.8)).Bold().TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+			arrive := kit.Stagger()
+			rows(all.Get, id, func(_ string, room func() Resource) {
+				arrive(ui.Box().BaseStyle(roomBase).Style(filled)).Children(func() {
+					ui.Box().BaseStyle(nameBase).Style(kept, s.TextColor(s.Palette.TextMuted)).Children(func() {
+						glyph("door-closed", 14)
+						ui.Text(func() string { return room().Name }).Style(rem(0.8), bold, restLine, s.TextColor(s.Palette.Text))
 					})
-					track := ui.Box(c).Grow(1).MinWidth(0).Height(t.Space(10)).Radius(t.Space(1)).Clip().Background(t.SurfaceHover.Alpha(0.5))
-					w := track.LayoutBounds().W
-					kit.Settle(c, track, []float32{w}, func() []float32 { return []float32{track.LayoutBounds().W} })
-					track.Draw(func(p *ui.Painter, r ui.Rect) {
-						for h := 1; h < o.To-o.From; h++ {
-							x := r.X + r.W*float32(h)/n
-							p.Line(x, r.Y, x, r.Y+r.H, 1, t.Border.Alpha(0.7))
-						}
-					})
-					track.Children(func() {
-						for _, e := range resource.Events {
-							day := time.Date(e.Start.Year(), e.Start.Month(), e.Start.Day(), 0, 0, 0, 0, e.Start.Location())
-							lo := max(0, min(1, (hours(e.Start, day)-float32(o.From))/n))
-							hi := max(0, min(1, (hours(e.End, day)-float32(o.From))/n))
-							if hi <= lo {
-								continue
-							}
-							c.Key(e.ID)
-							b := ui.Column(c).Absolute().Left(w*lo + 1).Width(max(w*(hi-lo)-2, 0)).Top(t.Space(1)).Bottom(t.Space(1))
-							eventBox(c, e, e.Start.Location(), b, false)
-						}
-					})
+					roomTrack(func() []Event { return room().Events }, o.From, o.To)
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// roomTrack lays a room's events between two hours.
+func roomTrack(events func() []Event, from, to int) {
+	n := float32(to - from)
+	track := ui.Box().BaseStyle(s.Height(40)).Style(flexible, s.Radius(kit.Space(1)), s.Overflow(s.Clip), s.Background(s.Palette.SurfaceHover.Alpha(0.5)))
+	track.Draw(func(p *ui.Painter, r ui.Rect) {
+		for h := 1; h < to-from; h++ {
+			x := r.X + r.W*float32(h)/n
+			p.Line(x, r.Y, x, r.Y+r.H, 1, s.Palette.Border.Alpha(0.7))
+		}
+	})
+	size := track.Size()
+	bounds := func(e Event) (lo, hi float32) {
+		day := time.Date(e.Start.Year(), e.Start.Month(), e.Start.Day(), 0, 0, 0, 0, zone(e))
+		at := func(v time.Time) float32 { return max(0, min(1, (hours(v, day)-float32(from))/n)) }
+		return at(e.Start), at(e.End)
+	}
+	track.Children(func() {
+		rows(func() []Event {
+			var shown []Event
+			for _, e := range events() {
+				if lo, hi := bounds(e); hi > lo {
+					shown = append(shown, e)
+				}
+			}
+			return shown
+		}, eventID, func(_ string, e func() Event) {
+			b := ui.Column().Style(overlaid, s.Top(kit.Space(1)), s.Bottom(kit.Space(1)), s.Left(func() float32 {
+				lo, _ := bounds(e())
+				return size.Get().Width*lo + 1
+			}), s.Width(func() float32 {
+				lo, hi := bounds(e())
+				return max(size.Get().Width*(hi-lo)-2, 0)
+			}))
+			eventBox(b, e, func() *time.Location { return zone(e()) })
+		})
+	})
 }

@@ -1,14 +1,13 @@
-//go:build demos_mail
-
 package gallery
 
 import (
 	"fmt"
-	"time"
+	"maps"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/mail"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -68,65 +67,49 @@ func demoMails() []mail.Mail {
 	}
 }
 
-func demoInbox(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	selected := textState(root, "selected", "")
-	root.Children(func() {
-		if mail.Inbox(c, demoMails(), selected, mail.InboxOptions{}).Changed() {
-			log("selected " + *selected)
-		}
+func demoInbox(log func(string)) {
+	selected := ui.NewSignal("")
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.Inbox(demoMails(), selected, mail.InboxOptions{}).OnChange(func() { log("selected " + selected.Peek()) })
 	})
 }
 
-func demoMailRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	archived := boolState(root, "archived", false)
-	root.Children(func() {
-		if !*archived {
-			c.Key("mail-row")
-			if mail.MailRow(c, demoMails()[1], archived).Changed() {
-				log("archived " + fmt.Sprint(*archived))
-			}
-			return
-		}
-		if button.Outline(c, "Undo archive").Clicked() {
-			*archived = false
-			log("restored")
-		}
+func demoMailRow(log func(string)) {
+	archived := ui.NewSignal(false)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		ui.Show(archived, func() {
+			button.Outline("Undo archive", func() {
+				archived.Set(false)
+				log("restored")
+			})
+		}, func() {
+			message := func() mail.Mail { return demoMails()[1] }
+			mail.MailRow(message, archived).OnChange(func() { log("archived " + fmt.Sprint(archived.Peek())) })
+		})
 	})
 }
 
-func demoComposeWindow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	value := ui.Local(root, "value", func() mail.Compose {
-		return mail.Compose{To: "daniel.okafor@atlas.app", Subject: "Re: Crash fix is in review",
-			Body: "Looks good to me. Ship it after the regression run, then tag the beta build."}
-	})
-	root.Children(func() {
-		form, send := mail.ComposeWindow(c, value, mail.ComposeWindowOptions{})
-		if send.Changed() {
-			log("sent")
-		} else if form.Changed() {
-			log("edited " + fmt.Sprint(utf8.RuneCountInString(value.Body)))
-		}
+func demoComposeWindow(log func(string)) {
+	value := ui.NewSignal(mail.Compose{To: "daniel.okafor@atlas.app", Subject: "Re: Crash fix is in review",
+		Body: "Looks good to me. Ship it after the regression run, then tag the beta build."})
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.ComposeWindow(value, func() { log("sent") }, mail.ComposeWindowOptions{}).
+			OnChange(func() { log("edited " + fmt.Sprint(utf8.RuneCountInString(value.Peek().Body))) })
 	})
 }
 
-func demoRecipients(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	to := ui.Local(root, "to", func() []string { return []string{"maya.chen@atlas.app", "daniel.okafor@atlas.app"} })
-	cc := ui.Local(root, "cc", func() []string { return []string{"priya.nair@atlas.app"} })
-	bcc := ui.Local(root, "bcc", func() []string { return []string{} })
-	root.Children(func() {
-		if mail.Recipients(c, to, cc, bcc, mail.RecipientsOptions{}).Changed() {
-			log("recipients " + fmt.Sprint(len(*to)+len(*cc)+len(*bcc)))
-		}
+func demoRecipients(log func(string)) {
+	to := ui.NewSignalFunc([]string{"maya.chen@atlas.app", "daniel.okafor@atlas.app"}, nil)
+	cc := ui.NewSignalFunc([]string{"priya.nair@atlas.app"}, nil)
+	bcc := ui.NewSignalFunc([]string{}, nil)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.Recipients(to, cc, bcc, mail.RecipientsOptions{}).
+			OnChange(func() { log("recipients " + fmt.Sprint(len(to.Peek())+len(cc.Peek())+len(bcc.Peek()))) })
 	})
 }
 
-func demoFolders(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	selected := textState(root, "folder", "inbox")
+func demoFolders(log func(string)) {
+	selected := ui.NewSignal("inbox")
 	folders := []mail.Folder{
 		{ID: "inbox", Name: "Inbox", Icon: "inbox", Count: 12},
 		{ID: "starred", Name: "Starred", Icon: "star", Count: 3},
@@ -135,121 +118,95 @@ func demoFolders(c *ui.Context, log func(string)) {
 		{ID: "archive", Name: "Archive", Icon: "archive"},
 		{ID: "trash", Name: "Trash", Icon: "trash-2"},
 	}
-	root.Children(func() {
-		if mail.Folders(c, folders, selected).Changed() {
-			log("folder " + *selected)
-		}
+	ui.Column().Style(s.Width(320)).Children(func() {
+		mail.Folders(folders, selected).OnChange(func() { log("folder " + selected.Peek()) })
 	})
 }
 
-func demoMailLabels(c *ui.Context, log func(string)) {
-	t := c.Theme()
-	root := ui.Column(c).Width(400)
-	selected := ui.Local(root, "labels", func() map[string]bool { return map[string]bool{"launch": true} })
-	labels := []mail.MailLabel{
-		{ID: "launch", Name: "Launch", Color: t.Accent}, {ID: "design", Name: "Design", Color: t.Success},
-		{ID: "bugs", Name: "Bugs", Color: t.Danger}, {ID: "follow", Name: "Follow up", Color: t.Warning},
+// countOn is how many IDs are on.
+func countOn(all map[string]bool) string {
+	n := 0
+	for _, on := range all {
+		if on {
+			n++
+		}
 	}
-	root.Children(func() {
-		if mail.MailLabels(c, labels, selected).Changed() {
-			on := 0
-			for _, v := range *selected {
-				if v {
-					on++
-				}
-			}
-			log("labels " + fmt.Sprint(on))
-		}
+	return fmt.Sprint(n)
+}
+
+func demoMailLabels(log func(string)) {
+	selected := ui.NewSignalFunc(map[string]bool{"launch": true}, maps.Equal)
+	labels := []mail.MailLabel{
+		{ID: "launch", Name: "Launch", Color: s.Palette.Accent}, {ID: "design", Name: "Design", Color: s.Palette.Success},
+		{ID: "bugs", Name: "Bugs", Color: s.Palette.Danger}, {ID: "follow", Name: "Follow up", Color: s.Palette.Warning},
+	}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		mail.MailLabels(labels, selected).OnChange(func() { log("labels " + countOn(selected.Peek())) })
 	})
 }
 
-func demoMailThread(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	open := ui.Local(root, "open", func() map[string]bool { return map[string]bool{} })
+func demoMailThread(log func(string)) {
+	open := ui.NewSignalFunc(map[string]bool{}, maps.Equal)
 	messages := []mail.ThreadMessage{
 		{ID: "t1", Sender: "Daniel Okafor", Time: "09:02", Body: "Found the crash: the map router runs before the trip store loads on a cold start."},
 		{ID: "t2", Sender: "Maya Chen", Time: "09:15", Body: "Nice catch. Can we guard it and add a cold-start test so it stays fixed?"},
 		{ID: "t3", Sender: "Priya Nair", Time: "09:40", Body: "I checked the fix on my phone. Shared links open straight to the map now."},
 	}
-	root.Children(func() {
-		if mail.MailThread(c, messages, open).Changed() {
-			count := 0
-			for _, shown := range *open {
-				if shown {
-					count++
-				}
-			}
-			log("open " + fmt.Sprint(count))
-		}
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.MailThread(messages, open).OnChange(func() { log("open " + countOn(open.Peek())) })
 	})
 }
 
-func demoMailAttachments(c *ui.Context, log func(string)) {
+func demoMailAttachments(func(string)) {
 	files := []mail.Attachment{
-		{Name: "launch-checklist.pdf", Size: 248 << 10}, {Name: "store-screenshots.zip", Size: 18<<20 + 400<<10},
-		{Name: "widget-mockup.png", Size: 1200 << 10}, {Name: "launch-budget.xlsx", Size: 42 << 10},
+		{ID: "checklist", Name: "launch-checklist.pdf", Size: 248 << 10}, {ID: "screenshots", Name: "store-screenshots.zip", Size: 18<<20 + 400<<10},
+		{ID: "mockup", Name: "widget-mockup.png", Size: 1200 << 10}, {ID: "budget", Name: "launch-budget.xlsx", Size: 42 << 10},
 	}
-	ui.Column(c).Width(440).Children(func() { mail.MailAttachments(c, files, mail.MailAttachmentsOptions{}) })
+	ui.Column().Style(s.Width(440)).Children(func() { mail.MailAttachments(files, mail.MailAttachmentsOptions{}) })
 }
 
-func demoSnooze(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	at := ui.Local(root, "at", func() time.Time { return c.Now() })
-	root.Children(func() {
-		if mail.Snooze(c, at, mail.SnoozeOptions{}).Changed() {
-			log("snoozed " + at.Format("2006-01-02"))
-		}
+func demoSnooze(log func(string)) {
+	at := ui.NewSignal(ui.Current().Now())
+	ui.Column().Style(s.Width(380)).Children(func() {
+		mail.Snooze(at, mail.SnoozeOptions{}).OnChange(func() { log("snoozed " + at.Peek().Format("2006-01-02")) })
 	})
 }
 
-func demoSendLater(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	at := ui.Local(root, "at", func() time.Time { return c.Now() })
-	root.Children(func() {
-		if mail.SendLater(c, at, mail.SendLaterOptions{}).Changed() {
-			log("scheduled " + at.Format("2006-01-02"))
-		}
+func demoSendLater(log func(string)) {
+	at := ui.NewSignal(ui.Current().Now())
+	ui.Column().Style(s.Width(380)).Children(func() {
+		mail.SendLater(at, mail.SendLaterOptions{}).OnChange(func() { log("scheduled " + at.Peek().Format("2006-01-02")) })
 	})
 }
 
-func demoNotification(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(8)
-	first, second := boolState(root, "first", false), boolState(root, "second", true)
+func demoNotification(log func(string)) {
+	first, second := ui.NewSignal(false), ui.NewSignal(true)
 	reply := mail.Notice{ID: "n1", Icon: "reply", Time: "2m ago", Text: "Daniel Okafor replied to Crash fix is in review",
 		Detail: "The fix and its test are in review now."}
 	shared := mail.Notice{ID: "n2", Icon: "file-text", Time: "1h ago", Text: "Sofia Rossi shared Regression run: 214 passed"}
-	root.Children(func() {
-		a := mail.Notification(c, reply, first).Changed()
-		b := mail.Notification(c, shared, second).Changed()
-		if a || b {
-			opened := 0
-			for _, v := range []bool{*first, *second} {
-				if v {
-					opened++
-				}
-			}
-			log("opened " + fmt.Sprint(opened))
-		}
+	opened := func() { log("opened " + countOn(map[string]bool{reply.ID: first.Peek(), shared.ID: second.Peek()})) }
+	ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
+		mail.Notification(reply, first).OnChange(opened)
+		mail.Notification(shared, second).OnChange(opened)
 	})
 }
 
-func demoNotificationSettings(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	settings := ui.Local(root, "settings", func() []mail.NotificationSetting {
-		return []mail.NotificationSetting{{Event: "Replies", Email: true, Push: true}, {Event: "Mentions", Push: true},
-			{Event: "Weekly digest", Email: true}, {Event: "Security alerts", Email: true, Push: true}}
-	})
-	root.Children(func() {
-		if mail.NotificationSettings(c, settings, mail.NotificationSettingsOptions{}).Changed() {
+func demoNotificationSettings(log func(string)) {
+	settings := ui.NewSignalFunc([]mail.NotificationSetting{
+		{ID: "replies", Event: "Replies", Email: true, Push: true}, {ID: "mentions", Event: "Mentions", Push: true},
+		{ID: "digest", Event: "Weekly digest", Email: true}, {ID: "security", Event: "Security alerts", Email: true, Push: true},
+	}, nil)
+	ui.Column().Style(s.Width(420)).Children(func() {
+		mail.NotificationSettings(settings, mail.NotificationSettingsOptions{}).OnChange(func() {
 			on := 0
-			for _, s := range *settings {
-				for _, v := range []bool{s.Email, s.Push} {
-					if v {
+			for _, v := range settings.Peek() {
+				for _, set := range []bool{v.Email, v.Push} {
+					if set {
 						on++
 					}
 				}
 			}
 			log("channels " + fmt.Sprint(on))
-		}
+		})
 	})
 }

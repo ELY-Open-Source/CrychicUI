@@ -2,61 +2,53 @@ package mail
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var paneLook = s.Of(half, s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border))
+
 // ReadingPane shows selected mail beside the list.
-func ReadingPane(c *ui.Context, mails []Mail, selected *string) ui.Element {
-	if len(mails) == 0 || selected == nil {
-		panic("mail: ReadingPane needs messages and selection")
+func ReadingPane[V ui.ListValue[Mail]](mails V, selected *ui.Signal[string]) ui.Element {
+	const want = "mail: ReadingPane needs messages and selection"
+	read := kit.List[Mail](mails)
+	if read == nil || selected == nil {
+		panic(want)
 	}
-	ids := make([]string, len(mails))
-	var current Mail
-	found := false
-	for i, m := range mails {
-		validMail("ReadingPane", m)
-		ids[i] = m.ID
-		if m.ID == *selected {
-			current, found = m, true
+	list := listed(read, mailID, func(all []Mail) {
+		if len(all) == 0 {
+			panic(want)
 		}
-	}
-	unique("ReadingPane", ids)
-	if !found || current.Body == "" {
-		panic(fmt.Sprintf("mail: ReadingPane selection %q needs a message with a body", *selected))
-	}
-	t := c.Theme()
-	root := card(c).Row().AlignItems(ui.Stretch)
-	root.Children(func() {
-		list := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(0.5)).Padding(t.Space(1.5)).
-			BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Role(ui.RoleList)
-		list.Children(func() {
-			for i, m := range mails {
-				c.Key(m.ID)
-				r := row(c, m.Subject, m.ID == *selected).Role(ui.RoleRow)
-				kit.Stagger(c, list, r, i).Children(func() { mailFace(c, m) })
-				if r.Clicked() && *selected != m.ID {
-					*selected = m.ID
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("ReadingPane", "selected", "index", i)
-				}
-			}
-		})
-		ui.Column(c).Grow(1.4).Basis(0).MinWidth(0).Padding(t.Space(3)).Children(func() {
-			pane := ui.Column(c).Key(current.ID).FillWidth().Gap(t.Space(2.5)).Transition(kit.Enter)
-			pane.Children(func() {
-				ui.Text(c, current.Subject).FontSize(t.Rem(1)).Bold().Wrap().FillWidth()
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					avatar(c, current.Sender, 8)
-					ui.Text(c, current.Sender).FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
-					kit.Muted(c, current.Time).FontSize(t.Rem(0.72)).Shrink(0)
-				})
-				ui.Text(c, current.Body).FontSize(t.Rem(0.82)).Wrap().FillWidth().TextColor(t.Text.Mix(t.TextMuted, 0.25))
+		validMails("ReadingPane", all)
+		now := selected.Get()
+		if !slices.ContainsFunc(all, func(m Mail) bool { return m.ID == now && m.Body != "" }) {
+			panic(fmt.Sprintf("mail: ReadingPane selection %q needs a message with a body", now))
+		}
+	})
+	root := card(s.Direction(s.Horizontal), s.Align(s.Stretch))
+	return root.Children(func() {
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(6)).Style(paneLook).Role(ui.RoleList).
+			Children(func() { mailRows("ReadingPane", root, list, selected) })
+		ui.Column().BaseStyle(s.Padding(12)).Style(half, s.Grow(1.4)).Children(func() {
+			ui.DynamicOn(selected.Get, func(id string) {
+				m := list.follow(id)
+				ui.Column().BaseStyle(s.Gap(10)).Style(filled, kit.Enter).Children(func() { letter(m) })
 			})
 		})
 	})
-	return root
+}
+
+// letter is a message's subject, sender, time and body.
+func letter(m func() Mail) {
+	sender := func() string { return m().Sender }
+	text(func() string { return m().Subject }, 1, bold, filled)
+	bar(s.Gap(8)).Style(filled).Children(func() {
+		avatar(sender, 8)
+		text(sender, 0.8, bold, rest, cut)
+		quiet(func() string { return m().Time }, 0.72, kept)
+	})
+	text(func() string { return m().Body }, 0.82, filled, s.TextColor(mix(s.Palette.Text, s.Palette.TextMuted, 0.25)))
 }

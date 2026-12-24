@@ -3,40 +3,34 @@ package navigation
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	relatedBase = s.Of(upward, s.Width(320), s.Gap(2))
+	relatedHead = s.Padding(4, 12)
+)
+
 // RelatedNav is a titled list of links after content.
-func RelatedNav(c *ui.Context, title string, links []string, picked *int) ui.Element {
-	if title == "" || len(links) == 0 || picked == nil || *picked < -1 || *picked >= len(links) {
+func RelatedNav(title string, links []string, onPick func(link string)) ui.Element {
+	if title == "" || len(links) == 0 || onPick == nil {
 		panic(fmt.Sprintf("navigation: RelatedNav %q needs links and a pick or -1", title))
 	}
-	t := c.Theme()
-	nudge := t.Space(1)
-	if c.Direction() == ui.RightToLeft {
-		nudge = -nudge
-	}
-	root := ui.Column(c).Width(t.Space(80)).Gap(t.Space(0.5)).FocusGroup(ui.Vertical).Label(title)
-	return root.Children(func() {
-		kit.Muted(c, title).Bold().FontSize(t.Rem(0.8)).Padding(t.Space(1), t.Space(3))
+	kit.Unique(links, same, who("RelatedNav", title))
+	return ui.Column().BaseStyle(relatedBase).FocusGroup(ui.Vertical).Label(title).Children(func() {
+		kit.Muted(title).BaseStyle(relatedHead).Style(bold, s.FontSize(kit.Rem(0.8)))
 		for i, l := range links {
-			c.Key(i)
-			b := rowBase(c, l)
-			k := b.AnimateTo("nudge", unit(b.Hovered()), ui.Snappy)
-			b.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, l).Grow(1).SingleLine().TextColor(t.Accent)
-					ui.Icon(c, icon.Must("arrow-right")).Size(16, 16).TextColor(t.Accent).Translate(k*nudge, 0)
-				})
-			})
-			if kit.Clicked(b, sound.Tap) {
-				*picked = i
-				root.SetChanged()
+			hover := ui.NewSignal(false)
+			kit.OnClick(rowBase(l).OnHover(hover.Set), sound.Tap, func() {
+				onPick(l)
 				kit.Log("RelatedNav", "picked", "index", i)
-			}
+			}).Children(func() {
+				ui.Text(l).Style(single, accent, s.Grow(1))
+				glyph("arrow-right").Style(accent, nudged(hover.Get, 1, ui.Snappy))
+			})
 		}
 	})
 }

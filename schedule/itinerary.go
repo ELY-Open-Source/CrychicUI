@@ -2,77 +2,100 @@ package schedule
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Stop is one itinerary stop; Icon names a Lucide glyph.
 type Stop struct {
-	Time, Title, Place, Icon string
+	ID, Time, Title, Place, Icon string
 }
 
 // TripDay is one itinerary day and stops.
 type TripDay struct {
-	Label, Date string
-	Stops       []Stop
+	ID, Label, Date string
+	Stops           []Stop
 }
 
+var (
+	stopBase = s.Of(abreast, s.Gap(12))
+	whenBase = s.Of(s.Width(44), s.Padding(8, 0, 0, 0))
+	railBase = s.Of(s.Align(s.Center), s.Width(32))
+	planBase = s.Of(s.Gap(2), s.Padding(4, 0, 12, 0))
+)
+
 // Itinerary shows trip days with stops on a rail.
-func Itinerary(c *ui.Context, days []TripDay) ui.Element {
-	if len(days) == 0 {
+func Itinerary[V ui.ListValue[TripDay]](days V) ui.Element {
+	read := kit.List[TripDay](days)
+	if read == nil {
 		panic("schedule: Itinerary needs days")
 	}
-	for _, day := range days {
-		if day.Label == "" || len(day.Stops) == 0 {
-			panic(fmt.Sprintf("schedule: Itinerary day %q needs stops", day.Label))
+	dayID, stopID := func(d TripDay) string { return d.ID }, func(p Stop) string { return p.ID }
+	all := ui.NewMemoFunc(func() []TripDay {
+		list := read()
+		if len(list) == 0 {
+			panic("schedule: Itinerary needs days")
 		}
-		for _, stop := range day.Stops {
-			if stop.Title == "" || stop.Icon == "" {
-				panic(fmt.Sprintf("schedule: Itinerary day %q has a stop without title or icon", day.Label))
+		for _, day := range list {
+			if day.Label == "" || len(day.Stops) == 0 {
+				panic(fmt.Sprintf("schedule: Itinerary day %q needs stops", day.Label))
 			}
-			icon.Must(stop.Icon)
-		}
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3)).Role(ui.RoleGroup)
-	root.Children(func() {
-		n := 0
-		for i, day := range days {
-			c.Key(i)
-			ui.Column(c).FillWidth().Gap(t.Space(1)).Children(func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					kit.Chip(c, day.Label, t.Accent)
-					if day.Date != "" {
-						kit.Muted(c, day.Date).FontSize(t.Rem(0.75)).Shrink(0)
-					}
-				})
-				for k, stop := range day.Stops {
-					last := k == len(day.Stops)-1
-					c.Key(k)
-					row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch)
-					kit.Stagger(c, root, row, n).Children(func() {
-						kit.Numeric(c, stop.Time).FontSize(t.Rem(0.75)).Bold().Width(t.Space(11)).Shrink(0).Padding(t.Space(2), 0, 0, 0)
-						rail := ui.Column(c).Width(t.Space(8)).Shrink(0).AlignItems(ui.Center)
-						rail.Draw(func(p *ui.Painter, r ui.Rect) {
-							if !last {
-								x := r.X + r.W/2
-								p.Line(x, r.Y+t.Space(8), x, r.Y+r.H, 1, t.Border)
-							}
-						})
-						rail.Children(func() { tile(c, stop.Icon, t.Accent) })
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Padding(t.Space(1), 0, t.Space(3), 0).Children(func() {
-							ui.Text(c, stop.Title).FontSize(t.Rem(0.85)).Bold().SingleLine().MinWidth(0)
-							if stop.Place != "" {
-								meta(c, "map-pin", stop.Place)
-							}
-						})
-					})
-					n++
+			for _, stop := range day.Stops {
+				if stop.Title == "" || stop.Icon == "" {
+					panic(fmt.Sprintf("schedule: Itinerary day %q has a stop without title or icon", day.Label))
 				}
-			})
+				icon.Must(stop.Icon)
+			}
+			kit.Unique(day.Stops, stopID, fmt.Sprintf("schedule: Itinerary %q", day.Label))
 		}
+		kit.Unique(list, dayID, "schedule: Itinerary")
+		return list
+	}, nil)
+	return ui.Column().BaseStyle(s.Gap(12)).Style(filled).Role(ui.RoleGroup).Children(func() {
+		arrive := kit.Stagger()
+		rows(all.Get, dayID, func(_ string, day func() TripDay) {
+			ui.Column().BaseStyle(s.Gap(4)).Style(filled).Children(func() {
+				ui.Row().Style(s.Gap(kit.Space(2))).Children(func() {
+					kit.Chip(func() string { return day().Label }, s.Palette.Accent)
+					ui.Show(func() bool { return day().Date != "" }, func() {
+						kit.Muted(func() string { return day().Date }).Style(rem(0.75), kept)
+					})
+				})
+				rows(func() []Stop { return day().Stops }, stopID, func(id string, stop func() Stop) {
+					arrive(stopRow(stop, func() bool {
+						stops := day().Stops
+						return slices.IndexFunc(stops, func(p Stop) bool { return p.ID == id }) == len(stops)-1
+					}))
+				})
+			})
+		})
 	})
-	return root
+}
+
+// stopRow is a stop; the last ends the rail.
+func stopRow(stop func() Stop, last func() bool) ui.Element {
+	return ui.Box().BaseStyle(stopBase).Style(filled).Children(func() {
+		kit.Numeric(func() string { return stop().Time }).BaseStyle(whenBase).Style(rem(0.75), bold, kept)
+		end := ui.NewMemo(last)
+		rail := ui.Column().BaseStyle(railBase).Style(kept)
+		ui.Effect(func() {
+			end.Get()
+			rail.Repaint()
+		})
+		rail.Draw(func(p *ui.Painter, r ui.Rect) {
+			if !end.Peek() {
+				x := r.X + r.W/2
+				p.Line(x, r.Y+r.W, x, r.Y+r.H, 1, s.Palette.Border)
+			}
+		})
+		rail.Children(func() { tile(func() string { return stop().Icon }, always(s.Palette.Accent)) })
+		ui.Column().BaseStyle(planBase).Style(flexible).Children(func() {
+			ui.Text(func() string { return stop().Title }).Style(rem(0.85), bold, oneLine)
+			ui.Show(func() bool { return stop().Place != "" }, func() { meta("map-pin", func() string { return stop().Place }) })
+		})
+	})
 }

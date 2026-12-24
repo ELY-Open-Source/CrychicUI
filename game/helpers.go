@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -27,36 +27,57 @@ func unit(v bool) float32 {
 	return 0
 }
 
-// glyph is a Lucide icon size DIP square.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+func always[T any](v T) func() T { return func() T { return v } }
+
+// either follows on with one of two values.
+func either[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
+		}
+		return no
+	}
 }
 
-// card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Radius(t.Radius*1.5).Border(1, t.Border).Background(t.Background).
-		Shadow(0, 1, 3, 0, t.Text.Alpha(0.06))
-	return kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+// words reads any text value; nil if it is nil.
+func words[V ui.StringValue](v V) func() string {
+	if kit.IsNil(v) {
+		return nil
+	}
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
+	}
+	return always(reflect.ValueOf(v).String())
 }
 
-// tile is a tinted icon square.
-func tile(c *ui.Context, mark string, ink ui.Color, size float32) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).Size(size, size).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink)
-	return box.Children(func() { glyph(c, mark, size*0.5) })
-}
-
-// meter is a bar filled to share in ink.
-func meter(c *ui.Context, share float32, ink ui.Color) ui.Element {
-	t := c.Theme()
-	bar := ui.Box(c).FillWidth().Height(t.Space(1.5)).Radius(999).Background(t.SurfaceHover)
-	grow := bar.Keyframes("grow", []ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-	w := grow * bar.AnimateTo("share", max(0, min(1, share)), ui.Smooth)
-	col := bar.AnimateColor("ink", ink, ui.Snappy)
-	return bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * w, H: r.H}, col, 999)
-	}))
+// whole reads v as int; bad values become math.MinInt.
+func whole[V ui.FloatValue](v V) func() int {
+	if kit.IsNil(v) {
+		return always(math.MinInt)
+	}
+	var read func() float64
+	switch x := any(v).(type) {
+	case func() float64:
+		read = x
+	case ui.Reader[float64]:
+		read = x.Get
+	default:
+		r := reflect.ValueOf(v)
+		if r.CanInt() {
+			return always(int(r.Int()))
+		}
+		read = r.Float
+	}
+	return func() int {
+		n := math.Floor(read())
+		if !(math.Abs(n) <= 1<<53) {
+			return math.MinInt
+		}
+		return int(n)
+	}
 }
 
 // unique panics when items repeat or are blank.
@@ -70,13 +91,85 @@ func unique(component string, items []string) {
 	}
 }
 
-// number groups an integer for the current locale.
-func number(c *ui.Context, n any) string {
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+func names[T any](list []T, of func(T) string) []string {
+	out := make([]string, len(list))
+	for i, it := range list {
+		out[i] = of(it)
+	}
+	return out
 }
 
-// pick is the default random choice in [0, n).
-func pick(n int) int { return rand.IntN(n) }
+// checked follows read's list; check and twin IDs panic.
+func checked[T any](read func() []T, id func(T) string, name string, check func([]T)) *ui.Memo[[]T] {
+	return ui.NewMemoFunc(func() []T {
+		all := read()
+		check(all)
+		kit.Unique(all, id, name)
+		return all
+	}, nil)
+}
+
+// rows keeps a row per ID that follows its item.
+func rows[T any](read func() []T, id func(T) string, row func(id string, at func() int, item func() T)) {
+	type spot struct {
+		at   int
+		item T
+	}
+	byID := ui.NewMemoFunc(func() map[string]spot {
+		all := map[string]spot{}
+		for i, it := range read() {
+			all[id(it)] = spot{i, it}
+		}
+		return all
+	}, nil)
+	ui.For(func() []string { return names(read(), id) }, same, func(k string) {
+		var last spot
+		// A row on its way out keeps what it showed.
+		now := func() spot {
+			if it, ok := byID.Get()[k]; ok {
+				last = it
+			}
+			return last
+		}
+		row(k, func() int { return now().at }, func() T { return now().item })
+	})
+}
+
+func same[K comparable](k K) K { return k }
+
+// places makes a row per place, lo up to hi.
+func places(lo, hi func() int, row func(i int)) {
+	ui.For(func() []int {
+		var all []int
+		for i := lo(); i < hi(); i++ {
+			all = append(all, i)
+		}
+		return all
+	}, same, row)
+}
+
+// grouped returns what groups an integer for the locale.
+func grouped() func(n any) string {
+	c := ui.Current()
+	return func(n any) string {
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+	}
+}
+
+// chance picks at random, seeded by the window's clock.
+func chance() func(n int) int {
+	return rand.New(rand.NewPCG(uint64(ui.Current().Now().UnixNano()), 1)).IntN
+}
+
+// timer runs one func later; a new one replaces it.
+func timer() func(d time.Duration, fn func()) {
+	c, stop := ui.Current(), func() {}
+	ui.OnCleanup(func() { stop() })
+	return func(d time.Duration, fn func()) {
+		stop()
+		stop = c.After(d, fn)
+	}
+}
 
 // ellipse is a closed ellipse path.
 func ellipse(cx, cy, rx, ry float32) *ui.Path {
@@ -117,105 +210,18 @@ func wedge(cx, cy, r float32, a, b float64) *ui.Path {
 	return p.Close()
 }
 
-// Rarity grades an item.
-type Rarity int
-
-const (
-	Common Rarity = iota
-	Uncommon
-	Rare
-	Epic
-	Legendary
-)
-
-func rarityInk(t *ui.Theme, r Rarity) ui.Color {
-	return [...]ui.Color{t.TextMuted, t.Success, t.Accent, t.Accent.Mix(t.Danger, 0.5), t.Warning}[r]
-}
-
-func validRarity(component, label string, r Rarity) {
-	if r < Common || r > Legendary {
-		panic(fmt.Sprintf("game: %s %q rarity %d is not Common to Legendary", component, label, r))
-	}
-}
-
-// Suit is a playing card suit.
-type Suit int
-
-const (
-	SuitSpades Suit = iota
-	SuitHearts
-	SuitDiamonds
-	SuitClubs
-)
-
-// Card is one playing card; Rank is printed, as "Q".
-type Card struct {
-	Rank string
-	Suit Suit
-}
-
-func validCard(component string, k Card) {
-	if strings.TrimSpace(k.Rank) == "" || k.Suit < SuitSpades || k.Suit > SuitClubs {
-		panic(fmt.Sprintf("game: %s card %q needs a rank and a suit", component, k.Rank))
-	}
-}
-
-func suitMark(s Suit) string { return [...]string{"spade", "heart", "diamond", "club"}[s] }
-
-func suitInk(t *ui.Theme, s Suit) ui.Color {
-	if s == SuitHearts || s == SuitDiamonds {
-		return t.Danger
-	}
-	return t.Text
-}
-
-// face is a corner index above a large pip.
-func face(c *ui.Context, k Card, w float32) {
-	t := c.Theme()
-	ink := suitInk(t, k.Suit)
-	ui.Column(c).FillWidth().FillHeight().Padding(w * 0.06).AlignItems(ui.Start).TextColor(ink).Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(0).Shrink(0).Children(func() {
-			ui.Text(c, k.Rank).FontSize(w * 0.2).Bold().Shrink(0)
-			glyph(c, suitMark(k.Suit), w*0.14)
-		})
-		ui.Box(c).Grow(1).FillWidth().Center().Children(func() { glyph(c, suitMark(k.Suit), w*0.38) })
-	})
-}
-
-// back is a card's patterned back.
-func back(c *ui.Context) {
-	t := c.Theme()
-	ui.Box(c).FillWidth().FillHeight().Padding(t.Space(1)).Children(func() {
-		b := ui.Box(c).FillWidth().FillHeight().Radius(t.Radius * 0.6).Background(t.Accent).Center()
-		b.Draw(kit.Inside(t.Radius*0.6, func(p *ui.Painter, r ui.Rect) {
-			step := t.Space(2)
-			for y := r.Y + step/2; y < r.Y+r.H; y += step {
-				for x := r.X + step/2; x < r.X+r.W; x += step {
-					p.FillPath(ring(x, y, step*0.18), t.AccentText.Alpha(0.35))
-				}
-			}
-		}))
-		b.Children(func() { glyph(c, "sparkles", 20).TextColor(t.AccentText) })
-	})
-}
-
-// countdown is whole seconds left; it wakes each second.
-func countdown(c *ui.Context, until time.Time) int64 {
-	now := c.Now()
+// countdown is whole seconds left and when they change.
+func countdown(now, until time.Time) (secs int64, wake time.Duration) {
 	// Unix seconds: Sub saturates past 292 years.
-	secs := until.Unix() - now.Unix()
+	secs = until.Unix() - now.Unix()
 	if until.Nanosecond() > now.Nanosecond() {
 		secs++
 	}
-	if secs <= 0 {
-		return 0
+	wake = time.Duration((until.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
+	if wake == 0 {
+		wake = time.Second
 	}
-	frac := time.Duration((until.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
-	if frac == 0 {
-		frac = time.Second
-	}
-	c.After(frac + time.Millisecond)
-	return secs
+	return max(0, secs), wake + time.Millisecond
 }
 
 // clock formats seconds as m:ss, or h:mm:ss past an hour.
@@ -245,22 +251,4 @@ func star(r ui.Rect) *ui.Path {
 		}
 	}
 	return p.Close()
-}
-
-// stars draws n of three stars, filled ones in ink.
-func stars(c *ui.Context, n int, size float32, ink ui.Color) {
-	t := c.Theme()
-	ui.Row(c).Gap(size * 0.15).Children(func() {
-		for i := range 3 {
-			b := ui.Box(c).Size(size, size).Shrink(0)
-			on := i < n
-			b.Draw(func(p *ui.Painter, r ui.Rect) {
-				if on {
-					p.FillPath(star(r), ink)
-				} else {
-					p.FillPath(star(r), t.TextMuted.Alpha(0.25))
-				}
-			})
-		}
-	})
 }

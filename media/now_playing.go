@@ -1,11 +1,11 @@
 package media
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,25 +13,32 @@ import (
 type NowPlayingOptions struct{}
 
 // NowPlaying shows a track's cover, title, artist and progress.
-func NowPlaying(c *ui.Context, track Track, pos time.Duration, o NowPlayingOptions) ui.Element {
-	tracked("NowPlaying", track)
-	if pos < 0 || pos > track.Length {
-		panic(fmt.Sprintf("media: NowPlaying %q needs a position within the track", track.Title))
-	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(4)).Radius(t.Radius).
-		Border(1, t.Border).Label(track.Title)
-	return kit.Arrive(root, ui.Pose{Fade: 1, Y: t.Space(2)}, 0).Children(func() {
-		c.Key(track.Title)
-		kit.Arrive(cover(c, track.Cover, t.Space(20)), ui.Pose{Fade: 1, Scale: 0.9}, 0)
-		ui.Column(c).Grow(1).Gap(t.Space(1)).Children(func() {
-			ui.Text(c, track.Title).SingleLine().Bold().FontSize(t.Rem(1.1)).ContentTransition(ui.ContentTransition{})
-			kit.Muted(c, track.Artist).SingleLine().ContentTransition(ui.ContentTransition{})
-			feedback.ProgressBar(c, track.Title, pos.Seconds()/track.Length.Seconds()).Margin(t.Space(1), 0, 0, 0)
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-				kit.Numeric(c, clock(pos)).FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-				kit.Numeric(c, clock(track.Length)).FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-			})
+func NowPlaying(track func() Track, pos func() time.Duration, o NowPlayingOptions) ui.Element {
+	now := playhead("NowPlaying", track, pos, "media: NowPlaying %q needs a position within the track", false)
+	title := func() string { return now.Get().Title }
+	root := group(ui.Box(), "").Label(title).BaseStyle(line, s.Gap(16), s.Padding(16)).Style(wide, s.Radius(kit.Radius(1)), edged)
+	return kit.Arrive(root, kit.From{Fade: 1, Y: 8}, 0).Children(func() {
+		type art struct {
+			title string
+			cover *ui.Bitmap
+		}
+		ui.DynamicOn(func() art { return art{now.Get().Title, now.Get().Cover} }, func(a art) {
+			kit.Arrive(cover(a.cover, kit.Space(20)), kit.From{Fade: 1, Scale: 0.9}, 0)
 		})
+		ui.Column().BaseStyle(s.Gap(4)).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(title).ContentTransition(ui.ContentTransition{}).Style(single, bold, s.FontSize(kit.Rem(1.1)))
+			kit.Muted(func() string { return now.Get().Artist }).ContentTransition(ui.ContentTransition{}).Style(single)
+			feedback.ProgressBar(title, func() float64 { return now.Get().done() }).Style(s.MarginTop(kit.Space(1)))
+			between(func() string { return clock(now.Get().at) }, func() string { return clock(now.Get().Length) })
+		})
+	})
+}
+
+// between shows two times at the ends of a row.
+func between(from, to func() string) {
+	ui.Row().Style(wide, s.Justify(s.SpaceBetween)).Children(func() {
+		for _, text := range []func() string{from, to} {
+			kit.Numeric(text).Style(quiet, s.FontSize(kit.Rem(0.75)))
+		}
 	})
 }

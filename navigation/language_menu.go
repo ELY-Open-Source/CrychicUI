@@ -3,39 +3,34 @@ package navigation
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var menuBase = s.Of(line, s.Gap(6), s.Padding(6, 10))
+
 // LanguageMenu lists languages with a check on the chosen one.
-func LanguageMenu(c *ui.Context, label string, langs []string, chosen *int, open *bool) ui.Element {
-	if label == "" || len(langs) == 0 || chosen == nil || open == nil || !valid(*chosen, len(langs)) {
-		panic(fmt.Sprintf("navigation: LanguageMenu %q needs languages, a choice and open", label))
+func LanguageMenu(label string, langs []string, chosen *ui.Signal[string], open *ui.Signal[bool]) ui.Element {
+	bad := fmt.Sprintf("navigation: LanguageMenu %q needs languages, a choice and open", label)
+	if label == "" || len(langs) == 0 || chosen == nil || open == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	was, shown := *open, *chosen
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(label).Gap(t.Space(1.5)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius)).Expanded(*open)
-		trigger.Background(trigger.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || trigger.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("globe")).Size(16, 16)
-			ui.Text(c, langs[*chosen]).SingleLine().ContentTransition(ui.ContentTransition{})
-		})
-		popup(c, trigger, open, func() {
-			ui.Column(c).Width(t.Space(48)).Gap(t.Space(0.5)).Children(func() {
-				for i, lang := range langs {
-					c.Key(i)
-					if kit.Clicked(checked(c, lang, i == shown, nil), sound.Select) {
-						*chosen, *open = i, false
-						root.SetChanged()
-						kit.Log("LanguageMenu", "chose", "index", i)
-					}
-				}
-			})
-		})
+	kit.Unique(langs, same, who("LanguageMenu", label))
+	oneOf(bad, langs, chosen)
+	m := dropdown("LanguageMenu", open)
+	opening(m.Trigger.BaseStyle(menuBase), label, open.Get).Children(func() {
+		glyph("globe")
+		ui.Text(chosen).Style(single).ContentTransition(ui.ContentTransition{})
 	})
-	reopened(root, was, *open, "LanguageMenu")
-	return root
+	popup(m, 48, func() {
+		for i, lang := range langs {
+			checked(m, lang, func() bool { return chosen.Get() == lang }, sound.Select, nil, func() {
+				chosen.Set(lang)
+				kit.Log("LanguageMenu", "chose", "index", i)
+			})
+		}
+	})
+	return m.Trigger
 }

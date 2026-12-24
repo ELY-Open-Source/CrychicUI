@@ -1,5 +1,3 @@
-//go:build demos_account
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,7 +19,7 @@ func TestAccountDemoSecondaryActions(t *testing.T) {
 			ran++
 			e := Entries()[tcIndex(tc.name)]
 			var logs []string
-			tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+			tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 			tt.Advance(2 * time.Second)
 			if err := tt.Click(tc.action); err != nil {
 				t.Fatal(err)
@@ -48,7 +47,7 @@ func TestAccountDemoTextEdits(t *testing.T) {
 			ran++
 			e := Entries()[tcIndex(tc.name)]
 			var logs []string
-			tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+			tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 			tt.Advance(2 * time.Second)
 			if err := tt.Click(tc.label); err != nil {
 				t.Fatal(err)
@@ -93,7 +92,7 @@ func TestAccountDemosLog(t *testing.T) {
 		"Providers":       {press("GitHub"), "provider GitHub"},
 		"MagicLink":       {press("Resend"), "resent 1"},
 		"TwoFactor":       {press("Verify"), "verified"},
-		"BackupCodes":     {press("7KQ2-M9XD"), "copied 0"},
+		"BackupCodes":     {press("7KQ2-M9XD"), "copied c1"},
 		"Passkey":         {press("Add passkey"), "added true"},
 		"Sessions":        {press("Sign out iPad Air"), "sessions 3"},
 		"DevicesList":     {press("Remove Pixel 8"), "devices 3"},
@@ -102,7 +101,7 @@ func TestAccountDemosLog(t *testing.T) {
 		"ChangeEmail":     {press("Verify"), "verify"},
 		"ChangePassword":  {press("Update password"), "changed"},
 		"APIKeys":         {press("Revoke Staging"), "revoked 2"},
-		"PlanCard":        {press("Change plan"), "change true"},
+		"PlanCard":        {press("Change plan"), "change"},
 		"InvoiceList":     {press("Download INV-2026-010"), "downloaded INV-2026-010"},
 	}
 	quiet := map[string]bool{"SecurityScore": true, "Usage": true}
@@ -121,7 +120,7 @@ func TestAccountDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -150,7 +149,7 @@ func TestAccountDemoEventsMatch(t *testing.T) {
 			ran++
 			e := Entries()[tcIndex(tc.name)]
 			var logs []string
-			tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+			tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 			tt.Advance(2 * time.Second)
 			if err := tt.Click(tc.action); err != nil {
 				t.Fatal(err)

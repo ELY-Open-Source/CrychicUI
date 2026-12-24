@@ -1,5 +1,3 @@
-//go:build demos_marketing
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -63,7 +62,7 @@ func TestMarketing2DemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 900)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 900)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -93,7 +92,7 @@ func TestMarketing2SecondaryLogs(t *testing.T) {
 				continue
 			}
 			var logs []string
-			tt := ui.NewTester(func(ctx *ui.Context) { e.Demo(ctx, func(s string) { logs = append(logs, s) }) }, 900, 900)
+			tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 900)
 			tt.Advance(2 * time.Second)
 			for _, p := range c.press {
 				if err := tt.Click(p); err != nil {

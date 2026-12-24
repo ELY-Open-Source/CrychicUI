@@ -4,78 +4,81 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SortBarOptions word the bar; Count takes the product count.
 type SortBarOptions struct{ Count, Sort string }
 
+var (
+	sortBase = s.Of(row, s.Gap(6), s.Padding(6, 10))
+	sortItem = s.Of(row, s.Gap(8), s.Padding(6, 8))
+)
+
 // SortBar shows the count and a sort menu; cue Select.
-func SortBar(c *ui.Context, count int, sort *string, choices []string, o SortBarOptions) ui.Element {
-	if count < 0 || sort == nil || len(choices) == 0 {
-		panic("shop: SortBar needs a count and choices")
-	}
-	for i, ch := range choices {
-		if ch == "" || slices.Index(choices, ch) != i {
-			panic(fmt.Sprintf("shop: SortBar choice %q must be unique text", ch))
-		}
-	}
-	if !slices.Contains(choices, *sort) {
-		panic(fmt.Sprintf("shop: SortBar sort %q is not a choice", *sort))
+func SortBar[V ui.ListValue[string]](count func() int, sort *ui.Signal[string], choices V, o SortBarOptions) ui.Element {
+	const text = "shop: SortBar needs a count and choices"
+	read := kit.List[string](choices)
+	if count == nil || sort == nil || read == nil {
+		panic(text)
 	}
 	def(&o.Count, "%d products")
 	def(&o.Sort, "Sort by")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(0, 0, t.Space(2), 0).
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		kit.Numeric(c, fmt.Sprintf(o.Count, count)).Bold().Grow(1).MinWidth(0).SingleLine().
-			ContentTransition(ui.ContentTransition{Numeric: true})
-		trigger := kit.Press(ui.ButtonBase(c).Label(o.Sort).Row().Gap(t.Space(1.5)).AlignItems(ui.Center).
-			Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Border(1, t.Border).Expanded(*open))
-		trigger.Background(trigger.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || trigger.Hovered())), ui.Snappy))
-		trigger.Children(func() {
-			ui.Icon(c, icon.Must("arrow-down-wide-narrow")).Size(16, 16).TextColor(t.TextMuted)
-			kit.Muted(c, o.Sort).FontSize(t.Rem(0.85)).Shrink(0)
-			ui.Text(c, *sort).FontSize(t.Rem(0.85)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{})
-			chev := ui.Icon(c, icon.Must("chevron-down")).Size(16, 16).TextColor(t.TextMuted)
-			chev.Rotate(180 * chev.AnimateTo("turn", unit(*open), ui.Snappy))
-		})
-		if trigger.Clicked() {
-			*open = !*open
+	n := valid(count, func(v int) {
+		if v < 0 {
+			panic(text)
 		}
-		ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1), 0, 0, 0).MinWidth(t.Space(44)).Padding(t.Space(1)).Gap(t.Space(0.5)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(0.5, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			ui.Scroll(c).FillWidth().MaxHeight(t.Space(72)).Gap(t.Space(0.5)).Children(func() {
-				for i, ch := range choices {
-					c.Key(ch)
-					on := ch == *sort
-					item := kit.Press(ui.ButtonBase(c).Label(ch).FillWidth().Row().Gap(t.Space(2)).AlignItems(ui.Center).
-						Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Checked(on))
-					item.Background(item.AnimateColor("bg", t.SurfaceHover.Alpha(unit(item.Hovered())), ui.Snappy))
-					item.Children(func() {
-						ui.Text(c, ch).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-						ui.Icon(c, icon.Must("check")).Size(14, 14).TextColor(t.Accent).Opacity(unit(on))
-					})
-					if item.Clicked() {
-						*open = false
-						if !on {
-							*sort = ch
-							root.SetChanged()
-							sound.Play(sound.Select)
-							kit.Log("SortBar", "selected", "index", i)
+	})
+	list := listed(read, func(ch string) string { return ch }, fmt.Sprintf("shop: SortBar %q", o.Sort), func(all []string) {
+		if len(all) == 0 {
+			panic(text)
+		}
+		for i, ch := range all {
+			if ch == "" || slices.Index(all, ch) != i {
+				panic(fmt.Sprintf("shop: SortBar choice %q must be unique text", ch))
+			}
+		}
+		if !slices.Contains(all, sort.Get()) {
+			panic(fmt.Sprintf("shop: SortBar sort %q is not a choice", sort.Get()))
+		}
+	})
+	ui.Effect(func() { list.all.Get() }) // a closed menu checks its choices too
+	open := ui.NewSignal(false)
+	root := ui.Row().BaseStyle(row, s.Gap(8), s.Padding(0, 0, 8, 0)).Style(filled, below).Role(ui.RoleGroup)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		kit.Numeric(func() string { return fmt.Sprintf(o.Count, n()) }).Style(bold, rest, s.SingleLine(true))
+		trigger := kit.Press(ui.ButtonBase().BaseStyle(sortBase).Label(o.Sort).Style(kept, round(), edge, plain,
+			s.When(open, s.Background(s.Palette.SurfaceHover))))
+		trigger.OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
+			glyph("arrow-down-wide-narrow", 16).Style(muted)
+			kit.Muted(o.Sort).Style(size(0.85), kept)
+			ui.Text(sort).ContentTransition(ui.ContentTransition{}).Style(size(0.85), bold, kept)
+			glyph("chevron-down", 16).Style(muted, eased, s.When(open, s.Rotate(180)))
+		})
+		ui.PopoverBase(trigger, open, func(p ui.Element) {
+			panel(p.Label(o.Sort), 0, s.MinWidth(176), s.Padding(4), s.Gap(2))
+			ui.ScrollView().BaseStyle(s.Overflow(s.Scroll), s.MaxHeight(288), s.Gap(2)).Style(filled).Children(func() {
+				list.each(func(ch string, _ func() string) {
+					on := func() bool { return sort.Get() == ch }
+					item := kit.Press(ui.ButtonBase().BaseStyle(sortItem).Label(ch).Checked(on).Style(filled, kept, round(), plain))
+					item.OnClick(func() {
+						open.Set(false)
+						if sort.Peek() == ch {
+							return
 						}
-					}
-				}
+						sort.Set(ch)
+						root.SetChanged()
+						sound.Play(sound.Select)
+						kit.Log("SortBar", "selected", "index", list.at(ch))
+					}).Children(func() {
+						ui.Text(ch).Style(size(0.85), rest, s.SingleLine(true))
+						glyph("check", 14).Style(s.TextColor(s.Palette.Accent), s.Opacity(func() float32 { return unit(on()) }))
+					})
+				})
 			})
 		})
 	})
-	return root
 }

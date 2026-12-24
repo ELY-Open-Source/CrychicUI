@@ -4,11 +4,13 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+var modeLook = s.Of(pill, quiet, hoverable, s.Checked(s.TextColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.12))))
 
 // Repeat is a player's repeat mode.
 type Repeat uint8
@@ -23,67 +25,55 @@ const (
 // PlayerControlsOptions tune a PlayerControls.
 type PlayerControlsOptions struct {
 	Previous, Next, Shuffle, Repeat, Play string
+	// OnPrevious and OnNext run as the user skips.
+	OnPrevious, OnNext func()
 }
 
 // PlayerControls has previous, play, next, shuffle and repeat.
-func PlayerControls(c *ui.Context, label string, playing, shuffle *bool, repeat *Repeat, o PlayerControlsOptions) (root, prev, next ui.Element) {
-	if label == "" || playing == nil || shuffle == nil || repeat == nil || *repeat >= repeatCount {
-		panic(fmt.Sprintf("media: PlayerControls %q needs a label and play, shuffle and repeat state", label))
+func PlayerControls(label string, playing, shuffle *ui.Signal[bool], repeat *ui.Signal[Repeat], o PlayerControlsOptions) ui.Element {
+	bad := fmt.Sprintf("media: PlayerControls %q needs a label and play, shuffle and repeat state", label)
+	if label == "" || playing == nil || shuffle == nil || repeat == nil {
+		panic(bad)
 	}
+	needs(func() bool { return repeat.Get() < repeatCount }, bad)
 	def(&o.Previous, "Previous")
 	def(&o.Next, "Next")
 	def(&o.Shuffle, "Shuffle")
 	def(&o.Repeat, "Repeat")
 	def(&o.Play, "Play")
-	t := c.Theme()
-	root = ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Label(label)
-	mode := func(name string) ui.Element {
-		return kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(9), t.Space(9)).Shrink(0).Center().Radius(999))
-	}
-	var sh, rp ui.Element
-	root.Children(func() {
-		sh = mode(o.Shuffle)
-		prev = round(c, o.Previous, "skip-back", t.Space(9))
-		if button.PlayButton(c, playing, button.PlayButtonOptions{Label: o.Play}).AlignSelf(ui.Center).Changed() {
+	root := group(ui.Row(), label).Style(s.Gap(kit.Space(2)))
+	mode := func(name string, on func() bool, icon func() string, flip func()) {
+		b := kit.Press(ui.ButtonBase().BaseStyle(center, s.Size(36, 36)).Label(name).Tooltip(name)).Checked(on).Style(modeLook)
+		b.OnClick(func() {
+			flip()
 			root.SetChanged()
-		}
-		next = round(c, o.Next, "skip-forward", t.Space(9))
-		rp = mode(o.Repeat)
+			sound.Play(sound.Toggle)
+		}).Children(func() { swapping(icon) })
+	}
+	skip := func(name, icon, event string, fn func()) {
+		kit.OnClick(round(name, kit.Space(9), fixed(icon)), sound.Toggle, func() {
+			kit.Log("PlayerControls", event)
+			if fn != nil {
+				fn()
+			}
+		})
+	}
+	return root.Children(func() {
+		mode(o.Shuffle, shuffle.Get, fixed("shuffle"), func() {
+			shuffle.Set(!shuffle.Peek())
+			kit.Log("PlayerControls", "shuffle", "on", shuffle.Peek())
+		})
+		skip(o.Previous, "skip-back", "previous", o.OnPrevious)
+		button.PlayButton(playing, button.PlayButtonOptions{Label: o.Play}).Style(s.AlignSelf(s.Center)).OnChange(func() { root.SetChanged() })
+		skip(o.Next, "skip-forward", "next", o.OnNext)
+		mode(o.Repeat, func() bool { return repeat.Get() != RepeatOff }, func() string {
+			if repeat.Get() == RepeatOne {
+				return "repeat-1"
+			}
+			return "repeat"
+		}, func() {
+			repeat.Set((repeat.Peek() + 1) % repeatCount)
+			kit.Log("PlayerControls", "repeat", "mode", int(repeat.Peek()))
+		})
 	})
-	if sh.Clicked() {
-		*shuffle = !*shuffle
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("PlayerControls", "shuffle", "on", *shuffle)
-	}
-	if rp.Clicked() {
-		*repeat = (*repeat + 1) % repeatCount
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("PlayerControls", "repeat", "mode", int(*repeat))
-	}
-	for _, s := range []string{"previous", "next"} {
-		b := prev
-		if s == "next" {
-			b = next
-		}
-		if kit.Clicked(b, sound.Toggle) {
-			kit.Log("PlayerControls", s)
-		}
-	}
-	style := func(b ui.Element, on bool, glyph string) {
-		fg, bg := t.TextMuted, t.SurfaceHover.Alpha(unit(b.Hovered()))
-		if on {
-			fg, bg = t.Accent, t.Accent.Alpha(0.12)
-		}
-		b.Checked(on).TextColor(b.AnimateColor("fg", fg, ui.Snappy)).Background(b.AnimateColor("bg", bg, ui.Snappy)).
-			Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{}) })
-	}
-	style(sh, *shuffle, "shuffle")
-	if *repeat == RepeatOne {
-		style(rp, true, "repeat-1")
-	} else {
-		style(rp, *repeat == RepeatAll, "repeat")
-	}
-	return root, prev, next
 }

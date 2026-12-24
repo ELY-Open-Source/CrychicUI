@@ -3,14 +3,14 @@ package dashboard
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ScoreGoal is one scorecard goal.
 type ScoreGoal struct {
-	Label           string
+	ID, Label       string
 	Current, Target float64
 }
 
@@ -18,56 +18,58 @@ type ScoreGoal struct {
 type ScorecardOptions struct{ Title, Met, Behind, Count, Of string }
 
 // Scorecard lists goals with progress and a status per row.
-func Scorecard(c *ui.Context, goals []ScoreGoal, o ScorecardOptions) ui.Element {
-	if len(goals) == 0 {
-		panic("dashboard: Scorecard needs goals")
-	}
-	names, met := make([]string, len(goals)), 0
-	for i, goal := range goals {
-		if goal.Current < 0 || goal.Target <= 0 || !finite(goal.Current) || !finite(goal.Target) || !finite(goal.Current/goal.Target) {
-			panic(fmt.Sprintf("dashboard: Scorecard goal %q needs current of zero or more and a positive target", goal.Label))
-		}
-		names[i] = goal.Label
-		if goal.Current >= goal.Target {
-			met++
-		}
-	}
-	unique("Scorecard", names)
+func Scorecard[V ui.ListValue[ScoreGoal]](goals V, o ScorecardOptions) ui.Element {
 	def(&o.Title, "Scorecard")
 	def(&o.Met, "Met")
 	def(&o.Behind, "Behind")
 	def(&o.Count, "%d of %d met")
 	def(&o.Of, "%s of %s")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "clipboard-check", o.Title, func() {
-			kit.Chip(c, fmt.Sprintf(o.Count, met, len(goals)), t.Success.Mix(t.Warning, unit(met < len(goals))))
-		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, goal := range goals {
-				c.Key(goal.Label)
-				done := goal.Current >= goal.Target
-				text, ink, glyph := o.Behind, t.Warning, "circle-alert"
-				if done {
-					text, ink, glyph = o.Met, t.Success, "circle-check"
-				}
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(goals)-1)))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(16, 16).Shrink(0).TextColor(ink)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, goal.Label).Bold().FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							kit.Muted(c, fmt.Sprintf(o.Of, number(c, goal.Current), number(c, goal.Target))).FontSize(t.Rem(0.75)).Shrink(0)
-						})
-						progress(c, min(1, goal.Current/goal.Target), ink)
-					})
-					kit.Chip(c, text, ink)
-				})
+	list := listed(items[ScoreGoal](goals), func(g ScoreGoal) string { return g.ID }, fmt.Sprintf("dashboard: Scorecard %q", o.Title), func(all []ScoreGoal) {
+		if len(all) == 0 {
+			panic("dashboard: Scorecard needs goals")
+		}
+		for _, g := range all {
+			if g.Current < 0 || g.Target <= 0 || !finite(g.Current) || !finite(g.Target) || !finite(g.Current/g.Target) {
+				panic(fmt.Sprintf("dashboard: Scorecard goal %q needs current of zero or more and a positive target", g.Label))
 			}
+		}
+		unique("Scorecard", column(all, func(g ScoreGoal) string { return g.Label }))
+	})
+	met := ui.NewMemo(func() int {
+		n := 0
+		for _, g := range list.all.Get() {
+			if g.Current >= g.Target {
+				n++
+			}
+		}
+		return n
+	})
+	number := numbers()
+	return card().Children(func() {
+		kit.CardHead("clipboard-check", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Count, met.Get(), len(list.all.Get())) },
+				either(func() bool { return met.Get() < len(list.all.Get()) }, s.Palette.Warning, s.Palette.Success))
+		})
+		stack(s.Padding(4, 12, 8, 12)).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, goal func() ScoreGoal, place func() int) {
+				label := func() string { return goal().Label }
+				done := func() bool { return goal().Current >= goal().Target }
+				ink := either(done, s.Palette.Success, s.Palette.Warning)
+				row := ui.Box().BaseStyle(eventBase).Style(filled, ruled(func() bool { return place() < list.last() }))
+				arrive(row).Children(func() {
+					glyph(either(done, "circle-check", "circle-alert"), 16).Style(s.TextColor(ink))
+					ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+						line().Children(func() {
+							ui.Text(label).Style(rem(0.85), bold, restLine)
+							kit.Muted(func() string { return fmt.Sprintf(o.Of, number(goal().Current), number(goal().Target)) }).
+								Style(rem(0.75), kept)
+						})
+						progress(label, func() float64 { return min(1, goal().Current/goal().Target) }, ui.AnimateColorTo(ink, ui.Snappy))
+					})
+					kit.Chip(either(done, o.Met, o.Behind), ink)
+				})
+			})
 		})
 	})
-	return root
 }

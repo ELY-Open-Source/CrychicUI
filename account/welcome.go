@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,13 +19,19 @@ type Slide struct {
 type WelcomeOptions struct{ Next, Start, Skip, Done, DoneNote string }
 
 // Welcome steps through slides, then shows done; cue Tap.
-func Welcome(c *ui.Context, slides []Slide, page *int, o WelcomeOptions) ui.Element {
-	if len(slides) == 0 || page == nil || *page < 0 || *page > len(slides) {
-		panic("account: Welcome needs slides and a page within them")
+func Welcome(slides []Slide, page *ui.Signal[int], o WelcomeOptions) ui.Element {
+	const bad = "account: Welcome needs slides and a page within them"
+	if len(slides) == 0 || page == nil {
+		panic(bad)
 	}
-	for i, s := range slides {
-		if s.Icon == "" || s.Title == "" || s.Text == "" {
-			panic(fmt.Sprintf("account: Welcome slide %d %q needs an icon, title and text", i, s.Title))
+	ui.Effect(func() {
+		if at := page.Get(); at < 0 || at > len(slides) {
+			panic(bad)
+		}
+	})
+	for i, it := range slides {
+		if it.Icon == "" || it.Title == "" || it.Text == "" {
+			panic(fmt.Sprintf("account: Welcome slide %d %q needs an icon, title and text", i, it.Title))
 		}
 	}
 	def(&o.Next, "Next")
@@ -32,58 +39,53 @@ func Welcome(c *ui.Context, slides []Slide, page *int, o WelcomeOptions) ui.Elem
 	def(&o.Skip, "Skip")
 	def(&o.Done, "Welcome aboard")
 	def(&o.DoneNote, "Your workspace is ready.")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(6), t.Space(5), t.Space(5), t.Space(5)).AlignItems(ui.Center)
-	root.Children(func() {
-		mark, title, text, ink := "party-popper", o.Done, o.DoneNote, t.Success
-		if *page < len(slides) {
-			s := slides[*page]
-			mark, title, text, ink = s.Icon, s.Title, s.Text, t.Accent
-		}
-		c.Key(*page)
-		face := ui.Column(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center)
-		kit.Arrive(face, ui.Pose{X: t.Space(6), Fade: 1}, 0).Children(func() {
-			halo := ui.Box(c).Size(t.Space(18), t.Space(18)).Center().Radius(999).Background(ink.Alpha(0.1)).TextColor(ink)
-			kit.Arrive(halo, ui.Pose{Scale: 0.6, Rotate: -10}, 80*time.Millisecond).Children(func() { glyph(c, mark, 32) })
-			ui.Text(c, title).FontSize(t.Rem(1.15)).Bold().Wrap().TextAlign(ui.Center)
-			kit.Muted(c, text).FontSize(t.Rem(0.85)).Wrap().TextAlign(ui.Center).MaxWidth(t.Space(80))
+	root := card(s.Align(s.Center), s.Gap(16), s.Padding(24, 20, 20, 20))
+	return root.Children(func() {
+		ui.DynamicOn(page.Get, func(at int) {
+			it, ink := Slide{"party-popper", o.Done, o.DoneNote}, s.Palette.Success
+			if at < len(slides) {
+				it, ink = slides[at], s.Palette.Accent
+			}
+			face := ui.Column().BaseStyle(s.Gap(12), s.Align(s.Center)).Style(filled)
+			kit.Arrive(face, kit.From{X: 24, Fade: 1}, 0).Children(func() {
+				kit.Arrive(disc(18, 0.1, ink), kit.From{Scale: 0.6}, 80*time.Millisecond).Children(func() { glyph(it.Icon, 32) })
+				ui.Text(it.Title).Style(size(1.15), bold, center)
+				kit.Muted(it.Text).BaseStyle(s.MaxWidth(320)).Style(muted, size(0.85), center)
+			})
 		})
-		c.Key("dots")
-		ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+			short, long := kit.Space(2), kit.Space(6)
 			for i := range slides {
-				d := ui.Box(c).Height(t.Space(2)).Radius(999)
-				d.Width(d.AnimateTo("w", t.Space(2)+t.Space(4)*unit(i == *page), ui.Snappy))
-				d.Background(d.AnimateColor("ink", t.Border.Mix(t.Accent, unit(i <= *page)), ui.Snappy))
+				ui.Box().BaseStyle(s.Height(8)).Style(pill, s.Background(s.Palette.Border),
+					ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Size: true}),
+					s.When(func() bool { return i <= page.Get() }, s.Background(s.Palette.Accent)),
+					s.Width(func() float32 {
+						if i == page.Get() {
+							return long()
+						}
+						return short()
+					}))
 			}
 		})
-		if *page == len(slides) {
-			return
-		}
-		c.Key("actions")
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			last := *page == len(slides)-1
-			if !last {
-				skip := outline(c, o.Skip, o.Skip, "", t.TextMuted)
-				if skip.Clicked() {
-					*page = len(slides)
-					root.SetChanged()
-					sound.Play(sound.Tap)
-					kit.Log("Welcome", "skipped")
-				}
-			}
-			label, arrow := o.Next, "arrow-right"
-			if last {
-				label, arrow = o.Start, "rocket"
-			}
-			c.Key("next")
-			next := primary(c, label, arrow).Grow(1)
-			if next.Clicked() {
-				*page++
+		ui.Show(func() bool { return page.Get() < len(slides) }, func() {
+			last := func() bool { return page.Get() >= len(slides)-1 }
+			turn := func(to int) {
+				page.Set(to)
 				root.SetChanged()
 				sound.Play(sound.Tap)
-				kit.Log("Welcome", "page", "index", *page)
 			}
+			ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+				ui.Show(last, nil, func() {
+					outline(o.Skip, o.Skip, "", s.Palette.TextMuted).OnClick(func() {
+						turn(len(slides))
+						kit.Log("Welcome", "skipped")
+					})
+				})
+				primary(pick(last, o.Start, o.Next), pick(last, "rocket", "arrow-right")).Style(s.Grow(1)).OnClick(func() {
+					turn(page.Peek() + 1)
+					kit.Log("Welcome", "page", "index", page.Peek())
+				})
+			})
 		})
 	})
-	return root
 }

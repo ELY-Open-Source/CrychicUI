@@ -3,8 +3,8 @@ package schedule
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,16 +19,17 @@ const (
 
 // TimeOffRequest is one leave request; Kind is optional.
 type TimeOffRequest struct {
-	Name, Kind, Range string
-	Status            TimeOffStatus
+	ID, Name, Kind, Range string
+	Status                TimeOffStatus
 }
 
 // TimeOffOptions word the list; Waiting takes a count.
 type TimeOffOptions struct{ Title, Waiting, Pending, Approved, Declined string }
 
 // TimeOff shows requests with status.
-func TimeOff(c *ui.Context, requests []TimeOffRequest, o TimeOffOptions) ui.Element {
-	if len(requests) == 0 {
+func TimeOff[V ui.ListValue[TimeOffRequest]](requests V, o TimeOffOptions) ui.Element {
+	read := kit.List[TimeOffRequest](requests)
+	if read == nil {
 		panic("schedule: TimeOff needs requests")
 	}
 	def(&o.Title, "Time off")
@@ -36,52 +37,59 @@ func TimeOff(c *ui.Context, requests []TimeOffRequest, o TimeOffOptions) ui.Elem
 	def(&o.Pending, "Pending")
 	def(&o.Approved, "Approved")
 	def(&o.Declined, "Declined")
-	t := c.Theme()
-	waiting := 0
-	for _, request := range requests {
-		if request.Name == "" || request.Range == "" || request.Status > Declined {
-			panic(fmt.Sprintf("schedule: TimeOff has an invalid request for %q", request.Name))
+	id := func(r TimeOffRequest) string { return r.ID }
+	all := ui.NewMemoFunc(func() []TimeOffRequest {
+		list := read()
+		if len(list) == 0 {
+			panic("schedule: TimeOff needs requests")
 		}
-		if request.Status == Pending {
-			waiting++
-		}
-	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "plane", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Waiting, waiting), t.Warning) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), 0)
-		list.Children(func() {
-			for i, request := range requests {
-				name, text, ink := "clock", o.Pending, t.Warning
-				switch request.Status {
-				case Approved:
-					name, text, ink = "circle-check", o.Approved, t.Success
-				case Declined:
-					name, text, ink = "circle-x", o.Declined, t.Danger
-				}
-				line := request.Range
-				if request.Kind != "" {
-					line = request.Kind + " · " + request.Range
-				}
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(3))
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(0.6*unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					display.Avatar(c, request.Name, nil).Size(t.Space(8), t.Space(8))
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, request.Name).FontSize(t.Rem(0.85)).Bold().SingleLine().MinWidth(0)
-						kit.Muted(c, line).FontSize(t.Rem(0.7)).SingleLine().MinWidth(0)
-					})
-					chip := ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(2)).Radius(999)
-					chip.Background(chip.AnimateColor("bg", ink.Alpha(0.12), ui.Snappy)).TextColor(chip.AnimateColor("ink", ink, ui.Snappy))
-					chip.Children(func() {
-						c.Key(name)
-						kit.Arrive(glyph(c, name, 12), ui.Pose{Scale: 0.5, Fade: 1}, 0)
-						ui.Text(c, text).FontSize(t.Rem(0.7)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{})
-					})
-				})
+		for _, request := range list {
+			if request.Name == "" || request.Range == "" || request.Status > Declined {
+				panic(fmt.Sprintf("schedule: TimeOff has an invalid request for %q", request.Name))
 			}
+		}
+		kit.Unique(list, id, fmt.Sprintf("schedule: TimeOff %q", o.Title))
+		return list
+	}, nil)
+	waiting := func() (n int) {
+		for _, request := range all.Get() {
+			if request.Status == Pending {
+				n++
+			}
+		}
+		return n
+	}
+	marks := [...]string{Pending: "clock", Approved: "circle-check", Declined: "circle-x"}
+	texts := [...]string{Pending: o.Pending, Approved: o.Approved, Declined: o.Declined}
+	colors := [...]s.Color{Pending: s.Palette.Warning, Approved: s.Palette.Success, Declined: s.Palette.Danger}
+	return card().Children(func() {
+		kit.CardHead("plane", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Waiting, waiting()) }, s.Palette.Warning)
+		})
+		ui.Column().BaseStyle(s.Padding(4, 0)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(all.Get, id, func(_ string, request func() TimeOffRequest) {
+				name := func() string { return request().Name }
+				status := func() TimeOffStatus { return request().Status }
+				arrive(ui.Box().BaseStyle(rowBase).Style(filled, hovering)).Children(func() {
+					face(name)
+					ui.Column().Style(flexible).Children(func() {
+						ui.Text(name).Style(rem(0.85), bold, oneLine)
+						kit.Muted(func() string {
+							if r := request(); r.Kind != "" {
+								return r.Kind + " · " + r.Range
+							}
+							return request().Range
+						}).Style(rem(0.7), oneLine)
+					})
+					badge(func() s.Color { return colors[status()] }, func() {
+						ui.DynamicOn(status, func(v TimeOffStatus) {
+							kit.Arrive(glyph(marks[v], 12), kit.From{Scale: 0.5, Fade: 1}, 0)
+						})
+						ui.Text(func() string { return texts[status()] }).ContentTransition(ui.ContentTransition{}).Style(rem(0.7), bold, kept)
+					}).Style(eased)
+				})
+			})
 		})
 	})
-	return root
 }

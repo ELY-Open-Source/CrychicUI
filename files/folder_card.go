@@ -3,52 +3,51 @@ package files
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FolderCardOptions word the item count, "%d" taking it.
 type FolderCardOptions struct{ Item, Items string }
 
+var folderLook = s.Of(filled, s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background),
+	s.Hover(s.Background(s.Palette.SurfaceHover)), s.Checked(s.BorderColor(s.Palette.Warning)))
+
 // FolderCard opens a folder showing its item count; cue Open.
-func FolderCard(c *ui.Context, name string, count int, opened *bool, o FolderCardOptions) ui.Element {
-	if name == "" || count < 0 || opened == nil {
-		panic(fmt.Sprintf("files: FolderCard %q needs a name, count and state", name))
+func FolderCard[N ui.FloatValue](name string, count N, opened *ui.Signal[bool], o FolderCardOptions) ui.Element {
+	bad := fmt.Sprintf("files: FolderCard %q needs a name, count and state", name)
+	if name == "" || kit.IsNil(count) || opened == nil {
+		panic(bad)
 	}
+	n := checked(number(count), func(v float64) bool { return v >= 0 }, bad)
 	def(&o.Item, "%d item")
 	def(&o.Items, "%d items")
-	format := o.Items
-	if count == 1 {
-		format = o.Item
-	}
-	t := c.Theme()
-	root := kit.Lift(kit.Press(ui.ButtonBase(c).Label(name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(3)).Radius(t.Radius).Checked(*opened)))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Background(root.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(root.Hovered())), ui.Snappy))
-	root.Border(1, root.AnimateColor("line", t.Border.Mix(t.Warning, unit(*opened)), ui.Snappy))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			glyph := "folder"
-			if *opened {
-				glyph = "folder-open"
-			}
-			ui.Box(c).Size(t.Space(11), t.Space(11)).Shrink(0).Center().Radius(t.Radius).Background(t.Warning.Alpha(0.14)).TextColor(t.Warning).
-				Children(func() { ui.Icon(c, icon.Must(glyph)).Size(22, 22).ContentTransition(ui.ContentTransition{}) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, name).Bold().FillWidth().SingleLine()
-				kit.Muted(c, fmt.Sprintf(format, count)).FontSize(t.Rem(0.8))
-			})
-			ch := ui.Icon(c, icon.Must("chevron-right")).Size(16, 16).TextColor(t.TextMuted)
-			ch.Translate(ch.AnimateTo("nudge", t.Space(1)*unit(root.Hovered()), ui.Snappy), 0)
+	root := ui.ButtonBase().Label(name).Checked(opened).Group().BaseStyle(line, s.Gap(12), s.Padding(12)).Style(folderLook, s.Radius(kit.Radius(1)))
+	pick(root, root, opened, true, sound.Open, func() { kit.Log("FolderCard", "opened", "items", int(n.Peek())) })
+	return kit.Arrive(kit.Lift(kit.Press(root)), kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(center, s.Size(44, 44)).Style(s.Radius(kit.Radius(1)), s.Background(s.Palette.Warning.Alpha(0.14)), s.TextColor(s.Palette.Warning)).
+			Children(func() { swap(folderGlyph(opened.Get), 22) })
+		ui.Column().BaseStyle(s.Gap(2)).Style(grown).Children(func() {
+			ui.Text(name).Style(bold, filled, single)
+			muted(func() string {
+				if n.Get() == 1 {
+					return fmt.Sprintf(o.Item, 1)
+				}
+				return fmt.Sprintf(o.Items, int(n.Get()))
+			}, 0.8)
 		})
+		mark("chevron-right", 16, snappy, s.TextColor(s.Palette.TextMuted), s.GroupHover(s.X(4)))
 	})
-	if root.Clicked() && !*opened {
-		*opened = true
-		root.SetChanged()
-		sound.Play(sound.Open)
-		kit.Log("FolderCard", "opened", "items", count)
+}
+
+// folderGlyph is a folder, open while on.
+func folderGlyph(on func() bool) func() string {
+	return func() string {
+		if on() {
+			return "folder-open"
+		}
+		return "folder"
 	}
-	return root
 }

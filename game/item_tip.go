@@ -4,12 +4,13 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Stat is one stat; Delta compares with worn gear.
 type Stat struct {
-	Name         string
+	ID, Name     string
 	Value, Delta int
 }
 
@@ -28,63 +29,69 @@ type ItemTipOptions struct {
 }
 
 // ItemTip is an item card with its stats.
-func ItemTip(c *ui.Context, it ItemDetail, o ItemTipOptions) ui.Element {
-	if it.Name == "" || it.Icon == "" || it.Kind == "" || it.Level < 0 {
-		panic(fmt.Sprintf("game: ItemTip %q needs a name, icon, kind and a level of at least 0", it.Name))
+func ItemTip(item func() ItemDetail, o ItemTipOptions) ui.Element {
+	const bad = "game: ItemTip %q needs a name, icon, kind and a level of at least 0"
+	if item == nil {
+		panic(fmt.Sprintf(bad, ""))
 	}
-	validRarity("ItemTip", it.Name, it.Rarity)
-	names := make([]string, len(it.Stats))
-	for i, s := range it.Stats {
-		names[i] = s.Name
-	}
-	if len(names) > 0 {
-		unique("ItemTip", names)
-	}
+	id := func(k Stat) string { return k.ID }
+	now := ui.NewMemoFunc(func() ItemDetail {
+		it := item()
+		if it.Name == "" || it.Icon == "" || it.Kind == "" || it.Level < 0 {
+			panic(fmt.Sprintf(bad, it.Name))
+		}
+		validRarity("ItemTip", it.Name, it.Rarity)
+		unique("ItemTip", names(it.Stats, func(k Stat) string { return k.Name }))
+		kit.Unique(it.Stats, id, fmt.Sprintf("game: ItemTip %q", it.Name))
+		return it
+	}, nil)
 	def(&o.Level, "Requires level %d")
 	for i, name := range [...]string{"Common", "Uncommon", "Rare", "Epic", "Legendary"} {
 		def(&o.Rarities[i], name)
 	}
-	t := c.Theme()
-	ink := rarityInk(t, it.Rarity)
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Border(1, ink.Alpha(0.55)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			kit.Arrive(tile(c, it.Icon, ink, t.Space(12)), ui.Pose{Scale: 0.7, Rotate: -10, Fade: 1}, 0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, it.Name).FontSize(t.Rem(0.95)).Bold().TextColor(ink).FillWidth().Wrap()
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, o.Rarities[it.Rarity]).FontSize(t.Rem(0.72)).Bold().TextColor(ink).Shrink(0)
-					ui.Box(c).Size(t.Space(0.75), t.Space(0.75)).Shrink(0).Radius(999).Background(t.TextMuted.Alpha(0.6))
-					kit.Muted(c, it.Kind).FontSize(t.Rem(0.72)).MinWidth(0).SingleLine()
+	of := rarityInks()
+	ink := func() s.Color { return of(now.Get().Rarity) }
+	name := func() string { return now.Get().Name }
+	root := card(s.Gap(12), s.Padding(16)).Style(s.BorderColor(func() s.Color { return ink().Alpha(0.55) })).
+		Role(ui.RoleGroup).Label(name)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Children(func() {
+			turnIn(tile(func() string { return now.Get().Icon }, ink, 12), 0.7, -10, 0)
+			ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+				ui.Text(name).Style(rem(0.95), bold, filled, s.TextColor(ink))
+				ui.Box().BaseStyle(across, s.Gap(6)).Children(func() {
+					ui.Text(func() string { return o.Rarities[now.Get().Rarity] }).Style(rem(0.72), bold, kept, s.TextColor(ink))
+					ui.Box().BaseStyle(s.Size(3)).Style(kept, pill, s.Background(s.Palette.TextMuted.Alpha(0.6)))
+					kit.Muted(func() string { return now.Get().Kind }).Style(rem(0.72), s.MinWidth(0), s.SingleLine(true))
 				})
 			})
 		})
-		if len(it.Stats) > 0 {
-			list := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2.5), 0).BorderWidth(1, 0, 1, 0).BorderColor(t.Border)
-			list.Children(func() {
-				for i, s := range it.Stats {
-					c.Key(s.Name)
-					row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-					kit.Stagger(c, list, row, i).Children(func() {
-						kit.Muted(c, s.Name).FontSize(t.Rem(0.78)).Grow(1).MinWidth(0).SingleLine()
-						kit.Numeric(c, fmt.Sprint(s.Value)).FontSize(t.Rem(0.82)).Bold().Shrink(0)
-						if s.Delta != 0 {
-							tone := t.Success
-							if s.Delta < 0 {
-								tone = t.Danger
-							}
-							kit.Chip(c, fmt.Sprintf("%+d", s.Delta), tone)
-						}
+		ui.Show(func() bool { return len(now.Get().Stats) > 0 }, func() {
+			ui.Column().BaseStyle(s.Gap(4), s.Padding(10, 0)).Style(filled, s.BorderWidth(1, 0, 1, 0), s.BorderColor(s.Palette.Border)).
+				Children(func() {
+					arrive := kit.Stagger()
+					rows(func() []Stat { return now.Get().Stats }, id, func(_ string, _ func() int, stat func() Stat) {
+						arrive(tipStat(stat))
 					})
-				}
-			})
-		}
-		if it.Text != "" {
-			kit.Muted(c, it.Text).FontSize(t.Rem(0.78)).FillWidth().Wrap()
-		}
-		if it.Level > 0 {
-			kit.Muted(c, fmt.Sprintf(o.Level, it.Level)).FontSize(t.Rem(0.7)).Bold()
-		}
+				})
+		})
+		ui.Show(func() bool { return now.Get().Text != "" }, func() {
+			kit.Muted(func() string { return now.Get().Text }).Style(rem(0.78), filled)
+		})
+		ui.Show(func() bool { return now.Get().Level > 0 }, func() {
+			kit.Muted(func() string { return fmt.Sprintf(o.Level, now.Get().Level) }).Style(rem(0.7), bold)
+		})
 	})
-	return root
+}
+
+// tipStat is a stat with its change, if any.
+func tipStat(stat func() Stat) ui.Element {
+	return ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+		kit.Muted(func() string { return stat().Name }).Style(rem(0.78), restLine)
+		kit.Numeric(func() string { return fmt.Sprint(stat().Value) }).Style(rem(0.82), bold, kept)
+		ui.Show(func() bool { return stat().Delta != 0 }, func() {
+			kit.Chip(func() string { return fmt.Sprintf("%+d", stat().Delta) },
+				either(func() bool { return stat().Delta < 0 }, s.Palette.Danger, s.Palette.Success))
+		})
+	})
 }

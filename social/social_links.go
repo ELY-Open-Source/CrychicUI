@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,39 +14,42 @@ type SocialLink struct {
 	ID, Name, Icon, URL string
 }
 
+func linkID(l SocialLink) string { return l.ID }
+
 // SocialLinks opens icon links; cue Tap.
-func SocialLinks(c *ui.Context, links []SocialLink, opened *string) ui.Element {
-	if len(links) == 0 || opened == nil {
-		panic("social: SocialLinks needs links and state")
+func SocialLinks[V ui.ListValue[SocialLink]](links V, opened *ui.Signal[string]) ui.Element {
+	const bad = "social: SocialLinks needs links and state"
+	if opened == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(links))
-	for i, link := range links {
-		if link.Name == "" || link.Icon == "" || link.URL == "" {
-			panic(fmt.Sprintf("social: SocialLinks link %q needs a name, icon and URL", link.ID))
-		}
-		ids[i] = link.ID
-	}
-	unique("SocialLinks", ids)
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, link := range links {
-			c.Key(link.ID)
-			b := kit.Press(ui.ButtonBase(c).Label(link.Name).Role(ui.RoleLink).Size(t.Space(10), t.Space(10)).Shrink(0).Radius(999).
-				Tooltip(link.Name).Checked(*opened == link.URL))
-			hover := unit(b.Hovered() || *opened == link.URL)
-			b.Background(b.AnimateColor("bg", t.Background.Mix(t.Accent.Alpha(0.12), hover), ui.Snappy))
-			b.Border(1, b.AnimateColor("line", t.Border.Mix(t.Accent.Alpha(0.6), hover), ui.Snappy))
-			b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Accent, hover), ui.Snappy))
-			kit.Stagger(c, root, b, i).Children(func() { glyph(c, link.Icon, 18) })
-			if b.Clicked() {
-				c.OpenURL(link.URL)
-				*opened = link.URL
-				root.SetChanged()
-				sound.Play(sound.Tap)
-				kit.Log("SocialLinks", "opened", "index", i)
+	all := listed(links, linkID, bad, func(all []SocialLink) {
+		for _, link := range all {
+			if link.Name == "" || link.Icon == "" || link.URL == "" {
+				panic(fmt.Sprintf("social: SocialLinks link %q needs a name, icon and URL", link.ID))
 			}
 		}
+		unique("SocialLinks", column(all, linkID))
 	})
-	return root
+	c, accent := ui.Current(), s.Palette.Accent
+	root := ui.Box().BaseStyle(across, s.Gap(8), s.Wrap(true)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		each(all, func(_ string, at func() spot[SocialLink]) {
+			name := func() string { return at().item.Name }
+			on := func() bool { return opened.Get() == at().item.URL }
+			glow := s.Of(s.Background(accent.Alpha(0.12)), s.BorderColor(accent.Alpha(0.6)), accented)
+			b := ui.ButtonBase().BaseStyle(centered, s.Size(40)).Label(name).Role(ui.RoleLink).Tooltip(name).Checked(on)
+			kit.Press(b.Style(kept, round, edge, muted, s.Background(s.Palette.Background), s.Hover(glow), s.When(on, glow)))
+			arrive(b).Children(func() { glyph(func() string { return at().item.Icon }, 18) })
+			kit.OnClick(b, sound.Tap, func() {
+				now, was := ui.Untrack(at), opened.Peek()
+				c.OpenURL(now.item.URL)
+				opened.Set(now.item.URL)
+				kit.Log("SocialLinks", "opened", "index", now.index)
+				if was != now.item.URL {
+					root.SetChanged()
+				}
+			})
+		})
+	})
 }

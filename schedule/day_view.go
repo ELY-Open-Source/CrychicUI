@@ -5,64 +5,49 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // DayViewOptions word the day; Now overrides the clock.
 type DayViewOptions struct {
-	Now                time.Time
+	Now                func() time.Time
 	Format, Count, One string
 }
 
 // DayView shows hours with events and a moving now line.
-func DayView(c *ui.Context, day time.Time, events []Event, o DayViewOptions) ui.Element {
-	validEvents("DayView", events)
+func DayView[V ui.ListValue[Event]](day func() time.Time, events V, o DayViewOptions) ui.Element {
+	need(day, "DayView", "day")
+	read := followEvents("DayView", events)
 	def(&o.Format, "Monday, January 2")
 	def(&o.Count, "%d events")
 	def(&o.One, "1 event")
-	t := c.Theme()
-	now := o.Now
-	if now.IsZero() {
-		now = c.Now()
-		c.After(now.Truncate(time.Minute).Add(time.Minute).Sub(now))
-	}
-	now = now.In(day.Location())
-	hourH := t.Space(10)
-	count := len(lanesOf(events, day))
-	root := card(c)
-	scroll := ui.Local(root, "scroll", func() *ui.ScrollState {
-		open := firstHour([]time.Time{day}, events)
-		if sameDate(now, day) {
-			open = max(0, float32(now.Hour()-1))
+	now := clock(o.Now, nextMinute)
+	scroll := opened(func() float32 {
+		if at := now().In(day().Location()); sameDate(at, day()) {
+			return max(0, float32(at.Hour()-1))
 		}
-		return &ui.ScrollState{Y: open * hourH}
+		return firstHour([]time.Time{day()}, read())
 	})
-	root.Children(func() {
-		kit.CardHead(c, "calendar-days", day.Format(o.Format), func() {
-			text := fmt.Sprintf(o.Count, count)
-			if count == 1 {
-				text = o.One
-			}
-			kit.Chip(c, text, t.Accent)
+	title := func() string { return day().Format(o.Format) }
+	return card().Children(func() {
+		kit.CardHead("calendar-days", title, func() {
+			kit.Chip(func() string {
+				if n := len(lanesOf(read(), day())); n != 1 {
+					return fmt.Sprintf(o.Count, n)
+				}
+				return o.One
+			}, s.Palette.Accent)
 		})
-		ui.Scroll(c).TrackScroll(*scroll).FillWidth().Height(t.Space(80)).Children(func() {
-			ui.Row(c).FillWidth().Padding(t.Space(1), t.Space(2), t.Space(1), 0).Children(func() {
-				gutter(c, hourH)
-				dayColumn(c, day, events, now, hourH, func(e Event, top, height float32) {
-					b := ui.Column(c).Absolute().Left(t.Space(1)).Right(t.Space(1)).Top(top).Height(height)
-					kit.Arrive(eventBox(c, e, day.Location(), b, false), ui.Pose{X: t.Space(2), Fade: 1}, 0)
+		ui.ScrollView().BaseStyle(s.Overflow(s.Scroll), s.Height(320)).Style(filled, s.Radius(kit.Radius(1))).TrackScroll(scroll).
+			Focusable().FocusRingOffset(-2).Label(title).Children(func() {
+			ui.Box().BaseStyle(across, s.Padding(4, 8, 4, 0)).Style(filled).Children(func() {
+				gutter()
+				dayColumn(day, read, now, func(_ string, e func() Event, top, height func() float32) {
+					b := ui.Column().Style(overlaid, s.Left(kit.Space(1)), s.Right(kit.Space(1)), s.Top(top), s.Height(height))
+					kit.Arrive(eventBox(b, e, func() *time.Location { return day().Location() }), kit.From{X: 8, Fade: 1}, 0)
 				})
 			})
 		})
 	})
-	return root
-}
-
-// lanesOf lists the events that touch day.
-func lanesOf(events []Event, day time.Time) []Event {
-	var out []Event
-	for _, lane := range lanes(events, day, 0) {
-		out = append(out, lane...)
-	}
-	return out
 }

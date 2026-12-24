@@ -2,11 +2,12 @@ package datetime
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,60 +20,76 @@ type DateNavOptions struct {
 }
 
 // DateNav steps a date back, to today, or forward.
-func DateNav(c *ui.Context, day *time.Time, o DateNavOptions) ui.Element {
-	if day == nil || day.IsZero() || o.Unit < UnitDay || o.Unit > UnitYear {
-		panic(fmt.Sprintf("datetime: DateNav needs a day and a known unit, not %d", o.Unit))
+func DateNav(day *ui.Signal[time.Time], o DateNavOptions) ui.Element {
+	bad := fmt.Sprintf("datetime: DateNav needs a day and a known unit, not %d", o.Unit)
+	if day == nil || o.Unit < UnitDay || o.Unit > UnitYear {
+		panic(bad)
 	}
+	always(func() bool { return !day.Get().IsZero() }, says(bad))
 	def(&o.Previous, "Previous")
 	def(&o.Next, "Next")
 	def(&o.Today, "Today")
-	t := c.Theme()
-	loc := locale(c)
-	now := c.Now()
-	shown := *day
-	write := func(skeleton string, x time.Time) string {
-		return i18n.FormatDate(loc, x, i18n.DateOptions{Skeleton: skeleton})
+	c, where, now := ui.Current(), regional(), today()
+	title := func(x time.Time) string {
+		r := where()
+		switch first := x.AddDate(0, 0, -r.weekday(x)); o.Unit {
+		case UnitWeek:
+			return r.write(first, "MMMd") + " – " + r.write(first.AddDate(0, 0, 6), "yMMMd")
+		case UnitMonth:
+			return r.write(x, "yMMMM")
+		case UnitYear:
+			return r.write(x, "y")
+		}
+		return r.write(x, "yMMMEd")
 	}
-	start := shown.AddDate(0, 0, -((int(shown.Weekday()) - int(c.Region().FirstWeekday) + 7) % 7))
-	epoch := time.Date(2000, 1, 2, 0, 0, 0, 0, shown.Location())
-	title, index := write("yMMMEd", shown), days(epoch, shown)
-	switch o.Unit {
-	case UnitWeek:
-		title, index = write("MMMd", start)+" – "+write("yMMMd", start.AddDate(0, 0, 6)), days(epoch, start)/7
-	case UnitMonth:
-		title, index = write("yMMMM", shown), monthIndex(shown)
-	case UnitYear:
-		title, index = write("y", shown), shown.Year()
-	}
-	step := func(n int) time.Time {
+	index := func() int {
+		x := day.Get()
+		epoch := time.Date(2000, 1, 2, 0, 0, 0, 0, x.Location())
 		switch o.Unit {
 		case UnitWeek:
-			return day.AddDate(0, 0, 7*n)
+			// Rounded down, or two weeks around the epoch are one.
+			return int(math.Floor(float64(days(epoch, x.AddDate(0, 0, -where().weekday(x)))) / 7))
 		case UnitMonth:
-			return addMonths(*day, n)
+			return monthIndex(x)
 		case UnitYear:
-			return withYearMonth(*day, day.Year()+n, day.Month())
+			return x.Year()
 		}
-		return day.AddDate(0, 0, n)
+		return days(epoch, x)
 	}
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center)
+	step := func(n int) time.Time {
+		at := day.Peek()
+		switch o.Unit {
+		case UnitWeek:
+			return at.AddDate(0, 0, 7*n)
+		case UnitMonth:
+			return addMonths(at, n)
+		case UnitYear:
+			return withYearMonth(at, at.Year()+n, at.Month())
+		}
+		return at.AddDate(0, 0, n)
+	}
+	root := ui.Row().BaseStyle(line, s.Gap(8)).Style(start)
 	move := func(to time.Time, event string) {
-		*day = to
-		root.SetChanged()
-		kit.Log("DateNav", event)
+		if set(root, day, to) {
+			kit.Log("DateNav", event)
+		}
 	}
 	return root.Children(func() {
-		if button.IconButton(c, o.Previous, "chevron-left").Clicked() {
-			move(step(-1), "previous")
-		}
-		ui.Box(c).MinWidth(t.Space(52)).Center().Children(func() {
-			kit.Slide(c, index, func() { ui.Text(c, title).Bold().SingleLine() })
+		button.IconButton(o.Previous, "chevron-left", func() { move(step(-1), "previous") })
+		ui.Box().BaseStyle(middle, s.MinWidth(208)).Children(func() {
+			kit.Slide(index, func(int) {
+				shown := day.Peek()
+				ui.Text(func() string { return title(shown) }).Style(bold, single)
+			})
 		})
-		if button.IconButton(c, o.Next, "chevron-right").Clicked() {
-			move(step(1), "next")
-		}
-		if button.Outline(c, o.Today).Disabled(sameDay(*day, now)).Clicked() {
-			move(onDay(now, *day), "today")
-		}
+		next := button.IconButton(o.Next, "chevron-right", func() { move(step(1), "next") })
+		var back ui.Element
+		back = button.Outline(o.Today, func() {
+			if back.Focused() {
+				// Today turns off under the focus.
+				next.Focus(ui.FocusOptions{NoRing: !back.FocusVisible()})
+			}
+			move(onDay(c.Now(), day.Peek()), "today")
+		}).Disabled(func() bool { return sameDay(day.Get(), now()) })
 	})
 }

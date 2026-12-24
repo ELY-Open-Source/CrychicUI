@@ -4,81 +4,96 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TrackEvent is one carrier event; Done ones come first.
 type TrackEvent struct {
-	Label, Location string
-	Time            time.Time
-	Done            bool
+	ID, Label, Location string
+	Time                time.Time
+	Done                bool
 }
 
 // TrackingOptions lay out event times.
 type TrackingOptions struct{ Time string }
 
 // Tracking shows carrier events on a rail, latest done ringed.
-func Tracking(c *ui.Context, events []TrackEvent, o TrackingOptions) ui.Element {
-	if len(events) == 0 {
-		panic("shop: Tracking needs events")
-	}
-	current := -1
-	for i, e := range events {
-		if e.Label == "" || e.Location == "" || e.Done && i != current+1 {
-			panic(fmt.Sprintf("shop: Tracking event %q needs text, a location, and done events first", e.Label))
-		}
-		if e.Done {
-			current = i
-		}
+func Tracking[V ui.ListValue[TrackEvent]](events V, o TrackingOptions) ui.Element {
+	const text = "shop: Tracking needs events"
+	read := kit.List[TrackEvent](events)
+	if read == nil {
+		panic(text)
 	}
 	def(&o.Time, "Jan 2, 15:04")
-	t := c.Theme()
-	rail := func(i int) ui.Color {
-		if i <= 0 || i >= len(events) {
-			return t.Border.Alpha(0)
+	list := listed(read, func(e TrackEvent) string { return e.ID }, "shop: Tracking", func(all []TrackEvent) {
+		if len(all) == 0 {
+			panic(text)
 		}
-		return t.Border.Mix(t.Success, unit(events[i].Done))
-	}
-	root := ui.Column(c).FillWidth().Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, e := range events {
-			c.Key(i)
-			on := i == current
-			row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch)
-			kit.Stagger(c, root, row, i).Children(func() {
-				ui.Column(c).Width(t.Space(5)).Shrink(0).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(t.Space(0.5)).Height(t.Space(1.5)).Background(rail(i))
-					dot := ui.Box(c).Size(t.Space(3), t.Space(3)).Shrink(0).Radius(999)
-					switch {
-					case on:
-						dot.Background(t.Accent).Border(t.Space(1)*max(0, dot.AnimateTo("ring", 1, ui.Bouncy)), t.Accent.Alpha(0.25)).
-							Size(t.Space(4), t.Space(4))
-					case e.Done:
-						dot.Background(t.Success)
-					default:
-						dot.Background(t.Background).Border(1, t.Border)
-					}
-					ui.Box(c).Width(t.Space(0.5)).Grow(1).Background(rail(i + 1))
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Padding(t.Space(0.5), 0, t.Space(4), 0).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Start).Children(func() {
-						label := ui.Text(c, e.Label).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
-						if on {
-							label.Bold()
-						} else if !e.Done {
-							label.TextColor(t.TextMuted)
-						}
-						kit.Muted(c, e.Time.Format(o.Time)).FontSize(t.Rem(0.75)).Shrink(0)
-					})
-					ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-						ui.Icon(c, icon.Must("map-pin")).Size(12, 12)
-						ui.Text(c, e.Location).FontSize(t.Rem(0.75)).Shrink(0)
-					})
-				})
-			})
+		for i, e := range all {
+			if e.Label == "" || e.Location == "" || e.Done && i > 0 && !all[i-1].Done {
+				panic(fmt.Sprintf("shop: Tracking event %q needs text, a location, and done events first", e.Label))
+			}
 		}
 	})
-	return root
+	rail := func(at func() int) s.Attr {
+		return s.Background(func() s.Color {
+			all, i := list.all.Get(), at()
+			switch {
+			case i <= 0 || i >= len(all):
+				return s.Palette.Border.Alpha(0)
+			case all[i].Done:
+				return s.Palette.Success
+			}
+			return s.Palette.Border
+		})
+	}
+	return ui.Column().Style(filled).Role(ui.RoleGroup).Children(func() {
+		stagger := kit.Stagger()
+		list.each(func(id string, e func() TrackEvent) {
+			at := list.place(id)
+			after := func() int { return at() + 1 }
+			on := func() bool {
+				all, next := list.all.Get(), after()
+				return e().Done && (next >= len(all) || !all[next].Done)
+			}
+			line := ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(12)).Style(filled)
+			stagger(line).Children(func() {
+				ui.Column().BaseStyle(s.Width(20), s.Align(s.Center)).Style(kept).Children(func() {
+					ui.Box().BaseStyle(s.Size(2, 6)).Style(rail(at))
+					trackDot(on, func() bool { return e().Done })
+					ui.Box().BaseStyle(s.Width(2)).Style(s.Grow(1), rail(after))
+				})
+				trackEvent(e, on, o.Time)
+			})
+		})
+	})
+}
+
+// trackDot is ringed while on, green once done, else hollow.
+func trackDot(on, passed func() bool) {
+	one := kit.Space(1)
+	ui.Box().Style(kept, pill, s.Dynamic(func() s.Attr {
+		switch {
+		case on():
+			return s.Of(s.Size(4*one()), s.Background(s.Palette.Accent), s.BorderWidth(one()), s.BorderColor(s.Palette.Accent.Alpha(0.25)))
+		case passed():
+			return s.Of(s.Size(3*one()), s.Background(s.Palette.Success))
+		}
+		return s.Of(s.Size(3*one()), s.Background(s.Palette.Background), edge)
+	}))
+}
+
+func trackEvent(e func() TrackEvent, on func() bool, layout string) {
+	ui.Column().BaseStyle(s.Gap(2), s.Padding(2, 0, 16, 0)).Style(rest).Children(func() {
+		ui.Row().BaseStyle(topRow, s.Gap(8)).Style(filled).Children(func() {
+			ui.Text(func() string { return e().Label }).Style(size(0.85), rest, s.When(on, bold), s.When(func() bool { return !e().Done }, muted))
+			kit.Muted(func() string { return e().Time.Format(layout) }).Style(size(0.75), kept)
+		})
+		ui.Row().BaseStyle(row, s.Gap(4)).Style(muted).Children(func() {
+			glyph("map-pin", 12)
+			ui.Text(func() string { return e().Location }).Style(size(0.75), kept)
+		})
+	})
 }

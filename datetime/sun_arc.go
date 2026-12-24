@@ -5,33 +5,38 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SunArc moves the sun along an arc, sunrise to sunset.
-func SunArc(c *ui.Context, sunrise, sunset time.Time) ui.Element {
-	if !sunset.After(sunrise) {
-		panic("datetime: SunArc needs a sunset after its sunrise")
+func SunArc(sunrise, sunset func() time.Time) ui.Element {
+	const bad = "datetime: SunArc needs a sunset after its sunrise"
+	if sunrise == nil || sunset == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	loc := locale(c)
+	where := regional()
+	at := func(x func() time.Time) func() string { return func() string { return where().write(x(), "jm") } }
 	// The sun moves once a minute, on the minute.
-	now := c.Now().Truncate(time.Minute)
-	span := sunset.Sub(sunrise)
-	f := float32(min(max(now.Sub(sunrise), 0), span)) / float32(span)
-	if now.Before(sunset) {
-		c.After(now.Add(time.Minute).Sub(c.Now()))
-	}
-	at := func(x time.Time) string { return i18n.FormatDate(loc, x, i18n.DateOptions{Skeleton: "jm"}) }
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1)).Role(ui.RoleMeter).Label(at(sunrise)+" – "+at(sunset)).
-		Range(0, 1, float64(f))
+	part := timed(func(now time.Time) (float32, time.Time) {
+		rise, down := sunrise(), sunset()
+		if !down.After(rise) {
+			panic(bad)
+		}
+		now = now.Truncate(time.Minute)
+		span, next := down.Sub(rise), time.Time{}
+		if now.Before(down) {
+			next = now.Add(time.Minute)
+		}
+		return float32(min(max(now.Sub(rise), 0), span)) / float32(span), next
+	})
+	root := ui.Column().BaseStyle(s.Gap(4)).Style(start).Role(ui.RoleMeter).
+		Label(func() string { return at(sunrise)() + " – " + at(sunset)() }).
+		Range(0, 1, func() float64 { return float64(part()) })
 	return root.Children(func() {
-		arc := ui.Box(c).Size(t.Space(42), t.Space(24))
-		shown := arc.AnimateTo("f", f, ui.Smooth)
-		up := f > 0 && f < 1
+		arc, shown := ui.Box().BaseStyle(s.Size(168, 96)), ui.AnimateTo(part, ui.Smooth)
 		arc.Draw(func(p *ui.Painter, r ui.Rect) {
-			pad := t.Space(3)
+			pad, f := r.H/8, shown.Peek()
 			rad := min(r.W/2-pad, r.H-2*pad)
 			cx, cy := r.X+r.W/2, r.Y+r.H-pad
 			path := func() *ui.Path {
@@ -47,22 +52,27 @@ func SunArc(c *ui.Context, sunrise, sunset time.Time) ui.Element {
 				}
 				return &l
 			}
-			segment(p, r.X+pad, cy, r.X+r.W-pad, cy, 1, t.Border)
-			p.StrokePath(path(), 1, t.Border)
-			if shown > 0 {
-				p.StrokePath(path().Trim(0, shown), t.Space(0.75), t.Warning)
+			segment(p, r.X+pad, cy, r.X+r.W-pad, cy, 1, s.Palette.Border)
+			p.StrokePath(path(), 1, s.Palette.Border)
+			if f > 0 {
+				p.StrokePath(path().Trim(0, f), r.H/32, s.Palette.Warning)
 			}
-			sun := t.TextMuted
-			if up {
-				sun = t.Warning
+			sun := s.Palette.TextMuted
+			if up := ui.Untrack(part); up > 0 && up < 1 {
+				sun = s.Palette.Warning
 			}
-			a := math.Pi * (1 - float64(shown))
+			a := math.Pi * (1 - float64(f))
 			var dot ui.Path
-			p.FillPath(dot.Circle(cx+rad*float32(math.Cos(a)), cy-rad*float32(math.Sin(a)), t.Space(2)), sun)
+			p.FillPath(dot.Circle(cx+rad*float32(math.Cos(a)), cy-rad*float32(math.Sin(a)), r.H/12), sun)
 		})
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-			kit.Muted(c, at(sunrise))
-			kit.Muted(c, at(sunset))
+		ui.Effect(func() {
+			shown.Get()
+			part()
+			arc.Repaint()
+		})
+		ui.Row().BaseStyle(apart).Style(wide).Children(func() {
+			kit.Muted(at(sunrise))
+			kit.Muted(at(sunset))
 		})
 	})
 }

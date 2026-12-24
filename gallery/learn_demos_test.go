@@ -1,5 +1,3 @@
-//go:build demos_learn
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,9 +47,7 @@ func TestLearnDemosLog(t *testing.T) {
 				return fmt.Errorf("no step")
 			}
 			b, _ := tt.Find("Open the form")
-			tt.Press(a.X+a.W/2, a.Y+a.H/2)
-			tt.Move(b.X+b.W/2, b.Y+b.H/2)
-			tt.Release(b.X+b.W/2, b.Y+b.H/2)
+			tt.Drag(a.Center(), b.Center())
 			tt.Frame()
 			return nil
 		}, "moved, 2 in place"},
@@ -77,7 +74,7 @@ func TestLearnDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

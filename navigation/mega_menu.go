@@ -2,65 +2,74 @@ package navigation
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // LinkGroup is a titled group of links.
 type LinkGroup struct {
-	Title string
-	Links []string
+	ID, Title string
+	Links     []string
 }
 
-// groups checks link groups and a picked group and link.
-func groups(component, label string, gs []LinkGroup, picked *[2]int) {
-	if label == "" || len(gs) == 0 || picked == nil {
+func groupID(g LinkGroup) string { return g.ID }
+
+// groups checks link groups and what hears a pick.
+func groups(component, label string, gs []LinkGroup, onPick func(group, link string)) {
+	if label == "" || len(gs) == 0 || onPick == nil {
 		panic(fmt.Sprintf("navigation: %s needs a label, groups and a pick", component))
 	}
 	for g, grp := range gs {
 		if grp.Title == "" || len(grp.Links) == 0 {
 			panic(fmt.Sprintf("navigation: %s group %d needs a title and links", component, g))
 		}
+		kit.Unique(grp.Links, same, who(component, label))
 	}
-	if *picked != [2]int{-1, -1} && (!valid(picked[0], len(gs)) || !valid(picked[1], len(gs[picked[0]].Links))) {
-		panic(fmt.Sprintf("navigation: %s pick %v is no link", component, *picked))
-	}
+	kit.Unique(gs, groupID, who(component, label))
 }
 
+// openGroup checks that opened holds a group's ID or none.
+func openGroup(text string, gs []LinkGroup, opened *ui.Signal[string]) {
+	if opened == nil {
+		panic(text)
+	}
+	needs(func() bool {
+		id := opened.Get()
+		return id == "" || slices.ContainsFunc(gs, func(g LinkGroup) bool { return g.ID == id })
+	}, text)
+}
+
+var (
+	megaBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(32), s.Padding(8))
+	megaCol  = s.Of(upward, s.Width(160), s.Gap(2))
+	megaHead = s.Padding(4, 12)
+)
+
 // MegaMenu opens a wide panel of grouped links.
-func MegaMenu(c *ui.Context, label string, gs []LinkGroup, picked *[2]int, open *bool) ui.Element {
-	groups("MegaMenu", label, gs, picked)
+func MegaMenu(label string, gs []LinkGroup, onPick func(group, link string), open *ui.Signal[bool]) ui.Element {
+	groups("MegaMenu", label, gs, onPick)
 	if open == nil {
 		panic(fmt.Sprintf("navigation: MegaMenu %q needs open", label))
 	}
-	t := c.Theme()
-	b := ui.Box(c).AlignSelf(ui.Start)
-	was := *open
-	b.Children(func() {
-		trigger := opener(c, label, *open, false)
-		toggled(trigger, open)
-		ui.Popover(c, trigger, open, func() {
-			panel := ui.Row(c).Gap(t.Space(8)).Padding(t.Space(2))
-			kit.Arrive(panel, ui.Pose{Scale: 0.96, Fade: 1}, 0).Children(func() {
-				for g, grp := range gs {
-					c.Key(g)
-					ui.Column(c).Width(t.Space(40)).Gap(t.Space(0.5)).Children(func() {
-						kit.Muted(c, grp.Title).FontSize(t.Rem(0.75)).Bold().Padding(t.Space(1), t.Space(3))
-						for i, l := range grp.Links {
-							c.Key(i)
-							if kit.Clicked(row(c, l), sound.Tap) {
-								*picked, *open = [2]int{g, i}, false
-								b.SetChanged()
-								kit.Log("MegaMenu", "picked", "group", g, "index", i)
-							}
-						}
-					})
-				}
-			})
+	m, size := dropdown("MegaMenu", open), kit.Rem(0.75)
+	opener(m.Trigger, label, open.Get, false)
+	popup(m, 0, func() {
+		ui.Row().BaseStyle(megaBase).Children(func() {
+			for g, grp := range gs {
+				ui.Column().BaseStyle(megaCol).Children(func() {
+					kit.Muted(grp.Title).BaseStyle(megaHead).Style(bold, s.FontSize(size))
+					for i, l := range grp.Links {
+						linkRow(m, l, func() {
+							onPick(grp.ID, l)
+							kit.Log("MegaMenu", "picked", "group", g, "index", i)
+						})
+					}
+				})
+			}
 		})
 	})
-	reopened(b, was, *open, "MegaMenu")
-	return b
+	return m.Trigger
 }

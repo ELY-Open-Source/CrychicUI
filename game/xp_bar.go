@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,49 +14,52 @@ import (
 type XPBarOptions struct{ Level, XP, Up string }
 
 // XPBar shows level progress; a new level plays Success.
-func XPBar(c *ui.Context, level int, xp, need int64, o XPBarOptions) ui.Element {
+func XPBar[L, X, N ui.FloatValue](level L, xp X, need N, o XPBarOptions) ui.Element {
 	def(&o.Level, "Level %d")
-	if level < 1 || need <= 0 || xp < 0 || xp >= need {
-		panic(fmt.Sprintf("game: XPBar %q needs a level of 1 or more and 0 <= xp < need", fmt.Sprintf(o.Level, level)))
-	}
+	type progress struct{ level, xp, need int }
+	readLevel, readXP, readNeed := whole(level), whole(xp), whole(need)
+	now := ui.NewMemo(func() progress {
+		v := progress{readLevel(), readXP(), readNeed()}
+		if v.level < 1 || v.need <= 0 || v.xp < 0 || v.xp >= v.need {
+			panic(fmt.Sprintf("game: XPBar %q needs a level of 1 or more and 0 <= xp < need", fmt.Sprintf(o.Level, v.level)))
+		}
+		return v
+	})
 	def(&o.XP, "%s / %s XP")
 	def(&o.Up, "Level up!")
-	t := c.Theme()
-	root := card(c).Row().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).Role(ui.RoleMeter).
-		Label(fmt.Sprintf(o.Level, level))
-	last := ui.Local(root, "last", func() int { return level })
-	upAt := ui.Local(root, "up", func() time.Time { return time.Time{} })
-	now := c.Now()
-	if level > *last {
-		*upAt = now
+	at := func() int { return now.Get().level }
+	share := func() float64 { return float64(now.Get().xp) / float64(now.Get().need) }
+	name := func() string { return fmt.Sprintf(o.Level, at()) }
+	fresh, later := ui.NewSignal(false), timer()
+	ui.Watch(at, func(n, last int) {
+		if last == 0 || n <= last {
+			return
+		}
+		fresh.Set(true)
+		later(2*time.Second, func() { fresh.Set(false) })
 		sound.Play(sound.Success)
-		kit.Log("XPBar", "levelled", "level", level)
-	}
-	*last = level
-	fresh := !upAt.IsZero() && now.Sub(*upAt) < 2*time.Second
-	if fresh {
-		c.After(2*time.Second - now.Sub(*upAt))
-	}
-	root.Children(func() {
-		c.Key(level)
-		badge := ui.Box(c).Size(t.Space(11), t.Space(11)).Shrink(0).Center().Radius(999).Background(t.Warning.Alpha(0.15)).
-			Border(t.Space(0.5), t.Warning).TextColor(t.Warning.Mix(t.Text, 0.3))
-		kit.Arrive(badge, ui.Pose{Scale: 0.5, Rotate: -30, Fade: 1}, 0).Children(func() {
-			kit.Numeric(c, fmt.Sprint(level)).FontSize(t.Rem(1)).Bold().MaxWidth(t.Space(9)).SingleLine()
+		kit.Log("XPBar", "levelled", "level", n)
+	})
+	number := grouped()
+	root := card(across, s.Gap(12), s.Padding(12, 16)).Role(ui.RoleMeter).Label(name).Range(0, 1, share)
+	return root.Children(func() {
+		ink := blend(s.Palette.Warning, s.Palette.Text, 0.3)
+		ui.DynamicOn(at, func(n int) {
+			badge := ui.Box().BaseStyle(centered, s.Size(44)).Style(kept, pill, s.Background(s.Palette.Warning.Alpha(0.15)),
+				s.BorderWidth(kit.Space(0.5)), s.BorderColor(s.Palette.Warning), s.TextColor(ink))
+			turnIn(badge, 0.5, -30, 0).Children(func() {
+				kit.Numeric(fmt.Sprint(n)).BaseStyle(s.MaxWidth(36)).Style(bold, s.SingleLine(true))
+			})
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1.5)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf(o.Level, level)).FontSize(t.Rem(0.82)).Bold().Shrink(0).MaxWidth(t.Space(24)).SingleLine()
-				c.Key("up")
-				up := kit.Chip(c, o.Up, t.Warning)
-				up.Opacity(up.AnimateTo("shown", unit(fresh), ui.Smooth))
-				kit.Muted(c, fmt.Sprintf(o.XP, number(c, xp), number(c, need))).Font("monospace").FontSize(t.Rem(0.7)).
-					Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine()
+		ui.Column().BaseStyle(s.Gap(6)).Style(flexible).Children(func() {
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+				ui.Text(name).BaseStyle(s.MaxWidth(96)).Style(rem(0.82), bold, kept, s.SingleLine(true))
+				shown(kit.Chip(o.Up, s.Palette.Warning), fresh.Get)
+				kit.Muted(func() string { return fmt.Sprintf(o.XP, number(now.Get().xp), number(now.Get().need)) }).
+					Style(mono, rem(0.7), restLine, s.TextAlign(s.End))
 			})
 			// Each level gets a fresh bar that grows from empty.
-			c.Key(level)
-			meter(c, float32(float64(xp)/float64(need)), t.Warning).Height(t.Space(2.5))
+			ui.DynamicOn(at, func(int) { bar(share, steady(s.Palette.Warning), 2.5) })
 		})
 	})
-	return root
 }

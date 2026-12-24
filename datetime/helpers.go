@@ -2,23 +2,171 @@
 package datetime
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// locale is the locale MyGo's own calendar formats with.
-func locale(c *ui.Context) string { return c.Region().FormatLocale(c.Locale()) }
+// BaseStyle scales with the theme's spacing; Style stays fixed.
+var (
+	// BaseStyle replaces a base's own row, so it is restated.
+	side   = s.Direction(s.Horizontal)
+	line   = s.Of(side, s.Align(s.Center))
+	middle = s.Of(s.Align(s.Center), s.Justify(s.Center))
+	apart  = s.Of(side, s.Justify(s.SpaceBetween))
+	start  = s.AlignSelf(s.Start)
+	wide   = s.Width(s.Fill)
+	rigid  = s.NoShrink(true)
+	bold   = s.FontWeight(s.Bold)
+	single = s.SingleLine(true)
+	pill   = s.Radius(999)
+	small  = s.Of(s.Size(16, 16), rigid)
+
+	// An element keeps one Animate.
+	snappy = ui.Animate(&ui.Transition{Animation: ui.Snappy})
+	smooth = ui.Animate(&ui.Transition{Animation: ui.Smooth})
+
+	clear   = s.Background(s.Palette.Accent.Alpha(0))
+	hovered = s.Hover(s.Background(s.Palette.SurfaceHover))
+	chosen  = s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+	band    = s.Background(s.Palette.Accent.Alpha(0.14))
+
+	pushBase = s.Of(line, s.Justify(s.Center), s.Padding(6, 14))
+	tileBase = s.Of(line, s.Justify(s.Center), s.Height(36))
+	tileRows = s.Gap(6)
+	tileRow  = s.Of(side, s.Gap(6))
+)
+
+// fluid animates looks, place and size alike.
+func fluid(a ui.Animation) s.Attr {
+	return ui.Animate(&ui.Transition{Animation: a, Colors: true, Opacity: true, Shadow: true, Pose: true, Position: true, Size: true})
+}
+
+// region is how the viewer writes dates and times.
+type region struct {
+	locale string
+	first  int
+	twelve bool
+}
+
+// regional follows the viewer's region and language.
+func regional() func() region {
+	c := ui.Current()
+	return ui.NewMemo(func() region {
+		r := c.Region().Get()
+		locale := r.FormatLocale(c.Locale())
+		cycle := r.HourCycle
+		if cycle == 0 {
+			cycle = i18n.HourCycle(locale)
+		}
+		return region{locale, int(r.FirstWeekday), cycle == 12}
+	}).Get
+}
+
+// write formats x by an ICU skeleton.
+func (r region) write(x time.Time, skeleton string) string {
+	return i18n.FormatDate(r.locale, x, i18n.DateOptions{Skeleton: skeleton})
+}
+
+// weekday counts x's days since its week began.
+func (r region) weekday(x time.Time) int { return (int(x.Weekday()) - r.first + 7) % 7 }
+
+// timed is value's result, renewed at the time it names.
+func timed[T comparable](value func(now time.Time) (T, time.Time)) func() T {
+	type held struct {
+		v     T
+		until time.Time
+	}
+	c, tick, cancel := ui.Current(), ui.NewSignal(0), func() {}
+	latest := ui.NewMemoFunc(func() held {
+		tick.Get()
+		v, until := value(c.Now())
+		return held{v, until}
+	}, nil)
+	ui.OnCleanup(func() { cancel() })
+	ui.Effect(func() {
+		until := latest.Get().until
+		cancel()
+		if !until.IsZero() {
+			cancel = c.After(until.Sub(c.Now()), func() { tick.Set(tick.Peek() + 1) })
+		}
+	})
+	return ui.NewMemo(func() T { return latest.Get().v }).Get
+}
+
+// every is the time, read anew once each step begins.
+func every(step time.Duration) func() time.Time {
+	return timed(func(now time.Time) (time.Time, time.Time) { return now, now.Truncate(step).Add(step) })
+}
+
+// today is the time, read anew at each midnight.
+func today() func() time.Time {
+	return timed(func(now time.Time) (time.Time, time.Time) { return now, tomorrow(now) })
+}
+
+// mirror follows read for a control; sync undoes refused edits.
+func mirror[T comparable](read func() T) (part *ui.Signal[T], sync func()) {
+	part = ui.NewSignal(ui.Untrack(read))
+	ui.Watch(read, func(v, _ T) { part.Set(v) })
+	return part, func() { part.Set(ui.Untrack(read)) }
+}
+
+// always panics with text now or once ok fails.
+func always(ok func() bool, text func() string) {
+	check := func() {
+		if !ok() {
+			panic(text())
+		}
+	}
+	ui.Untrack(func() bool { check(); return true })
+	ui.Effect(check)
+}
+
+// says is a fixed panic text.
+func says(text string) func() string { return func() string { return text } }
+
+// set edits date for the user, false if it stays.
+func set(root ui.Element, date *ui.Signal[time.Time], next time.Time) bool {
+	if next.Equal(date.Peek()) {
+		return false
+	}
+	date.Set(next)
+	root.SetChanged()
+	return true
+}
+
+// pick is set with a cue and a log line.
+func pick(root ui.Element, date *ui.Signal[time.Time], next time.Time, component string, args ...any) {
+	set(root, date, next)
+	sound.Play(sound.Select)
+	kit.Log(component, "picked", args...)
+}
+
+// forward reports in's edits as root's, with a cue.
+func forward(in, root ui.Element, cue sound.Cue, log func()) ui.Element {
+	return kit.OnChange(in, cue).OnChange(func() {
+		root.SetChanged()
+		log()
+	})
+}
 
 // sameDay reports whether a and b share a calendar day.
 func sameDay(a, b time.Time) bool {
 	ay, am, ad := a.Date()
 	by, bm, bd := b.Date()
 	return ay == by && am == bm && ad == bd
+}
+
+// midnight is the start of t's day.
+func midnight(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 }
 
 // monthOf is the first day of t's month, at midnight.
@@ -39,137 +187,13 @@ func addMonths(t time.Time, n int) time.Time {
 	return first.AddDate(0, 0, min(t.Day(), last)-1)
 }
 
-// look is how one day cell shows.
-type look struct{ chosen, band, dot bool }
-
-// grid lays out month m's six weeks; style styles days.
-func grid(c *ui.Context, m time.Time, cursor *time.Time, compact bool, style func(time.Time) look) (picked, hovered time.Time) {
-	t := c.Theme()
-	loc := locale(c)
-	first := c.Region().FirstWeekday
-	w, h, names := t.Space(8), t.Space(7), i18n.Weekdays(loc, i18n.Short, true)
-	if compact {
-		w, h, names = t.Space(6), t.Space(5.5), i18n.Weekdays(loc, i18n.Narrow, true)
-	}
-	g := ui.Column(c).Gap(t.Space(0.5)).Shrink(0).Focusable().Role(ui.RoleTable).
-		Label(i18n.FormatDate(loc, m, i18n.DateOptions{Skeleton: "yMMMM"}))
-	back, forth := ui.KeyLeft, ui.KeyRight
-	if c.Direction() == ui.RightToLeft {
-		back, forth = forth, back
-	}
-	cur := *cursor
-	for _, k := range []struct {
-		key ui.Key
-		to  time.Time
-	}{{back, cur.AddDate(0, 0, -1)}, {forth, cur.AddDate(0, 0, 1)}, {ui.KeyUp, cur.AddDate(0, 0, -7)},
-		{ui.KeyDown, cur.AddDate(0, 0, 7)}, {ui.KeyPageUp, addMonths(cur, -1)}, {ui.KeyPageDown, addMonths(cur, 1)}} {
-		if g.Shortcut(0, k.key) {
-			*cursor = k.to
-		}
-	}
-	if g.Shortcut(0, ui.KeyEnter) || g.Shortcut(0, ui.KeySpace) {
-		picked = cur
-	}
-	focused := g.Focused()
-	g.Children(func() {
-		ui.Row(c).Children(func() {
-			for i := range 7 {
-				ui.Text(c, names[(int(first)+i)%7]).Width(w).TextAlign(ui.Center).FontSize(t.Rem(0.75)).
-					TextColor(t.TextMuted).Role(ui.RoleColumnHeader)
-			}
-		})
-		start := m.AddDate(0, 0, -((int(m.Weekday()) - int(first) + 7) % 7))
-		today := c.Now()
-		kit.Slide(c, monthIndex(m), func() { weeks(c, start, m, w, h, cursor, focused, today, style, &picked, &hovered) })
-	})
-	return picked, hovered
-}
-
-// weeks lays out six rows of days from start.
-func weeks(c *ui.Context, start, m time.Time, w, h float32, cursor *time.Time, focused bool, today time.Time,
-	style func(time.Time) look, picked, hovered *time.Time) {
-	cur := *cursor
-	for row := range 6 {
-		ui.Row(c).Role(ui.RoleRow).Children(func() {
-			for col := range 7 {
-				day := start.AddDate(0, 0, row*7+col)
-				if d, over := cell(c, day, m, w, h, style(day), focused && sameDay(day, cur), sameDay(day, today)); d {
-					*picked, *cursor = day, day
-				} else if over {
-					*hovered = day
-				}
-			}
-		})
-	}
-}
-
-// cell is one day, reporting a click and a hover.
-func cell(c *ui.Context, day, m time.Time, w, h float32, lk look, atCursor, today bool) (clicked, hovered bool) {
-	t := c.Theme()
-	loc := locale(c)
-	b := ui.Box(c).Size(w, h).Center().Radius(t.Radius).Role(ui.RoleButton).
-		Label(i18n.FormatDate(loc, day, i18n.DateOptions{Skeleton: "yMMMMd"})).Checked(lk.chosen)
-	bg, fg := t.Accent.Alpha(0), t.Text
-	if day.Month() != m.Month() {
-		fg = t.TextMuted
-	}
-	switch {
-	case lk.chosen:
-		bg, fg = t.Accent, t.AccentText
-	case lk.band:
-		bg = t.Accent.Alpha(0.14)
-	case b.Hovered() || atCursor:
-		bg = t.SurfaceHover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(b.AnimateColor("fg", fg, ui.Snappy))
-	if today && !lk.chosen {
-		b.Border(1, t.Accent)
-	}
-	b.Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.FormatDate(loc, day, i18n.DateOptions{Skeleton: "d"}))
-			if lk.dot {
-				dot := t.Accent
-				if lk.chosen {
-					dot = t.AccentText
-				}
-				ui.Box(c).Size(t.Space(1), t.Space(1)).Radius(999).Background(dot)
-			}
-		})
-	})
-	return b.Clicked(), b.Hovered()
-}
-
-// head is a title between previous and next buttons.
-func head(c *ui.Context, title, prev, next string) (back, ahead ui.Element) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-		back = button.IconButton(c, prev, "chevron-left")
-		ui.Text(c, title).Bold().Grow(1).TextAlign(ui.Center).ContentTransition(ui.ContentTransition{})
-		ahead = button.IconButton(c, next, "chevron-right")
-	})
-	return back, ahead
-}
-
 // monthIndex numbers months so later months sort higher.
 func monthIndex(t time.Time) int { return t.Year()*12 + int(t.Month()) }
 
-func unit(on bool) float32 {
-	if on {
-		return 1
-	}
-	return 0
+// monthAt is the first day of the month numbered index.
+func monthAt(index int, loc *time.Location) time.Time {
+	return time.Date(0, time.Month(index), 1, 0, 0, 0, 0, loc)
 }
-
-// def sets an empty copy field to its English default.
-func def(field *string, english string) {
-	if *field == "" {
-		*field = english
-	}
-}
-
-// dayBefore reports whether a's day comes before b's.
-func dayBefore(a, b time.Time) bool { return !sameDay(a, b) && a.Before(b) }
 
 // withYearMonth moves t to y and mo, clamping the day.
 func withYearMonth(t time.Time, y int, mo time.Month) time.Time {
@@ -177,75 +201,8 @@ func withYearMonth(t time.Time, y int, mo time.Month) time.Time {
 	return first.AddDate(0, 0, min(t.Day(), first.AddDate(0, 1, -1).Day())-1)
 }
 
-// tile is a grid choice tinted when chosen.
-func tile(c *ui.Context, label string, chosen, muted bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Height(t.Space(9)).Grow(1).Basis(0).Radius(t.Radius)).Checked(chosen)
-	bg, fg := t.Accent.Alpha(0), t.Text
-	switch {
-	case chosen:
-		bg, fg = t.Accent, t.AccentText
-	case b.Hovered():
-		bg = t.SurfaceHover
-	case muted:
-		fg = t.TextMuted
-	}
-	return b.Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(b.AnimateColor("fg", fg, ui.Snappy)).
-		Children(func() { ui.Text(c, label) })
-}
-
-// tiles lays labels out in rows of per.
-func tiles(c *ui.Context, labels []string, per int, each func(i int, label string)) {
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(t.Space(1.5)).Children(func() {
-		for r := 0; r < len(labels); r += per {
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).Children(func() {
-				for i := r; i < min(r+per, len(labels)); i++ {
-					each(i, labels[i])
-				}
-			})
-		}
-	})
-}
-
-// segment strokes a straight line at any angle.
-func segment(p *ui.Painter, x0, y0, x1, y1, width float32, col ui.Color) {
-	var l ui.Path
-	p.StrokePath(l.MoveTo(x0, y0).LineTo(x1, y1), width, col)
-}
-
-// act is a button whose cue its component plays.
-func act(c *ui.Context, label string, solid bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1.5), t.Space(3.5)).Radius(t.Radius))
-	bg, fg := t.Surface, t.Text
-	if solid {
-		bg, fg = t.Accent, t.AccentText
-	}
-	if b.Hovered() {
-		bg = bg.Mix(t.Text, 0.08)
-	}
-	return b.Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(fg).Children(func() { ui.Text(c, label).SingleLine() })
-}
-
-// ring draws frac of a circle around content.
-func ring(c *ui.Context, frac float32, col ui.Color, content func()) ui.Element {
-	t := c.Theme()
-	size, w := t.Space(36), t.Space(2)
-	box := ui.Box(c).Size(size, size).Shrink(0).Center()
-	shown := box.AnimateTo("frac", frac, ui.Smooth)
-	return box.Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-w/2
-		var track ui.Path
-		p.StrokePath(track.Circle(cx, cy, rad), w, t.Border)
-		if shown > 0 {
-			p.Transform(ui.Rotation(-90), cx, cy, func() {
-				var arc ui.Path
-				p.StrokePath(arc.Circle(cx, cy, rad).Trim(0, shown), w, col)
-			})
-		}
-	}).Children(content)
-}
+// dayBefore reports whether a's day comes before b's.
+func dayBefore(a, b time.Time) bool { return !sameDay(a, b) && a.Before(b) }
 
 // days counts calendar days from a to b.
 func days(a, b time.Time) int {
@@ -275,10 +232,123 @@ func numbers(from, to int) []string {
 	return out
 }
 
-// twelve reports whether times here use AM and PM.
-func twelve(c *ui.Context) bool {
-	if hc := c.Region().HourCycle; hc != 0 {
-		return hc == 12
+// clock writes d as minutes and seconds, rounding up.
+func clock(d time.Duration) string {
+	secs := int64((d + time.Second - 1) / time.Second)
+	return fmt.Sprintf("%d:%02d", secs/60, secs%60)
+}
+
+func unit(on bool) float32 {
+	if on {
+		return 1
 	}
-	return i18n.HourCycle(locale(c)) == 12
+	return 0
+}
+
+// def sets an empty copy field to its English default.
+func def(field *string, english string) {
+	if *field == "" {
+		*field = english
+	}
+}
+
+// fades cross-fades e's text as it changes.
+func fades(e ui.Element) ui.Element { return e.ContentTransition(ui.ContentTransition{}) }
+
+// head is a title between previous and next buttons.
+func head(title func() string, prev, next string, step func(by int)) {
+	ui.Row().BaseStyle(line, s.Gap(4)).Style(wide).Children(func() {
+		button.IconButton(prev, "chevron-left", func() { step(-1) })
+		fades(ui.Text(title)).Style(bold, s.Grow(1), s.TextAlign(s.Center))
+		button.IconButton(next, "chevron-right", func() { step(1) })
+	})
+}
+
+// tile is a grid choice tinted when chosen.
+func tile(label func() string, on func() bool, muted bool, choose func()) {
+	b := kit.Press(ui.ButtonBase().Label(label).Checked(on).BaseStyle(tileBase)).
+		Style(s.Grow(1), s.Basis(0), s.Radius(kit.Radius(1)), clear)
+	if muted {
+		b.Style(s.TextColor(s.Palette.TextMuted))
+	}
+	b.Style(hovered, s.Hover(s.TextColor(s.Palette.Text)), s.Checked(chosen)).OnClick(choose).
+		Children(func() { ui.Text(label) })
+}
+
+// tiles lays n tiles out in rows of per.
+func tiles(n, per int, each func(i int)) {
+	ui.Column().BaseStyle(tileRows).Style(wide).Children(func() {
+		for r := 0; r < n; r += per {
+			ui.Row().BaseStyle(tileRow).Style(wide).Children(func() {
+				for i := r; i < min(r+per, n); i++ {
+					each(i)
+				}
+			})
+		}
+	})
+}
+
+// act is a button whose cue its component plays.
+func act[L ui.StringValue](label L, solid bool, off func() bool, click func()) ui.Element {
+	b := kit.Press(ui.ButtonBase().Label(label).BaseStyle(pushBase)).Style(rigid, s.Radius(kit.Radius(1))).OnClick(click)
+	from, ink := s.Palette.Surface, s.Palette.Text
+	if solid {
+		from, ink = s.Palette.Accent, s.Palette.AccentText
+	}
+	c := ui.Current()
+	b.Style(s.Background(from), s.TextColor(ink), s.Dynamic(func() s.Attr {
+		t := c.Theme()
+		return s.Hover(s.Background(t.Resolve(from).Mix(t.Resolve(s.Palette.Text), 0.08)))
+	}))
+	if off != nil {
+		b.Disabled(off)
+	}
+	return b.Children(func() { ui.Text(label).Style(single) })
+}
+
+// handoff keeps the focus on a button made anew.
+type handoff struct {
+	now        ui.Element
+	held, ring bool
+}
+
+// take has the next button take e's focus.
+func (h *handoff) take(e ui.Element) { h.held, h.ring = e.Focused(), e.FocusVisible() }
+
+// made is the button that now shows.
+func (h *handoff) made(e ui.Element) {
+	h.now = e
+	if h.held {
+		h.held = false
+		e.Focus(ui.FocusOptions{NoRing: !h.ring})
+	}
+}
+
+// segment strokes a straight line at any angle.
+func segment(p *ui.Painter, x0, y0, x1, y1, width float32, col s.Color) {
+	var l ui.Path
+	p.StrokePath(l.MoveTo(x0, y0).LineTo(x1, y1), width, col)
+}
+
+// ring draws frac of a circle around content.
+func ring(frac func() float32, ink func() s.Color, content func()) {
+	box, shown := ui.Box().BaseStyle(s.Size(144, 144), middle).Style(rigid), ui.AnimateTo(frac, ui.Smooth)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		w := r.W / 18
+		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-w/2
+		var track ui.Path
+		p.StrokePath(track.Circle(cx, cy, rad), w, s.Palette.Border)
+		if k := shown.Peek(); k > 0 {
+			p.Transform(ui.Rotation(-90).Then(ui.Translation(cx, cy)), func() {
+				var arc ui.Path
+				p.StrokePath(arc.Circle(0, 0, rad).Trim(0, k), w, ui.Untrack(ink))
+			})
+		}
+	})
+	ui.Effect(func() {
+		shown.Get()
+		ink()
+		box.Repaint()
+	})
+	box.Children(content)
 }

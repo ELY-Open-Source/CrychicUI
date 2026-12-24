@@ -1,5 +1,3 @@
-//go:build demos_social
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/social"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,6 +33,9 @@ var socialEntries = []Entry{
 
 func init() { register(socialEntries...) }
 
+// fixed is a count that stays.
+func fixed(n int) func() int { return func() int { return n } }
+
 // studio is the ceramics studio cast the 1191–1208 demos share.
 func studio() []social.User {
 	return []social.User{
@@ -58,81 +60,83 @@ func studioPosts() []social.PostData {
 	}
 }
 
-func demoPost(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	state := ui.Local(root, "post", func() social.PostState { return social.PostState{} })
-	root.Children(func() {
-		if social.Post(c, studioPosts()[0], state, social.PostOptions{}).Changed() {
-			log(fmt.Sprintf("liked %v saved %v action %s", state.Liked, state.Saved, state.Action))
-		}
+func demoPost(log func(string)) {
+	state := ui.NewSignal(social.PostState{})
+	ui.Column().Style(s.Width(460)).Children(func() {
+		social.Post(studioPosts()[0], state, social.PostOptions{}).OnChange(func() {
+			log(fmt.Sprintf("liked %v saved %v action %s", state.Peek().Liked, state.Peek().Saved, state.Peek().Action))
+		})
 	})
 }
 
-func demoSocialFeed(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	fresh := boolState(root, "fresh", true)
-	root.Children(func() {
-		if social.Feed(c, studioPosts(), fresh, social.FeedOptions{}).Changed() {
-			log("fresh " + fmt.Sprint(*fresh))
-		}
+func demoSocialFeed(log func(string)) {
+	fresh := ui.NewSignal(true)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		social.Feed(studioPosts(), fresh, social.FeedOptions{}).OnChange(func() {
+			log("fresh " + fmt.Sprint(fresh.Peek()))
+		})
 	})
 }
 
-func demoPostComposer(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	draft := textState(root, "draft", "Kiln day. Twelve mugs in, fingers crossed for the oat glaze.")
-	added := boolState(root, "added", false)
-	root.Children(func() {
-		form, send := social.PostComposer(c, draft, productShots()[1], added, social.PostComposerOptions{})
-		if send.Changed() {
+func demoPostComposer(log func(string)) {
+	draft := ui.NewSignal("Kiln day. Twelve mugs in, fingers crossed for the oat glaze.")
+	added := ui.NewSignal(false)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		sent := false
+		social.PostComposer(draft, func() ui.ImageSource { return productShots()[1] }, added, func() {
+			sent = true
 			log("sent")
-		} else if form.Changed() {
-			log(fmt.Sprintf("runes %d media %v", len([]rune(*draft)), *added))
-		}
+		}, social.PostComposerOptions{}).OnChange(func() {
+			if !sent {
+				log(fmt.Sprintf("runes %d media %v", len([]rune(draft.Peek())), added.Peek()))
+			}
+			sent = false
+		})
 	})
 }
 
-func demoPostActions(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	state := ui.Local(root, "actions", func() social.PostState { return social.PostState{Saved: true} })
-	root.Children(func() {
-		if social.PostActions(c, state, social.PostActionsOptions{}).Changed() {
-			log(fmt.Sprintf("liked %v saved %v action %s", state.Liked, state.Saved, state.Action))
-		}
+func demoPostActions(log func(string)) {
+	state := ui.NewSignal(social.PostState{Saved: true})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		social.PostActions(state, social.PostActionsOptions{}).OnChange(func() {
+			log(fmt.Sprintf("liked %v saved %v action %s", state.Peek().Liked, state.Peek().Saved, state.Peek().Action))
+		})
 	})
 }
 
-func demoCommentThread(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	draft := textState(root, "draft", "Thursday works. I'll bring the test tiles.")
+func demoCommentThread(log func(string)) {
+	draft := ui.NewSignal("Thursday works. I'll bring the test tiles.")
 	u := studio()
 	comments := []social.Comment{
 		{ID: "c1", Author: u[1], Time: "1h", Text: "That shade reads so well on camera. Can we reshoot it in morning light?",
 			Replies: []social.Comment{{ID: "c2", Author: u[0], Time: "48m", Text: "Yes, Thursday before the drop?"}}},
 		{ID: "c3", Author: u[4], Time: "20m", Text: "Love the arm. The cable could be cloth-wrapped in a darker tone."},
 	}
-	root.Children(func() {
-		form, send := social.CommentThread(c, comments, draft, social.CommentThreadOptions{})
-		if send.Changed() {
+	ui.Column().Style(s.Width(460)).Children(func() {
+		sent := false
+		social.CommentThread(comments, draft, func() {
+			sent = true
 			log("replied")
-		} else if form.Changed() {
-			log("runes " + fmt.Sprint(len([]rune(*draft))))
-		}
+		}, social.CommentThreadOptions{}).OnChange(func() {
+			if !sent {
+				log("runes " + fmt.Sprint(len([]rune(draft.Peek()))))
+			}
+			sent = false
+		})
 	})
 }
 
-func demoProfileHeader(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	following := boolState(root, "following", false)
-	root.Children(func() {
-		if social.ProfileHeader(c, studio()[0], following, social.ProfileHeaderOptions{}).Changed() {
-			log("following " + fmt.Sprint(*following))
-		}
+func demoProfileHeader(log func(string)) {
+	following := ui.NewSignal(false)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		social.ProfileHeader(studio()[0], following, social.ProfileHeaderOptions{}).OnChange(func() {
+			log("following " + fmt.Sprint(following.Peek()))
+		})
 	})
 }
 
-func demoProfileStats(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(420).Children(func() { social.ProfileStats(c, 128, 12480, 342, social.ProfileStatsOptions{}) })
+func demoProfileStats(log func(string)) {
+	ui.Column().Style(s.Width(420)).Children(func() { social.ProfileStats(fixed(128), fixed(12480), fixed(342), social.ProfileStatsOptions{}) })
 }
 
 // followed counts the true entries in a follow map.
@@ -146,101 +150,92 @@ func followed(m map[string]bool) int {
 	return n
 }
 
-func demoWhoToFollow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	following := ui.Local(root, "following", func() map[string]bool { return map[string]bool{"lucas": true} })
-	root.Children(func() {
-		if social.WhoToFollow(c, studio()[2:5], following, social.WhoToFollowOptions{}).Changed() {
-			log("following " + fmt.Sprint(followed(*following)))
-		}
+func demoWhoToFollow(log func(string)) {
+	following := ui.NewSignalFunc(map[string]bool{"lucas": true}, nil)
+	ui.Column().Style(s.Width(400)).Children(func() {
+		social.WhoToFollow(studio()[2:5], following, social.WhoToFollowOptions{}).OnChange(func() {
+			log("following " + fmt.Sprint(followed(following.Peek())))
+		})
 	})
 }
 
-func demoStoryRing(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	opened := textState(root, "opened", "")
+func demoStoryRing(log func(string)) {
+	opened := ui.NewSignal("")
 	u := studio()
 	stories := []social.Story{{ID: "s1", User: u[0]}, {ID: "s2", User: u[1]}, {ID: "s3", User: u[2]}, {ID: "s4", User: u[3], Seen: true},
 		{ID: "s5", User: u[4], Seen: true}, {ID: "s6", User: u[5], Seen: true}}
-	root.Children(func() {
-		if social.StoryRing(c, stories, opened).Changed() {
-			log("opened " + *opened)
-		}
+	ui.Column().Style(s.Width(440)).Children(func() {
+		social.StoryRing(stories, opened).OnChange(func() {
+			log("opened " + opened.Peek())
+		})
 	})
 }
 
-func demoHashtag(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(8)
-	opened := boolState(root, "opened", false)
-	root.Children(func() {
-		if social.Hashtag(c, "#ceramics", 12480, opened, social.HashtagOptions{}).Changed() {
-			log("opened " + fmt.Sprint(*opened))
-		}
+func demoHashtag(log func(string)) {
+	opened := ui.NewSignal(false)
+	ui.Column().BaseStyle(s.Gap(8)).Style(s.Width(360)).Children(func() {
+		social.Hashtag("#ceramics", fixed(12480), opened, social.HashtagOptions{}).OnChange(func() {
+			log("opened " + fmt.Sprint(opened.Peek()))
+		})
 	})
 }
 
-func demoTrending(c *ui.Context, log func(string)) {
+func demoTrending(log func(string)) {
 	topics := []social.Topic{
-		{Tag: "#ceramics", Category: "Craft", Posts: 12480},
-		{Tag: "#studiolife", Category: "Design", Posts: 8231},
-		{Tag: "#glazetest", Category: "Craft", Posts: 3914},
-		{Tag: "#brassandoak", Category: "Interiors", Posts: 1206},
-		{Tag: "#productshoot", Category: "Photography", Posts: 987},
+		{ID: "ceramics", Tag: "#ceramics", Category: "Craft", Posts: 12480},
+		{ID: "studiolife", Tag: "#studiolife", Category: "Design", Posts: 8231},
+		{ID: "glazetest", Tag: "#glazetest", Category: "Craft", Posts: 3914},
+		{ID: "brassandoak", Tag: "#brassandoak", Category: "Interiors", Posts: 1206},
+		{ID: "productshoot", Tag: "#productshoot", Category: "Photography", Posts: 987},
 	}
-	ui.Column(c).Width(380).Children(func() { social.Trending(c, topics, social.TrendingOptions{}) })
+	ui.Column().Style(s.Width(380)).Children(func() { social.Trending(topics, social.TrendingOptions{}) })
 }
 
-func demoPollPost(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	choices := ui.Local(root, "poll", func() []social.PollChoice {
-		return []social.PollChoice{{Text: "Speckled oat", Votes: 412}, {Text: "Deep sea blue", Votes: 268}, {Text: "Matte charcoal", Votes: 155}}
-	})
-	voted := intState(root, "voted", -1)
-	ends := ui.Local(root, "ends", func() time.Time { return c.Now().Add(18 * time.Hour) })
-	root.Children(func() {
-		if social.PollPost(c, "Which glaze should the spring mugs get?", choices, *ends, voted, social.PollPostOptions{}).Changed() {
-			log("voted " + fmt.Sprint(*voted))
-		}
+func demoPollPost(log func(string)) {
+	choices := ui.NewSignalFunc([]social.PollChoice{{ID: "oat", Text: "Speckled oat", Votes: 412}, {ID: "sea", Text: "Deep sea blue", Votes: 268}, {ID: "charcoal", Text: "Matte charcoal", Votes: 155}}, nil)
+	voted := ui.NewSignal("")
+	ends := ui.Current().Now().Add(18 * time.Hour)
+	ui.Column().Style(s.Width(420)).Children(func() {
+		social.PollPost("Which glaze should the spring mugs get?", choices, ends, voted, social.PollPostOptions{}).OnChange(func() {
+			log("voted " + voted.Peek())
+		})
 	})
 }
 
-func demoMediaPost(c *ui.Context, log func(string)) {
+func demoMediaPost(log func(string)) {
 	p := productShots()
-	ui.Column(c).Width(440).Children(func() { social.MediaPost(c, []ui.ImageSource{p[1], p[5], p[3], p[4]}) })
+	ui.Column().Style(s.Width(440)).Children(func() { social.MediaPost([]ui.ImageSource{p[1], p[5], p[3], p[4]}) })
 }
 
-func demoMentions(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	text := textState(root, "text", "Loved the shoot, thanks @d")
-	selected := textState(root, "selected", "")
-	root.Children(func() {
-		if social.Mentions(c, text, studio(), selected, social.MentionsOptions{}).Changed() {
-			log(fmt.Sprintf("selected %s runes %d", *selected, len([]rune(*text))))
-		}
+func demoMentions(log func(string)) {
+	text := ui.NewSignal("Loved the shoot, thanks @d")
+	selected := ui.NewSignal("")
+	ui.Column().Style(s.Width(420)).Children(func() {
+		social.Mentions(text, studio(), selected, social.MentionsOptions{}).OnChange(func() {
+			log(fmt.Sprintf("selected %s runes %d", selected.Peek(), len([]rune(text.Peek()))))
+		})
 	})
 }
 
-func demoUserCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	open := boolState(root, "open", true)
-	root.Children(func() {
-		if social.UserCard(c, studio()[4], open).Changed() {
-			log("open " + fmt.Sprint(*open))
-		}
+func demoUserCard(log func(string)) {
+	open := ui.NewSignal(true)
+	ui.Column().Style(s.Width(360)).Children(func() {
+		social.UserCard(studio()[4], open).OnChange(func() {
+			log("open " + fmt.Sprint(open.Peek()))
+		})
 	})
 }
 
-func demoFollowers(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	following := ui.Local(root, "following", func() map[string]bool { return map[string]bool{"daniel": true} })
-	root.Children(func() {
-		if social.Followers(c, studio()[1:5], following, social.FollowersOptions{}).Changed() {
-			log("following " + fmt.Sprint(followed(*following)))
-		}
+func demoFollowers(log func(string)) {
+	following := ui.NewSignalFunc(map[string]bool{"daniel": true}, nil)
+	ui.Column().Style(s.Width(420)).Children(func() {
+		social.Followers(studio()[1:5], following, social.FollowersOptions{}).OnChange(func() {
+			log("following " + fmt.Sprint(followed(following.Peek())))
+		})
 	})
 }
 
-func demoProfileBadges(c *ui.Context, log func(string)) {
+func demoProfileBadges(log func(string)) {
 	badges := []social.Badge{
 		{ID: "maker", Name: "Top maker", Icon: "award", Detail: "March 2026"},
 		{ID: "streak", Name: "100-day streak", Icon: "flame", Detail: "Daily posts"},
@@ -249,27 +244,24 @@ func demoProfileBadges(c *ui.Context, log func(string)) {
 		{ID: "shoot", Name: "Featured", Icon: "star", Detail: "Editor's pick"},
 		{ID: "mentor", Name: "Mentor", Icon: "medal", Detail: "8 apprentices"},
 	}
-	ui.Column(c).Width(420).Children(func() { social.ProfileBadges(c, badges) })
+	ui.Column().Style(s.Width(420)).Children(func() { social.ProfileBadges(badges) })
 }
 
-func demoReactionBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	reactions := ui.Local(root, "reactions", func() []social.Reaction {
-		return []social.Reaction{
-			{ID: "love", Name: "Love", Icon: "heart", Count: 24},
-			{ID: "fire", Name: "Fire", Icon: "flame", Count: 11, Active: true},
-			{ID: "clap", Name: "Applause", Icon: "party-popper", Count: 7},
-			{ID: "idea", Name: "Insightful", Icon: "sparkles", Count: 3},
-			{ID: "laugh", Name: "Funny", Icon: "laugh", Count: 2},
-		}
-	})
-	root.Children(func() {
-		if social.ReactionBar(c, reactions).Changed() {
+func demoReactionBar(log func(string)) {
+	reactions := ui.NewSignalFunc([]social.Reaction{
+		{ID: "love", Name: "Love", Icon: "heart", Count: 24},
+		{ID: "fire", Name: "Fire", Icon: "flame", Count: 11, Active: true},
+		{ID: "clap", Name: "Applause", Icon: "party-popper", Count: 7},
+		{ID: "idea", Name: "Insightful", Icon: "sparkles", Count: 3},
+		{ID: "laugh", Name: "Funny", Icon: "laugh", Count: 2},
+	}, nil)
+	ui.Column().Style(s.Width(400)).Children(func() {
+		social.ReactionBar(reactions).OnChange(func() {
 			var parts []string
-			for _, r := range *reactions {
+			for _, r := range reactions.Peek() {
 				parts = append(parts, fmt.Sprintf("%s %d %v", r.ID, r.Count, r.Active))
 			}
 			log(strings.Join(parts, ", "))
-		}
+		})
 	})
 }

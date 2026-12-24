@@ -3,45 +3,36 @@ package mail
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SpamOptions word the banner and its button.
 type SpamOptions struct{ Warning, Detail, NotSpam string }
 
+var spamLook = s.Of(filled, s.Background(s.Palette.Warning.Alpha(0.1)), s.BorderWidth(1), s.BorderColor(s.Palette.Warning.Alpha(0.5)))
+
 // Spam marks a message as not spam; cue Tap.
-func Spam(c *ui.Context, spam *bool, o SpamOptions) ui.Element {
+func Spam(spam *ui.Signal[bool], o SpamOptions) ui.Element {
 	if spam == nil {
 		panic("mail: Spam needs state")
 	}
 	def(&o.Warning, "This message looks like spam")
 	def(&o.Detail, "Be careful with its links and attachments.")
 	def(&o.NotSpam, "Not spam")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(3)).Radius(t.Radius).
-		Background(t.Warning.Alpha(0.1)).Border(1, t.Warning.Alpha(0.5)).Role(ui.RoleGroup)
-	shown := root.AnimateTo("spam", unit(*spam), ui.Snappy)
-	root.Opacity(shown).Translate(0, -t.Space(2)*(1-shown))
-	root.Children(func() {
-		tile(c, "shield-alert", t.Warning)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			ui.Text(c, o.Warning).FontSize(t.Rem(0.85)).Bold().Wrap().FillWidth()
-			kit.Muted(c, o.Detail).FontSize(t.Rem(0.75)).Wrap().FillWidth()
+	root := bar(s.Gap(10), s.Padding(10, 12)).Style(spamLook, s.Radius(kit.Radius(1))).Role(ui.RoleGroup)
+	return slip(root, -2, spam.Get).Children(func() {
+		tile("shield-alert", always(s.Palette.Warning))
+		ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+			text(o.Warning, 0.85, bold, filled)
+			quiet(o.Detail, 0.75, filled)
 		})
-		b := kit.Press(ui.ButtonBase(c).Label(o.NotSpam).Padding(t.Space(1.5), t.Space(3)).Radius(999).Shrink(0).Disabled(!*spam))
-		b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-		b.Border(1, t.Border).Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "check", 14).TextColor(t.Success)
-				ui.Text(c, o.NotSpam).FontSize(t.Rem(0.8)).Bold().Shrink(0)
+		b := kit.Press(ui.ButtonBase().BaseStyle(s.Padding(6, 12)).Style(chipLook).Label(o.NotSpam))
+		b.Disabled(func() bool { return !spam.Get() }).OnClick(turnOff(root, spam, sound.Tap, "Spam", "notSpam")).Children(func() {
+			bar(s.Gap(6)).Children(func() {
+				glyph("check", 14).Style(s.TextColor(s.Palette.Success))
+				text(o.NotSpam, 0.8, bold, kept)
 			})
 		})
-		if b.Clicked() && *spam {
-			*spam = false
-			root.SetChanged()
-			sound.Play(sound.Tap)
-			kit.Log("Spam", "notSpam")
-		}
 	})
-	return root
 }

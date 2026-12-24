@@ -2,42 +2,27 @@ package navigation
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	sideTabsBase = s.Of(upward, s.NoShrink(true), s.Gap(2), s.Width(192))
+	sideTabBase  = s.Of(s.Direction(s.Horizontal), s.Align(s.Stretch), s.NoShrink(true))
+	sideTabText  = s.Padding(8, 12)
+	sideTabLook  = s.Of(fill, fgLook, clear, s.Hover(lit), s.Checked(clear))
+)
+
 // VerticalTabs are tabs in a column; the indicator slides.
-func VerticalTabs(c *ui.Context, label string, names []string, active *int) ui.Element {
+func VerticalTabs(label string, names []string, active *ui.Signal[string]) ui.Element {
 	tabs("VerticalTabs", label, names, active)
-	t := c.Theme()
-	shown := *active
-	parts := ui.TabsBase(c, active, len(names))
-	root := parts.List.Label(label).Column().AlignSelf(ui.Start).Width(t.Space(48)).Gap(t.Space(0.5))
-	id := root.ID()
-	root.Children(func() {
-		for i, name := range names {
-			c.Key(i)
-			tab := parts.Tab(i).FillWidth().Radius(t.Radius)
-			bg, fg := t.SurfaceHover.Alpha(0), t.TextMuted
-			switch {
-			case i == shown:
-				fg = t.Text
-			case tab.Hovered():
-				bg, fg = t.SurfaceHover, t.Text
-			}
-			tab.Background(tab.AnimateColor("bg", bg, ui.Snappy)).TextColor(tab.AnimateColor("fg", fg, ui.Snappy)).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-					bar := ui.Box(c).Width(2).Radius(999)
-					if i == shown {
-						bar.Background(t.Accent).Transition(glide(id))
-					}
-					ui.Text(c, name).SingleLine().Padding(t.Space(2), t.Space(3))
-				})
+	parts, slide, r := tabRow("VerticalTabs", label, names, active), slides(), kit.Radius(1)
+	return parts.List.BaseStyle(sideTabsBase).Style(start).Children(func() {
+		for _, name := range names {
+			parts.Tab().Label(name).BaseStyle(sideTabBase).Style(snappy, sideTabLook, s.Radius(r)).Children(func() {
+				sideline(func() bool { return active.Get() == name }, slide)
+				ui.Text(name).BaseStyle(sideTabText).Style(single)
 			})
 		}
 	})
-	if kit.Changed(root, sound.Select) {
-		kit.Log("VerticalTabs", "picked", "index", *active)
-	}
-	return root
 }

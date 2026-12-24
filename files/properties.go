@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,7 +16,7 @@ type PropertiesOptions struct {
 }
 
 // Properties shows a file's size, type, dates and path.
-func Properties(c *ui.Context, item FileItem, path, kind string, created time.Time, o PropertiesOptions) ui.Element {
+func Properties(item FileItem, path, kind string, created time.Time, o PropertiesOptions) ui.Element {
 	validFile("Properties", item)
 	if path == "" || kind == "" || created.IsZero() {
 		panic(fmt.Sprintf("files: Properties %q needs a path, a type and a creation time", item.Name))
@@ -29,36 +30,32 @@ func Properties(c *ui.Context, item FileItem, path, kind string, created time.Ti
 	if o.FormatDate == nil {
 		o.FormatDate = func(t time.Time) string { return t.Format("Jan 2, 2006 at 15:04") }
 	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(item.Name)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			fileTile(c, item, t.Space(11))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, item.Name).Bold().FillWidth().SingleLine()
-				kit.Muted(c, kind).FontSize(t.Rem(0.8))
+	root := kit.Arrive(card(), kit.From{Y: 8, Fade: 1}, 0).Role(ui.RoleGroup).Label(item.Name)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(12), s.Padding(12)).Style(filled, under).Children(func() {
+			fileTile(fixed(item), kit.Space(11))
+			ui.Column().BaseStyle(s.Gap(2)).Style(grown).Children(func() {
+				ui.Text(item.Name).Style(bold, filled, single)
+				muted(kind, 0.8)
 			})
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			field := func(i int, name string, value func()) {
-				c.Key(i)
-				ui.Row(c).FillWidth().Gap(t.Space(3)).Children(func() {
-					kit.Muted(c, name).FontSize(t.Rem(0.8)).Width(t.Space(20)).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).Children(value)
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			field := func(name string, value func()) {
+				ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(12)).Style(filled).Children(func() {
+					muted(name, 0.8, whole).BaseStyle(s.Width(80))
+					ui.Column().Style(grown).Children(value)
 				})
 			}
-			field(0, o.Size, func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					sizeText(c, item.Size).FontSize(t.Rem(0.85)).TextColor(t.Text)
-					kit.Muted(c, fmt.Sprintf(o.Bytes, item.Size)).FontSize(t.Rem(0.75))
+			field(o.Size, func() {
+				ui.Box().BaseStyle(across, s.Gap(6)).Children(func() {
+					sizeText(fixed(item.Size), 0.85, s.TextColor(s.Palette.Text))
+					muted(fmt.Sprintf(o.Bytes, item.Size), 0.75)
 				})
 			})
-			field(1, o.Type, func() { ui.Text(c, kind).FontSize(t.Rem(0.85)) })
-			field(2, o.Modified, func() { ui.Text(c, o.FormatDate(item.Modified)).FontSize(t.Rem(0.85)) })
-			field(3, o.Created, func() { ui.Text(c, o.FormatDate(created)).FontSize(t.Rem(0.85)) })
-			field(4, o.Path, func() { ui.Text(c, path).Font("monospace").FontSize(t.Rem(0.8)).Wrap() })
+			field(o.Type, func() { text(kind, 0.85) })
+			field(o.Modified, func() { text(o.FormatDate(item.Modified), 0.85) })
+			field(o.Created, func() { text(o.FormatDate(created), 0.85) })
+			field(o.Path, func() { text(path, 0.8, mono) })
 		})
 	})
-	return root
 }

@@ -7,77 +7,93 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Attachment is one attached file.
 type Attachment struct {
-	Name string
-	Size int64
+	ID, Name string
+	Size     int64
 }
 
 // MailAttachmentsOptions word the summary line.
 type MailAttachmentsOptions struct{ One, Many string }
 
+var (
+	fileBase = s.Of(across, s.Width(216), s.Gap(10), s.Padding(8))
+	fileFace = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background))
+)
+
 // MailAttachments shows attachment cards with sizes.
-func MailAttachments(c *ui.Context, attachments []Attachment, o MailAttachmentsOptions) ui.Element {
-	if len(attachments) == 0 {
-		panic("mail: MailAttachments needs attachments")
+func MailAttachments[V ui.ListValue[Attachment]](attachments V, o MailAttachmentsOptions) ui.Element {
+	const want = "mail: MailAttachments needs attachments"
+	read, id := kit.List[Attachment](attachments), func(a Attachment) string { return a.ID }
+	if read == nil {
+		panic(want)
 	}
 	def(&o.One, "1 attachment · %s")
 	def(&o.Many, "%d attachments · %s")
-	total := int64(0)
-	names := make([]string, len(attachments))
-	for i, a := range attachments {
-		names[i] = a.Name
-		if a.Name == "" || a.Size < 0 || total > math.MaxInt64-a.Size {
-			panic(fmt.Sprintf("mail: MailAttachments has an invalid file %q", a.Name))
+	list := listed(read, id, func(all []Attachment) {
+		if len(all) == 0 {
+			panic(want)
 		}
-		total += a.Size
-	}
-	unique("MailAttachments", names)
-	summary := fmt.Sprintf(o.One, bytes(total))
-	if len(attachments) > 1 {
-		summary = fmt.Sprintf(o.Many, len(attachments), bytes(total))
-	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-			glyph(c, "paperclip", 14)
-			ui.Text(c, summary).FontSize(t.Rem(0.78)).Shrink(0)
+		total := int64(0)
+		for _, a := range all {
+			if a.Name == "" || a.Size < 0 || total > math.MaxInt64-a.Size {
+				panic(fmt.Sprintf("mail: MailAttachments has an invalid file %q", a.Name))
+			}
+			total += a.Size
+		}
+		unique("MailAttachments", column(all, func(a Attachment) string { return a.Name }))
+		kit.Unique(all, id, "mail: MailAttachments")
+	})
+	return ui.Column().BaseStyle(s.Gap(8)).Style(filled).Role(ui.RoleGroup).Children(func() {
+		bar(s.Gap(6)).Style(muted).Children(func() {
+			glyph("paperclip", 14)
+			text(func() string {
+				all, total := list.all.Get(), int64(0)
+				for _, a := range all {
+					total += a.Size
+				}
+				if len(all) > 1 {
+					return fmt.Sprintf(o.Many, len(all), bytes(total))
+				}
+				return fmt.Sprintf(o.One, bytes(total))
+			}, 0.78, kept)
 		})
-		cards := ui.Row(c).FillWidth().Wrap().Gap(t.Space(2))
-		cards.Children(func() {
-			for i, a := range attachments {
-				c.Key(a.Name)
-				mark, ink := fileLook(t, a.Name)
-				box := ui.Row(c).Width(t.Space(54)).Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius).
-					Border(1, t.Border).Background(t.Background)
-				kit.Stagger(c, cards, box, i).Children(func() {
-					tile(c, mark, ink)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, a.Name).FontSize(t.Rem(0.8)).Bold().FillWidth().MinWidth(0).SingleLine()
-						kit.Muted(c, bytes(a.Size)).FontSize(t.Rem(0.7))
+		bar(s.Gap(8), s.Wrap(true)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(_ string, file func() Attachment) {
+				box := ui.Box().BaseStyle(fileBase).Style(fileFace, s.Radius(kit.Radius(1)))
+				stagger(box).Children(func() {
+					ui.DynamicOn(func() fileMark { return fileLook(file().Name) }, func(m fileMark) { tile(m.icon, always(m.ink)) })
+					ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+						text(func() string { return file().Name }, 0.8, bold, line)
+						quiet(func() string { return bytes(file().Size) }, 0.7)
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+type fileMark struct {
+	icon string
+	ink  s.Color
 }
 
 // fileLook picks an icon and ink from a file's extension.
-func fileLook(t *ui.Theme, name string) (string, ui.Color) {
+func fileLook(name string) fileMark {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".pdf", ".doc", ".docx", ".txt", ".md":
-		return "file-text", t.Danger
+		return fileMark{"file-text", s.Palette.Danger}
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
-		return "file-image", t.Accent
+		return fileMark{"file-image", s.Palette.Accent}
 	case ".zip", ".tar", ".gz", ".7z":
-		return "file-archive", t.Warning
+		return fileMark{"file-archive", s.Palette.Warning}
 	case ".csv", ".xlsx", ".xls", ".numbers":
-		return "file-spreadsheet", t.Success
+		return fileMark{"file-spreadsheet", s.Palette.Success}
 	}
-	return "file", t.TextMuted
+	return fileMark{"file", s.Palette.TextMuted}
 }

@@ -5,30 +5,46 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	badgeSize = s.Size(56, 64)
+	badgeHead = s.Of(middle, s.Padding(2))
+	badgeLook = s.Of(s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: kit.Shade(0.12)}), s.Overflow(s.Clip), s.Origin(0.5, 0))
+)
+
 // DateBadge shows month over day on a leaf that flips.
-func DateBadge(c *ui.Context, day time.Time) ui.Element {
-	if day.IsZero() {
-		panic("datetime: DateBadge needs a day")
+func DateBadge(day func() time.Time) ui.Element {
+	const bad = "datetime: DateBadge needs a day"
+	if day == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	loc := locale(c)
-	w, h := t.Space(14), t.Space(16)
-	root := ui.Box(c).Size(w, h).Shrink(0).Role(ui.RoleText).
-		Label(i18n.FormatDate(loc, day, i18n.DateOptions{Skeleton: "yMMMd"}))
+	date := ui.NewMemo(func() time.Time {
+		d := day()
+		if d.IsZero() {
+			panic(bad)
+		}
+		return midnight(d)
+	})
+	where := regional()
+	root := ui.Box().BaseStyle(badgeSize).Style(rigid).Role(ui.RoleText).
+		Label(func() string { return where().write(date.Get(), "yMMMd") })
 	return root.Children(func() {
-		y, m, d := day.Date()
-		leaf := ui.Column(c).Key(y*10000+int(m)*100+d).Size(w, h).Radius(t.Radius).Background(t.Background).
-			Border(1, t.Border).Shadow(0, 1, 2, 0, kit.Shade(0.12)).Clip().TransformOrigin(0.5, 0)
-		k := leaf.Keyframes("crychic.flip", []ui.Keyframe{{Value: 0}, {At: 320 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-		leaf.RotateX(-90 * (1 - k)).Perspective(t.Space(100)).Children(func() {
-			ui.Box(c).FillWidth().Padding(t.Space(0.5)).Center().Background(t.Accent).TextColor(t.AccentText).Children(func() {
-				ui.Text(c, i18n.Months(loc, i18n.Abbreviated, true)[m-1]).FontSize(t.Rem(0.75)).Bold()
-			})
-			ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
-				kit.Numeric(c, i18n.FormatDate(loc, day, i18n.DateOptions{Skeleton: "d"})).FontSize(t.Rem(1.75)).Bold()
+		ui.DynamicOn(date.Get, func(d time.Time) {
+			turn := ui.Keyframes([]ui.Keyframe{{Value: 0}, {At: 320 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+			ui.Column().BaseStyle(badgeSize).Style(badgeLook, s.Radius(kit.Radius(1)), ui.LivePose(func() s.Transform {
+				return s.Transform{RotateX: -90 * (1 - turn.Get()), Perspective: 400}
+			})).Children(func() {
+				ui.Box().BaseStyle(badgeHead).Style(wide, chosen).Children(func() {
+					ui.Text(func() string { return i18n.Months(where().locale, i18n.Abbreviated, true)[d.Month()-1] }).
+						Style(bold, s.FontSize(kit.Rem(0.75)))
+				})
+				ui.Box().BaseStyle(middle).Style(wide, s.Grow(1)).Children(func() {
+					kit.Numeric(func() string { return where().write(d, "d") }).Style(bold, s.FontSize(kit.Rem(1.75)))
+				})
 			})
 		})
 	})

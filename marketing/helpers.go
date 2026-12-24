@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"net/mail"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,70 +31,204 @@ func unit(v bool) float32 {
 	return 0
 }
 
-// glyph is a Lucide icon size DIP square.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+func always[T any](v T) func() T { return func() T { return v } }
+
+// orZero reads an option; nil is the zero value.
+func orZero[T any](read func() T) func() T {
+	if read == nil {
+		var zero T
+		return always(zero)
+	}
+	return read
 }
 
-// card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	return kit.Arrive(surface(c), ui.Pose{Y: c.Theme().Space(2), Fade: 1}, 0)
+// str reads any text; nil reads as empty.
+func str[V ui.StringValue](v V) func() string {
+	if kit.IsNil(v) {
+		return always("")
+	}
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
+	}
+	return always(reflect.ValueOf(v).String())
 }
 
-// surface is a card that leaves arrival to its caller.
-func surface(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return ui.Column(c).FillWidth().Radius(t.Radius*1.5).Border(1, t.Border).Background(t.Background).Shadow(0, 1, 3, 0, t.Text.Alpha(0.06))
+// num reads any number; nil is NaN, outside every range.
+func num[V ui.FloatValue](v V) func() float64 {
+	if kit.IsNil(v) {
+		return math.NaN
+	}
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
+	}
+	r := reflect.ValueOf(v)
+	if r.CanInt() {
+		return always(float64(r.Int()))
+	}
+	return always(r.Float())
 }
 
-// tile is a tinted icon square.
-func tile(c *ui.Context, mark string, ink ui.Color, size float32) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).Size(size, size).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink)
-	return box.Children(func() { glyph(c, mark, size*0.5) })
+// need panics when a component's required func is nil.
+func need(component, label, what string, fn func()) {
+	if fn == nil {
+		panic(fmt.Sprintf("marketing: %s %q requires non-nil %s", component, label, what))
+	}
 }
+
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // unique panics when items repeat or are blank.
 func unique(component string, items []string) {
 	seen := map[string]bool{}
 	for _, s := range items {
-		if strings.TrimSpace(s) == "" || seen[s] {
+		if blank(s) || seen[s] {
 			panic(fmt.Sprintf("marketing: %s item %q is blank or repeated", component, s))
 		}
 		seen[s] = true
 	}
 }
 
-// number groups an integer for the current locale.
-func number(c *ui.Context, n any) string {
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+func column[T any](list []T, of func(T) string) []string {
+	out := make([]string, len(list))
+	for i, it := range list {
+		out[i] = of(it)
+	}
+	return out
+}
+
+// distinct checks the names, then the IDs, of a list.
+func distinct[T any](component, label string, list []T, name, id func(T) string) {
+	unique(component, column(list, name))
+	kit.Unique(list, id, fmt.Sprintf("marketing: %s %q", component, label))
+}
+
+// rows is a checked list whose rows go by ID.
+type rows[T any] struct {
+	all *ui.Memo[[]T]
+	id  func(T) string
+}
+
+// listed checks the list whenever it changes.
+func listed[T any](read func() []T, id func(T) string, check func([]T)) rows[T] {
+	return rows[T]{ui.NewMemoFunc(func() []T {
+		list := read()
+		check(list)
+		return list
+	}, nil), id}
+}
+
+// index finds an ID's place, -1 for none.
+func (r rows[T]) index(id string) int {
+	return slices.IndexFunc(r.all.Get(), func(it T) bool { return r.id(it) == id })
+}
+
+// each keeps a row per ID; item follows the list.
+func (r rows[T]) each(row func(id string, item func() T)) {
+	same := func(id string) string { return id }
+	ui.For(func() []string { return column(r.all.Get(), r.id) }, same, func(id string) {
+		var last T // for a row on its way out
+		item := ui.NewMemoFunc(func() T {
+			if i := r.index(id); i >= 0 {
+				last = r.all.Get()[i]
+			}
+			return last
+		}, nil)
+		row(id, item.Get)
+	})
+}
+
+// lines makes a row for each text of a list.
+func lines(read func() []string, row func(text func() string)) {
+	places := func() []int {
+		all := make([]int, len(read()))
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	}
+	ui.For(places, func(i int) int { return i }, func(i int) {
+		row(func() string {
+			if all := read(); i < len(all) {
+				return all[i]
+			}
+			return ""
+		})
+	})
+}
+
+// formatter returns what writes numbers for the current locale.
+func formatter() func(v any, digits int) string {
+	c := ui.Current()
+	return func(v any, digits int) string {
+		o := i18n.NumberOptions{Integer: true}
+		if digits > 0 {
+			o = i18n.NumberOptions{MinFractionDigits: digits, MaxFractionDigits: digits}
+		}
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), v, o)
+	}
+}
+
+// pricer shows whole amounts bare and others with cents.
+func pricer() func(v float64) string {
+	format := formatter()
+	return func(v float64) string {
+		if v == math.Trunc(v) {
+			return format(v, 0)
+		}
+		return format(v, 2)
+	}
+}
+
+// glyph is a Lucide icon size DIP square.
+func glyph(name string, size float32) ui.Element {
+	return ui.Icon(icon.Must(name)).Style(s.Size(size), kept)
+}
+
+func glyphOf(name func() string, size float32) ui.Element {
+	return ui.Icon(func() *ui.SVG { return icon.Must(name()) }).Style(s.Size(size), kept)
 }
 
 // avatar is a photo or initials circle units wide.
-func avatar(c *ui.Context, name string, photo *ui.Bitmap, units float32) ui.Element {
-	t := c.Theme()
-	return display.Avatar(c, name, photo).Size(t.Space(units), t.Space(units)).FontSize(t.Rem(units * 0.08)).Shrink(0).AlignSelf(ui.Center)
+func avatar(name func() string, photo func() *ui.Bitmap, units float32) ui.Element {
+	return display.Avatar(name, photo).
+		Style(s.Size(kit.Space(units)), rem(units*0.08), kept, s.AlignSelf(s.Center))
+}
+
+// cover fills its box with what read gives.
+func cover(read func() *ui.Bitmap) ui.Element {
+	return ui.Image(func() ui.ImageSource {
+		if b := read(); b != nil {
+			return b
+		}
+		return nil
+	}).Fit(ui.Cover).Style(s.Size(s.Fill))
 }
 
 // action is a pill button; room caps its label.
-func action(c *ui.Context, label, mark string, solid bool, room float32) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Shrink(0).Padding(t.Space(2.25), t.Space(4)).Radius(999))
-	hover := unit(b.Hovered())
+func action(label, mark string, solid bool, room float32) ui.Element {
+	look := quietLook
 	if solid {
-		b.Background(b.AnimateColor("bg", t.Accent.Mix(t.Text, 0.12*hover), ui.Snappy)).TextColor(t.AccentText)
-	} else {
-		b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, hover), ui.Snappy)).Border(1, t.Border)
+		look = s.Of(washed(s.Palette.Accent, s.Palette.Text, 0.12), s.TextColor(s.Palette.AccentText))
 	}
-	shift := b.AnimateTo("nudge", hover, ui.Snappy)
+	b := kit.Press(ui.ButtonBase().BaseStyle(actionBase).Style(kept, pill, look).Label(label).Group())
 	return b.Children(func() {
-		ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(t.Rem(0.84)).Bold().Shrink(0).MaxWidth(room).SingleLine()
-			if mark != "" {
-				glyph(c, mark, 16).Translate(t.Space(0.75)*shift, 0)
-			}
-		})
+		say(label, 0.84, bold, line).BaseStyle(s.MaxWidth(4 * room))
+		if mark != "" {
+			glyph(mark, 16).Style(nudged)
+		}
 	})
+}
+
+// arrow is a round outlined icon button.
+func arrow(label, mark string) ui.Element {
+	b := kit.Press(ui.ButtonBase().BaseStyle(arrowBase).Style(kept, pill, quietLook).Label(label))
+	return b.Children(func() { glyph(mark, 16) })
 }
 
 func validEmail(s string) bool {
@@ -99,160 +236,28 @@ func validEmail(s string) bool {
 	return err == nil
 }
 
-// emailField is a bordered email input; it returns the input.
-func emailField(c *ui.Context, label string, email *string) ui.Element {
-	return fieldIn(c, ui.Row(c).Grow(1).Basis(c.Theme().Space(40)).MinWidth(0), label, "mail", email)
+// emailField is a bordered email input beside its button.
+func emailField(label string, email *ui.Signal[string], edited, submit func()) ui.Element {
+	return field(label, "mail", email, edited, submit, flexible, s.Basis(kit.Space(40)))
 }
 
-// fieldIn fills frame with a mark and an input.
-func fieldIn(c *ui.Context, frame ui.Element, label, mark string, value *string) ui.Element {
-	t := c.Theme()
-	var in ui.Element
-	frame.Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(999).Background(t.Background)
-	frame.Border(1, frame.AnimateColor("ring", t.Border.Mix(t.Accent, unit(frame.FocusWithin())), ui.Snappy))
-	frame.Children(func() {
-		glyph(c, mark, 16).TextColor(t.TextMuted)
-		in = ui.TextInputBase(c, value).Label(label).Placeholder(label).FontSize(t.Rem(0.86)).Grow(1).MinWidth(0)
+// field frames an input with a mark and returns it.
+func field(label, mark string, value *ui.Signal[string], edited, submit func(), look ...s.Attr) (in ui.Element) {
+	ui.Box().BaseStyle(fieldBase).Style(fieldLook, pill, s.Of(look...)).Children(func() {
+		glyph(mark, 16).Style(muted)
+		in = ui.TextInputBase(value).OnSubmit(submit).OnChange(edited).Placeholder(label).Label(label).Style(rem(0.86), flexible)
 	})
 	return in
 }
 
-// heading is a centered section title and line.
-func heading(c *ui.Context, title, text string) {
-	t := c.Theme()
-	if title == "" && text == "" {
-		return
-	}
-	ui.Column(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-		if title != "" {
-			kit.Arrive(ui.Text(c, title).FontSize(t.Rem(1.3)).Bold().FillWidth().TextAlign(ui.Center).Wrap(), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+// repaint paints e again as what get reads changes.
+func repaint(e ui.Element, get ...func() float32) {
+	ui.Effect(func() {
+		for _, read := range get {
+			read()
 		}
-		if text != "" {
-			kit.Muted(c, text).FontSize(t.Rem(0.86)).FillWidth().MaxWidth(t.Space(110)).TextAlign(ui.Center).Wrap()
-		}
+		e.Repaint()
 	})
-}
-
-// decimal formats v with digits places for the current locale.
-func decimal(c *ui.Context, v float64, digits int) string {
-	if digits == 0 {
-		return number(c, v)
-	}
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), v, i18n.NumberOptions{MinFractionDigits: digits, MaxFractionDigits: digits})
-}
-
-// price shows whole amounts bare and others with cents.
-func price(c *ui.Context, v float64) string {
-	if v == math.Trunc(v) {
-		return decimal(c, v, 0)
-	}
-	return decimal(c, v, 2)
-}
-
-// Plan is a pricing plan; Yearly is billed yearly.
-type Plan struct {
-	Name, Text      string
-	Monthly, Yearly float64
-	Features        []string
-	Highlight       bool
-	Badge           string
-}
-
-// PlanWords word a plan card; Choose takes the name.
-type PlanWords struct{ Currency, Per, Free, Choose, Start, Current string }
-
-func (w *PlanWords) fill() {
-	def(&w.Currency, "$")
-	def(&w.Per, "/ month")
-	def(&w.Free, "Free")
-	def(&w.Choose, "Choose %s")
-	def(&w.Start, "Get started")
-	def(&w.Current, "Current plan")
-}
-
-func validPlan(component string, p Plan) {
-	if strings.TrimSpace(p.Name) == "" || !(p.Monthly >= 0 && p.Monthly <= 1e9) || !(p.Yearly >= 0 && p.Yearly <= 1e9) {
-		panic(fmt.Sprintf("marketing: %s plan %q needs a name and prices of 0 to 1e9", component, p.Name))
-	}
-	unique(component, p.Features)
-}
-
-// planCard draws one plan; current disables its button.
-func planCard(c *ui.Context, p Plan, yearly, current bool, w PlanWords) (root, button ui.Element) {
-	t := c.Theme()
-	root = card(c).Gap(t.Space(3)).Padding(t.Space(5))
-	if p.Highlight {
-		root.Border(t.Space(0.5), t.Accent).Background(t.Background.Mix(t.Accent, 0.04))
-	}
-	root.Children(func() {
-		if p.Badge != "" {
-			ui.Row(c).Children(func() {
-				kit.Arrive(kit.Chip(c, p.Badge, t.Accent), ui.Pose{Scale: 0.8, Fade: 1}, 200*time.Millisecond)
-			})
-		}
-		ui.Text(c, p.Name).FontSize(t.Rem(1)).Bold().FillWidth().MinWidth(0).SingleLine()
-		if p.Text != "" {
-			kit.Muted(c, p.Text).FontSize(t.Rem(0.8)).FillWidth().Wrap()
-		}
-		amount := p.Monthly
-		if yearly {
-			amount = p.Yearly
-		}
-		ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-			if amount == 0 {
-				ui.Text(c, w.Free).FontSize(t.Rem(1.8)).Bold().Shrink(0)
-				return
-			}
-			kit.Numeric(c, w.Currency+price(c, amount)).FontSize(t.Rem(1.8)).Bold().MinWidth(0).SingleLine().
-				ContentTransition(ui.ContentTransition{Numeric: true})
-			kit.Muted(c, w.Per).FontSize(t.Rem(0.78)).Shrink(0).Padding(0, 0, t.Space(1), 0)
-		})
-		label, shown := fmt.Sprintf(w.Choose, p.Name), w.Start
-		if current {
-			label, shown = w.Current, w.Current
-		}
-		c.Key("choose")
-		button = kit.Press(ui.ButtonBase(c).Label(label).FillWidth().Padding(t.Space(2.25), t.Space(3)).Radius(999).Disabled(current))
-		if p.Highlight {
-			button.Background(button.AnimateColor("bg", t.Accent.Mix(t.Text, 0.12*unit(button.Hovered())), ui.Snappy)).TextColor(t.AccentText)
-		} else {
-			button.Background(button.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(button.Hovered())), ui.Snappy)).Border(1, t.Border)
-		}
-		button.Children(func() {
-			ui.Text(c, shown).FontSize(t.Rem(0.84)).Bold().MinWidth(0).SingleLine()
-		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(1.75)).Padding(t.Space(1), 0, 0, 0)
-		list.Children(func() {
-			for i, f := range p.Features {
-				r := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center)
-				kit.Stagger(c, list, r, i).Children(func() {
-					glyph(c, "check", 14).TextColor(t.Success)
-					ui.Text(c, f).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).Wrap()
-				})
-			}
-		})
-	})
-	return root, button
-}
-
-// arrow is a round outlined icon button.
-func arrow(c *ui.Context, label, mark string) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(9), t.Space(9)).Shrink(0).Center().Radius(999).Border(1, t.Border))
-	b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-	return b.Children(func() { glyph(c, mark, 16) })
-}
-
-// circle is a round path centered on cx, cy.
-func circle(cx, cy, r float32) *ui.Path {
-	const k = 0.5522847498
-	var p ui.Path
-	p.MoveTo(cx, cy-r)
-	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
-	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
-	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
-	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
-	return p.Close()
 }
 
 // star is a filled five-point star inside r.
@@ -277,38 +282,59 @@ func star(r ui.Rect) *ui.Path {
 }
 
 // rating draws five stars filled to score of 5.
-func rating(c *ui.Context, score float64, size float32) {
-	t := c.Theme()
-	ui.Row(c).Gap(size * 0.15).Shrink(0).Children(func() {
+func rating(score func() float64, size float32) ui.Element {
+	at := ui.NewMemo(score)
+	row := ui.Box().Style(kept, s.Size(size*5.6, s.Px(size)))
+	ui.Effect(func() {
+		at.Get()
+		row.Repaint()
+	})
+	return row.Draw(func(p *ui.Painter, r ui.Rect) {
 		for i := range 5 {
-			fill := float32(max(0, min(1, score-float64(i))))
-			ui.Box(c).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillPath(star(r), t.TextMuted.Alpha(0.25))
-				if fill > 0 {
-					p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, 0, func() { p.FillPath(star(r), t.Warning) })
-				}
-			})
+			one := ui.Rect{X: r.X + float32(i)*size*1.15, Y: r.Y, W: size, H: r.H}
+			p.FillPath(star(one), s.Palette.TextMuted.Alpha(0.25))
+			if fill := float32(max(0, min(1, at.Peek()-float64(i)))); fill > 0 {
+				p.Clip(ui.Rect{X: one.X, Y: one.Y, W: one.W * fill, H: one.H}, 0, func() { p.FillPath(star(one), s.Palette.Warning) })
+			}
 		}
 	})
 }
 
-// countdown is whole seconds left; it wakes each second.
-func countdown(c *ui.Context, until time.Time) int64 {
-	now := c.Now()
+// moment is a target time and the clock's last reading.
+type moment struct{ until, now time.Time }
+
+// left is whole seconds to go, rounded up.
+func (m moment) left() int64 {
 	// Unix seconds: Sub saturates past 292 years.
-	secs := until.Unix() - now.Unix()
-	if until.Nanosecond() > now.Nanosecond() {
+	secs := m.until.Unix() - m.now.Unix()
+	if m.until.Nanosecond() > m.now.Nanosecond() {
 		secs++
 	}
-	if secs <= 0 {
-		return 0
-	}
-	frac := time.Duration((until.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
-	if frac == 0 {
-		frac = time.Second
-	}
-	c.After(frac + time.Millisecond)
-	return secs
+	return max(0, secs)
+}
+
+// countdown is whole seconds left; it wakes each second.
+func countdown(until func() time.Time) func() int64 {
+	c, stop := ui.Current(), func() {}
+	now := ui.NewSignal(c.Now())
+	at := func() moment { return moment{until(), now.Get()} }
+	ui.OnCleanup(func() { stop() })
+	ui.Watch(at, func(m, _ moment) {
+		stop()
+		if clock := c.Now(); clock != m.now {
+			now.Set(clock)
+			return
+		}
+		if m.left() == 0 {
+			return
+		}
+		frac := time.Duration((m.until.Nanosecond() - m.now.Nanosecond() + 1e9) % 1e9)
+		if frac == 0 {
+			frac = time.Second
+		}
+		stop = c.After(frac+time.Millisecond, func() { now.Set(c.Now()) })
+	})
+	return ui.NewMemo(func() int64 { return at().left() }).Get
 }
 
 // counted picks one or many by n.
@@ -319,63 +345,20 @@ func counted(n int, one, many string) string {
 	return fmt.Sprintf(many, n)
 }
 
-// dot joins two meta texts with a drawn dot.
-func dot(c *ui.Context) {
-	t := c.Theme()
-	ui.Box(c).Size(t.Space(0.75), t.Space(0.75)).Shrink(0).Radius(999).Background(t.TextMuted.Alpha(0.6))
-}
-
 // track is a switch drawing with a sliding knob.
-func track(c *ui.Context, on, hover bool) {
-	t := c.Theme()
-	b := ui.Box(c).Size(t.Space(9), t.Space(5)).Shrink(0).Radius(999)
-	b.Background(b.AnimateColor("track", t.SurfaceHover.Mix(t.Border, 0.6*unit(hover)).Mix(t.Accent, unit(on)), ui.Snappy))
-	x := b.AnimateTo("knob", unit(on), ui.Snappy)
-	pad := t.Space(0.5)
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		d := r.H - 2*pad
-		p.Fill(ui.Rect{X: r.X + pad + x*(r.W-r.H), Y: r.Y + pad, W: d, H: d}, t.Background, d/2)
-	})
-}
-
-// Post is a blog post; zero Minutes hides read time.
-type Post struct {
-	Title, Excerpt, Tag, Author string
-	Photo, Cover                *ui.Bitmap
-	Date                        time.Time
-	Minutes                     int
-}
-
-// PostWords word a post; Date is a layout, Read minutes.
-type PostWords struct{ Date, Read string }
-
-func (w *PostWords) fill() {
-	def(&w.Date, "Jan 2, 2006")
-	def(&w.Read, "%d min read")
-}
-
-func validPost(component string, p Post) {
-	if strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Author) == "" || p.Date.IsZero() || p.Minutes < 0 || p.Minutes > 600 {
-		panic(fmt.Sprintf("marketing: %s post %q needs an author, a date and 0 to 600 minutes", component, p.Title))
-	}
-}
-
-// meta is read time then the date, which truncates.
-func meta(c *ui.Context, p Post, w PostWords) {
-	t := c.Theme()
-	row := ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space(1.5)).AlignItems(ui.Center)
-	seen := row.LayoutBounds().W
-	kit.Settle(c, row, []float32{seen}, func() []float32 { return []float32{row.LayoutBounds().W} })
-	// Read time gets at most half the line.
-	room := t.Space(20)
-	if seen > 0 {
-		room = max(t.Space(6), seen/2)
-	}
-	row.Children(func() {
-		if p.Minutes > 0 {
-			kit.Muted(c, fmt.Sprintf(w.Read, p.Minutes)).FontSize(t.Rem(0.72)).Shrink(0).MaxWidth(room).SingleLine()
-			dot(c)
+func track(on func() bool) {
+	over := mixed(s.Palette.SurfaceHover, s.Palette.Border, 0.6)
+	b := ui.Box().BaseStyle(trackBase).Style(kept, pill, snappy, s.Dynamic(func() s.Attr {
+		if on() {
+			return s.Background(s.Palette.Accent)
 		}
-		kit.Muted(c, p.Date.Format(w.Date)).FontSize(t.Rem(0.72)).Grow(1).MinWidth(0).SingleLine()
+		return s.Of(s.Background(s.Palette.SurfaceHover), s.GroupHover(s.Background(over())))
+	}))
+	x := ui.AnimateTo(func() float32 { return unit(on()) }, ui.Snappy)
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		pad := r.H * 0.1
+		d := r.H - 2*pad
+		p.Fill(ui.Rect{X: r.X + pad + x.Peek()*(r.W-r.H), Y: r.Y + pad, W: d, H: d}, s.Palette.Background, d/2)
 	})
+	repaint(b, x.Get)
 }

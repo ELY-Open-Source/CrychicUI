@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,9 +16,15 @@ type TimesheetOptions struct {
 	Target       float64
 }
 
+var (
+	sheetBase = s.Of(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(8), s.Padding(12))
+	wellBase  = s.Size(24, 112)
+)
+
 // Timesheet shows hours per day and total.
-func Timesheet(c *ui.Context, hours []float64, o TimesheetOptions) ui.Element {
-	if len(hours) != 7 {
+func Timesheet[V ui.ListValue[float64]](hours V, o TimesheetOptions) ui.Element {
+	read := kit.List[float64](hours)
+	if read == nil {
 		panic("schedule: Timesheet needs seven days")
 	}
 	def(&o.Title, "This week")
@@ -31,55 +38,74 @@ func Timesheet(c *ui.Context, hours []float64, o TimesheetOptions) ui.Element {
 	if o.Target < 0 || !finite(o.Target) {
 		panic("schedule: Timesheet target must be positive")
 	}
-	total, peak := 0.0, o.Target
-	for _, value := range hours {
-		if value < 0 || !finite(value) {
-			panic("schedule: Timesheet hours must be nonnegative")
-		}
-		total += value
-		if !finite(total) {
-			panic("schedule: Timesheet total overflow")
-		}
-		peak = max(peak, value)
+	type sheet struct {
+		hours       [7]float64
+		total, peak float64
 	}
-	t := c.Theme()
-	barH := t.Space(28)
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "timer", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Total, total), t.Accent) })
-		chart := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.End).Padding(t.Space(3))
+	now := ui.NewMemo(func() sheet {
+		list := read()
+		if len(list) != 7 {
+			panic("schedule: Timesheet needs seven days")
+		}
+		v := sheet{peak: o.Target}
+		for i, value := range list {
+			if value < 0 || !finite(value) {
+				panic("schedule: Timesheet hours must be nonnegative")
+			}
+			v.hours[i] = value
+			v.total += value
+			if !finite(v.total) {
+				panic("schedule: Timesheet total overflow")
+			}
+			v.peak = max(v.peak, value)
+		}
+		return v
+	})
+	return card().Children(func() {
+		kit.CardHead("timer", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Total, now.Get().total) }, s.Palette.Accent)
+		})
+		chart := ui.Box().BaseStyle(sheetBase).Style(filled).Role(ui.RoleGroup).Label(o.Title)
+		ui.Effect(func() {
+			now.Get()
+			chart.Repaint()
+		})
 		chart.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			y := r.Y + t.Space(3) + t.Space(5) + barH*float32(1-o.Target/peak)
-			for x := r.X + t.Space(3); x < r.X+r.W-t.Space(3); x += t.Space(2) {
-				p.Line(x, y, min(x+t.Space(1), r.X+r.W-t.Space(3)), y, 1, t.TextMuted.Alpha(0.6))
+			t := p.Theme()
+			y := r.Y + t.Space(8) + t.Space(28)*float32(1-o.Target/now.Peek().peak)
+			end := r.X + r.W - t.Space(3)
+			for x := r.X + t.Space(3); x < end; x += t.Space(2) {
+				p.Line(x, y, min(x+t.Space(1), end), y, 1, s.Palette.TextMuted.Alpha(0.6))
 			}
 		})
 		chart.Children(func() {
-			for i, value := range hours {
-				over := value > o.Target
-				ink := t.Accent
-				if over {
-					ink = t.Warning
-				}
-				c.Key(i)
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(t.Space(1)).Children(func() {
-					kit.Numeric(c, fmt.Sprintf("%.1f", value)).FontSize(t.Rem(0.7)).Bold().Height(t.Space(4)).TextColor(ink.Mix(t.Text, 0.4))
-					well := ui.Box(c).Width(t.Space(6)).Height(barH).Radius(t.Space(1)).Background(t.SurfaceHover.Alpha(0.6))
-					delay := time.Duration(i) * 40 * time.Millisecond
-					frames := []ui.Keyframe{{Value: 0}}
-					if delay > 0 {
-						frames = append(frames, ui.Keyframe{At: delay})
-					}
-					rise := well.Keyframes("rise", append(frames, ui.Keyframe{At: delay + 500*time.Millisecond, Value: 1, Ease: ui.EaseOut}))
-					share := well.AnimateTo("share", float32(value/peak), ui.Smooth)
-					well.Draw(func(p *ui.Painter, r ui.Rect) {
-						h := r.H * share * rise
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, ink, t.Space(1))
-					})
-					kit.Muted(c, o.Days[i]).FontSize(t.Rem(0.65))
+			for i, day := range o.Days {
+				value := func() float64 { return now.Get().hours[i] }
+				ink := pick(func() bool { return value() > o.Target }, s.Palette.Warning, s.Palette.Accent)
+				ui.Column().BaseStyle(s.Align(s.Center), s.Gap(4)).Style(share).Children(func() {
+					kit.Numeric(func() string { return fmt.Sprintf("%.1f", value()) }).BaseStyle(s.Height(16)).
+						Style(rem(0.7), bold, s.TextColor(blend(ink, 0.4)))
+					well(func() float32 { return float32(value() / now.Get().peak) }, ink, time.Duration(i)*40*time.Millisecond)
+					kit.Muted(day).Style(rem(0.65))
 				})
 			}
 		})
 	})
-	return root
+}
+
+// well fills to part in ink, rising once after delay.
+func well(part func() float32, ink func() s.Color, delay time.Duration) {
+	box := ui.Box().BaseStyle(wellBase).Style(s.Radius(kit.Space(1)), s.Background(s.Palette.SurfaceHover.Alpha(0.6)))
+	rise := ui.Keyframes([]ui.Keyframe{{}, {At: 500 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}, ui.KeyframeOptions{Delay: delay})
+	at, fill := ui.AnimateTo(part, ui.Smooth), ui.NewMemo(ink)
+	ui.Effect(func() {
+		rise.Get()
+		at.Get()
+		fill.Get()
+		box.Repaint()
+	})
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		h := r.H * at.Peek() * rise.Peek()
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, fill.Peek(), p.Theme().Space(1))
+	})
 }

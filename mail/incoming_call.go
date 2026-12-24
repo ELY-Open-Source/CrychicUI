@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,7 +14,7 @@ import (
 type IncomingCallOptions struct{ Accept, Decline, Calling, Accepted, Declined string }
 
 // IncomingCall accepts or declines a pulsing call; cue Notify.
-func IncomingCall(c *ui.Context, caller string, accepted, declined *bool, o IncomingCallOptions) ui.Element {
+func IncomingCall(caller string, accepted, declined *ui.Signal[bool], o IncomingCallOptions) ui.Element {
 	if caller == "" || accepted == nil || declined == nil {
 		panic(fmt.Sprintf("mail: IncomingCall %q needs caller and state", caller))
 	}
@@ -22,57 +23,58 @@ func IncomingCall(c *ui.Context, caller string, accepted, declined *bool, o Inco
 	def(&o.Calling, "Incoming call")
 	def(&o.Accepted, "Call accepted")
 	def(&o.Declined, "Call declined")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(5), t.Space(4))
-	root.Children(func() {
-		done := *accepted || *declined
-		rings := ui.Box(c).Size(t.Space(30), t.Space(30)).Center()
-		phase := float32(0)
-		if !done {
-			phase = rings.Loop("ring", 1500*time.Millisecond, ui.Linear)
-		}
-		rings.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			if done {
+	done := ui.NewMemo(func() bool { return accepted.Get() || declined.Get() })
+	root := card(s.Gap(6), s.Align(s.Center), s.Padding(20, 16))
+	answer := func(value *ui.Signal[bool], event string) func() {
+		return func() {
+			if done.Peek() {
 				return
 			}
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			for _, lag := range []float32{0, 0.5} {
-				k := phase + lag
-				if k > 1 {
-					k--
-				}
-				rad := t.Space(8) + (r.W/2-t.Space(8))*k
-				var ring ui.Path
-				ring.Circle(cx, cy, rad)
-				p.StrokePath(&ring, 1.5, t.Accent.Alpha(0.6*(1-k)))
-			}
-		}))
-		rings.Children(func() { avatar(c, caller, 16) })
-		ui.Text(c, caller).FontSize(t.Rem(1.05)).Bold()
-		status := o.Calling
-		switch {
-		case *accepted:
-			status = o.Accepted
-		case *declined:
-			status = o.Declined
+			value.Set(true)
+			root.SetChanged()
+			sound.Play(sound.Notify)
+			kit.Log("IncomingCall", event)
 		}
-		kit.Muted(c, status).FontSize(t.Rem(0.8)).ContentTransition(ui.ContentTransition{})
-		ui.Row(c).Gap(t.Space(12)).Padding(t.Space(3), 0, 0, 0).Children(func() {
-			decline := roundAction(c, o.Decline, "phone-off", t.Danger, t.AccentText).Disabled(done)
-			accept := roundAction(c, o.Accept, "phone", t.Success, t.AccentText).Disabled(done)
-			if accept.Clicked() && !done {
-				*accepted = true
-				root.SetChanged()
-				sound.Play(sound.Notify)
-				kit.Log("IncomingCall", "accepted")
+	}
+	return root.Children(func() {
+		callRings(caller, done)
+		text(caller, 1.05, bold)
+		quiet(func() string {
+			switch {
+			case accepted.Get():
+				return o.Accepted
+			case declined.Get():
+				return o.Declined
 			}
-			if decline.Clicked() && !done {
-				*declined = true
-				root.SetChanged()
-				sound.Play(sound.Notify)
-				kit.Log("IncomingCall", "declined")
-			}
+			return o.Calling
+		}, 0.8).ContentTransition(ui.ContentTransition{})
+		bar(s.Gap(48), s.Padding(12, 0, 0, 0)).Children(func() {
+			roundAction(o.Decline, always("phone-off"), paint(s.Palette.Danger, s.Palette.AccentText), answer(declined, "declined")).Disabled(done)
+			roundAction(o.Accept, always("phone"), paint(s.Palette.Success, s.Palette.AccentText), answer(accepted, "accepted")).Disabled(done)
 		})
 	})
-	return root
+}
+
+// callRings are rings leaving the avatar until answered.
+func callRings(caller string, done *ui.Memo[bool]) {
+	phase := spin(pick(done.Get, 0, 1500*time.Millisecond), ui.Linear)
+	rings := ui.Box().BaseStyle(middle, s.Size(120))
+	rings.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		if done.Peek() {
+			return
+		}
+		inner := r.W * 8 / 30
+		for _, lag := range []float32{0, 0.5} {
+			k := phase.Peek() + lag
+			if k > 1 {
+				k--
+			}
+			var ring ui.Path
+			ring.Circle(r.X+r.W/2, r.Y+r.H/2, inner+(r.W/2-inner)*k)
+			p.StrokePath(&ring, 1.5, s.Palette.Accent.Alpha(0.6*(1-k)))
+		}
+	}))
+	repaint(rings, phase.Get)
+	repaint(rings, done.Get)
+	rings.Children(func() { avatar(caller, 16) })
 }

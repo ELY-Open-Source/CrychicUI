@@ -6,20 +6,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// PricingCardOptions word the card; Current disables its button.
+// PricingCardOptions word the card.
 type PricingCardOptions struct {
 	PlanWords
-	Yearly, Current bool
+	// Yearly and Current follow; Current disables the button.
+	Yearly, Current func() bool
 }
 
 // PricingCard is one plan with its features; cue Tap.
-func PricingCard(c *ui.Context, p Plan, o PricingCardOptions) (root, choose ui.Element) {
+func PricingCard(p Plan, onChoose func(), o PricingCardOptions) ui.Element {
 	validPlan("PricingCard", p)
+	need("PricingCard", p.Name, "onChoose", onChoose)
 	o.fill()
-	root, choose = planCard(c, p, o.Yearly, o.Current, o.PlanWords)
-	if choose.Clicked() && !o.Current {
+	yearly, current := orZero(o.Yearly), orZero(o.Current)
+	return planCard(always(p), yearly, current, o.PlanWords, func() {
 		sound.Play(sound.Tap)
-		kit.Log("PricingCard", "chosen", "yearly", o.Yearly)
-	}
-	return root, choose
+		kit.Log("PricingCard", "chosen", "yearly", yearly())
+		onChoose()
+	})
 }

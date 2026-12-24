@@ -3,48 +3,73 @@ package account
 import (
 	"slices"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// show opens view, padded, and waits for its arrival.
+func show(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	uitest.Settles(t, tt, "arrival")
+	return tt
 }
 
-func settles(t *testing.T, tt *ui.Tester) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
+// narrow puts a view in a 320-DIP column.
+func narrow(view func()) func() {
+	return func() { ui.Column().Style(s.Width(320)).Children(view) }
 }
 
-func click(t *testing.T, tt *ui.Tester, name string) {
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
+	uitest.Panics(t, want, func() { ui.NewTester(view, 600, 600).Close() })
+}
+
+// state is a signal over a list.
+func state[T comparable](items ...T) *ui.Signal[[]T] {
+	return ui.NewSignalFunc(items, slices.Equal[[]T])
+}
+
+// flip swaps the first two items as a new list.
+func flip[T any](list *ui.Signal[[]T]) func() {
+	return func() {
+		next := slices.Clone(list.Peek())
+		next[0], next[1] = next[1], next[0]
+		list.Set(next)
 	}
+}
+
+// swapUnderPress presses name, reorders, then releases there.
+func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
+	t.Helper()
+	at := uitest.Find(t, tt, name).Center()
+	tt.Press(at, 0)
+	reorder()
+	tt.Frame()
+	tt.Release(at)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
+// clears fails when text reaches into the action's box.
+func clears(t *testing.T, tt *ui.Tester, text, action string) {
+	t.Helper()
+	m, b := uitest.Find(t, tt, text), uitest.Find(t, tt, action)
+	if m.X+m.W > b.X+0.5 {
+		t.Errorf("%q ends at %.1f, over %q at %.1f", text, m.X+m.W, action, b.X)
 	}
-	return sound.Recent()
 }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
+// typed clicks the field name and types text.
+func typed(t *testing.T, tt *ui.Tester, name, text string) {
 	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+	uitest.Click(t, tt, name)
+	tt.Type(text)
+	tt.Frame()
+}
+
+func fieldValue(tt *ui.Tester, name string) string {
+	a, _ := tt.AccessByRole(ui.RoleTextField, name)
+	return a.Value
 }

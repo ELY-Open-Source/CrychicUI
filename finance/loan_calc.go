@@ -5,17 +5,31 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // LoanCalcOptions word the card; Year and Years take the term.
 type LoanCalcOptions struct{ Title, Payment, Amount, Rate, Term, Year, Years, Principal, Interest string }
 
+// loan is a loan's terms and what follows from them.
+type loan struct {
+	principal, rate   float64
+	years             int
+	payment, interest float64
+	plan              []year
+}
+
 // LoanCalc shows the monthly payment and cost split; rolls.
-func LoanCalc(c *ui.Context, principal, annualRate float64, years int, currency string, o LoanCalcOptions) ui.Element {
-	if principal <= 0 || annualRate < 0 || years <= 0 || years > 50 || !finite(principal) || !finite(annualRate) || currency == "" {
-		panic("finance: LoanCalc needs a positive principal, a rate, 1–50 years and a currency")
-	}
+func LoanCalc[P, R ui.FloatValue, Y s.IntValue](principal P, annualRate R, years Y, currency string, o LoanCalcOptions) ui.Element {
+	now := terms(principal, annualRate, years, currency, "finance: LoanCalc needs a positive principal, a rate, 1–50 years and a currency", func(l loan) {
+		if !finite(l.interest) {
+			panic("finance: LoanCalc interest overflows")
+		}
+		if !finite(l.rate * 100) {
+			panic("finance: LoanCalc rate overflows")
+		}
+	})
 	def(&o.Title, "Loan")
 	def(&o.Payment, "Monthly payment")
 	def(&o.Amount, "Amount")
@@ -25,40 +39,51 @@ func LoanCalc(c *ui.Context, principal, annualRate float64, years int, currency 
 	def(&o.Years, "%d years")
 	def(&o.Principal, "Principal")
 	def(&o.Interest, "Interest")
-	payment := loanPayment(principal, annualRate, years)
-	interest := 0.0
-	for _, y := range amortize(payment, annualRate, years) {
-		interest += y.interest
-	}
-	if !finite(interest) {
-		panic("finance: LoanCalc interest overflows")
-	}
-	if !finite(annualRate * 100) {
-		panic("finance: LoanCalc rate overflows")
-	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "calculator", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Children(func() {
-			ui.Column(c).Gap(t.Space(0.5)).Children(func() {
-				kit.Muted(c, o.Payment).FontSize(t.Rem(0.8))
-				money(c, payment, currency).Bold().FontSize(t.Rem(1.8)).Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+	text := moneyText(currency)
+	return card(8).Children(func() {
+		kit.CardHead("calculator", o.Title, nil)
+		ui.Column().BaseStyle(bodyBase).Style(filled).Children(func() {
+			ui.Column().BaseStyle(s.Gap(2)).Children(func() {
+				word(o.Payment, 0.8).Style(muted)
+				money(func() float64 { return now.Get().payment }, currency, 1.8).Style(bold, kept)
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				fact(c, o.Amount, moneyText(c, principal, currency))
-				fact(c, o.Rate, fmt.Sprintf("%.2f%%", annualRate*100))
-				term := o.Years
-				if years == 1 {
-					term = o.Year
-				}
-				fact(c, o.Term, fmt.Sprintf(term, years))
+			row(8, func() {
+				fact(o.Amount, func() string { return text(now.Get().principal) })
+				fact(o.Rate, func() string { return fmt.Sprintf("%.2f%%", now.Get().rate*100) })
+				fact(o.Term, func() string {
+					n := now.Get().years
+					if n == 1 {
+						return fmt.Sprintf(o.Year, n)
+					}
+					return fmt.Sprintf(o.Years, n)
+				})
 			})
-			split(c, []float64{principal, interest}, []string{o.Principal, o.Interest}, currency)
+			loanSplit(now, o.Principal, o.Interest, currency)
 		})
 	})
-	return root
+}
+
+// terms follows a loan; bad values panic with bad.
+func terms[P, R ui.FloatValue, Y s.IntValue](principal P, annualRate R, years Y, currency, bad string, check func(loan)) *ui.Memo[loan] {
+	readPrincipal, readRate, readYears := num(principal), num(annualRate), whole(years)
+	return checked(func() loan {
+		l := loan{principal: readPrincipal(), rate: readRate(), years: readYears()}
+		if l.principal <= 0 || l.rate < 0 || l.years <= 0 || l.years > 50 || !finite(l.principal) || !finite(l.rate) || currency == "" {
+			panic(bad)
+		}
+		l.payment = loanPayment(l.principal, l.rate, l.years)
+		l.plan = amortize(l.payment, l.rate, l.years)
+		for _, y := range l.plan {
+			l.interest += y.interest
+		}
+		check(l)
+		return l
+	})
+}
+
+func loanSplit(now *ui.Memo[loan], principal, interest, currency string) {
+	split([]func() float64{func() float64 { return now.Get().principal }, func() float64 { return now.Get().interest }},
+		[]string{principal, interest}, currency)
 }
 
 func loanPayment(principal, annualRate float64, years int) float64 {

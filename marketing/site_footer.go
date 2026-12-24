@@ -2,114 +2,101 @@ package marketing
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Link is a labeled URL.
-type Link struct{ Label, URL string }
+type Link struct{ ID, Label, URL string }
 
 // FooterColumn is a titled group of links.
 type FooterColumn struct {
-	Title string
-	Links []Link
+	ID, Title string
+	Links     []Link
 }
 
 // Social is an icon link to a profile.
-type Social struct{ Label, Icon, URL string }
+type Social struct{ ID, Label, Icon, URL string }
 
-// SiteFooterOptions word the footer; Opened takes each opened URL.
+// SiteFooterOptions word the footer.
 type SiteFooterOptions struct {
 	Tagline, Legal string
 	Socials        []Social
-	Opened         *string
+	// Opened receives the last opened URL.
+	Opened *ui.Signal[string]
 }
 
+var (
+	footerLine = s.Of(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+	footerLink = s.Of(snappy, muted, s.Hover(accented))
+)
+
 // SiteFooter shows links, socials and legal text; cue Tap.
-func SiteFooter(c *ui.Context, brand string, columns []FooterColumn, o SiteFooterOptions) ui.Element {
-	if strings.TrimSpace(brand) == "" || len(columns) == 0 {
+func SiteFooter(brand string, columns []FooterColumn, o SiteFooterOptions) ui.Element {
+	if blank(brand) || len(columns) == 0 {
 		panic(fmt.Sprintf("marketing: SiteFooter %q needs a brand and link columns", brand))
 	}
-	titles := make([]string, len(columns))
-	for i, col := range columns {
-		labels := make([]string, len(col.Links))
-		for j, l := range col.Links {
+	for _, col := range columns {
+		for _, l := range col.Links {
 			if l.URL == "" {
 				panic(fmt.Sprintf("marketing: SiteFooter link %q needs a URL", l.Label))
 			}
-			labels[j] = l.Label
 		}
-		unique("SiteFooter", labels)
-		titles[i] = col.Title
+		distinct("SiteFooter", brand, col.Links, func(l Link) string { return l.Label }, func(l Link) string { return l.ID })
 	}
-	unique("SiteFooter", titles)
-	names := make([]string, len(o.Socials))
-	for i, s := range o.Socials {
-		if s.Icon == "" || s.URL == "" {
-			panic(fmt.Sprintf("marketing: SiteFooter social %q needs an icon and a URL", s.Label))
+	distinct("SiteFooter", brand, columns, func(f FooterColumn) string { return f.Title }, func(f FooterColumn) string { return f.ID })
+	for _, so := range o.Socials {
+		if so.Icon == "" || so.URL == "" {
+			panic(fmt.Sprintf("marketing: SiteFooter social %q needs an icon and a URL", so.Label))
 		}
-		names[i] = s.Label
 	}
-	unique("SiteFooter", names)
-	t := c.Theme()
-	var root ui.Element
-	open := func(url string, args ...any) {
-		c.OpenURL(url)
-		if o.Opened != nil {
-			*o.Opened = url
-		}
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("SiteFooter", "opened", args...)
+	distinct("SiteFooter", brand, o.Socials, func(so Social) string { return so.Label }, func(so Social) string { return so.ID })
+	c := ui.Current()
+	root := ui.Column().BaseStyle(s.Gap(20), s.Padding(24, 20)).Style(footerLine).Role(ui.RoleGroup)
+	opens := func(b ui.Element, url string, args ...any) {
+		kit.OnClick(b, sound.Tap, func() {
+			c.OpenURL(url)
+			if o.Opened != nil {
+				o.Opened.Set(url)
+			}
+			root.SetChanged()
+			kit.Log("SiteFooter", "opened", args...)
+		})
 	}
-	root = ui.Column(c).FillWidth().Gap(t.Space(5)).Padding(t.Space(6), t.Space(5)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
-		Role(ui.RoleGroup)
-	root.Children(func() {
-		top := ui.Row(c).FillWidth().Wrap().Gap(t.Space(6))
-		top.Children(func() {
-			ui.Column(c).Grow(2).Basis(t.Space(50)).MinWidth(0).Gap(t.Space(2)).Children(func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					tile(c, "sparkles", t.Accent, t.Space(8))
-					ui.Text(c, brand).FontSize(t.Rem(1)).Bold().Shrink(0).MaxWidth(t.Space(60)).SingleLine()
+	return root.Children(func() {
+		ui.Box().BaseStyle(wrapping, s.Gap(24)).Style(filled).Children(func() {
+			ui.Column().BaseStyle(s.Gap(8)).Style(s.Grow(2), s.MinWidth(0), s.Basis(kit.Space(50))).Children(func() {
+				ui.Box().BaseStyle(across, s.Gap(8)).Children(func() {
+					tile("sparkles", s.Palette.Accent, 8)
+					say(brand, 1, bold, kept, line).BaseStyle(s.MaxWidth(240))
 				})
 				if o.Tagline != "" {
-					kit.Muted(c, o.Tagline).FontSize(t.Rem(0.8)).FillWidth().Wrap()
+					mute(o.Tagline, 0.8, filled)
 				}
-				ui.Row(c).Wrap().Gap(t.Space(1.5)).Padding(t.Space(1), 0, 0, 0).Children(func() {
-					for i, s := range o.Socials {
-						c.Key(strconv.Quote(s.Label))
-						if arrow(c, s.Label, s.Icon).Clicked() {
-							open(s.URL, "social", i)
-						}
+				ui.Box().BaseStyle(wrapping, s.Gap(6), s.Padding(4, 0, 0, 0)).Children(func() {
+					for i, so := range o.Socials {
+						opens(arrow(so.Label, so.Icon), so.URL, "social", i)
 					}
 				})
 			})
+			arrive := kit.Stagger()
 			for i, col := range columns {
-				c.Key(strconv.Quote(col.Title))
-				group := ui.Column(c).Grow(1).Basis(t.Space(28)).MinWidth(0).Gap(t.Space(1)).AlignItems(ui.Start)
-				kit.Stagger(c, top, group, i).Children(func() {
-					ui.Text(c, col.Title).FontSize(t.Rem(0.78)).Bold().FillWidth().MinWidth(0).Padding(0, 0, t.Space(1), 0).SingleLine()
+				group := ui.Column().BaseStyle(s.Gap(4), s.Align(s.Start)).Style(flexible, s.Basis(kit.Space(28)))
+				arrive(group).Children(func() {
+					say(col.Title, 0.78, bold, fullLine).BaseStyle(s.Padding(0, 0, 4, 0))
 					for j, l := range col.Links {
-						c.Key(strconv.Quote(l.Label))
-						b := ui.ButtonBase(c).Label(l.Label).AlignItems(ui.Start).Padding(t.Space(0.5), 0)
-						b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(b.Hovered())), ui.Snappy))
-						b.Children(func() {
-							ui.Text(c, l.Label).FontSize(t.Rem(0.8)).MinWidth(0).SingleLine()
-						})
-						if b.Clicked() {
-							open(l.URL, "column", i, "link", j)
-						}
+						b := ui.ButtonBase().BaseStyle(across, s.Padding(2, 0)).Style(footerLink, s.MinWidth(0)).Label(l.Label)
+						opens(b, l.URL, "column", i, "link", j)
+						b.Children(func() { say(l.Label, 0.8, line) })
 					}
 				})
 			}
 		})
 		if o.Legal != "" {
-			kit.Muted(c, o.Legal).FontSize(t.Rem(0.72)).FillWidth().Padding(t.Space(4), 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Wrap()
+			mute(o.Legal, 0.72, footerLine).BaseStyle(s.Padding(16, 0, 0, 0))
 		}
 	})
-	return root
 }

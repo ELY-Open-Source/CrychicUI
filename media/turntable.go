@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,39 +15,37 @@ type TurntableOptions struct {
 }
 
 // Turntable spins a record while playing; the arm swings on.
-func Turntable(c *ui.Context, label string, art *ui.Bitmap, playing bool, o TurntableOptions) ui.Element {
+func Turntable[B ui.BoolValue](label string, art *ui.Bitmap, playing B, o TurntableOptions) ui.Element {
 	if label == "" {
 		panic(fmt.Sprintf("media: Turntable %q needs a label", label))
 	}
-	t := c.Theme()
-	size("Turntable", label, &o.Size, t.Space(48))
-	d, pad := o.Size, t.Space(4)
-	ink := t.Background
-	if t.Dark {
-		ink = t.Text
-	}
-	root := ui.Box(c).Size(d+2*pad+t.Space(12), d+2*pad).Radius(t.Radius).Background(t.Surface).Border(1, t.Border).
-		Role(ui.RoleImage).Label(label)
+	on, d := flag("Turntable", label, playing), size("Turntable", label, o.Size, 48)
+	pad, more, tail := kit.Space(4), kit.Space(20), kit.Space(8)
+	root := ui.Box().Style(s.Width(func() float32 { return d() + more() }), s.Height(func() float32 { return d() + tail() }), s.NoShrink(true),
+		s.Radius(kit.Radius(1)), sunk, edged).Role(ui.RoleImage).Label(label)
 	return root.Children(func() {
-		disc := ui.Box(c).Absolute().Left(pad).Top(pad).Size(d, d).Radius(999).Background(kit.Shade(0.88)).Center()
-		disc.Rotate(360 * spin(c, disc, playing, 0.55)).Draw(kit.Inside(d/2, func(p *ui.Painter, r ui.Rect) {
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			for k := range 6 {
-				var ring ui.Path
-				ring.Circle(cx, cy, r.W*(0.24+0.04*float32(k)))
-				p.StrokePath(&ring, 1, ink.Alpha(0.1))
-			}
-			s := t.Space(1.5)
-			p.Fill(ui.Rect{X: cx - s/2, Y: r.Y + r.H*0.06, W: s, H: s}, ink.Alpha(0.35), s/2)
-		})).Children(func() {
-			cover(c, art, d*0.36).Radius(999)
-		})
-		ui.Box(c).Absolute().Right(pad-t.Space(1.75)).Top(pad-t.Space(1.75)).Size(t.Space(5.5), t.Space(5.5)).Radius(999).
-			Background(t.Border)
-		arm := ui.Box(c).Absolute().Right(pad+t.Space(1)).Top(pad).Width(t.Space(1.5)).Height(d*0.72).Radius(999).
-			Background(t.TextMuted).TransformOrigin(0.5, 0)
-		arm.AnimatePose(ui.Pose{Rotate: 26 * unit(playing)}, ui.Bouncy).Children(func() {
-			ui.Box(c).Absolute().Bottom(0).Left(-t.Space(1)).Size(t.Space(3.5), t.Space(5)).Radius(t.Space(0.75)).Background(t.Text)
+		turn := spin(on, 0.55)
+		disc := ui.Box().BaseStyle(center).Style(absolute, s.Left(pad), s.Top(pad), s.Size(d), pill, s.Background(kit.Shade(0.88)),
+			ui.LivePose(func() s.Transform { return s.Transform{Rotate: 360 * turn.Get()} }))
+		disc.Draw(func(p *ui.Painter, r ui.Rect) { kit.Inside(r.W/2, grooves)(p, r) })
+		disc.Children(func() { cover(art, times(d, 0.36)).Style(pill) })
+		ui.Box().BaseStyle(s.Size(22, 22)).Style(absolute, s.Right(kit.Space(2.25)), s.Top(kit.Space(2.25)), pill, s.Background(s.Palette.Border))
+		ui.Box().BaseStyle(s.Width(6)).Style(absolute, s.Right(kit.Space(5)), s.Top(pad), s.Height(times(d, 0.72)), pill,
+			s.Background(s.Palette.TextMuted), s.Origin(0.5, 0), bouncy, s.When(on, s.Rotate(26))).Children(func() {
+			ui.Box().BaseStyle(s.Size(14, 20)).Style(absolute, s.Bottom(0), s.Left(kit.Space(-1)), s.Radius(kit.Space(0.75)), s.Background(s.Palette.Text))
 		})
 	})
+}
+
+// grooves draws a record's rings and its mark.
+func grooves(p *ui.Painter, r ui.Rect) {
+	t := p.Theme()
+	light, cx, cy := bright(t), r.X+r.W/2, r.Y+r.H/2
+	for k := range 6 {
+		var ring ui.Path
+		ring.Circle(cx, cy, r.W*(0.24+0.04*float32(k)))
+		p.StrokePath(&ring, 1, light.Alpha(0.1))
+	}
+	d := t.Space(1.5)
+	p.Fill(ui.Rect{X: cx - d/2, Y: r.Y + r.H*0.06, W: d, H: d}, light.Alpha(0.35), d/2)
 }

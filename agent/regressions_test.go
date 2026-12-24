@@ -5,22 +5,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// framed lays view out in a padded column of width.
+func framed(width float32, view func()) func() {
+	return func() { ui.Column().Style(s.Width(width), s.Padding(10)).Children(view) }
+}
+
 func TestAgentBoardColumnsAndFlight(t *testing.T) {
 	for _, settle := range []time.Duration{800 * time.Millisecond, 1500 * time.Millisecond} {
-		agents := []BoardAgent{{Name: "Alpha", Status: Working}, {Name: "Beta", Status: Blocked}}
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Width(500).Padding(10).Children(func() { AgentBoard(c, "Team", agents, AgentBoardOptions{}) })
-		}, 600, 500)
+		agents := items(BoardAgent{ID: "a", Name: "Alpha", Status: Working}, BoardAgent{ID: "b", Name: "Beta", Status: Blocked})
+		tt := uitest.Open(t, framed(500, func() { AgentBoard("Team", agents, AgentBoardOptions{}) }), 600, 500)
 		tt.Advance(settle)
-		a, _ := tt.Find("Alpha")
-		b, _ := tt.Find("Beta")
+		a, b := uitest.Find(t, tt, "Alpha"), uitest.Find(t, tt, "Beta")
 		if a.W > 250 || a.X+a.W > b.X {
 			t.Fatalf("columns overlap: %v %v", a, b)
 		}
-		agents[0].Status = Blocked
+		agents.Set([]BoardAgent{{ID: "a", Name: "Alpha", Status: Blocked}, {ID: "b", Name: "Beta", Status: Blocked}})
 		tt.Frame()
 		tt.Advance(16 * time.Millisecond)
 		if n := dark(tt, a); n < 20 {
@@ -34,14 +38,12 @@ func TestAgentBoardColumnsAndFlight(t *testing.T) {
 }
 
 func TestSearchStepsLabelsLikeKeys(t *testing.T) {
-	steps := []SearchStep{{Label: "sep.Reading"}, {Label: "Reading", State: StepRunning}}
-	render(func(c *ui.Context) { SearchSteps(c, "Search", steps) })
-	defer func() {
-		if recover() == nil {
-			t.Error("duplicate labels did not panic")
-		}
-	}()
-	SearchSteps(nil, "Search", []SearchStep{{Label: "Reading"}, {Label: "Reading"}})
+	uitest.Open(t, func() {
+		SearchSteps("Search", []SearchStep{{ID: "a", Label: "sep.Reading"}, {ID: "b", Label: "Reading", State: StepRunning}})
+	}, 500, 400)
+	panics(t, `agent: SearchSteps "Search" step "Reading" needs a unique label, a count and a known state`, func() {
+		SearchSteps("Search", []SearchStep{{ID: "a", Label: "Reading"}, {ID: "b", Label: "Reading"}})
+	})
 }
 
 // dark counts near-black text pixels inside r.
@@ -58,30 +60,28 @@ func dark(tt *ui.Tester, r ui.Rect) int {
 }
 
 func TestContextFilesLongNameAndEmpty(t *testing.T) {
-	files := []ContextFile{{Name: strings.Repeat("quarterly-revenue-", 6) + ".csv", Size: 10}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(320).Padding(10).Children(func() { ContextFiles(c, "Files", &files, ContextFilesOptions{}) })
-	}, 500, 300)
+	name := strings.Repeat("quarterly-revenue-", 6) + ".csv"
+	files := items(ContextFile{"q", name, 10})
+	tt := uitest.Open(t, framed(320, func() { ContextFiles("Files", files, ContextFilesOptions{}) }), 500, 300)
 	tt.Advance(time.Second)
-	r, ok := tt.Find("Remove " + files[0].Name)
-	if !ok || r.X+r.W > 330 {
-		t.Fatalf("remove pushed out: %v %v", r, ok)
+	if r := uitest.Find(t, tt, "Remove "+name); r.X+r.W > 330 {
+		t.Fatalf("remove pushed out: %v", r)
 	}
-	click(t, tt, "Remove "+files[0].Name)
+	click(t, tt, "Remove "+name)
 	tt.Advance(time.Second)
-	if len(files) != 0 || !tt.HasText("No files attached") {
-		t.Errorf("files %v texts %q", files, tt.Texts())
+	if len(files.Peek()) != 0 {
+		t.Errorf("files %v", files.Peek())
 	}
+	shows(t, tt, "No files attached")
 }
 
 func TestRateAnswerLongReasonFits(t *testing.T) {
-	rating, reason, sent := -1, -1, false
-	long := []string{strings.Repeat("The answer ignored the attached spreadsheet ", 3)}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(320).Padding(10).Children(func() { RateAnswer(c, &rating, long, &reason, &sent, RateAnswerOptions{}) })
-	}, 500, 400)
+	long := strings.Repeat("The answer ignored the attached spreadsheet ", 3)
+	tt := uitest.Open(t, framed(320, func() {
+		RateAnswer(ui.NewSignal(-1), []RateReason{{"l", long}}, ui.NewSignal(""), ui.NewSignal(false), RateAnswerOptions{})
+	}), 500, 400)
 	tt.Advance(time.Second)
-	if r := find(t, tt, long[0]); r.X+r.W > 330 {
+	if r := uitest.Find(t, tt, long); r.X+r.W > 330 {
 		t.Errorf("reason overflows to %v", r.X+r.W)
 	}
 }
@@ -94,8 +94,8 @@ func TestDiffKinds(t *testing.T) {
 }
 
 func TestAgentWelcomeSharedLabel(t *testing.T) {
-	chosen := -1
-	render(func(c *ui.Context) {
-		AgentWelcome(c, "Hi", []Suggestion{{Text: "Research", Icon: "search"}}, []Capability{{Icon: "search", Title: "Research"}}, &chosen, AgentWelcomeOptions{})
-	})
+	uitest.Open(t, func() {
+		AgentWelcome("Hi", []Suggestion{{"r", "Research", "search"}}, []Capability{{ID: "r", Icon: "search", Title: "Research"}},
+			ui.NewSignal(""), AgentWelcomeOptions{})
+	}, 500, 400)
 }

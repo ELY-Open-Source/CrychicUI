@@ -5,98 +5,114 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// ProductImage is one gallery picture.
+type ProductImage struct {
+	ID    string
+	Image *ui.Bitmap
+}
 
 // ProductGalleryOptions word the gallery; Item takes the number.
 type ProductGalleryOptions struct {
 	Item, Previous, Next string
 }
 
+var (
+	fades = s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 220 * time.Millisecond}, Opacity: true}),
+		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+	arrowLook = s.Of(kept, pill, s.Background(s.Palette.Background.Alpha(0.75)), s.Hover(s.Background(s.Palette.Background)),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.08)}))
+	arrowsBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 8))
+	thumbLook  = s.Of(kept, clipped, s.BorderColor(s.Palette.Accent.Alpha(0)), s.Checked(s.BorderColor(s.Palette.Accent)))
+	// dims lets a thumb keep its arrival fade.
+	dims = s.Of(eased, s.Opacity(0.6), s.GroupHover(s.Opacity(1)))
+)
+
 // ProductGallery shows a main image over thumbnails; cue Select.
-func ProductGallery(c *ui.Context, images []*ui.Bitmap, selected *int, o ProductGalleryOptions) ui.Element {
-	if len(images) == 0 || selected == nil || *selected < 0 || *selected >= len(images) {
-		panic(fmt.Sprintf("shop: ProductGallery needs images and a selection, got %d of %d", deref(selected), len(images)))
+func ProductGallery[V ui.ListValue[ProductImage]](images V, selected *ui.Signal[string], o ProductGalleryOptions) ui.Element {
+	read := kit.List[ProductImage](images)
+	refuse := func(at, n int) {
+		panic(fmt.Sprintf("shop: ProductGallery needs images and a selection, got %d of %d", at, n))
 	}
-	for _, image := range images {
-		if image == nil {
-			panic("shop: ProductGallery images must not be nil")
-		}
+	if read == nil || selected == nil {
+		refuse(-1, 0)
 	}
 	def(&o.Item, "Image %d")
 	def(&o.Previous, "Previous image")
 	def(&o.Next, "Next image")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	pick := func(i int, event string) {
-		*selected = i
+	id := func(it ProductImage) string { return it.ID }
+	list := listed(read, id, "shop: ProductGallery", func(all []ProductImage) {
+		if !subset([]string{selected.Get()}, column(all, id)) {
+			refuse(-1, len(all))
+		}
+		for _, it := range all {
+			if it.Image == nil {
+				panic("shop: ProductGallery images must not be nil")
+			}
+		}
+	})
+	at := func() int { return list.place(selected.Get())() }
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(filled).Role(ui.RoleGroup)
+	choose := func(id, event string) {
+		selected.Set(id)
 		root.SetChanged()
 		sound.Play(sound.Select)
-		kit.Log("ProductGallery", event, "index", i)
+		kit.Log("ProductGallery", event, "index", list.at(id))
 	}
-	var prev, next ui.Element
-	root.Children(func() {
-		ui.Grid(c).Columns(1).FillWidth().Radius(t.Radius).Clip().Background(t.Surface).Children(func() {
+	return root.Children(func() {
+		ui.Box().Style(single, filled, round(), clipped, s.Background(s.Palette.Surface)).Children(func() {
 			// Keyed by image: the new one fades over the old.
-			c.Key(*selected)
-			ui.Image(c, images[*selected]).ColumnStart(1).RowStart(1).FillWidth().AspectRatio(4.0 / 3).Fit(ui.Cover).
-				Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
-			ui.Row(c).ColumnStart(1).RowStart(1).FillWidth().AlignSelf(ui.Center).Justify(ui.SpaceBetween).Padding(0, t.Space(2)).Children(func() {
-				arrow := func(name, glyph string, off bool) ui.Element {
-					b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(9), t.Space(9)).Center().Radius(999)).Disabled(off)
-					b.Background(b.AnimateColor("bg", t.Background.Alpha(0.75+0.25*unit(b.Hovered())), ui.Snappy)).
-						Shadow(0, 1, 3, 0, kit.Shade(0.08))
-					return b.Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16) })
+			ui.DynamicOn(selected.Get, func(id string) {
+				var last *ui.Bitmap
+				picture(func() *ui.Bitmap {
+					if it, ok := list.find(id); ok {
+						last = it.Image
+					}
+					return last
+				}).Style(cell, framed(4.0/3), fades)
+			})
+			ui.Row().BaseStyle(arrowsBase).Style(cell, filled, s.AlignSelf(s.Center)).Children(func() {
+				var prev, next ui.Element
+				arrow := func(name, mark, event string, by int, off func() bool, other *ui.Element) ui.Element {
+					b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Size(36, 36)).Label(name).Tooltip(name).Disabled(off).Style(arrowLook))
+					return b.OnClick(func() {
+						choose(list.all.Peek()[list.at(selected.Peek())+by].ID, event)
+						// An arrow that turns off hands its focus on.
+						if off() && b.Focused() {
+							other.Focus()
+						}
+					}).Children(func() { glyph(mark, 16) })
 				}
-				prev = arrow(o.Previous, "chevron-left", *selected == 0)
-				next = arrow(o.Next, "chevron-right", *selected == len(images)-1)
+				prev = arrow(o.Previous, "chevron-left", "previous", -1, func() bool { return at() <= 0 }, &next)
+				next = arrow(o.Next, "chevron-right", "next", 1, func() bool { return at() >= list.count()-1 }, &prev)
 			})
-			ui.Box(c).ColumnStart(1).RowStart(1).AlignSelf(ui.End).JustifySelf(ui.End).Margin(t.Space(2)).Children(func() {
-				kit.Numeric(c, strconv.Itoa(*selected+1)+" / "+strconv.Itoa(len(images))).FontSize(t.Rem(0.7)).Bold().
-					Padding(t.Space(0.5), t.Space(2)).Radius(999).Background(t.Background.Alpha(0.85)).ContentTransition(ui.ContentTransition{Numeric: true})
-			})
+			kit.Numeric(func() string { return strconv.Itoa(at()+1) + " / " + strconv.Itoa(list.count()) }).
+				BaseStyle(s.Margin(8), s.Padding(2, 8)).
+				Style(cell, s.AlignSelf(s.End), s.JustifySelf(s.End), size(0.7), bold, pill, s.Background(s.Palette.Background.Alpha(0.85)))
 		})
-		strip := ui.ScrollHorizontal(c).FillWidth().Gap(t.Space(2)).Padding(0, 0, t.Space(1), 0).FocusGroup(ui.Horizontal)
-		strip.Children(func() {
-			seen := map[*ui.Bitmap]int{}
-			for i, image := range images {
-				// Keyed by image and repeat, so reorders keep identity.
-				c.Key(thumbKey{image, seen[image]})
-				seen[image]++
-				on := i == *selected
-				name := fmt.Sprintf(o.Item, i+1)
-				thumb := kit.Press(ui.ButtonBase(c).Label(name).Size(t.Space(14), t.Space(14)).Shrink(0).Radius(t.Radius).Clip().Checked(on))
-				kit.Stagger(c, strip, thumb, i)
-				thumb.Border(t.Space(0.5), thumb.AnimateColor("border", t.Border.Alpha(0).Mix(t.Accent, unit(on)), ui.Snappy))
-				// Dims the image, so the thumb keeps its arrival fade.
-				dim := thumb.AnimateTo("dim", 0.6+0.4*unit(on || thumb.Hovered()), ui.Snappy)
-				thumb.Children(func() { ui.Image(c, image).Fill().Fit(ui.Cover).Opacity(dim) })
-				if thumb.Clicked() && !on {
-					pick(i, "selected")
-				}
-			}
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), filled).Children(func() {
+			ui.Row().BaseStyle(row, s.Gap(8), s.Padding(0, 0, 4, 0)).Style(kept).FocusGroup(ui.Horizontal).Children(func() {
+				stagger := kit.Stagger()
+				list.each(func(id string, it func() ProductImage) {
+					on := func() bool { return selected.Get() == id }
+					b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Size(56, 56)).Checked(on).Group().
+						Label(func() string { return fmt.Sprintf(o.Item, list.place(id)()+1) }).
+						Style(thumbLook, round(), s.BorderWidth(kit.Space(0.5))))
+					b.OnClick(func() {
+						if selected.Peek() != id {
+							choose(id, "selected")
+						}
+					})
+					stagger(b).Children(func() {
+						picture(func() *ui.Bitmap { return it().Image }).Style(whole, dims, s.When(on, s.Opacity(1)))
+					})
+				})
+			})
 		})
 	})
-	switch {
-	case *selected > 0 && prev.Clicked():
-		pick(*selected-1, "previous")
-	case *selected < len(images)-1 && next.Clicked():
-		pick(*selected+1, "next")
-	}
-	return root
-}
-
-type thumbKey struct {
-	image *ui.Bitmap
-	n     int
-}
-
-func deref(p *int) int {
-	if p == nil {
-		return -1
-	}
-	return *p
 }

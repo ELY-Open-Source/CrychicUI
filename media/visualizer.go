@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,31 +18,31 @@ type VisualizerOptions struct {
 }
 
 // Visualizer rings moving bars around a cover while playing.
-func Visualizer(c *ui.Context, label string, art *ui.Bitmap, playing bool, o VisualizerOptions) ui.Element {
+func Visualizer[B ui.BoolValue](label string, art *ui.Bitmap, playing B, o VisualizerOptions) ui.Element {
 	if label == "" || o.Bars < 0 {
 		panic(fmt.Sprintf("media: Visualizer %q needs a label and bars not negative", label))
 	}
 	if o.Bars == 0 {
 		o.Bars = 48
 	}
-	t := c.Theme()
-	size("Visualizer", label, &o.Size, t.Space(56))
-	box := ui.Box(c).Size(o.Size, o.Size).Center().Role(ui.RoleImage).Label(label)
-	hs := bands(c, box, o.Bars, playing)
-	r0, reach := o.Size*0.3, o.Size*0.17
+	on, side := flag("Visualizer", label, playing), size("Visualizer", label, o.Size, 56)
+	hs := bands(o.Bars, on)
+	box := ui.Box().BaseStyle(center).Style(s.Size(side)).Role(ui.RoleImage).Label(label)
+	repaints(box, hs...)
 	box.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		t, r0, reach := p.Theme(), r.W*0.3, r.W*0.17
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		bw := float32(2*math.Pi) * r0 / float32(len(hs)) * 0.55
 		for i, h := range hs {
 			a := 2*math.Pi*float64(i)/float64(len(hs)) - math.Pi/2
 			dx, dy := float32(math.Cos(a)), float32(math.Sin(a))
-			l := max(t.Space(0.5), h*reach)
+			l := max(t.Space(0.5), h.Peek()*reach)
 			var bar ui.Path
 			bar.MoveTo(cx+dx*r0, cy+dy*r0).LineTo(cx+dx*(r0+l), cy+dy*(r0+l))
-			p.StrokePath(&bar, bw, t.Accent.Mix(t.Success, float32(i)/float32(len(hs))))
+			p.StrokePath(&bar, bw, blend(t, float32(i)/float32(len(hs))))
 		}
 	}))
 	return box.Children(func() {
-		cover(c, art, r0*1.76).Radius(999).AnimatePose(ui.Pose{Scale: 1 + 0.04*unit(playing)}, ui.Snappy)
+		cover(art, times(side, 0.3*1.76)).Style(pill, snappy, s.When(on, s.Scale(1.04)))
 	})
 }

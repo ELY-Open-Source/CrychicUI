@@ -2,178 +2,181 @@ package navigation
 
 import (
 	"math"
+	"slices"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestIconToolbar(t *testing.T) {
-	used := [2]int{-1, -1}
-	groups := [][]NavItem{{{"Bold", "bold"}, {"Italic", "italic"}}, {{"Link", "link"}}}
-	tt := ui.NewTester(func(c *ui.Context) { IconToolbar(c, "Format", groups, &used) }, 400, 100)
-	before := baseline()
-	click(t, tt, "Link")
-	click(t, tt, "Italic")
-	if used != [2]int{0, 1} {
+	var used []string
+	use := func(id string) { used = append(used, id) }
+	groups := [][]NavItem{{{"b", "Bold", "bold"}, {"i", "Italic", "italic"}}, {{"l", "Link", "link"}}}
+	tt := open(t, func() { IconToolbar("Format", groups, use) }, 400, 100)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Link")
+	uitest.Click(t, tt, "Italic")
+	uitest.Click(t, tt, "Italic")
+	if !slices.Equal(used, []string{"l", "i", "i"}) {
 		t.Errorf("used %v", used)
 	}
-	cues(t, before, sound.Tap, sound.Tap)
-	panics(t, "empty group", func() { render(func(c *ui.Context) { u := [2]int{}; IconToolbar(c, "x", [][]NavItem{{}}, &u) }) })
+	uitest.Cues(t, before, sound.Tap, sound.Tap, sound.Tap)
+	panics(t, `navigation: IconToolbar "x" group 0 is empty`, func() { IconToolbar("x", [][]NavItem{{}}, use) })
 }
 
 func TestDockBar(t *testing.T) {
-	opened, changed := -1, 0
-	apps := []NavItem{{"Files", "folder"}, {"Mail", "mail"}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		if DockBar(c, "Dock", apps, &opened).Changed() {
-			changed++
-		}
-	}, 400, 120)
-	before := baseline()
-	click(t, tt, "Mail")
-	if opened != 1 || changed != 1 {
-		t.Errorf("opened %d, changed %d", opened, changed)
+	opened, changed := ui.NewSignal(""), 0
+	apps := []NavItem{{"files", "Files", "folder"}, {"mail", "Mail", "mail"}}
+	tt := open(t, func() { DockBar("Dock", apps, opened).OnChange(tally(&changed)) }, 400, 120)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Mail")
+	if opened.Peek() != "mail" || changed != 1 {
+		t.Errorf("opened %q, changed %d", opened.Peek(), changed)
 	}
-	cues(t, before, sound.Tap)
-	panics(t, "bad opened", func() { render(func(c *ui.Context) { o := 2; DockBar(c, "x", apps, &o) }) })
+	uitest.Cues(t, before, sound.Tap)
+	panics(t, `navigation: DockBar "x" needs apps and an opened app or -1`, func() { DockBar("x", apps, ui.NewSignal("none")) })
 }
 
-// menuCase drives one popover menu: open, then pick.
+// menuCase drives one menu: open, then pick.
 type menuCase struct {
 	name, trigger, pick string
-	view                func(c *ui.Context) ui.Element
+	view                func() ui.Element
 	pickCue             sound.Cue
 	picked              func() bool
 }
 
 func TestMenusPick(t *testing.T) {
-	apps, appsOpen, app := []NavItem{{"Mail", "mail"}, {"Calendar", "calendar"}}, false, -1
-	spaces, spacesOpen, space := []string{"Acme", "Globex"}, false, 0
-	accountOpen, item := false, -1
-	langs, langOpen, lang := []string{"English", "Deutsch"}, false, 0
+	apps, app := []NavItem{{"mail", "Mail", "mail"}, {"cal", "Calendar", "calendar"}}, ui.NewSignal("")
+	spaces, space := []string{"Acme", "Globex"}, ui.NewSignal("Acme")
+	langs, lang, item := []string{"English", "Deutsch"}, ui.NewSignal("English"), ""
 	for _, m := range []menuCase{
-		{"AppSwitcher", "Apps", "Calendar", func(c *ui.Context) ui.Element { return AppSwitcher(c, "Apps", apps, &app, &appsOpen) }, sound.Select, func() bool { return app == 1 && !appsOpen }},
-		{"WorkspaceSwitcher", "Workspace", "Globex", func(c *ui.Context) ui.Element {
-			return WorkspaceSwitcher(c, "Workspace", spaces, &space, &spacesOpen)
-		}, sound.Select, func() bool { return space == 1 && !spacesOpen }},
-		{"AccountNav", "Ada Lovelace", "Sign out", func(c *ui.Context) ui.Element {
-			return AccountNav(c, "Ada Lovelace", nil, []string{"Profile", "Sign out"}, &item, &accountOpen)
-		}, sound.Tap, func() bool { return item == 1 && !accountOpen }},
-		{"LanguageMenu", "Language", "Deutsch", func(c *ui.Context) ui.Element { return LanguageMenu(c, "Language", langs, &lang, &langOpen) }, sound.Select, func() bool { return lang == 1 && !langOpen }},
+		{"AppSwitcher", "Apps", "Calendar", nil, sound.Select, func() bool { return app.Peek() == "cal" }},
+		{"WorkspaceSwitcher", "Workspace", "Globex", nil, sound.Select, func() bool { return space.Peek() == "Globex" }},
+		{"AccountNav", "Ada Lovelace", "Sign out", nil, sound.Tap, func() bool { return item == "Sign out" }},
+		{"LanguageMenu", "Language", "Deutsch", nil, sound.Select, func() bool { return lang.Peek() == "Deutsch" }},
 	} {
-		changed := 0
-		tt := ui.NewTester(func(c *ui.Context) {
-			if m.view(c).Changed() {
-				changed++
-			}
-		}, 500, 400)
-		before := baseline()
-		click(t, tt, m.trigger)
-		if changed != 1 || !tt.HasText(m.pick) {
+		shown, changed, heard := ui.NewSignal(false), 0, false
+		m.view = map[string]func() ui.Element{
+			"AppSwitcher":       func() ui.Element { return AppSwitcher("Apps", apps, app, shown) },
+			"WorkspaceSwitcher": func() ui.Element { return WorkspaceSwitcher("Workspace", spaces, space, shown) },
+			"AccountNav": func() ui.Element {
+				return AccountNav("Ada Lovelace", nil, []string{"Profile", "Sign out"}, func(l string) { item = l }, shown)
+			},
+			"LanguageMenu": func() ui.Element { return LanguageMenu("Language", langs, lang, shown) },
+		}[m.name]
+		tt := open(t, func() { m.view().OnChange(func() { changed++; heard = m.picked() }) }, 500, 400)
+		before := uitest.Baseline()
+		uitest.Click(t, tt, m.trigger)
+		if changed != 1 || !shown.Peek() || !tt.HasText(m.pick) {
 			t.Fatalf("%s: open changed %d, %q", m.name, changed, tt.Texts())
 		}
-		click(t, tt, m.pick)
-		settles(t, tt, m.name)
-		if !m.picked() || changed != 2 {
-			t.Errorf("%s: pick not reported, changed %d", m.name, changed)
+		uitest.Click(t, tt, m.pick)
+		uitest.Settles(t, tt, m.name)
+		if !m.picked() || !heard || shown.Peek() || changed != 2 {
+			t.Errorf("%s: pick not reported, heard %v, open %v, changed %d", m.name, heard, shown.Peek(), changed)
 		}
-		cues(t, before, sound.Open, m.pickCue)
+		uitest.Cues(t, before, sound.Open, m.pickCue)
 	}
-	tw := ui.NewTester(func(c *ui.Context) { WorkspaceSwitcher(c, "W", spaces, &space, &spacesOpen) }, 300, 100)
+	tw := open(t, func() { WorkspaceSwitcher("W", spaces, space, ui.NewSignal(false)) }, 300, 100)
 	if !tw.HasText("Globex") {
 		t.Error("the trigger does not show the picked workspace")
+	}
+	space.Set("Acme")
+	tw.Frame()
+	if !tw.HasText("Acme") {
+		t.Error("the trigger does not follow the workspace")
 	}
 }
 
 func TestSortMenu(t *testing.T) {
-	key, desc, open, changed := 0, false, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if SortMenu(c, "Sort", []string{"Name", "Date"}, &key, &desc, &open, SortMenuOptions{}).Changed() {
-			changed++
-		}
+	key, desc, shown, changed := ui.NewSignal("Name"), ui.NewSignal(false), ui.NewSignal(false), 0
+	tt := open(t, func() {
+		SortMenu("Sort", []string{"Name", "Date"}, key, desc, shown, SortMenuOptions{}).OnChange(tally(&changed))
 	}, 400, 400)
-	before := baseline()
-	click(t, tt, "Sort")
-	click(t, tt, "Descending")
-	if !desc || open || !tt.FramePending() {
-		t.Fatalf("desc %v, open %v, turning %v", desc, open, tt.FramePending())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Sort")
+	uitest.Click(t, tt, "Descending")
+	if !desc.Peek() || shown.Peek() || !moving(tt) {
+		t.Fatalf("desc %v, open %v, turning %v", desc.Peek(), shown.Peek(), moving(tt))
 	}
-	settles(t, tt, "turned")
-	click(t, tt, "Sort")
-	click(t, tt, "Date")
-	if key != 1 || open || changed != 4 {
-		t.Errorf("key %d, open %v, changed %d", key, open, changed)
+	uitest.Rests(t, tt, "turned")
+	uitest.Click(t, tt, "Sort")
+	uitest.Click(t, tt, "Date")
+	if key.Peek() != "Date" || shown.Peek() || changed != 4 {
+		t.Errorf("key %q, open %v, changed %d", key.Peek(), shown.Peek(), changed)
 	}
-	cues(t, before, sound.Open, sound.Select, sound.Open, sound.Select)
+	uitest.Cues(t, before, sound.Open, sound.Select, sound.Open, sound.Select)
 }
 
 func TestZoomControl(t *testing.T) {
-	zoom := 1.0
-	tt := ui.NewTester(func(c *ui.Context) { ZoomControl(c, "Zoom", &zoom, ZoomControlOptions{}) }, 400, 100)
-	before := baseline()
-	click(t, tt, "Fit")
-	click(t, tt, "Zoom in")
-	if zoom != 1.25 || !tt.FramePending() {
-		t.Fatalf("zoom %v, rolling %v", zoom, tt.FramePending())
+	zoom, changed := ui.NewSignal(1.0), 0
+	tt := open(t, func() { ZoomControl("Zoom", zoom, ZoomControlOptions{}).OnChange(tally(&changed)) }, 400, 100)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Fit")
+	uitest.Click(t, tt, "Zoom in")
+	if zoom.Peek() != 1.25 || changed != 1 || !moving(tt) {
+		t.Fatalf("zoom %v, changed %d, rolling %v", zoom.Peek(), changed, moving(tt))
 	}
-	click(t, tt, "Zoom out")
-	click(t, tt, "Zoom out")
-	click(t, tt, "Fit")
-	if zoom != 1 {
-		t.Errorf("zoom %v", zoom)
+	uitest.Click(t, tt, "Zoom out")
+	uitest.Click(t, tt, "Zoom out")
+	uitest.Click(t, tt, "Fit")
+	if zoom.Peek() != 1 {
+		t.Errorf("zoom %v", zoom.Peek())
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	for name, z := range map[string]float64{"too far": 5, "NaN": math.NaN()} {
-		panics(t, name, func() { render(func(c *ui.Context) { ZoomControl(c, "x", &z, ZoomControlOptions{}) }) })
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
+	zoom.Set(2)
+	tt.Frame()
+	if !tt.HasExactText("200") || changed != 4 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
 	}
-	fit, fitChanges := 1.0, 0
-	tf := ui.NewTester(func(c *ui.Context) {
-		if ZoomControl(c, "Zoom", &fit, ZoomControlOptions{FitTo: 0.9}).Changed() {
-			fitChanges++
-		}
-	}, 400, 100)
-	click(t, tf, "Fit")
-	click(t, tf, "Fit")
-	if fit != 0.9 || fitChanges != 1 {
-		t.Errorf("fit %v, changes %d", fit, fitChanges)
+	for _, z := range []float64{5, math.NaN()} {
+		panics(t, `navigation: ZoomControl "x" needs a zoom inside a valid range`, func() { ZoomControl("x", ui.NewSignal(z), ZoomControlOptions{}) })
 	}
-	panics(t, "infinite step", func() {
-		render(func(c *ui.Context) { z := 1.0; ZoomControl(c, "x", &z, ZoomControlOptions{Step: math.Inf(1)}) })
-	})
+	fit, fitChanges := ui.NewSignal(1.0), 0
+	tf := open(t, func() { ZoomControl("Zoom", fit, ZoomControlOptions{FitTo: 0.9}).OnChange(tally(&fitChanges)) }, 400, 100)
+	uitest.Click(t, tf, "Fit")
+	uitest.Click(t, tf, "Fit")
+	if fit.Peek() != 0.9 || fitChanges != 1 {
+		t.Errorf("fit %v, changes %d", fit.Peek(), fitChanges)
+	}
+	panics(t, `navigation: ZoomControl "x" options must be finite`, func() { ZoomControl("x", ui.NewSignal(1.0), ZoomControlOptions{Step: math.Inf(1)}) })
 }
 
 func TestFilterBar(t *testing.T) {
-	var selected []string
-	changed := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if FilterBar(c, "Status", []string{"Open", "Closed"}, &selected, FilterBarOptions{}).Changed() {
-			changed++
-		}
+	selected, changed := ui.NewSignalFunc([]string(nil), slices.Equal), 0
+	tt := open(t, func() {
+		FilterBar("Status", []string{"Open", "Closed"}, selected, FilterBarOptions{}).OnChange(tally(&changed))
 	}, 500, 100)
 	if tt.HasText("Clear all") {
 		t.Fatal("clear shows with nothing selected")
 	}
-	before := baseline()
-	click(t, tt, "Open")
-	if len(selected) != 1 || !tt.HasText("Clear all") {
-		t.Fatalf("selected %v, %q", selected, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Open")
+	if len(selected.Peek()) != 1 || !tt.HasText("Clear all") {
+		t.Fatalf("selected %v, %q", selected.Peek(), tt.Texts())
 	}
-	click(t, tt, "Clear all")
-	settles(t, tt, "cleared")
-	if len(selected) != 0 || tt.HasText("Clear all") || changed != 2 {
-		t.Errorf("selected %v, changed %d, %q", selected, changed, tt.Texts())
+	uitest.Click(t, tt, "Clear all")
+	uitest.Rests(t, tt, "cleared")
+	if len(selected.Peek()) != 0 || tt.HasText("Clear all") || changed != 2 {
+		t.Errorf("selected %v, changed %d, %q", selected.Peek(), changed, tt.Texts())
 	}
-	cues(t, before, sound.Toggle, sound.Tap)
+	uitest.Cues(t, before, sound.Toggle, sound.Tap)
+	selected.Set([]string{"Closed"})
+	tt.Frame()
+	if !tt.HasText("Clear all") || changed != 2 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
+	}
 }
 
 func TestViewSwitch(t *testing.T) {
-	view := 0
-	tt := ui.NewTester(func(c *ui.Context) { ViewSwitch(c, "View", &view, ViewSwitchOptions{}) }, 300, 100)
-	before := baseline()
-	click(t, tt, "Board")
-	if view != 2 {
-		t.Errorf("view %d", view)
+	view, changed := ui.NewSignal("list"), 0
+	tt := open(t, func() { ViewSwitch("View", view, ViewSwitchOptions{}).OnChange(tally(&changed)) }, 300, 100)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Board")
+	if view.Peek() != "board" || changed != 1 {
+		t.Errorf("view %q, changed %d", view.Peek(), changed)
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 }

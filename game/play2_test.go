@@ -5,157 +5,141 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestMemoryPairs(t *testing.T) {
-	faces := []string{"cat", "moon", "cat", "moon"}
-	matched := make([]bool, 4)
-	changes := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Memory(c, faces, &matched, MemoryOptions{}).Changed() {
-			changes++
-		}
-	}), 400, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Card 1")
-	click(t, tt, "Card 2")
-	if !exact(tt, "1 moves") || matched[0] {
+	matched, changes := list(make([]bool, 4)...), 0
+	tt := open(t, func() {
+		Memory([]string{"cat", "moon", "cat", "moon"}, matched, MemoryOptions{}).OnChange(func() { changes++ })
+	}, 400, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Card 1")
+	uitest.Click(t, tt, "Card 2")
+	tt.Frame()
+	if !tt.HasExactText("1 moves") || matched.Peek()[0] {
 		t.Fatalf("mismatch: %q", tt.Texts())
 	}
 	tt.Advance(time.Second)
-	if _, ok := tt.Find("Card 1"); !ok {
-		t.Fatal("a missed pair stayed face up")
+	uitest.Find(t, tt, "Card 1")
+	for _, name := range []string{"Card 1", "Card 3", "Card 2", "Card 4"} {
+		uitest.Click(t, tt, name)
 	}
-	click(t, tt, "Card 1")
-	click(t, tt, "Card 3")
-	click(t, tt, "Card 2")
-	click(t, tt, "Card 4")
-	cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe, sound.Success, sound.Swipe, sound.Success)
-	settles(t, tt)
-	if !slices.Equal(matched, []bool{true, true, true, true}) || changes != 2 || !exact(tt, "All pairs in 3 moves") {
-		t.Errorf("matched %v, changes %d: %q", matched, changes, tt.Texts())
+	uitest.Cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe, sound.Success, sound.Swipe, sound.Success)
+	uitest.Settles(t, tt, "all pairs")
+	if !slices.Equal(matched.Peek(), []bool{true, true, true, true}) || changes != 2 {
+		t.Errorf("matched %v, changes %d", matched.Peek(), changes)
 	}
-	panics(t, "appears 3 times", func(c *ui.Context) {
-		m := make([]bool, 4)
-		Memory(c, []string{"a", "a", "a", "b"}, &m, MemoryOptions{})
+	shows(t, tt, "All pairs in 3 moves")
+	panics(t, `game: Memory face "a" appears 3 times, not twice`, func() {
+		Memory([]string{"a", "a", "a", "b"}, list(make([]bool, 4)...), MemoryOptions{})
 	})
 }
 
 func TestSlotMachineStops(t *testing.T) {
-	reels := [3]int{0, 1, 2}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SlotMachine(c, []string{"cherry", "bell", "gem"}, &reels, SlotMachineOptions{Rand: fixed(1)})
-	}), 400, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Spin")
-	if err := tt.Click("Spin"); err == nil {
-		tt.Frame()
-	}
+	reels := ui.NewSignal([3]int{0, 1, 2})
+	tt := open(t, func() { SlotMachine([]string{"cherry", "bell", "gem"}, reels, SlotMachineOptions{Rand: fixed(1)}) }, 400, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Spin")
+	tryClick(tt, "Spin")
+	lacks(t, tt, "Three of a kind!")
 	for range 150 {
 		tt.Advance(16 * time.Millisecond)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick)
-	if reels != [3]int{1, 1, 1} || !exact(tt, "Three of a kind!") {
-		t.Errorf("reels %v: %q", reels, tt.Texts())
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick)
+	if reels.Peek() != [3]int{1, 1, 1} {
+		t.Errorf("reels %v", reels.Peek())
 	}
+	shows(t, tt, "Three of a kind!")
 }
 
 func TestHeartsBreak(t *testing.T) {
-	lives := 3
-	tt := ui.NewTester(padded(func(c *ui.Context) { Hearts(c, lives, 5, HeartsOptions{}) }), 300, 120)
-	settles(t, tt)
-	if tt.FramePending() {
+	lives := ui.NewSignal(3.0)
+	tt := start(t, func() { Hearts(lives, 5, HeartsOptions{}) }, 300, 120)
+	tt.Advance(2 * time.Second)
+	if moving(tt) {
 		t.Fatal("hearts at rest still animate")
 	}
-	if _, ok := tt.Find("3 of 5 lives"); !ok {
-		t.Errorf("not named: %q", tt.Texts())
-	}
-	lives = 2
+	uitest.Find(t, tt, "3 of 5 lives")
+	lives.Set(2)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
-	if !tt.FramePending() {
+	if !moving(tt) {
 		t.Error("a lost heart did not break")
 	}
-	settles(t, tt)
-	if tt.FramePending() {
-		t.Error("the break never ends")
-	}
-	panics(t, "0 <= lives <= max", func(c *ui.Context) { Hearts(c, 6, 5, HeartsOptions{}) })
+	uitest.Rests(t, tt, "break")
+	panics(t, "game: Hearts needs 1 to 20 hearts and 0 <= lives <= max, got 6 of 5", func() { Hearts(6, 5, HeartsOptions{}) })
 }
 
 func TestComboBest(t *testing.T) {
-	count := 9
-	tt := ui.NewTester(padded(func(c *ui.Context) { Combo(c, count, ComboOptions{}) }), 400, 200)
-	settles(t, tt)
-	count = 12
+	count := ui.NewSignal(9.0)
+	tt := open(t, func() { Combo(count, ComboOptions{}) }, 400, 200)
+	count.Set(12)
 	tt.Frame()
-	if !tt.FramePending() {
+	if !moving(tt) {
 		t.Error("a rising combo did not bounce")
 	}
-	count = 0
+	count.Set(0)
 	tt.Frame()
-	settles(t, tt)
-	if !exact(tt, "Best 12") || !exact(tt, "×0") {
-		t.Errorf("combo: %q", tt.Texts())
-	}
-	panics(t, "is negative", func(c *ui.Context) { Combo(c, -1, ComboOptions{}) })
+	tt.Advance(time.Second)
+	shows(t, tt, "Combo lost")
+	uitest.Settles(t, tt, "lost combo")
+	shows(t, tt, "Best 12", "×0")
+	panics(t, `game: Combo "" count -1 is negative`, func() { Combo(-1, ComboOptions{}) })
 }
 
 func TestLevelPickPicks(t *testing.T) {
-	levels := []Level{{Name: "1-1", Stars: 3}, {Name: "1-2", Stars: 1}, {Name: "1-3", Locked: true}}
-	picked := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) { LevelPick(c, levels, &picked, LevelPickOptions{}) }), 420, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Level 1-2")
-	_ = tt.Click("Level 1-3, locked")
-	tt.Frame()
-	cues(t, before, sound.Select)
-	if picked != 1 || !exact(tt, "4 / 9") {
-		t.Errorf("picked %d: %q", picked, tt.Texts())
+	levels := list(Level{ID: "a", Name: "1-1", Stars: 3}, Level{ID: "b", Name: "1-2", Stars: 1}, Level{ID: "c", Name: "1-3", Locked: true})
+	picked := ui.NewSignal("a")
+	tt := open(t, func() { LevelPick(levels, picked, LevelPickOptions{}) }, 420, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Level 1-2")
+	tryClick(tt, "Level 1-3, locked")
+	uitest.Cues(t, before, sound.Select)
+	if picked.Peek() != "b" {
+		t.Errorf("picked %q", picked.Peek())
 	}
-	swapUnderPress(t, tt, "Level 1-1", func() { levels[0], levels[1] = levels[1], levels[0] })
-	if picked == 0 {
+	shows(t, tt, "4 / 9")
+	picked.Set("")
+	tt.Frame()
+	swapUnderPress(t, tt, "Level 1-1", func() { swapped(levels) })
+	if picked.Peek() == "b" {
 		t.Error("a press on 1-1 picked the level that slid under it")
 	}
-	panics(t, "none while locked", func(c *ui.Context) {
-		p := -1
-		LevelPick(c, []Level{{Name: "x", Stars: 2, Locked: true}}, &p, LevelPickOptions{})
+	panics(t, `game: LevelPick "x" needs 0 to 3 stars, and none while locked`, func() {
+		LevelPick([]Level{{ID: "x", Name: "x", Stars: 2, Locked: true}}, ui.NewSignal(""), LevelPickOptions{})
 	})
 }
 
 func TestCharacterCard(t *testing.T) {
-	h := Hero{Name: "Priya Nair", Class: "Ember mage", Level: 14, HP: 84, MaxHP: 120, MP: 62, MaxMP: 90,
-		Stats: []Stat{{Name: "Intellect", Value: 22}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Character(c, h, CharacterOptions{}) }), 400, 400)
-	settles(t, tt)
-	if !exact(tt, "Lv 14") || !exact(tt, "84 / 120") || !exact(tt, "62 / 90") || !exact(tt, "22") {
-		t.Errorf("character: %q", tt.Texts())
-	}
-	panics(t, "0 <= mp <= max", func(c *ui.Context) {
-		Character(c, Hero{Name: "a", Class: "b", Level: 1, MaxHP: 1, MP: 3, MaxMP: 2}, CharacterOptions{})
+	h := ui.NewSignalFunc(Hero{Name: "Priya Nair", Class: "Ember mage", Level: 14, HP: 84, MaxHP: 120, MP: 62, MaxMP: 90,
+		Stats: []Stat{{ID: "int", Name: "Intellect", Value: 22}}}, nil)
+	tt := open(t, func() { Character(h.Get, CharacterOptions{}) }, 400, 400)
+	shows(t, tt, "Lv 14", "84 / 120", "62 / 90", "22")
+	next := h.Peek()
+	next.Level, next.HP, next.MaxMP, next.MP = 15, 100, 0, 0
+	h.Set(next)
+	uitest.Settles(t, tt, "new hero")
+	shows(t, tt, "Lv 15", "100 / 120")
+	lacks(t, tt, "62 / 90")
+	panics(t, `game: Character "a" needs a name, class, level and 0 <= mp <= max`, func() {
+		Character(func() Hero { return Hero{Name: "a", Class: "b", Level: 1, MaxHP: 1, MP: 3, MaxMP: 2} }, CharacterOptions{})
 	})
 }
 
 func TestStatPointsFloor(t *testing.T) {
-	stats := []Stat{{Name: "Strength", Value: 9}}
-	points := 1
-	tt := ui.NewTester(padded(func(c *ui.Context) { StatPoints(c, &stats, &points, StatPointsOptions{}) }), 420, 200)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Raise Strength")
-	_ = tt.Click("Raise Strength")
-	tt.Frame()
-	click(t, tt, "Lower Strength")
-	_ = tt.Click("Lower Strength")
-	tt.Frame()
-	cues(t, before, sound.Tick, sound.Tick)
-	if stats[0].Value != 9 || points != 1 {
-		t.Errorf("value %d, points %d", stats[0].Value, points)
+	stats, points := list(Stat{ID: "str", Name: "Strength", Value: 9}), ui.NewSignal(1)
+	tt := open(t, func() { StatPoints(stats, points, StatPointsOptions{}) }, 420, 200)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Raise Strength")
+	tryClick(tt, "Raise Strength")
+	uitest.Click(t, tt, "Lower Strength")
+	tryClick(tt, "Lower Strength")
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	if stats.Peek()[0].Value != 9 || points.Peek() != 1 {
+		t.Errorf("value %d, points %d", stats.Peek()[0].Value, points.Peek())
 	}
 }
 
@@ -163,162 +147,165 @@ func TestSkillTreeUnlocks(t *testing.T) {
 	skills := []Skill{{ID: "spark", Name: "Spark", Icon: "zap", Cost: 1},
 		{ID: "fire", Name: "Fireball", Icon: "flame", Requires: []string{"spark"}, Cost: 1},
 		{ID: "inferno", Name: "Inferno", Icon: "sun", Requires: []string{"fire"}, Cost: 1}}
-	learned := []string{"spark"}
-	points := 1
-	tt := ui.NewTester(padded(func(c *ui.Context) { SkillTree(c, skills, &learned, &points, SkillTreeOptions{}) }), 460, 500)
-	settles(t, tt)
-	before := baseline()
-	_ = tt.Click("Learn Inferno")
-	tt.Frame()
-	click(t, tt, "Learn Fireball")
-	_ = tt.Click("Learn Inferno")
-	tt.Frame()
-	cues(t, before, sound.Success)
-	if !slices.Equal(learned, []string{"spark", "fire"}) || points != 0 {
-		t.Errorf("learned %v, points %d", learned, points)
+	learned, points := list("spark"), ui.NewSignal(1)
+	tt := open(t, func() { SkillTree(skills, learned, points, SkillTreeOptions{}) }, 460, 500)
+	before := uitest.Baseline()
+	tryClick(tt, "Learn Inferno")
+	uitest.Click(t, tt, "Learn Fireball")
+	tryClick(tt, "Learn Inferno")
+	uitest.Cues(t, before, sound.Success)
+	if !slices.Equal(learned.Peek(), []string{"spark", "fire"}) || points.Peek() != 0 {
+		t.Errorf("learned %v, points %d", learned.Peek(), points.Peek())
 	}
-	panics(t, "form a loop", func(c *ui.Context) {
-		l, p := []string{}, 0
-		SkillTree(c, []Skill{{ID: "a", Name: "A", Icon: "zap", Cost: 1, Requires: []string{"b"}},
-			{ID: "b", Name: "B", Icon: "zap", Cost: 1, Requires: []string{"a"}}}, &l, &p, SkillTreeOptions{})
+	panics(t, `game: SkillTree "Skills" requirements form a loop at "a"`, func() {
+		SkillTree([]Skill{{ID: "a", Name: "A", Icon: "zap", Cost: 1, Requires: []string{"b"}},
+			{ID: "b", Name: "B", Icon: "zap", Cost: 1, Requires: []string{"a"}}}, list[string](), ui.NewSignal(0), SkillTreeOptions{})
 	})
-	panics(t, "unknown skill", func(c *ui.Context) {
-		l, p := []string{}, 0
-		SkillTree(c, []Skill{{ID: "a", Name: "A", Icon: "zap", Cost: 1, Requires: []string{"z"}}}, &l, &p, SkillTreeOptions{})
+	panics(t, `game: SkillTree "a" requires unknown skill "z"`, func() {
+		SkillTree([]Skill{{ID: "a", Name: "A", Icon: "zap", Cost: 1, Requires: []string{"z"}}}, list[string](), ui.NewSignal(0), SkillTreeOptions{})
 	})
 }
 
 func TestLootOpens(t *testing.T) {
-	opened := false
-	items := []Item{{Name: "Moonstone", Icon: "gem", Count: 3, Rarity: Rare}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Loot(c, items, &opened, LootOptions{}) }), 400, 400)
-	settles(t, tt)
-	if exact(tt, "Moonstone") {
+	opened := ui.NewSignal(false)
+	items := []Item{{ID: "m", Name: "Moonstone", Icon: "gem", Count: 3, Rarity: Rare}}
+	tt := open(t, func() { Loot(items, opened, LootOptions{}) }, 400, 400)
+	if tt.HasExactText("Moonstone") {
 		t.Fatal("items show before the chest opens")
 	}
-	before := baseline()
-	click(t, tt, "Open chest")
-	cues(t, before, sound.Pop)
-	settles(t, tt)
-	if !opened || !exact(tt, "Moonstone") || !exact(tt, "× 3") {
-		t.Errorf("opened %v: %q", opened, tt.Texts())
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Open chest")
+	uitest.Cues(t, before, sound.Pop)
+	uitest.Settles(t, tt, "opening")
+	if !opened.Peek() {
+		t.Error("still closed")
 	}
+	shows(t, tt, "Moonstone", "× 3")
+	opened.Set(false)
+	uitest.Settles(t, tt, "closing")
+	lacks(t, tt, "Moonstone")
 }
 
 func TestDailyRewardClaims(t *testing.T) {
-	rewards := []Reward{{Icon: "coins", Amount: "100"}, {Icon: "gem", Amount: "Gem"}}
-	claimed := 1
-	tt := ui.NewTester(padded(func(c *ui.Context) { DailyReward(c, rewards, &claimed, DailyRewardOptions{}) }), 480, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Claim")
-	_ = tt.Click("All claimed")
-	tt.Frame()
-	cues(t, before, sound.Success)
-	if claimed != 2 || !exact(tt, "2-day streak") || !exact(tt, "All claimed") {
-		t.Errorf("claimed %d: %q", claimed, tt.Texts())
+	claimed := ui.NewSignal(1)
+	tt := open(t, func() {
+		DailyReward([]Reward{{"1", "coins", "100"}, {"2", "gem", "Gem"}}, claimed, DailyRewardOptions{})
+	}, 480, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Claim")
+	tryClick(tt, "All claimed")
+	uitest.Cues(t, before, sound.Success)
+	if claimed.Peek() != 2 {
+		t.Errorf("claimed %d", claimed.Peek())
 	}
+	shows(t, tt, "2-day streak", "All claimed")
 }
 
 func TestLobbySeats(t *testing.T) {
-	players := []Seat{{Name: "Maya", Ready: true, Host: true}, {Name: "Priya"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Lobby(c, players, 4, LobbyOptions{}) }), 440, 400)
-	settles(t, tt)
-	waiting := 0
-	for _, s := range tt.Texts() {
-		if s == "Waiting for a player" {
-			waiting++
+	players := list(Seat{ID: "m", Name: "Maya", Ready: true, Host: true}, Seat{ID: "p", Name: "Priya"})
+	tt := start(t, func() { Lobby(players, 4, LobbyOptions{}) }, 440, 400)
+	tt.Advance(2 * time.Second)
+	waiting := func() (n int) {
+		for _, s := range tt.Texts() {
+			if s == "Waiting for a player" {
+				n++
+			}
 		}
+		return n
 	}
-	if waiting != 2 || !exact(tt, "1 of 4 ready") || !exact(tt, "Host") {
-		t.Errorf("lobby: %q", tt.Texts())
+	if n := waiting(); n != 2 {
+		t.Errorf("%d empty seats: %q", n, tt.Texts())
 	}
-	panics(t, "2 hosts", func(c *ui.Context) {
-		Lobby(c, []Seat{{Name: "a", Host: true}, {Name: "b", Host: true}}, 2, LobbyOptions{})
+	shows(t, tt, "1 of 4 ready", "Host")
+	players.Set(append(slices.Clone(players.Peek()), Seat{ID: "l", Name: "Lucas", Ready: true}))
+	tt.Advance(2 * time.Second)
+	if n := waiting(); n != 1 {
+		t.Errorf("%d empty seats after a join: %q", n, tt.Texts())
+	}
+	shows(t, tt, "2 of 4 ready", "Lucas")
+	panics(t, `game: Lobby "Lobby" has 2 hosts`, func() {
+		Lobby([]Seat{{ID: "a", Name: "a", Host: true}, {ID: "b", Name: "b", Host: true}}, 2, LobbyOptions{})
 	})
 }
 
 func TestReadyCheckToggles(t *testing.T) {
-	others := []Seat{{Name: "Maya", Ready: true}}
-	ready := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { ReadyCheck(c, others, &ready, ReadyCheckOptions{}) }), 440, 300)
-	settles(t, tt)
-	if !exact(tt, "1 of 2 ready") {
-		t.Fatalf("start: %q", tt.Texts())
+	ready := ui.NewSignal(false)
+	tt := open(t, func() { ReadyCheck([]Seat{{ID: "m", Name: "Maya", Ready: true}}, ready, ReadyCheckOptions{}) }, 440, 300)
+	shows(t, tt, "1 of 2 ready")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Ready")
+	uitest.Cues(t, before, sound.Select)
+	uitest.Settles(t, tt, "ready")
+	if !ready.Peek() {
+		t.Error("not ready")
 	}
-	before := baseline()
-	click(t, tt, "Ready")
-	cues(t, before, sound.Select)
-	settles(t, tt)
-	if !ready || !exact(tt, "Everyone is ready") {
-		t.Errorf("ready %v: %q", ready, tt.Texts())
-	}
+	shows(t, tt, "Everyone is ready")
 }
 
 func TestChessClockRuns(t *testing.T) {
-	left := [2]time.Duration{5 * time.Minute, 12 * time.Second}
-	turn := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { ChessClock(c, &left, &turn, ChessClockOptions{}) }), 420, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "End White's move")
-	if turn != 1 {
-		t.Fatalf("turn %d", turn)
+	left, turn := ui.NewSignal([2]time.Duration{5 * time.Minute, 12 * time.Second}), ui.NewSignal(-1)
+	tt := open(t, func() { ChessClock(left, turn, ChessClockOptions{}) }, 420, 300)
+	before, pressed := uitest.Baseline(), tt.Now()
+	uitest.Click(t, tt, "End White's move")
+	if turn.Peek() != 1 {
+		t.Fatalf("turn %d", turn.Peek())
 	}
-	tt.Advance(2500 * time.Millisecond)
-	if !exact(tt, "0:09.5") {
-		t.Errorf("black after 2.5 s: %q", tt.Texts())
+	// Advance ends a 16 ms frame past its time.
+	tt.Advance(2484*time.Millisecond - tt.Now().Sub(pressed))
+	shows(t, tt, "0:09.5")
+	uitest.Click(t, tt, "End Black's move")
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	if l := left.Peek()[1]; turn.Peek() != 0 || l > 9600*time.Millisecond || l < 9400*time.Millisecond {
+		t.Errorf("turn %d, black left %v", turn.Peek(), l)
 	}
-	click(t, tt, "End Black's move")
-	cues(t, before, sound.Tick, sound.Tick)
-	if turn != 0 || left[1] > 9600*time.Millisecond || left[1] < 9400*time.Millisecond {
-		t.Errorf("turn %d, black left %v", turn, left[1])
-	}
-	turn = 1
+	turn.Set(1)
 	tt.Frame()
 	tt.Advance(11 * time.Second)
-	if !exact(tt, "Time") {
-		t.Errorf("flag: %q", tt.Texts())
-	}
+	shows(t, tt, "Time")
 }
 
 func TestSlidePuzzleSolves(t *testing.T) {
-	tiles := []int{1, 2, 3, 4, 5, 6, 0, 7, 8}
-	tt := ui.NewTester(padded(func(c *ui.Context) { SlidePuzzle(c, &tiles, SlidePuzzleOptions{}) }), 400, 400)
-	settles(t, tt)
-	before := baseline()
-	_ = tt.Click("Tile 1")
-	tt.Frame()
-	click(t, tt, "Tile 7")
-	click(t, tt, "Tile 8")
-	cues(t, before, sound.Tick, sound.Success)
-	settles(t, tt)
-	if !slices.Equal(tiles, []int{1, 2, 3, 4, 5, 6, 7, 8, 0}) || !exact(tt, "Solved in 2 moves") {
-		t.Errorf("tiles %v: %q", tiles, tt.Texts())
+	tiles := list(1, 2, 3, 4, 5, 6, 0, 7, 8)
+	tt := open(t, func() { SlidePuzzle(tiles, SlidePuzzleOptions{}) }, 400, 400)
+	before := uitest.Baseline()
+	tryClick(tt, "Tile 1")
+	uitest.Click(t, tt, "Tile 7")
+	tt.Advance(time.Second)
+	uitest.Click(t, tt, "Tile 8")
+	uitest.Cues(t, before, sound.Tick, sound.Success)
+	uitest.Settles(t, tt, "solved")
+	if !slices.Equal(tiles.Peek(), []int{1, 2, 3, 4, 5, 6, 7, 8, 0}) {
+		t.Errorf("tiles %v", tiles.Peek())
 	}
-	panics(t, "cannot be solved", func(c *ui.Context) {
-		s := []int{2, 1, 3, 4, 5, 6, 7, 8, 0}
-		SlidePuzzle(c, &s, SlidePuzzleOptions{})
+	shows(t, tt, "Solved in 2 moves")
+	panics(t, "game: SlidePuzzle cannot be solved from this order", func() {
+		SlidePuzzle(list(2, 1, 3, 4, 5, 6, 7, 8, 0), SlidePuzzleOptions{})
 	})
 }
 
 func TestJoystickSprings(t *testing.T) {
-	var x, y float32
-	tt := ui.NewTester(padded(func(c *ui.Context) { Joystick(c, &x, &y, JoystickOptions{}) }), 300, 300)
-	settles(t, tt)
-	r, _ := tt.Find("Joystick")
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	before := baseline()
-	tt.Press(cx, cy)
-	tt.Move(cx+200, cy)
+	x, y, changes := ui.NewSignal(float32(0)), ui.NewSignal(float32(0)), 0
+	tt := start(t, func() { Joystick(x, y, JoystickOptions{}).OnChange(func() { changes++ }) }, 300, 300)
+	tt.Advance(2 * time.Second)
+	at := uitest.Find(t, tt, "Joystick").Center()
+	far := ui.Point{X: at.X + 200, Y: at.Y}
+	before := uitest.Baseline()
+	tt.PressButton(at, 0, 1)
+	tt.MoveTo(far)
 	tt.Frame()
-	if x < 0.99 || x > 1 || y != 0 {
-		t.Errorf("held far right: x %v y %v", x, y)
+	if x.Peek() < 0.99 || x.Peek() > 1 || y.Peek() != 0 || changes != 1 {
+		t.Errorf("held far right: x %v y %v, changes %d", x.Peek(), y.Peek(), changes)
 	}
-	tt.Release(cx+200, cy)
+	tt.ReleaseButton(far, 0)
 	tt.Frame()
-	cues(t, before, sound.Tick)
-	if x != 0 || y != 0 {
-		t.Errorf("released at %v, %v", x, y)
+	uitest.Cues(t, before, sound.Tick)
+	if x.Peek() != 0 || y.Peek() != 0 || changes != 2 {
+		t.Errorf("released at %v, %v, changes %d", x.Peek(), y.Peek(), changes)
+	}
+	uitest.Rests(t, tt, "release")
+	x.Set(0.5)
+	uitest.Settles(t, tt, "outside set")
+	if now := uitest.Find(t, tt, "Joystick").Center(); now.X <= at.X+5 || changes != 2 {
+		t.Errorf("thumb at %v after an outside set, changes %d", now, changes)
 	}
 }

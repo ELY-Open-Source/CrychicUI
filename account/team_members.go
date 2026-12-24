@@ -2,11 +2,10 @@ package account
 
 import (
 	"fmt"
-	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,68 +19,45 @@ type Member struct {
 type TeamMembersOptions struct{ Title, Remove, Empty, Label string }
 
 // TeamMembers lists members with roles and remove; cue Delete.
-func TeamMembers(c *ui.Context, members *[]Member, o TeamMembersOptions) ui.Element {
+func TeamMembers(members *ui.Signal[[]Member], o TeamMembersOptions) ui.Element {
 	if members == nil {
 		panic("account: TeamMembers needs members")
 	}
-	ids := make([]string, len(*members))
-	for i, m := range *members {
-		if m.Name == "" || m.Email == "" || m.Role == "" {
-			panic(fmt.Sprintf("account: TeamMembers %q needs a name, email and role", m.ID))
+	all := listed("TeamMembers", members.Get, func(m Member) string { return m.ID }, func(list []Member) {
+		for _, m := range list {
+			if m.Name == "" || m.Email == "" || m.Role == "" {
+				panic(fmt.Sprintf("account: TeamMembers %q needs a name, email and role", m.ID))
+			}
 		}
-		ids[i] = m.ID
-	}
-	unique("TeamMembers", ids)
+	})
 	def(&o.Title, "Team")
 	def(&o.Remove, "Remove")
 	def(&o.Empty, "No team members yet")
 	def(&o.Label, "%s %s")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	remove := -1
-	root.Children(func() {
-		kit.CardHead(c, "users", o.Title, func() { kit.Chip(c, fmt.Sprint(len(*members)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			if len(*members) == 0 {
-				empty(c, "users", o.Empty)
-			}
-			for i, m := range *members {
-				c.Key(m.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius).
-					Transition(rowExit)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					display.Avatar(c, m.Name, nil).Size(t.Space(9), t.Space(9)).FontSize(t.Rem(0.75)).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, m.Name).FontSize(t.Rem(0.85)).Bold().FillWidth().MinWidth(0).SingleLine()
-						kit.Muted(c, m.Email).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
+	root := card().Role(ui.RoleList)
+	return root.Children(func() {
+		counted("users", o.Title, all.size)
+		list(all.empty, "users", o.Empty, func(stagger func(ui.Element) ui.Element) {
+			all.each(func(id string, item func() Member) {
+				owner := func() bool { return item().Owner }
+				stagger(listRow()).Children(func() {
+					avatar(func() string { return item().Name }, 9, 0.75)
+					lines(func() {
+						headline(func() string { return item().Name })
+						meta(func() string { return item().Email }).Style(filled)
 					})
-					ink := t.TextMuted
-					if m.Owner {
-						ink = t.Warning
-					}
-					kit.Chip(c, m.Role, ink)
-					if m.Owner {
-						return
-					}
-					b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Label, o.Remove, m.Name)).Size(t.Space(8), t.Space(8)).
-						Shrink(0).Center().Radius(999))
-					b.Background(b.AnimateColor("bg", t.Danger.Alpha(0).Mix(t.Danger.Alpha(0.12), unit(b.Hovered())), ui.Snappy))
-					b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Danger, unit(b.Hovered())), ui.Snappy))
-					b.Children(func() { glyph(c, "user-x", 16) })
-					if b.Clicked() {
-						remove = i
-					}
+					kit.Chip(func() string { return item().Role }, pick(owner, s.Palette.Warning, s.Palette.TextMuted))
+					ui.Show(owner, nil, func() {
+						label := func() string { return fmt.Sprintf(o.Label, o.Remove, item().Name) }
+						roundButton(label, removing, func() { glyph("user-x", 16) }).OnClick(func() {
+							remove(members, all.index(id))
+							root.SetChanged()
+							sound.Play(sound.Delete)
+							kit.Log("TeamMembers", "removed", "count", len(members.Peek()))
+						})
+					})
 				})
-			}
+			})
 		})
 	})
-	if remove >= 0 {
-		*members = slices.Delete(slices.Clone(*members), remove, remove+1)
-		root.SetChanged()
-		sound.Play(sound.Delete)
-		kit.Log("TeamMembers", "removed", "count", len(*members))
-	}
-	return root
 }

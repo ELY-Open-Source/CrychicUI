@@ -1,5 +1,3 @@
-//go:build demos_schedule
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,10 +16,11 @@ func TestScheduleDemosLog(t *testing.T) {
 	drag := func(name string) func(tt *ui.Tester) error {
 		return func(tt *ui.Tester) error {
 			r, _ := tt.Find(name)
-			x, y := r.X+r.W/2, r.Y+r.H/2
-			tt.Press(x, y)
-			tt.Move(x, y+48)
-			tt.Release(x, y+48)
+			p := r.Center()
+			tt.Press(p, 0)
+			p.Y += 48
+			tt.MoveTo(p)
+			tt.Release(p)
 			return nil
 		}
 	}
@@ -38,7 +38,7 @@ func TestScheduleDemosLog(t *testing.T) {
 		"MeetingCard":  {press("Join"), "joined"},
 		"RSVP":         {press("Yes"), "response 1"},
 		"Reminder":     {press("1 hour"), "reminder 1 hour"},
-		"CalendarList": {press("Work"), "false"},
+		"CalendarList": {press("Work"), "[false true false true]"},
 		"QuickEvent": {func(tt *ui.Tester) error {
 			if err := tt.Click("Coffee with Maya on Friday at 3pm"); err != nil {
 				return err
@@ -70,7 +70,7 @@ func TestScheduleDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

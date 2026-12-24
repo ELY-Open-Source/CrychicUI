@@ -2,57 +2,74 @@ package marketing
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PromoBannerOptions word the strip; Copy takes the code.
-type PromoBannerOptions struct{ Copy, Copied string }
+type PromoBannerOptions struct {
+	Copy, Copied string
+	// OnCopy runs once the code is copied.
+	OnCopy func()
+}
+
+var (
+	promoBase = s.Of(across, s.Wrap(true), s.Gap(12), s.Padding(10, 16))
+	promoLook = s.Of(filled, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+	codeBase  = s.Of(across, s.Justify(s.Center), s.Gap(6), s.Padding(6, 12))
+	codeLook  = s.Of(kept, pill, s.BorderStyle(s.Dashed), s.BorderWidth(1), s.BorderColor(s.Palette.AccentText.Alpha(0.7)),
+		s.Background(s.Palette.AccentText.Alpha(0.12)), s.Hover(s.Background(s.Palette.AccentText.Alpha(0.24))))
+)
 
 // PromoBanner is a promo strip whose code copies; cue Pop.
-func PromoBanner(c *ui.Context, text, code string, o PromoBannerOptions) (root, copy ui.Element) {
+func PromoBanner[V ui.StringValue](text string, code V, o PromoBannerOptions) ui.Element {
 	def(&o.Copy, "Copy code %s")
 	def(&o.Copied, "Copied")
-	if strings.TrimSpace(text) == "" || strings.TrimSpace(code) == "" {
-		panic(fmt.Sprintf("marketing: PromoBanner %q needs text and a code", code))
-	}
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(4)).Radius(t.Radius * 1.5).
-		Background(t.Accent).TextColor(t.AccentText).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: -t.Space(2), Fade: 1}, 0).Children(func() {
-		ui.Row(c).Grow(1).Basis(t.Space(40)).MinWidth(0).Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			glyph(c, "ticket", 18)
-			ui.Text(c, text).FontSize(t.Rem(0.86)).Bold().Grow(1).MinWidth(0).Wrap()
+	read := str(code)
+	now := ui.NewMemo(func() string {
+		v := read()
+		if blank(text) || blank(v) {
+			panic(fmt.Sprintf("marketing: PromoBanner %q needs text and a code", v))
+		}
+		return v
+	})
+	c, held, stop := ui.Current(), ui.NewSignal(""), func() {}
+	ui.OnCleanup(func() { stop() })
+	copied := func() bool { return held.Get() == now.Get() }
+	root := ui.Box().BaseStyle(promoBase).Style(promoLook, s.Radius(kit.Radius(1.5))).Role(ui.RoleGroup)
+	return kit.Arrive(root, kit.From{Y: -8, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(10)).Style(flexible, s.Basis(kit.Space(40))).Children(func() {
+			glyph("ticket", 18)
+			say(text, 0.86, bold, flexible)
 		})
-		c.Key("code")
-		copy = kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Copy, code)).Row().Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).
-			Padding(t.Space(1.5), t.Space(3)).Radius(999).BorderStyle(ui.BorderDashed))
-		hover := copy.AnimateTo("hover", unit(copy.Hovered()), ui.Snappy)
-		copy.Background(t.AccentText.Alpha(0.12+0.12*hover)).Border(1, t.AccentText.Alpha(0.7))
-		done := ui.Local(copy, "until", func() time.Time { return time.Time{} })
-		held := ui.Local(copy, "held", func() string { return "" })
-		if copy.Clicked() {
-			c.WriteClipboard(code)
-			*done, *held = c.Now().Add(2*time.Second), code
-			sound.Play(sound.Pop)
+		b := kit.Press(ui.ButtonBase().BaseStyle(codeBase).Style(codeLook).Label(func() string { return fmt.Sprintf(o.Copy, now.Get()) }))
+		kit.OnClick(b, sound.Pop, func() {
+			c.WriteClipboard(now.Peek())
+			held.Set(now.Peek())
+			stop()
+			stop = c.After(2*time.Second, func() { held.Set("") })
 			kit.Log("PromoBanner", "copied")
-		}
-		copied := c.Now().Before(*done) && *held == code
-		if copied {
-			c.After(done.Sub(c.Now()))
-		}
-		copy.Children(func() {
-			shown, mark := code, "copy"
-			if copied {
-				shown, mark = o.Copied, "check"
+			if o.OnCopy != nil {
+				o.OnCopy()
 			}
-			ui.Text(c, shown).FontSize(t.Rem(0.84)).Bold().Shrink(0).MaxWidth(t.Space(40)).SingleLine().ContentTransition(ui.ContentTransition{})
-			glyph(c, mark, 14).ContentTransition(ui.ContentTransition{})
+		}).Children(func() {
+			say(func() string {
+				if copied() {
+					return o.Copied
+				}
+				return now.Get()
+			}, 0.84, bold, kept, line).BaseStyle(s.MaxWidth(160)).ContentTransition(ui.ContentTransition{})
+			ui.Icon(func() *ui.SVG {
+				if copied() {
+					return icon.Must("check")
+				}
+				return icon.Must("copy")
+			}).ContentTransition(ui.ContentTransition{}).Style(s.Size(14), kept)
 		})
 	})
-	return root, copy
 }

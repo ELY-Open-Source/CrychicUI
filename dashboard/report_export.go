@@ -5,82 +5,95 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ReportExportOptions word the card; Done takes the format.
 type ReportExportOptions struct{ Title, Export, Done string }
 
+var (
+	formatBase = s.Of(middle, s.Gap(6), s.Padding(10, 4))
+	formatLook = s.Of(s.MinWidth(0), s.BorderWidth(1), s.BorderColor(s.Palette.Border), lit,
+		s.Checked(s.Background(s.Palette.Accent.Alpha(0.1)), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Accent)))
+	exportBase = s.Of(middle, s.Direction(s.Horizontal), s.Gap(8), s.Padding(10))
+	exportLook = s.Of(filled, s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Accent), s.Hover(s.Background(s.Palette.AccentHover)))
+	readyBase  = s.Of(across, s.Gap(8), s.Padding(8, 12))
+	readyLook  = s.Of(filled, s.Background(s.Palette.Success.Alpha(0.1)), s.TextColor(s.Palette.Success))
+)
+
 // ReportExport picks a format and exports; cue Success.
-func ReportExport(c *ui.Context, format *string, formats []string, exported *bool, o ReportExportOptions) (root, export ui.Element) {
-	if format == nil || len(formats) == 0 || exported == nil {
-		panic("dashboard: ReportExport needs a format, formats and an exported flag")
+func ReportExport[V ui.ListValue[string]](format *ui.Signal[string], formats V, exported *ui.Signal[bool], onExport func(), o ReportExportOptions) ui.Element {
+	const bad = "dashboard: ReportExport needs a format, formats and an exported flag"
+	if format == nil || exported == nil {
+		panic(bad)
 	}
-	unique("ReportExport", formats)
-	if !slices.Contains(formats, *format) {
-		panic(fmt.Sprintf("dashboard: ReportExport format %q is not among %q", *format, formats))
+	if onExport == nil {
+		panic("dashboard: ReportExport requires non-nil onExport")
 	}
+	same := func(name string) string { return name }
+	list := listed(items[string](formats), same, "dashboard: ReportExport", func(all []string) {
+		if len(all) == 0 {
+			panic(bad)
+		}
+		unique("ReportExport", all)
+		if !slices.Contains(all, format.Get()) {
+			panic(fmt.Sprintf("dashboard: ReportExport format %q is not among %q", format.Get(), all))
+		}
+	})
 	def(&o.Title, "Export report")
 	def(&o.Export, "Export")
 	def(&o.Done, "%s report ready")
-	t := c.Theme()
-	root = card(c)
-	root.Children(func() {
-		kit.CardHead(c, "download", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Children(func() {
-			grid := ui.Grid(c).Columns(min(len(formats), 4)).FillWidth().Gap(t.Space(2))
-			grid.Children(func() {
-				for i, choice := range formats {
-					c.Key(choice)
-					on := choice == *format
-					b := kit.Press(ui.ButtonBase(c).Label(choice).Column().Gap(t.Space(1.5)).Padding(t.Space(2.5), t.Space(1)).
-						MinWidth(0).Radius(t.Radius).Border(1, t.Border).Checked(on))
-					b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy)).
-						BorderColor(b.AnimateColor("edge", t.Border.Mix(t.Accent, unit(on)), ui.Snappy)).
-						TextColor(b.AnimateColor("ink", t.Text.Mix(t.Accent, unit(on)), ui.Snappy))
-					kit.Stagger(c, grid, b, i).Children(func() {
-						ui.Icon(c, icon.Must(formatGlyph(choice))).Size(20, 20)
-						ui.Text(c, choice).FontSize(t.Rem(0.8)).Bold().MaxWidth(t.Space(30)).SingleLine()
+	root := card()
+	choose := func(name string) {
+		if format.Peek() == name {
+			return
+		}
+		format.Set(name)
+		exported.Set(false)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("ReportExport", "format", "index", slices.Index(list.all.Peek(), name))
+	}
+	export := func() {
+		if !exported.Peek() {
+			exported.Set(true)
+			root.SetChanged()
+		}
+		kit.Log("ReportExport", "exported", "index", slices.Index(list.all.Peek(), format.Peek()))
+		onExport()
+	}
+	return root.Children(func() {
+		kit.CardHead("download", o.Title, nil)
+		stack(bodyBase).Children(func() {
+			tracks := s.Columns(func() s.TrackList { return s.Repeat(min(len(list.all.Get()), 4), s.Fr(1)) })
+			ui.Box().BaseStyle(s.Gap(8)).Style(filled, tracks).Children(func() {
+				arrive := kit.Stagger()
+				list.each(func(name string, _ func() string, _ func() int) {
+					b := kit.Press(ui.ButtonBase().BaseStyle(formatBase).Style(formatLook, s.Radius(kit.Radius(1)))).Label(name)
+					b.Checked(func() bool { return format.Get() == name }).OnClick(func() { choose(name) })
+					arrive(b).Children(func() {
+						glyph(formatGlyph(name), 20)
+						ui.Text(name).BaseStyle(s.MaxWidth(120)).Style(rem(0.8), bold, s.SingleLine(true))
 					})
-					if b.Clicked() && !on {
-						*format = choice
-						*exported = false
-						root.SetChanged()
-						sound.Play(sound.Select)
-						kit.Log("ReportExport", "format", "index", i)
-					}
-				}
+				})
 			})
-			if *exported {
-				c.Key("done")
-				banner := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-					Background(t.Success.Alpha(0.1)).TextColor(t.Success)
-				kit.Arrive(banner, ui.Pose{Scale: 0.95, Fade: 1}, 0).Children(func() {
-					ui.Icon(c, icon.Must("circle-check")).Size(16, 16).Shrink(0)
-					ui.Text(c, fmt.Sprintf(o.Done, *format)).Bold().FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
+			ui.Show(exported, func() {
+				ready := ui.Box().BaseStyle(readyBase).Style(readyLook, s.Radius(kit.Radius(1)))
+				kit.Arrive(ready, kit.From{Scale: 0.95, Fade: 1}, 0).Children(func() {
+					glyph("circle-check", 16)
+					ui.Text(func() string { return fmt.Sprintf(o.Done, format.Get()) }).Style(rem(0.85), bold, flexible)
 				})
-			}
-			c.Key("export")
-			export = kit.Press(ui.ButtonBase(c).Label(o.Export).FillWidth().Center().Padding(t.Space(2.5)).Radius(t.Radius).TextColor(t.AccentText))
-			export.Background(export.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(export.Hovered())), ui.Snappy))
-			export.Children(func() {
-				ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon.Must("download")).Size(16, 16)
-					ui.Text(c, o.Export).Bold().Shrink(0)
-				})
+			})
+			b := kit.Press(ui.ButtonBase().BaseStyle(exportBase).Style(exportLook, s.Radius(kit.Radius(1)))).Label(o.Export)
+			kit.OnClick(b, sound.Success, export).Children(func() {
+				glyph("download", 16)
+				ui.Text(o.Export).Style(bold, kept)
 			})
 		})
 	})
-	if export.Clicked() {
-		*exported = true
-		root.SetChanged()
-		sound.Play(sound.Success)
-		kit.Log("ReportExport", "exported", "index", slices.Index(formats, *format))
-	}
-	return root, export
 }
 
 // formatGlyph is a file icon for a format name.

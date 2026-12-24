@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,71 +13,60 @@ import (
 type ComboOptions struct{ Label, Times, Best, Lost string }
 
 // Combo shows a bouncing count; losing it shows a note.
-func Combo(c *ui.Context, count int, o ComboOptions) ui.Element {
-	if count < 0 {
-		panic(fmt.Sprintf("game: Combo %q count %d is negative", o.Label, count))
-	}
+func Combo[V ui.FloatValue](count V, o ComboOptions) ui.Element {
+	read, given := whole(count), o.Label
+	now := ui.NewMemo(func() int {
+		n := read()
+		if n < 0 {
+			panic(fmt.Sprintf("game: Combo %q count %d is negative", given, n))
+		}
+		return n
+	})
 	def(&o.Label, "Combo")
 	def(&o.Times, "×%d")
 	def(&o.Best, "Best %d")
 	def(&o.Lost, "Combo lost")
-	t := c.Theme()
-	ink := t.Accent
-	switch {
-	case count >= 10:
-		ink = t.Danger
-	case count >= 5:
-		ink = t.Warning
-	}
-	root := card(c).Row().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(4)).Role(ui.RoleStatus).Label(o.Label)
-	last := ui.Local(root, "last", func() int { return count })
-	best := ui.Local(root, "best", func() int { return count })
-	bump := ui.Local(root, "bump", func() time.Time { return time.Time{} })
-	lost := ui.Local(root, "lost", func() time.Time { return time.Time{} })
-	now := c.Now()
-	if count > *last {
-		*bump = now
-	}
-	if count == 0 && *last > 0 {
-		*lost = now
-	}
-	*last = count
-	*best = max(*best, count)
-	fresh := now.Sub(*bump) < 120*time.Millisecond
-	gone := !lost.IsZero() && count == 0 && now.Sub(*lost) < 1500*time.Millisecond
-	if fresh {
-		c.After(120*time.Millisecond - now.Sub(*bump))
-	}
-	if gone {
-		c.After(1500*time.Millisecond - now.Sub(*lost))
-	}
-	root.Children(func() {
-		mark := "zap"
-		if count >= 10 {
-			mark = "flame"
+	ink := func() s.Color {
+		switch n := now.Get(); {
+		case n >= 10:
+			return s.Palette.Danger
+		case n >= 5:
+			return s.Palette.Warning
 		}
-		c.Key(mark)
-		kit.Arrive(tile(c, mark, ink, t.Space(12)), ui.Pose{Scale: 0.6, Rotate: -20, Fade: 1}, 0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			kit.Muted(c, o.Label).FontSize(t.Rem(0.75)).Bold()
-			n := kit.Numeric(c, fmt.Sprintf(o.Times, count)).FontSize(t.Rem(2)).Bold().Shrink(0).
-				ContentTransition(ui.ContentTransition{Numeric: true})
-			s := n.AnimateTo("bump", 1+0.3*unit(fresh), ui.Bouncy)
-			n.Scale(s, s).TextColor(n.AnimateColor("ink", ink, ui.Snappy))
-		})
-		ui.Column(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-			kit.Chip(c, fmt.Sprintf(o.Best, *best), t.Warning)
-			c.Key("lost")
-			note := kit.Chip(c, o.Lost, t.Danger)
+		return s.Palette.Accent
+	}
+	best, gone := ui.NewSignal(0), ui.NewSignal(false)
+	size, bump := bounce(1.3)
+	shake, aside := ui.NewAnimated(0, ui.Bouncy), kit.Space(2)
+	calm, hide := timer(), timer()
+	made := false
+	ui.Watch(now.Get, func(n, last int) {
+		if made && n > last {
+			bump()
+		}
+		gone.Set(made && n == 0)
+		if gone.Peek() {
 			// A brief push off center, then the spring shakes back.
-			push := float32(0)
-			if gone && now.Sub(*lost) < 80*time.Millisecond {
-				push = t.Space(2)
-				c.After(81*time.Millisecond - now.Sub(*lost))
-			}
-			shake := note.AnimateTo("shake", push, ui.Bouncy)
-			note.Translate(shake, 0).Opacity(note.AnimateTo("shown", unit(gone), ui.Smooth))
+			shake.Set(ui.Untrack(aside))
+			calm(80*time.Millisecond, func() { shake.Set(0) })
+			hide(1500*time.Millisecond, func() { gone.Set(false) })
+		}
+		best.Set(max(best.Peek(), n))
+		made = true
+	})
+	root := card(across, s.Gap(16), s.Padding(16)).Role(ui.RoleStatus).Label(o.Label)
+	return root.Children(func() {
+		ui.DynamicOn(either(func() bool { return now.Get() >= 10 }, "flame", "zap"), func(mark string) {
+			turnIn(tile(mark, ink, 12), 0.6, -20, 0)
+		})
+		ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+			kit.Muted(o.Label).Style(rem(0.75), bold)
+			kit.Numeric(func() string { return fmt.Sprintf(o.Times, now.Get()) }).
+				Style(rem(2), bold, kept, eased, s.TextColor(ink), ui.LivePose(ui.AnimatedPose{Scale: size}))
+		})
+		ui.Column().BaseStyle(s.Gap(4), s.Align(s.End)).Style(kept).Children(func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Best, best.Get()) }, s.Palette.Warning)
+			shown(kit.Chip(o.Lost, s.Palette.Danger).Style(ui.LivePose(ui.AnimatedPose{X: shake})), gone.Get)
 		})
 	})
-	return root
 }

@@ -3,46 +3,49 @@ package marketing
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // BlogCardOptions word the card.
 type BlogCardOptions struct{ PostWords }
 
+var (
+	blogCardLook = s.Of(surfaceLook, clipped, s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.NoShrink(false),
+		s.Hover(s.BorderColor(s.Palette.Accent)))
+	zoomed = s.Of(snappy, s.GroupHover(s.Scale(1.05)))
+)
+
 // BlogCard is a post card with a cover; cue Tap.
-func BlogCard(c *ui.Context, p Post, o BlogCardOptions) ui.Element {
+func BlogCard(p Post, onOpen func(), o BlogCardOptions) ui.Element {
 	validPost("BlogCard", p)
+	need("BlogCard", p.Title, "onOpen", onOpen)
 	o.fill()
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(p.Title).Column().AlignItems(ui.Stretch).FillWidth().Radius(t.Radius * 1.5).Clip())
-	hover := root.AnimateTo("hover", unit(root.Hovered()), ui.Snappy)
-	root.Background(t.Background).Border(1, t.Border.Mix(t.Accent, hover)).Shadow(0, 1, 3, 0, t.Text.Alpha(0.06))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0).Children(func() {
+	root := kit.Press(ui.ButtonBase().Style(blogCardLook, s.Radius(kit.Radius(1.5))).Label(p.Title).Group())
+	kit.OnClick(root, sound.Tap, func() {
+		kit.Log("BlogCard", "opened")
+		onOpen()
+	})
+	return kit.Arrive(root, rising, 0).Children(func() {
 		if p.Cover != nil {
-			ui.Box(c).FillWidth().AspectRatio(16.0 / 9).Clip().Background(t.SurfaceHover).Children(func() {
-				ui.Image(c, p.Cover).Fill().Fit(ui.Cover).Scale(1+0.05*hover, 1+0.05*hover)
-			})
+			ui.Box().Style(filled, s.AspectRatio(16.0/9), clipped, s.Background(s.Palette.SurfaceHover)).
+				Children(func() { cover(always(p.Cover)).Style(zoomed) })
 		}
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(4)).Children(func() {
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(16)).Style(filled).Children(func() {
 			if p.Tag != "" {
-				ui.Text(c, p.Tag).FontSize(t.Rem(0.72)).Bold().TextColor(t.Accent).FillWidth().MinWidth(0).SingleLine()
+				say(p.Tag, 0.72, bold, accented, fullLine)
 			}
-			ui.Text(c, p.Title).FontSize(t.Rem(1)).Bold().FillWidth().Wrap()
+			say(p.Title, 1, bold, filled)
 			if p.Excerpt != "" {
-				kit.Muted(c, p.Excerpt).FontSize(t.Rem(0.8)).FillWidth().Wrap()
+				mute(p.Excerpt, 0.8, filled)
 			}
-			ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1), 0, 0, 0).Children(func() {
-				avatar(c, p.Author, p.Photo, 8)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-					ui.Text(c, p.Author).FontSize(t.Rem(0.8)).Bold().FillWidth().MinWidth(0).SingleLine()
-					meta(c, p, o.PostWords)
+			ui.Box().BaseStyle(across, s.Gap(10), s.Padding(4, 0, 0, 0)).Style(filled).Children(func() {
+				avatar(always(p.Author), always(p.Photo), 8)
+				ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+					say(p.Author, 0.8, bold, fullLine)
+					meta(always(p), o.PostWords)
 				})
 			})
 		})
 	})
-	if root.Clicked() {
-		sound.Play(sound.Tap)
-		kit.Log("BlogCard", "opened")
-	}
-	return root
 }

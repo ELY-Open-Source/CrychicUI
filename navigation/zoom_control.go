@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,8 +17,13 @@ type ZoomControlOptions struct {
 	Out, In, Fit          string
 }
 
+var (
+	zoomBase = s.Of(across, s.Gap(4), s.Padding(2))
+	zoomText = s.Of(center, s.Width(56))
+)
+
 // ZoomControl is minus, a rolling percent, plus and fit.
-func ZoomControl(c *ui.Context, label string, zoom *float64, o ZoomControlOptions) ui.Element {
+func ZoomControl(label string, zoom *ui.Signal[float64], o ZoomControlOptions) ui.Element {
 	if o.Min == 0 {
 		o.Min = 0.25
 	}
@@ -35,35 +41,32 @@ func ZoomControl(c *ui.Context, label string, zoom *float64, o ZoomControlOption
 			panic(fmt.Sprintf("navigation: ZoomControl %q options must be finite", label))
 		}
 	}
-	if label == "" || zoom == nil || o.Min <= 0 || o.Min >= o.Max || o.Step <= 0 || o.FitTo < o.Min || o.FitTo > o.Max ||
-		math.IsNaN(*zoom) || *zoom < o.Min || *zoom > o.Max {
-		panic(fmt.Sprintf("navigation: ZoomControl %q needs a zoom inside a valid range", label))
+	bad := fmt.Sprintf("navigation: ZoomControl %q needs a zoom inside a valid range", label)
+	if label == "" || zoom == nil || o.Min <= 0 || o.Min >= o.Max || o.Step <= 0 || o.FitTo < o.Min || o.FitTo > o.Max {
+		panic(bad)
 	}
+	needs(func() bool { return zoom.Get() >= o.Min && zoom.Get() <= o.Max }, bad)
 	def(&o.Out, "Zoom out")
 	def(&o.In, "Zoom in")
 	def(&o.Fit, "Fit")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1)).Padding(t.Space(0.5)).AlignItems(ui.Center).Radius(t.Radius).
-		Background(t.Surface).Border(1, t.Border).FocusGroup(ui.Horizontal).Label(label)
-	z := *zoom
+	root := ui.Row().BaseStyle(zoomBase).Style(start, framed, s.Background(s.Palette.Surface), s.Radius(kit.Radius(1))).
+		FocusGroup(ui.Horizontal).Label(label)
 	set := func(v float64) {
-		*zoom = v
+		if v == zoom.Peek() {
+			return
+		}
+		zoom.Set(v)
 		root.SetChanged()
-		kit.Log("ZoomControl", "zoomed", "percent", math.Round(*zoom*100))
+		kit.Log("ZoomControl", "zoomed", "percent", math.Round(v*100))
 	}
+	stepped := func(by float64) float64 { return math.Round((zoom.Peek()+by)/o.Step) * o.Step }
 	return root.Children(func() {
-		if arrowButton(c, o.Out, "minus", z <= o.Min, sound.Tick) {
-			set(max(o.Min, math.Round((z-o.Step)/o.Step)*o.Step))
-		}
-		ui.Row(c).Width(t.Space(14)).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-			motion.RollingDigits(c, int64(math.Round(z*100))).FontSize(t.Rem(0.9))
-			ui.Text(c, "%")
+		arrowButton(o.Out, always("minus"), func() bool { return zoom.Get() <= o.Min }, sound.Tick, func() { set(max(o.Min, stepped(-o.Step))) })
+		ui.Row().BaseStyle(zoomText).Children(func() {
+			motion.RollingDigits(func() int64 { return int64(math.Round(zoom.Get() * 100)) }).Style(s.FontSize(kit.Rem(0.9)))
+			ui.Text("%")
 		})
-		if arrowButton(c, o.In, "plus", z >= o.Max, sound.Tick) {
-			set(min(o.Max, math.Round((z+o.Step)/o.Step)*o.Step))
-		}
-		if arrowButton(c, o.Fit, "scan", z == o.FitTo, sound.Tick) {
-			set(o.FitTo)
-		}
+		arrowButton(o.In, always("plus"), func() bool { return zoom.Get() >= o.Max }, sound.Tick, func() { set(min(o.Max, stepped(o.Step))) })
+		arrowButton(o.Fit, always("scan"), func() bool { return zoom.Get() == o.FitTo }, sound.Tick, func() { set(o.FitTo) })
 	})
 }

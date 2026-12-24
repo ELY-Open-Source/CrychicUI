@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,11 +27,13 @@ type FileCardOptions struct {
 	FormatDate                 func(t time.Time) string
 }
 
+var quietLook = s.Of(round, s.Hover(s.Background(s.Palette.SurfaceHover)))
+
 // FileCard shows a preview band, details and menu; it lifts.
-func FileCard(c *ui.Context, item FileItem, action *FileAction, o FileCardOptions) (root, menu ui.Element) {
+func FileCard(item FileItem, onAction func(FileAction), o FileCardOptions) ui.Element {
 	validFile("FileCard", item)
-	if action == nil || *action > FileActionDelete {
-		panic(fmt.Sprintf("files: FileCard %q needs a known bound action", item.Name))
+	if onAction == nil {
+		panic(fmt.Sprintf("files: FileCard %q requires non-nil onAction", item.Name))
 	}
 	def(&o.Menu, "File actions")
 	def(&o.Open, "Open")
@@ -40,40 +42,33 @@ func FileCard(c *ui.Context, item FileItem, action *FileAction, o FileCardOption
 	if o.FormatDate == nil {
 		o.FormatDate = shortDate
 	}
-	t := c.Theme()
-	ink := kindInk(t, item)
-	root = kit.Lift(kit.Card(c).FillWidth().Clip().Role(ui.RoleGroup).Label(item.Name))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Column(c).FillWidth().Height(t.Space(24)).Center().Background(ink.Alpha(0.08)).Children(func() {
-			fileTile(c, item, t.Space(14))
+	root := kit.Lift(card().Style(s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(item.Name))
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Column().BaseStyle(middle, s.Height(96)).Style(filled, s.Background(kindInk(item).Alpha(0.08))).Children(func() {
+			fileTile(fixed(item), kit.Space(14))
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2.5), t.Space(2), t.Space(2.5), t.Space(3)).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, item.Name).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					sizeText(c, item.Size).FontSize(t.Rem(0.75))
-					kit.Muted(c, "·").FontSize(t.Rem(0.75))
-					kit.Muted(c, o.FormatDate(item.Modified)).FontSize(t.Rem(0.75)).Shrink(0)
+		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(10, 8, 10, 12)).Style(filled).Children(func() {
+			ui.Column().BaseStyle(s.Gap(2)).Style(grown).Children(func() {
+				text(item.Name, 0.85, bold, filled, single)
+				ui.Box().BaseStyle(across, s.Gap(6)).Children(func() {
+					sizeText(fixed(item.Size), 0.75)
+					between(0.75)
+					muted(o.FormatDate(item.Modified), 0.75, whole)
 				})
 			})
-			menu = kit.Press(ui.ButtonBase(c).Label(o.Menu).Tooltip(o.Menu).Size(t.Space(7), t.Space(7)).Shrink(0).Center().Radius(999))
-			menu.Background(menu.AnimateColor("bg", t.SurfaceHover.Alpha(unit(menu.Hovered())), ui.Snappy)).
-				Children(func() { ui.Icon(c, icon.Must("ellipsis")).Size(16, 16) })
-			menu.Menu(func(m *ui.Menu) {
+			menu := kit.Press(ui.ButtonBase().Label(o.Menu).Tooltip(o.Menu).BaseStyle(center, s.Size(28, 28)).Style(quietLook))
+			menu.Children(func() { mark("ellipsis", 16) }).Menu(func(m *ui.Menu) {
 				for _, it := range []struct {
 					name   string
 					action FileAction
 				}{{o.Open, FileActionOpen}, {o.Rename, FileActionRename}, {o.Delete, FileActionDelete}} {
-					if m.Item(it.name).Chosen() {
-						*action = it.action
-						root.SetChanged()
+					m.Item(it.name).OnClick(func() {
 						sound.Play(sound.Tap)
 						kit.Log("FileCard", "menu", "action", int(it.action))
-					}
+						onAction(it.action)
+					})
 				}
 			})
 		})
 	})
-	return root, menu
 }

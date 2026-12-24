@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,7 +19,7 @@ type PomodoroOptions struct {
 }
 
 // Pomodoro alternates work and break; each switch cues Notify.
-func Pomodoro(c *ui.Context, o PomodoroOptions) ui.Element {
+func Pomodoro(o PomodoroOptions) ui.Element {
 	if o.Work == 0 {
 		o.Work = 25 * time.Minute
 	}
@@ -33,49 +33,37 @@ func Pomodoro(c *ui.Context, o PomodoroOptions) ui.Element {
 	def(&o.Rest, "Break")
 	def(&o.Start, "Start")
 	def(&o.Pause, "Pause")
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(3))
-	resting := ui.Local(root, "resting", func() bool { return false })
-	running := ui.Local(root, "running", func() bool { return false })
-	ends := ui.Local(root, "ends", func() time.Time { return time.Time{} })
-	left := ui.Local(root, "left", func() time.Duration { return o.Work })
-	now := c.Now()
-	if *running {
-		*left = max(ends.Sub(now), 0)
-		if *left == 0 {
-			*resting = !*resting
-			*left = o.Work
-			if *resting {
-				*left = o.Break
-			}
-			*ends = now.Add(*left)
-			sound.Play(sound.Notify)
-			root.SetChanged()
-			kit.Log("Pomodoro", "switched", "resting", *resting)
+	root, resting := ui.Column().BaseStyle(timerBase).Style(start), ui.NewSignal(false)
+	span := func(rest bool) time.Duration {
+		if rest {
+			return o.Break
 		}
-		c.After(min(*left, *left%time.Second+time.Millisecond))
+		return o.Work
 	}
-	phase, span, tint := o.Focus, o.Work, t.Accent
-	if *resting {
-		phase, span, tint = o.Rest, o.Break, t.Success
-	}
+	run := newRun(o.Work, root, "Pomodoro", func(r *run) {
+		resting.Set(!resting.Peek())
+		r.fill(span(resting.Peek()))
+		sound.Play(sound.Notify)
+		root.SetChanged()
+		kit.Log("Pomodoro", "switched", "resting", resting.Peek())
+	})
 	return root.Children(func() {
-		ring(c, float32(*left)/float32(span), tint, func() {
-			ui.Column(c).AlignItems(ui.Center).Children(func() {
-				kit.Numeric(c, clock(*left)).FontSize(t.Rem(1.75)).FontWeight(600)
-				kit.Muted(c, phase).ContentTransition(ui.ContentTransition{})
+		ring(func() float32 { return float32(run.left.Get()) / float32(span(resting.Get())) }, func() s.Color {
+			if resting.Get() {
+				return s.Palette.Success
+			}
+			return s.Palette.Accent
+		}, func() {
+			ui.Column().BaseStyle(s.Align(s.Center)).Children(func() {
+				kit.Numeric(func() string { return clock(run.left.Get()) }).Style(s.FontSize(kit.Rem(1.75)), s.FontWeight(600))
+				fades(kit.Muted(func() string {
+					if resting.Get() {
+						return o.Rest
+					}
+					return o.Focus
+				}))
 			})
 		})
-		if *running {
-			if button.Outline(c, o.Pause).Clicked() {
-				*running = false
-				root.SetChanged()
-				kit.Log("Pomodoro", "paused")
-			}
-		} else if button.Solid(c, o.Start).Clicked() {
-			*ends, *running = now.Add(*left), true
-			root.SetChanged()
-			kit.Log("Pomodoro", "started")
-		}
+		run.toggle(o.Start, o.Pause)
 	})
 }

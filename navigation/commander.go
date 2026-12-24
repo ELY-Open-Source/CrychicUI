@@ -2,10 +2,12 @@ package navigation
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,75 +17,69 @@ type CommanderOptions struct {
 	Empty string
 }
 
+var (
+	commandBase = s.Of(upward, s.Width(320), s.Gap(4), s.Padding(8))
+	commandLook = s.Of(framed, s.Background(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: kit.Shade(0.12)}))
+	commandFace = s.Of(across, s.Padding(6, 10))
+	commandNone = s.Padding(8)
+)
+
 // Commander is a searchable command list; the highlight slides.
-func Commander(c *ui.Context, label string, commands []string, chosen *int, o CommanderOptions) ui.Element {
-	if label == "" || len(commands) == 0 || chosen == nil || *chosen < -1 || *chosen >= len(commands) {
+func Commander(label string, commands []string, onChoose func(command string), o CommanderOptions) ui.Element {
+	if label == "" || len(commands) == 0 || onChoose == nil {
 		panic(fmt.Sprintf("navigation: Commander %q needs commands and a choice or -1", label))
 	}
+	kit.Unique(commands, same, who("Commander", label))
 	def(&o.Empty, "No matches")
-	t := c.Theme()
-	root := ui.Column(c).Width(t.Space(80)).Gap(t.Space(1)).Padding(t.Space(2)).Radius(t.Radius).Background(t.Background).
-		Border(1, t.Border).Shadow(0, 2, 8, 0, kit.Shade(0.12))
-	query := ui.Local(root, "query", func() string { return "" })
-	hi := ui.Local(root, "hi", func() int { return 0 })
-	pointed := ui.Local(root, "pointed", func() int { return -1 })
-	id := root.ID()
-	choose := func(i int) {
-		*chosen = i
-		root.SetChanged()
+	query, hi := ui.NewSignal(""), ui.NewSignal(0)
+	matches := ui.NewMemoFunc(func() []string {
+		q := strings.ToLower(strings.TrimSpace(query.Get()))
+		var out []string
+		for _, cmd := range commands {
+			if len(out) < 8 && strings.Contains(strings.ToLower(cmd), q) {
+				out = append(out, cmd)
+			}
+		}
+		return out
+	}, slices.Equal)
+	run := func(cmd string) {
 		sound.Play(sound.Select)
-		kit.Log("Commander", "chose", "index", i)
+		onChoose(cmd)
+		kit.Log("Commander", "chose", "index", slices.Index(commands, cmd))
 	}
-	return root.Children(func() {
-		field := ui.SearchField(c, query).Label(label).FillWidth()
-		if field.Changed() {
-			*hi = 0
-		}
-		q := strings.ToLower(strings.TrimSpace(*query))
-		var matches []int
-		for i, cmd := range commands {
-			if len(matches) < 8 && strings.Contains(strings.ToLower(cmd), q) {
-				matches = append(matches, i)
+	slide, r := slides(), kit.Radius(1)
+	return ui.Column().BaseStyle(commandBase).Style(commandLook, s.Radius(r)).Children(func() {
+		field := ui.SearchField(query).OnSubmit(func() {
+			if now := matches.Peek(); len(now) > 0 {
+				run(now[hi.Peek()])
 			}
-		}
-		*hi = max(0, min(*hi, len(matches)-1))
-		switch {
-		case field.Shortcut(0, ui.KeyDown):
-			*hi = min(*hi+1, len(matches)-1)
-		case field.Shortcut(0, ui.KeyUp):
-			*hi = max(*hi-1, 0)
-		case field.Submitted() && len(matches) > 0:
-			choose(matches[*hi])
-		}
-		if len(matches) == 0 {
-			kit.Muted(c, o.Empty).Padding(t.Space(2)).Key("empty").Transition(kit.Enter)
-		}
-		// Rows first: the highlight settles before any is drawn.
-		rows := make([]ui.Element, len(matches))
-		now := -1
-		for n, i := range matches {
-			c.Key(i)
-			rows[n] = ui.ButtonBase(c).Label(commands[i]).FillWidth().Radius(t.Radius)
+		})
+		field.OnChange(func() { hi.Set(0) }).Label(label).Style(fill).OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 || k.Key != ui.KeyDown && k.Key != ui.KeyUp {
+				return false
+			}
+			by := 1
+			if k.Key == ui.KeyUp {
+				by = -1
+			}
+			hi.Set(max(0, min(hi.Peek()+by, len(matches.Peek())-1)))
+			return true
+		})
+		ui.Show(func() bool { return len(matches.Get()) == 0 }, func() {
+			kit.Muted(o.Empty).BaseStyle(commandNone).Style(kit.Enter)
+		})
+		ui.For(matches, same, func(cmd string) {
+			b := ui.ButtonBase().Label(cmd).BaseStyle(line).Style(fill, s.Radius(r))
 			// Only a pointer arriving takes the highlight.
-			if rows[n].Hovered() {
-				if now = i; *pointed != i {
-					*hi = n
+			b.OnHover(func(in bool) {
+				if i := slices.Index(matches.Peek(), cmd); in && i >= 0 {
+					hi.Set(i)
 				}
-			}
-		}
-		*pointed = now
-		for n, i := range matches {
-			b := rows[n]
-			b.Children(func() {
-				stack(c, n == *hi, func() ui.Element {
-					return ui.Box(c).Radius(t.Radius).Background(t.Accent.Alpha(0.12)).Transition(glide(id))
-				}, func() ui.Element {
-					return ui.Box(c).FillWidth().Padding(t.Space(1.5), t.Space(2.5)).Children(func() { ui.Text(c, commands[i]).SingleLine() })
-				})
+			}).OnClick(func() { run(cmd) }).Children(func() {
+				on := func() bool { return slices.Index(matches.Get(), cmd) == hi.Get() }
+				ui.Show(on, func() { ui.Box().Style(cover, tint, slide, s.Radius(r)) })
+				ui.Row().BaseStyle(commandFace).Style(fill).Children(func() { ui.Text(cmd).Style(single) })
 			})
-			if b.Clicked() {
-				choose(i)
-			}
-		}
+		})
 	})
 }

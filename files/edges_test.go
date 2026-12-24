@@ -11,17 +11,15 @@ import (
 func TestTrashTellsFoldersApart(t *testing.T) {
 	at := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
 	items := []FileItem{
-		{Name: "report.pdf", Size: 1, Modified: at, Path: "Finance"},
-		{Name: "report.pdf", Size: 2, Modified: at, Path: "Marketing"},
+		{ID: "f", Name: "report.pdf", Size: 1, Modified: at, Path: "Finance"},
+		{ID: "m", Name: "report.pdf", Size: 2, Modified: at, Path: "Marketing"},
 	}
-	restored := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { Trash(c, "Trash", items, &restored, TrashOptions{}) }), 500, 300)
-	settles(t, tt)
+	tt := open(t, func() { Trash("Trash", items, func(string) {}, TrashOptions{}) }, 500, 300)
 	if !tt.HasText("Finance") || !tt.HasText("Marketing") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	panics(t, func() {
-		ui.Render(func(c *ui.Context) { Trash(c, "x", []FileItem{items[0], items[0]}, &restored, TrashOptions{}) }, 100, 100, 1)
+	panics(t, `files: Trash "x" has two files named "report.pdf" in "Finance"`, func() {
+		Trash("x", []FileItem{items[0], items[0]}, func(string) {}, TrashOptions{})
 	})
 }
 
@@ -36,18 +34,15 @@ func TestUploadedNeverOverflows(t *testing.T) {
 			t.Errorf("uploaded(%+v) = %d", u, got)
 		}
 	}
-	uploads := []UploadItem{{Name: "disk.img", Size: math.MaxInt64, Progress: 1}}
-	render := func(c *ui.Context) { UploadList(c, "Uploads", &uploads, UploadListOptions{}) }
-	ui.Render(render, 500, 300, 1)
+	uploads := listed(UploadItem{ID: "d", Name: "disk.img", Size: math.MaxInt64, Progress: 1})
+	ui.Render(func() { UploadList("Uploads", uploads, UploadListOptions{}) }, 500, 300, 1)
 }
 
 func TestRecentFilesSelectionAnimates(t *testing.T) {
-	opened := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { RecentFiles(c, "Recent", sampleFiles(), &opened, RecentFilesOptions{}) }), 500, 250)
-	settles(t, tt)
-	opened = 1
-	tt.Frame()
-	if !tt.FramePending() {
+	opened := none()
+	tt := open(t, func() { RecentFiles("Recent", sampleFiles(), opened, RecentFilesOptions{}) }, 500, 250)
+	change(tt, opened, "a")
+	if !animating(tt) {
 		t.Error("the selection color snaps")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,58 +17,41 @@ type CountdownOptions struct {
 	Start, Pause, Reset string
 }
 
+var timerBase = s.Of(s.Align(s.Center), s.Gap(12))
+
 // Countdown runs a ring down to zero, then cues Warning.
-func Countdown(c *ui.Context, total time.Duration, o CountdownOptions) ui.Element {
+func Countdown(total time.Duration, o CountdownOptions) ui.Element {
 	if total <= 0 {
 		panic(fmt.Sprintf("datetime: Countdown total %v must be positive", total))
 	}
 	def(&o.Start, "Start")
 	def(&o.Pause, "Pause")
 	def(&o.Reset, "Reset")
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(3))
-	running := ui.Local(root, "running", func() bool { return false })
-	ends := ui.Local(root, "ends", func() time.Time { return time.Time{} })
-	left := ui.Local(root, "left", func() time.Duration { return total })
-	now := c.Now()
-	if *running {
-		*left = max(ends.Sub(now), 0)
-		if *left == 0 {
-			*running = false
-			sound.Play(sound.Warning)
-			root.SetChanged()
-			kit.Log("Countdown", "done")
-		} else {
-			c.After(min(*left, *left%time.Second+time.Millisecond))
-		}
-	}
+	root := ui.Column().BaseStyle(timerBase).Style(start)
+	run := newRun(total, root, "Countdown", func(r *run) {
+		r.running.Set(false)
+		sound.Play(sound.Warning)
+		root.SetChanged()
+		kit.Log("Countdown", "done")
+	})
 	return root.Children(func() {
-		ring(c, float32(*left)/float32(total), t.Accent, func() {
-			kit.Numeric(c, clock(*left)).FontSize(t.Rem(1.75)).FontWeight(600)
+		ring(func() float32 { return float32(run.left.Get()) / float32(total) }, func() s.Color { return s.Palette.Accent }, func() {
+			kit.Numeric(func() string { return clock(run.left.Get()) }).Style(s.FontSize(kit.Rem(1.75)), s.FontWeight(600))
 		})
-		ui.Row(c).Gap(t.Space(2)).Children(func() {
-			if *running {
-				if button.Outline(c, o.Pause).Clicked() {
-					*running = false
-					root.SetChanged()
-					kit.Log("Countdown", "paused")
+		ui.Row().BaseStyle(side, s.Gap(8)).Children(func() {
+			run.toggle(o.Start, o.Pause)
+			var reset ui.Element
+			reset = button.Ghost(o.Reset, func() {
+				run.keep.take(reset)
+				was := run.running.Peek()
+				run.halt()
+				run.left.Set(total)
+				if !was {
+					run.keep.made(run.keep.now)
 				}
-			} else if button.Solid(c, o.Start).Disabled(*left == 0).Clicked() {
-				*ends, *running = now.Add(*left), true
-				root.SetChanged()
-				kit.Log("Countdown", "started")
-			}
-			if button.Ghost(c, o.Reset).Disabled(*left == total).Clicked() {
-				*left, *running = total, false
 				root.SetChanged()
 				kit.Log("Countdown", "reset")
-			}
+			}).Disabled(func() bool { return run.left.Get() == total })
 		})
 	})
-}
-
-// clock writes d as minutes and seconds, rounding up.
-func clock(d time.Duration) string {
-	s := int64((d + time.Second - 1) / time.Second)
-	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }

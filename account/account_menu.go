@@ -3,9 +3,10 @@ package account
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,90 +15,78 @@ type MenuItem struct {
 	ID, Label, Icon string
 }
 
-// AccountMenuOptions word the menu; SignOut sets chosen to "signout".
+// AccountMenuOptions word the menu.
 type AccountMenuOptions struct{ Label, SignOut string }
 
 // AccountMenu is an avatar menu with sign out; cue Open.
-func AccountMenu(c *ui.Context, name, email string, items []MenuItem, chosen *string, o AccountMenuOptions) ui.Element {
-	if name == "" || email == "" || chosen == nil {
-		panic(fmt.Sprintf("account: AccountMenu %q needs a name, email and choice", name))
-	}
-	ids := make([]string, len(items))
-	for i, it := range items {
-		if it.Label == "" || it.Icon == "" || it.ID == "signout" {
-			panic(fmt.Sprintf("account: AccountMenu item %q needs a label and icon, and signout is reserved", it.ID))
+func AccountMenu[N, E ui.StringValue, V ui.ListValue[MenuItem]](name N, email E, items V, onChoose func(id string), o AccountMenuOptions) ui.Element {
+	const bad = "account: AccountMenu %q needs a name, email and choice"
+	who, mail := str(name), str(email)
+	if who == nil || mail == nil || onChoose == nil {
+		label := ""
+		if who != nil {
+			label = ui.Untrack(who)
 		}
-		ids[i] = it.ID
+		panic(fmt.Sprintf(bad, label))
 	}
-	if len(items) > 0 {
-		unique("AccountMenu", ids)
-	}
+	needs("AccountMenu", "items", items)
+	all := listed("AccountMenu", kit.List[MenuItem](items), func(it MenuItem) string { return it.ID }, func(list []MenuItem) {
+		for _, it := range list {
+			if it.Label == "" || it.Icon == "" || it.ID == "signout" {
+				panic(fmt.Sprintf("account: AccountMenu item %q needs a label and icon, and signout is reserved", it.ID))
+			}
+		}
+	})
+	person := ui.NewMemo(func() string {
+		all.all.Get() // checked here, as a closed menu reads none
+		if who() == "" || mail() == "" {
+			panic(fmt.Sprintf(bad, who()))
+		}
+		return who()
+	})
 	def(&o.Label, "Account menu")
 	def(&o.SignOut, "Sign out")
-	t := c.Theme()
-	root := ui.Row(c).Role(ui.RoleGroup)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(o.Label).Padding(t.Space(0.75)).Radius(999).Expanded(*open))
-		trigger.Background(trigger.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, max(unit(trigger.Hovered()), unit(*open))), ui.Snappy))
-		trigger.Border(1, trigger.AnimateColor("line", t.Border.Mix(t.Accent, unit(*open)), ui.Snappy))
-		trigger.Children(func() {
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Padding(0, t.Space(1.5), 0, 0).Children(func() {
-				display.Avatar(c, name, nil).Size(t.Space(8), t.Space(8)).FontSize(t.Rem(0.7)).Shrink(0)
-				chev := glyph(c, "chevron-down", 14).TextColor(t.TextMuted)
-				chev.Rotate(180 * chev.AnimateTo("turn", unit(*open), ui.Snappy))
-			})
+	return ui.Row().Role(ui.RoleGroup).Children(func() {
+		m, open := menu("AccountMenu")
+		kit.Press(m.Trigger.BaseStyle(row, s.Gap(8), s.Padding(3, 9, 3, 3)).Label(o.Label).Style(pill, openLook,
+			s.When(open, s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Accent)))).Children(func() {
+			avatar(person.Get, 8, 0.7)
+			chevron(14, open)
 		})
-		if trigger.Clicked() {
-			*open = !*open
-			if *open {
-				sound.Play(sound.Open)
-				kit.Log("AccountMenu", "opened")
-			}
-		}
-		ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1), 0, 0, 0).Width(t.Space(64)).Padding(t.Space(1)).Gap(t.Space(0.5)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(1, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Children(func() {
-				display.Avatar(c, name, nil).Size(t.Space(10), t.Space(10)).FontSize(t.Rem(0.8)).Shrink(0)
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, name).FontSize(t.Rem(0.88)).Bold().FillWidth().MinWidth(0).SingleLine()
-					kit.Muted(c, email).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
+		m.Popup(func(panel ui.Element) {
+			menuPanel(panel, s.Width(256), 1)
+			ui.Row().BaseStyle(rowBase).Style(filled).Children(func() {
+				avatar(person.Get, 10, 0.8)
+				ui.Column().Style(rest).Children(func() {
+					headline(person.Get).Style(size(0.88))
+					meta(mail).Style(filled)
 				})
 			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Border)
-			entry := func(label, mark string, ink ui.Color) bool {
-				item := kit.Press(ui.ButtonBase(c).Label(label).FillWidth().Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-					Role(ui.RoleMenuItem))
-				item.Background(item.AnimateColor("bg", ink.Alpha(0).Mix(ink.Alpha(0.1), unit(item.Hovered())), ui.Snappy))
-				item.TextColor(ink).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-						glyph(c, mark, 16)
-						ui.Text(c, label).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
+			rule().Style(filled)
+			menuRows(192, func() {
+				all.each(func(id string, item func() MenuItem) {
+					menuEntry(m, func() string { return item().Label }, func() string { return item().Icon }, s.Palette.Text, sound.Tap, func() {
+						kit.Log("AccountMenu", "chose", "index", all.index(id))
+						onChoose(id)
 					})
 				})
-				return item.Clicked()
-			}
-			ui.Scroll(c).FillWidth().MaxHeight(t.Space(48)).Gap(t.Space(0.5)).Role(ui.RoleMenu).Children(func() {
-				for i, it := range items {
-					c.Key(it.ID)
-					if entry(it.Label, it.Icon, t.Text) {
-						*chosen, *open = it.ID, false
-						root.SetChanged()
-						sound.Play(sound.Tap)
-						kit.Log("AccountMenu", "chose", "index", i)
-					}
-				}
 			})
-			ui.Box(c).FillWidth().Height(1).Background(t.Border)
-			if entry(o.SignOut, "log-out", t.Danger) {
-				*chosen, *open = "signout", false
-				root.SetChanged()
-				sound.Play(sound.Close)
+			rule().Style(filled)
+			menuEntry(m, always(o.SignOut), always("log-out"), s.Palette.Danger, sound.Close, func() {
 				kit.Log("AccountMenu", "signedOut")
-			}
+				onChoose("signout")
+			})
 		})
 	})
-	return root
+}
+
+// menuEntry is a command row in ink.
+func menuEntry(m *ui.MenuParts, label, mark func() string, ink s.Color, cue sound.Cue, run func()) {
+	lit := s.Background(ink.Alpha(0.1))
+	item := kit.Press(m.Item().BaseStyle(itemBase, s.Gap(10)).Label(label).
+		Style(filled, rounded(1), kept, s.TextColor(ink), s.Background(ink.Alpha(0)), s.Hover(lit), s.Focused(lit)))
+	kit.OnClick(item, cue, run).Children(func() {
+		ui.Icon(func() *ui.SVG { return icon.Must(mark()) }).Style(s.Size(16), kept)
+		ui.Text(label).Style(size(0.85), s.Grow(1), single)
+	})
 }

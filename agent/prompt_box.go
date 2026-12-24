@@ -4,78 +4,82 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PromptBoxOptions tune a PromptBox.
 type PromptBoxOptions struct {
 	Placeholder, Attach, Send, Hint string
+	// OnAttach runs as the user asks to attach.
+	OnAttach func()
 }
 
+var (
+	boxLook  = s.Of(filled, ringed, s.Background(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)}))
+	nameBase = s.Of(across, s.Gap(4), s.Padding(4, 8))
+	unsent   = s.Of(s.Background(s.Palette.SurfaceHover), muted)
+)
+
 // PromptBox is a large prompt input with model and attach.
-func PromptBox(c *ui.Context, draft *string, model string, onSend func(text string), o PromptBoxOptions) (root, send, attach ui.Element) {
-	if draft == nil || model == "" || onSend == nil {
-		panic("agent: PromptBox needs a draft, a model and a send func")
+func PromptBox[M ui.StringValue](draft *ui.Signal[string], model M, onSend func(text string), o PromptBoxOptions) ui.Element {
+	const bad = "agent: PromptBox needs a draft, a model and a send func"
+	if draft == nil || kit.IsNil(model) || onSend == nil {
+		panic(bad)
 	}
+	named := filledText(str(model), bad)
 	def(&o.Placeholder, "Ask anything")
 	def(&o.Attach, "Attach")
 	def(&o.Send, "Send")
 	def(&o.Hint, "Enter to send · Shift+Enter for a new line")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Radius(t.Radius*2).Background(t.Background).
-		Shadow(0, 1, 3, 0, kit.Shade(0.06))
-	root.Border(1, root.AnimateColor("ring", t.Border.Mix(t.Accent, unit(root.FocusWithin())), ui.Snappy))
-	pending := ui.Local(root, "pending", func() string { return "" })
-	blank := strings.TrimSpace(*draft) == ""
-	root.Children(func() {
-		in := ui.TextAreaBase(c, draft).FillWidth().Lines(2, 8).Placeholder(o.Placeholder).Label(o.Placeholder).OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEnter || k.Mods != 0 {
-				return false
-			}
-			if text := strings.TrimSpace(k.Text()); text != "" {
-				*pending = text
-				k.SetText("")
-			}
-			return true
-		})
-		if in.Changed() {
-			root.SetChanged()
-		}
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			attach = round(c, o.Attach, "paperclip")
-			ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(2)).Radius(999).Background(t.Surface).
-				Children(func() {
-					ui.Icon(c, icon.Must("sparkles")).Size(16, 16).TextColor(t.Accent)
-					ui.Text(c, model).FontSize(t.Rem(0.8)).Shrink(0)
-				})
-			kit.Muted(c, o.Hint).FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).SingleLine()
-			send = kit.Press(ui.ButtonBase(c).Label(o.Send).Tooltip(o.Send).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999)).
-				Disabled(blank)
-			bg := t.SurfaceHover
-			if !blank {
-				bg = t.Accent.Mix(t.AccentHover, unit(send.Hovered()))
-			}
-			send.Background(send.AnimateColor("bg", bg, ui.Snappy)).TextColor(send.AnimateColor("ink", t.TextMuted.Mix(t.AccentText, unit(!blank)), ui.Snappy)).
-				Children(func() { ui.Icon(c, icon.Must("arrow-up")).Size(16, 16) })
-		})
-	})
-	if kit.Clicked(attach, sound.Tap) {
-		kit.Log("PromptBox", "attach")
-	}
-	text := *pending
-	*pending = ""
-	if text == "" && !blank && send.Clicked() {
-		text = strings.TrimSpace(*draft)
-		*draft = ""
-	}
-	if text != "" {
+	blank := func() bool { return strings.TrimSpace(draft.Get()) == "" }
+	root := ui.Column().BaseStyle(stackBase).Style(boxLook, s.Radius(kit.Radius(2)))
+	sent := func(text string) {
 		onSend(text)
 		root.SetChanged()
 		sound.Play(sound.Send)
 		kit.Log("PromptBox", "sent", "runes", utf8.RuneCountInString(text))
 	}
-	return root, send, attach
+	return root.Children(func() {
+		in := ui.TextAreaBase(draft).Lines(2, 8).Placeholder(o.Placeholder).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || k.Mods != 0 {
+				return false
+			}
+			if text := strings.TrimSpace(k.Text()); text != "" {
+				k.SetText("")
+				sent(text)
+			}
+			return true
+		}).OnChange(func() { root.SetChanged() })
+		in.Label(o.Placeholder).Style(filled)
+		ui.Row().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			kit.OnClick(round(o.Attach, "paperclip"), sound.Tap, func() {
+				kit.Log("PromptBox", "attach")
+				if o.OnAttach != nil {
+					o.OnAttach()
+				}
+			})
+			ui.Row().BaseStyle(nameBase).Style(kept, pill, s.Background(s.Palette.Surface)).Children(func() {
+				glyph("sparkles").Style(accent)
+				ui.Text(named).Style(rem(0.8), kept)
+			})
+			note(o.Hint, 0.75).Style(restLine)
+			send := kit.Press(ui.ButtonBase().BaseStyle(roundBase).Style(kept, pill, solid, s.When(blank, unsent)).
+				Label(o.Send).Tooltip(o.Send)).Disabled(blank)
+			send.OnClick(func() {
+				text := strings.TrimSpace(draft.Peek())
+				if text == "" {
+					return
+				}
+				draft.Set("")
+				sent(text)
+				// Send turns off under its focus.
+				if send.Focused() && strings.TrimSpace(draft.Peek()) == "" {
+					in.Focus()
+				}
+			}).Children(func() { glyph("arrow-up") })
+		})
+	})
 }

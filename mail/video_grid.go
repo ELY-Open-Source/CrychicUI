@@ -4,55 +4,63 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	videoBase = s.Of(middle, s.Height(120))
+	nameBase  = s.Of(across, s.Gap(4), s.Padding(2, 8))
+	nameLook  = s.Of(s.Position(s.Absolute), pill, s.Background(s.Palette.Text.Alpha(0.55)), s.TextColor(s.Palette.Background))
+)
+
 // VideoGrid shows participant tiles and speaker rings.
-func VideoGrid(c *ui.Context, participants []Participant) ui.Element {
-	if len(participants) == 0 {
-		panic("mail: VideoGrid needs participants")
+func VideoGrid[V ui.ListValue[Participant]](participants V) ui.Element {
+	const want = "mail: VideoGrid needs participants"
+	read := kit.List[Participant](participants)
+	if read == nil {
+		panic(want)
 	}
-	ids := make([]string, len(participants))
-	for i, p := range participants {
-		if p.Name == "" {
-			panic(fmt.Sprintf("mail: VideoGrid participant %q needs a name", p.ID))
+	list := listed(read, participantID, func(all []Participant) {
+		if len(all) == 0 {
+			panic(want)
 		}
-		ids[i] = p.ID
+		for _, p := range all {
+			if p.Name == "" {
+				panic(fmt.Sprintf("mail: VideoGrid participant %q needs a name", p.ID))
+			}
+		}
+		unique("VideoGrid", column(all, participantID))
+	})
+	columns := func() s.TrackList {
+		switch n := len(list.all.Get()); {
+		case n == 1:
+			return s.Repeat(1, s.Fr(1))
+		case n <= 4:
+			return s.Repeat(2, s.Fr(1))
+		}
+		return s.Repeat(3, s.Fr(1))
 	}
-	unique("VideoGrid", ids)
-	t := c.Theme()
-	cols := 3
-	switch {
-	case len(participants) == 1:
-		cols = 1
-	case len(participants) <= 4:
-		cols = 2
-	}
-	root := ui.Grid(c).Columns(cols).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, p := range participants {
-			c.Key(p.ID)
-			tile := ui.Box(c).Height(t.Space(30)).Radius(t.Radius).Background(t.Text.Mix(t.Accent, 0.12)).Center()
-			tile.Border(t.Space(0.5), tile.AnimateColor("speaker", t.Accent.Alpha(unit(p.Speaking)), ui.Snappy))
-			room := tile.LayoutBounds().W
-			kit.Settle(c, tile, []float32{room}, func() []float32 { return []float32{tile.LayoutBounds().W} })
+	return ui.Box().BaseStyle(s.Gap(8)).Style(filled, s.Columns(columns)).Role(ui.RoleGroup).Children(func() {
+		stagger := kit.Stagger()
+		list.each(func(_ string, p func() Participant) {
+			face := ui.Box().BaseStyle(videoBase).Style(s.MinWidth(0), eased, s.Radius(kit.Radius(1)), s.BorderWidth(kit.Space(0.5)),
+				s.BorderColor(speakerInk(p)), s.Background(mix(s.Palette.Text, s.Palette.Accent, 0.12)))
+			size, widest, inset := face.Size(), kit.Space(30), kit.Space(10)
 			// Insets, pill padding, icon and gap around the name.
-			text := min(t.Space(30), max(0, room-t.Space(10)-12))
-			kit.Stagger(c, root, tile, i).Children(func() {
-				avatar(c, p.Name, 14)
-				pill := ui.Row(c).Absolute().Left(t.Space(2)).Bottom(t.Space(2)).Gap(t.Space(1)).AlignItems(ui.Center).
-					Padding(t.Space(0.5), t.Space(2)).Radius(999).Background(t.Text.Alpha(0.55)).TextColor(t.Background)
-				pill.Children(func() {
-					switch {
-					case p.Muted:
-						glyph(c, "mic-off", 12).TextColor(t.Danger.Mix(t.Background, 0.3))
-					case p.Speaking:
-						glyph(c, "audio-lines", 12)
-					}
-					ui.Text(c, p.Name).FontSize(t.Rem(0.72)).Bold().Shrink(0).MaxWidth(text).SingleLine()
+			room := func() float32 { return min(widest(), max(0, size.Get().Width-inset()-12)) }
+			stagger(face).Children(func() {
+				name := func() string { return p().Name }
+				avatar(name, 14)
+				ui.Box().BaseStyle(nameBase).Style(nameLook, s.Left(kit.Space(2)), s.Bottom(kit.Space(2))).Children(func() {
+					ui.Show(func() bool { return p().Muted }, func() {
+						glyph("mic-off", 12).Style(s.TextColor(mix(s.Palette.Danger, s.Palette.Background, 0.3)))
+					}, func() {
+						ui.Show(func() bool { return p().Speaking }, func() { glyph("audio-lines", 12) })
+					})
+					text(name, 0.72, bold, kept, cut, s.MaxWidth(room))
 				})
 			})
-		}
+		})
 	})
-	return root
 }

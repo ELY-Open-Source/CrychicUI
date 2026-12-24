@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,40 +15,50 @@ type GradeOptions struct {
 	Letters      [5]string
 }
 
-// Grade shows a letter grade for a 0–100 score.
-func Grade(c *ui.Context, score float64, o GradeOptions) ui.Element {
-	if !(score >= 0 && score <= 100) {
-		panic(fmt.Sprintf("learn: Grade %q needs a score of 0 to 100, got %v", o.Label, score))
+// gradeBand is a score's letter, 0 for A.
+func gradeBand(score float64) int {
+	for i, floor := range []float64{90, 80, 70, 60} {
+		if score >= floor {
+			return i
+		}
 	}
+	return 4
+}
+
+// Grade shows a letter grade for a 0–100 score.
+func Grade[V ui.FloatValue](score V, o GradeOptions) ui.Element {
+	read := num(score)
+	now := ui.NewMemo(func() float64 {
+		v := read()
+		if !(v >= 0 && v <= 100) {
+			panic(fmt.Sprintf("learn: Grade %q needs a score of 0 to 100, got %v", o.Label, v))
+		}
+		return v
+	})
+	now.Peek()
 	def(&o.Score, "%s%%")
 	for i, l := range [...]string{"A", "B", "C", "D", "F"} {
 		def(&o.Letters[i], l)
 	}
-	t := c.Theme()
-	band := 4
-	for i, floor := range []float64{90, 80, 70, 60} {
-		if score >= floor {
-			band = i
-			break
-		}
-	}
-	ink := [...]ui.Color{t.Success, t.Accent, t.Warning, t.Warning.Mix(t.Danger, 0.5), t.Danger}[band]
-	shown := math.Floor(score*10) / 10
-	text := fmt.Sprintf(o.Score, fmt.Sprint(shown))
-	root := ui.Row(c).Gap(t.Space(3)).AlignItems(ui.Center).Role(ui.RoleStatus).Label(o.Letters[band])
-	root.Children(func() {
-		c.Key(band)
-		badge := ui.Box(c).Size(t.Space(16), t.Space(16)).Shrink(0).Center().Radius(t.Radius*1.5).
-			Background(ink.Alpha(0.14)).Border(t.Space(0.5), ink.Alpha(0.5)).TextColor(ink)
-		kit.Arrive(badge, ui.Pose{Scale: 0.5, Rotate: -12, Fade: 1}, 0).Children(func() {
-			ui.Text(c, o.Letters[band]).FontSize(t.Rem(1.9)).Bold().MaxWidth(t.Space(14)).SingleLine()
+	inks := [...]func() s.Color{always(s.Palette.Success), always(s.Palette.Accent), always(s.Palette.Warning),
+		blend(s.Palette.Warning, s.Palette.Danger, 0.5), always(s.Palette.Danger)}
+	band := func() int { return gradeBand(now.Get()) }
+	root := ui.Box().BaseStyle(across, s.Gap(12)).Role(ui.RoleStatus).Label(func() string { return o.Letters[band()] })
+	return root.Children(func() {
+		ui.DynamicOn(band, func(at int) {
+			ink := inks[at]
+			badge := ui.Box().BaseStyle(centered, s.Size(64)).Style(kept, s.Radius(kit.Radius(1.5)), s.Background(faint(ink, 0.14)),
+				s.BorderWidth(kit.Space(0.5)), s.BorderColor(faint(ink, 0.5)), s.TextColor(ink))
+			kit.Arrive(badge, kit.From{Scale: 0.5, Fade: 1}, 0).Children(func() {
+				ui.Text(o.Letters[at]).BaseStyle(s.MaxWidth(56)).Style(rem(1.9), bold, s.SingleLine(true))
+			})
 		})
-		ui.Column(c).Gap(t.Space(0.5)).MinWidth(0).Children(func() {
-			kit.Numeric(c, text).FontSize(t.Rem(1.1)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+		ui.Column().BaseStyle(s.Gap(2)).Style(s.MinWidth(0)).Children(func() {
+			kit.Numeric(func() string { return fmt.Sprintf(o.Score, fmt.Sprint(math.Floor(now.Get()*10)/10)) }).
+				Style(rem(1.1), bold, kept)
 			if o.Label != "" {
-				kit.Muted(c, o.Label).FontSize(t.Rem(0.74)).MaxWidth(t.Space(50)).SingleLine()
+				kit.Muted(o.Label).BaseStyle(s.MaxWidth(200)).Style(rem(0.74), s.SingleLine(true))
 			}
 		})
 	})
-	return root
 }

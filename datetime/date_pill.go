@@ -5,23 +5,31 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var pillBase = s.Of(line, s.Gap(6), s.Padding(4, 12))
+
 // DatePill shows a weekday and day; changes cross-fade.
-func DatePill(c *ui.Context, day time.Time) ui.Element {
-	if day.IsZero() {
-		panic("datetime: DatePill needs a day")
+func DatePill(day func() time.Time) ui.Element {
+	const bad = "datetime: DatePill needs a day"
+	if day == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	loc := locale(c)
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(1.5)).Padding(t.Space(1), t.Space(3)).
-		Radius(999).Background(t.Surface).Border(1, t.Border).Role(ui.RoleText).
-		Label(i18n.FormatDate(loc, day, i18n.DateOptions{Skeleton: "yMMMEd"}))
+	date := ui.NewMemo(func() time.Time {
+		d := day()
+		if d.IsZero() {
+			panic(bad)
+		}
+		return d
+	}).Get
+	where := regional()
+	root := ui.Row().BaseStyle(pillBase).
+		Style(start, pill, s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
+		Role(ui.RoleText).Label(func() string { return where().write(date(), "yMMMEd") })
 	return root.Children(func() {
-		ui.Text(c, i18n.Weekdays(loc, i18n.Abbreviated, true)[day.Weekday()]).TextColor(t.TextMuted).
-			ContentTransition(ui.ContentTransition{})
-		kit.Numeric(c, i18n.FormatDate(loc, day, i18n.DateOptions{Skeleton: "d"})).Bold().
-			ContentTransition(ui.ContentTransition{})
+		fades(kit.Muted(func() string { return i18n.Weekdays(where().locale, i18n.Abbreviated, true)[date().Weekday()] }))
+		fades(ui.Text(func() string { return where().write(date(), "d") })).Style(bold)
 	})
 }

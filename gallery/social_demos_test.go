@@ -1,5 +1,3 @@
-//go:build demos_social
-
 package gallery
 
 import (
@@ -27,7 +25,7 @@ func TestSocialDemosLog(t *testing.T) {
 		"WhoToFollow":   {press("Follow Priya Nair"), "following 2"},
 		"StoryRing":     {press("Daniel Okafor"), "opened s2"},
 		"Hashtag":       {press("#ceramics"), "opened true"},
-		"PollPost":      {press("Speckled oat"), "voted 0"},
+		"PollPost":      {press("Speckled oat"), "voted oat"},
 		"Mentions":      {press("@dokafor"), "selected daniel"},
 		"UserCard":      {press("Sofia Rossi"), "open false"},
 		"Followers":     {press("Follow back Priya Nair"), "following 2"},
@@ -49,7 +47,7 @@ func TestSocialDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := ui.NewTester(func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -80,7 +78,7 @@ func TestSocialSecondaryLogs(t *testing.T) {
 	for _, tc := range cases {
 		var logs []string
 		e := demos[tc.entry]
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := ui.NewTester(func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := tt.Click(tc.press); err != nil {
 			t.Fatalf("%s: %v", tc.entry, err)
@@ -91,7 +89,7 @@ func TestSocialSecondaryLogs(t *testing.T) {
 		}
 	}
 	e := demos["Feed"]
-	tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(string) {}) }, 900, 1400)
+	tt := ui.NewTester(func() { e.Demo(func(string) {}) }, 900, 1400)
 	tt.Advance(2 * time.Second)
 	for _, name := range []string{"Maya Chen", "Priya Nair", "Lucas Martin"} {
 		if !strings.Contains(strings.Join(tt.Texts(), "\n"), name) {

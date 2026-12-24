@@ -4,171 +4,167 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestReturns(t *testing.T) {
-	selected := -1
-	reason := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Returns(c, []Product{testProduct()}, "USD", []string{"Damaged", "Wrong size"}, &selected, &reason, ReturnsOptions{})
-	}), 500, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Desk lamp")
-	click(t, tt, "Damaged")
-	if selected != 0 || reason != "Damaged" {
-		t.Errorf("selected %d reason %q", selected, reason)
-	}
-	cues(t, before, sound.Select, sound.Select)
+	selected, reason := sig(""), sig("")
+	tt := open(t, func() {
+		Returns([]Product{testProduct()}, "USD", []string{"Damaged", "Wrong size"}, selected, reason, ReturnsOptions{})
+	}, 500, 300)
+	clicked(t, tt, "Desk lamp", sound.Select)
+	clicked(t, tt, "Damaged", sound.Select)
+	holds(t, "selected", selected, "lamp")
+	holds(t, "reason", reason, "Damaged")
 }
 
 func TestSeller(t *testing.T) {
-	followed := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { Seller(c, "芽衣商店", 4.8, &followed, SellerOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Follow")
-	if !followed {
-		t.Error("seller was not followed")
-	}
-	cues(t, before, sound.Toggle)
+	followed := sig(false)
+	tt := open(t, func() { Seller("芽衣商店", 4.8, followed, SellerOptions{}) }, 500, 180)
+	clicked(t, tt, "Follow", sound.Toggle)
+	holds(t, "followed", followed, true)
 }
 
 func TestQandA(t *testing.T) {
-	questions := []Question{}
-	draft := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		QandA(c, &questions, &draft, QandAOptions{})
-	}), 500, 300)
-	settles(t, tt)
-	click(t, tt, "Ask a question")
+	questions, draft := lists[Question](), sig("")
+	tt := open(t, func() { QandA(questions, draft, QandAOptions{}) }, 500, 300)
+	uitest.Click(t, tt, "Ask a question")
 	tt.Type("Is it dimmable?")
-	before := baseline()
-	click(t, tt, "Ask")
-	if len(questions) != 1 || draft != "" {
-		t.Errorf("questions %v draft %q", questions, draft)
+	tt.Frame()
+	clicked(t, tt, "Ask", sound.Send)
+	holds(t, "draft", draft, "")
+	if len(questions.Peek()) != 1 {
+		t.Errorf("questions %v", questions.Peek())
 	}
-	cues(t, before, sound.Send)
 }
 
 func TestQandAFocus(t *testing.T) {
-	questions := []Question{}
-	draft := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		QandA(c, &questions, &draft, QandAOptions{})
-	}), 500, 350)
-	settles(t, tt)
-	click(t, tt, "Ask a question")
-	tt.Type("First")
-	tt.Key(0, ui.KeyEnter)
-	tt.Type("Second")
-	tt.Key(0, ui.KeyEnter)
+	questions, draft := lists[Question](), sig("")
+	tt := open(t, func() { QandA(questions, draft, QandAOptions{}) }, 500, 350)
+	uitest.Click(t, tt, "Ask a question")
+	for _, text := range []string{"First", "Second"} {
+		tt.Type(text)
+		tt.Key(0, ui.KeyEnter)
+	}
 	tt.Frame()
-	if len(questions) != 2 || questions[1].Text != "Second" {
-		t.Errorf("questions %v", questions)
+	if q := questions.Peek(); len(q) != 2 || q[1].Text != "Second" {
+		t.Errorf("questions %v", q)
+	}
+	tt.Type("Third")
+	tt.Frame()
+	uitest.Click(t, tt, "Ask")
+	tt.Frame()
+	if !tt.Focused("Ask a question") {
+		t.Error("Ask did not hand its focus to the field")
 	}
 }
 
 func TestSizeGuide(t *testing.T) {
-	open := false
-	rows := []SizeRow{{Size: "M", Chest: "96 cm", Waist: "80 cm"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { SizeGuide(c, rows, &open, SizeGuideOptions{}) }), 500, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Size guide")
-	if !open || !tt.HasText("96 cm") {
-		t.Errorf("open %v texts %q", open, tt.Texts())
-	}
-	cues(t, before, sound.Open)
+	shown := sig(false)
+	tt := open(t, func() { SizeGuide([]SizeRow{{"m", "M", "96 cm", "80 cm"}}, shown, SizeGuideOptions{}) }, 500, 300)
+	clicked(t, tt, "Size guide", sound.Open)
+	holds(t, "open", shown, true)
+	shows(t, tt, "96 cm")
 }
 
 func TestSizeGuidePopover(t *testing.T) {
-	open := false
-	rows := []SizeRow{{Size: "S", Chest: "96 cm", Waist: "80 cm"}, {Size: "XXXL", Chest: "120 cm", Waist: "100 cm"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SizeGuide(c, rows, &open, SizeGuideOptions{})
-		ui.Text(c, "after")
-	}), 500, 400)
-	settles(t, tt)
-	before, _ := tt.Find("after")
-	click(t, tt, "Size guide")
-	after, _ := tt.Find("after")
-	if after.Y != before.Y {
+	shown := sig(false)
+	rows := []SizeRow{{"s", "S", "96 cm", "80 cm"}, {"x", "XXXL", "120 cm", "100 cm"}}
+	tt := open(t, func() {
+		SizeGuide(rows, shown, SizeGuideOptions{})
+		ui.Text("after")
+	}, 500, 400)
+	before := uitest.Find(t, tt, "after")
+	uitest.Click(t, tt, "Size guide")
+	tt.Advance(time.Second)
+	if after := uitest.Find(t, tt, "after"); after.Y != before.Y {
 		t.Errorf("popover moved content: before %v after %v", before.Y, after.Y)
 	}
-	head, _ := tt.Find("Chest")
-	chest, _ := tt.Find("120 cm")
-	waist, _ := tt.Find("100 cm")
-	waistHead, _ := tt.Find("Waist")
-	if chest.X != head.X || waist.X != waistHead.X {
-		t.Errorf("columns not aligned: %v %v %v %v", head.X, chest.X, waistHead.X, waist.X)
+	for head, cell := range map[string]string{"Chest": "120 cm", "Waist": "100 cm"} {
+		if h, c := uitest.Find(t, tt, head), uitest.Find(t, tt, cell); h.X != c.X {
+			t.Errorf("%s at %v, its cells at %v", head, h.X, c.X)
+		}
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open {
-		t.Error("Escape left size guide open")
+	holds(t, "open after Escape", shown, false)
+}
+
+// TestPopoversReportOnce closes a popover in every way.
+func TestPopoversReportOnce(t *testing.T) {
+	for name, view := range map[string]func(shown *ui.Signal[bool]) ui.Element{
+		"Cart": func(shown *ui.Signal[bool]) ui.Element {
+			return MiniCart([]CartItem{{testProduct(), 1}}, "USD", shown, MiniCartOptions{})
+		},
+		"Size guide": func(shown *ui.Signal[bool]) ui.Element {
+			return SizeGuide([]SizeRow{{"m", "M", "96 cm", "80 cm"}}, shown, SizeGuideOptions{})
+		},
+	} {
+		shown, changed := sig(false), 0
+		tt := open(t, func() { view(shown).OnChange(func() { changed++ }) }, 500, 400)
+		step := func(what string, act func(), on bool, want int, cues ...sound.Cue) {
+			t.Helper()
+			before := uitest.Baseline()
+			act()
+			tt.Advance(time.Second)
+			uitest.Cues(t, before, cues...)
+			holds(t, name+" "+what, shown, on)
+			if changed != want {
+				t.Errorf("%s %s: %d changes, want %d", name, what, changed, want)
+			}
+		}
+		at := middleOf(uitest.Find(t, tt, name))
+		step("opened", func() { tt.ClickAt(at) }, true, 1, sound.Open)
+		step("clicked shut", func() { tt.ClickAt(at) }, false, 2, sound.Close)
+		step("opened again", func() { tt.ClickAt(at) }, true, 3, sound.Open)
+		step("escaped", func() { tt.Key(0, ui.KeyEscape) }, false, 4, sound.Close)
+		step("set open", func() { shown.Set(true) }, true, 4)
+		step("set shut", func() { shown.Set(false) }, false, 4)
 	}
+}
+
+func testGroups() []SpecGroup {
+	return []SpecGroup{{ID: "d", Name: "Dimensions", Rows: []SpecRow{{"h", "Height", "40 cm"}}}}
 }
 
 func TestSpecs(t *testing.T) {
-	groups := []SpecGroup{{Name: "Dimensions", Rows: []SpecRow{{Name: "Height", Value: "40 cm"}}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Specs(c, groups) }), 500, 180)
-	settles(t, tt)
-	if !tt.HasText("Dimensions") || !tt.HasText("40 cm") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	shows(t, open(t, func() { Specs(testGroups()) }, 500, 180), "Dimensions", "40 cm")
 }
 
 func TestSpecsMotion(t *testing.T) {
-	groups := []SpecGroup{{Name: "Dimensions", Rows: []SpecRow{{Name: "Height", Value: "40 cm"}}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Specs(c, groups) }), 500, 180)
-	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("specs have no arrival motion")
-	}
+	tt := uitest.Open(t, uitest.Padded(func() { Specs(testGroups()) }), 500, 180)
+	uitest.Settles(t, tt, "specs arrival")
+}
+
+// fridayHours is a week open on Friday alone.
+func fridayHours(from, to string) []DayHours {
+	return []DayHours{{Day: "Sun"}, {Day: "Mon"}, {Day: "Tue"}, {Day: "Wed"}, {Day: "Thu"}, {"Fri", from, to}, {Day: "Sat"}}
 }
 
 func TestStoreHours(t *testing.T) {
-	hours := []DayHours{
-		{Day: "Sun"}, {Day: "Mon"}, {Day: "Tue"}, {Day: "Wed"}, {Day: "Thu"},
-		{Day: "Fri", Open: "09:00", Close: "17:00"}, {Day: "Sat"},
-	}
 	now := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
-	tt := ui.NewTester(padded(func(c *ui.Context) { StoreHours(c, now, hours, StoreHoursOptions{}) }), 500, 350)
-	settles(t, tt)
-	if !tt.HasText("Open now") || !tt.HasText("09:00–17:00") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { StoreHours(always(now), fridayHours("09:00", "17:00"), StoreHoursOptions{}) }, 500, 350)
+	shows(t, tt, "Open now", "09:00–17:00")
 }
 
 func TestStoreHoursOvernight(t *testing.T) {
-	hours := []DayHours{
-		{Day: "Sun"}, {Day: "Mon"}, {Day: "Tue"}, {Day: "Wed"}, {Day: "Thu"},
-		{Day: "Fri", Open: "22:00", Close: "02:00"}, {Day: "Sat"},
-	}
 	for _, now := range []time.Time{
 		time.Date(2026, 10, 23, 23, 0, 0, 0, time.UTC),
 		time.Date(2026, 10, 24, 1, 0, 0, 0, time.UTC),
 	} {
-		tt := ui.NewTester(padded(func(c *ui.Context) { StoreHours(c, now, hours, StoreHoursOptions{}) }), 500, 350)
-		tt.Frame()
-		if !tt.HasText("Open now") {
-			t.Errorf("%v texts %q", now, tt.Texts())
-		}
-		if !tt.FramePending() {
-			t.Error("store hours have no arrival motion")
-		}
+		tt := uitest.Open(t, uitest.Padded(func() {
+			StoreHours(always(now), fridayHours("22:00", "02:00"), StoreHoursOptions{})
+		}), 500, 350)
+		shows(t, tt, "Open now")
+		uitest.Settles(t, tt, "store hours arrival")
 	}
 }
 
 func TestThankYou(t *testing.T) {
-	before := baseline()
-	tt := ui.NewTester(padded(func(c *ui.Context) { ThankYou(c, "1042", ThankYouOptions{}) }), 500, 300)
-	settles(t, tt)
-	if !tt.HasText("Order 1042") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	cues(t, before, sound.Success)
+	before := uitest.Baseline()
+	tt := open(t, func() { ThankYou("1042", ThankYouOptions{}) }, 500, 300)
+	uitest.Cues(t, before, sound.Success)
+	shows(t, tt, "Order 1042")
 }

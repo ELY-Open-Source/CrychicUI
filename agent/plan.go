@@ -5,13 +5,14 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PlanStep is one step of a Plan.
 type PlanStep struct {
-	Title, Detail string
-	State         StepState
+	ID, Title, Detail string
+	State             StepState
 }
 
 // PlanOptions word the done count.
@@ -19,58 +20,62 @@ type PlanOptions struct {
 	Format string
 }
 
+var (
+	planBase = s.Of(s.Gap(12), s.Padding(12, 16))
+	stepBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(12))
+	railLook = s.Of(s.Width(2), s.Grow(1), s.Radius(1), s.Background(s.Palette.Border),
+		ui.Animate(&ui.Transition{Animation: ui.Smooth, Colors: true}))
+)
+
 // Plan shows steps with pending, running and done marks.
-func Plan(c *ui.Context, label string, steps []PlanStep, o PlanOptions) ui.Element {
-	if label == "" || len(steps) == 0 {
-		panic(fmt.Sprintf("agent: Plan %q needs a label and steps", label))
+func Plan[V ui.ListValue[PlanStep]](label string, steps V, o PlanOptions) ui.Element {
+	missing := fmt.Sprintf("agent: Plan %q needs a label and steps", label)
+	read := kit.List[PlanStep](steps)
+	if label == "" || read == nil {
+		panic(missing)
 	}
-	done := 0
-	for _, s := range steps {
-		if s.Title == "" || s.State > StepFailed {
-			panic(fmt.Sprintf("agent: Plan %q step %q needs a title and a known state, got %d", label, s.Title, s.State))
+	all := listed(read, func(p PlanStep) string { return p.ID }, fmt.Sprintf("agent: Plan %q", label), func(now []PlanStep) {
+		if len(now) == 0 {
+			panic(missing)
 		}
-		if s.State == StepDone {
-			done++
-		}
-	}
-	def(&o.Format, "%d of %d done")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3), t.Space(4)).Radius(t.Radius).
-		Background(t.Background).Border(1, t.Border).Role(ui.RoleList).Label(label)
-	return root.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).Bold().Grow(1).SingleLine()
-			kit.Numeric(c, fmt.Sprintf(o.Format, done, len(steps))).FontSize(t.Rem(0.8)).TextColor(t.TextMuted)
-		})
-		ui.Column(c).FillWidth().Children(func() {
-			for i, s := range steps {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch).Role(ui.RoleListItem).Label(s.Title)
-				kit.Arrive(row, ui.Pose{Y: t.Space(1.5), Fade: 1}, time.Duration(i)*40*time.Millisecond)
-				row.Children(func() {
-					ui.Column(c).AlignItems(ui.Center).Children(func() {
-						mark(c, s.State)
-						if i < len(steps)-1 {
-							rail := ui.Box(c).Width(2).Grow(1).MinHeight(t.Space(3)).Radius(1)
-							rail.Background(rail.AnimateColor("rail", t.Border.Mix(t.Success, unit(s.State == StepDone)), ui.Smooth))
-						}
-					})
-					ui.Column(c).Grow(1).Gap(t.Space(0.5)).Padding(0, 0, t.Space(3), 0).Children(func() {
-						title := ui.Text(c, s.Title).Wrap()
-						switch s.State {
-						case StepRunning:
-							title.Bold()
-						case StepDone:
-							title.TextColor(t.TextMuted)
-						case StepFailed:
-							title.TextColor(t.Danger)
-						}
-						if s.Detail != "" {
-							kit.Muted(c, s.Detail).FontSize(t.Rem(0.8)).Wrap()
-						}
-					})
-				})
+		for _, p := range now {
+			if p.Title == "" || p.State > StepFailed {
+				panic(fmt.Sprintf("agent: Plan %q step %q needs a title and a known state, got %d", label, p.Title, p.State))
 			}
+		}
+	})
+	def(&o.Format, "%d of %d done")
+	done := all.where(func(p PlanStep) bool { return p.State == StepDone })
+	root := ui.Column().BaseStyle(planBase).Style(panel, rounded()).Role(ui.RoleList).Label(label)
+	return root.Children(func() {
+		ui.Row().Style(filled).Children(func() {
+			ui.Text(label).Style(bold, restLine)
+			kit.Numeric(func() string { return fmt.Sprintf(o.Format, len(done.all.Get()), len(all.all.Get())) }).Style(rem(0.8), muted)
+		})
+		ui.Column().Style(filled).Children(func() {
+			arrive := staggered(kit.From{Y: 6, Fade: 1}, 0, 40*time.Millisecond)
+			all.each(func(id string, step func() PlanStep) {
+				arrive(planRow(step, func() bool { return all.index(id) < len(all.all.Get())-1 }))
+			})
+		})
+	})
+}
+
+// planRow is a step's mark, rail, title and detail.
+func planRow(step func() PlanStep, more func() bool) ui.Element {
+	is := func(state StepState) func() bool { return func() bool { return step().State == state } }
+	title := func() string { return step().Title }
+	row := ui.Row().BaseStyle(stepBase).Style(filled).Role(ui.RoleListItem).Label(title)
+	return row.Children(func() {
+		ui.Column().Style(s.Align(s.Center), kept).Children(func() {
+			mark(func() StepState { return step().State })
+			ui.Show(more, func() {
+				ui.Box().BaseStyle(s.MinHeight(12)).Style(railLook, s.When(is(StepDone), s.Background(s.Palette.Success)))
+			})
+		})
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(0, 0, 12, 0)).Style(flexible).Children(func() {
+			ui.Text(title).Style(s.When(is(StepRunning), bold), s.When(is(StepDone), muted), s.When(is(StepFailed), s.TextColor(s.Palette.Danger)))
+			ui.Show(func() bool { return step().Detail != "" }, func() { note(func() string { return step().Detail }, 0.8) })
 		})
 	})
 }

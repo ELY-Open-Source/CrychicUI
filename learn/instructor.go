@@ -2,11 +2,11 @@ package learn
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,65 +22,79 @@ type Teacher struct {
 type InstructorOptions struct{ Follow, Following, Rating, Students, Courses string }
 
 // Instructor shows a teacher, stats and follow; cue Toggle.
-func Instructor(c *ui.Context, k Teacher, followed *bool, o InstructorOptions) ui.Element {
-	if followed == nil || strings.TrimSpace(k.Name) == "" || !(k.Rating >= 0 && k.Rating <= 5) || k.Students < 0 || k.Courses < 0 {
-		panic(fmt.Sprintf("learn: Instructor %q needs a rating of 0 to 5, counts of at least 0 and a state", k.Name))
-	}
+func Instructor(teacher func() Teacher, followed *ui.Signal[bool], o InstructorOptions) ui.Element {
+	now := ui.NewMemo(func() (k Teacher) {
+		if teacher != nil {
+			k = teacher()
+		}
+		if followed == nil || blank(k.Name) || !(k.Rating >= 0 && k.Rating <= 5) || k.Students < 0 || k.Courses < 0 {
+			panic(fmt.Sprintf("learn: Instructor %q needs a rating of 0 to 5, counts of at least 0 and a state", k.Name))
+		}
+		return k
+	})
+	now.Peek()
 	def(&o.Follow, "Follow")
 	def(&o.Following, "Following")
 	def(&o.Rating, "Rating")
 	def(&o.Students, "Students")
 	def(&o.Courses, "Courses")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			av := display.Avatar(c, k.Name, k.Photo).Size(t.Space(15), t.Space(15))
-			kit.Arrive(av, ui.Pose{Scale: 0.6, Fade: 1}, 0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-				ui.Text(c, k.Name).FontSize(t.Rem(1)).Bold().FillWidth().MinWidth(0).SingleLine()
-				if k.Role != "" {
-					kit.Muted(c, k.Role).FontSize(t.Rem(0.76)).FillWidth().MinWidth(0).SingleLine()
-				}
-				rating(c, k.Rating, t.Space(3.5))
-			})
+	root := card(stackBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		teacherHead(now, o.Rating)
+		ui.Show(func() bool { return now.Get().Bio != "" }, func() {
+			ui.Text(func() string { return now.Get().Bio }).
+				Style(rem(0.8), filled, s.TextColor(blend(s.Palette.Text, s.Palette.TextMuted, 0.3)))
 		})
-		if k.Bio != "" {
-			ui.Text(c, k.Bio).FontSize(t.Rem(0.8)).TextColor(t.Text.Mix(t.TextMuted, 0.3)).FillWidth().Wrap()
-		}
-		stats := ui.Row(c).FillWidth().Gap(t.Space(2))
-		stats.Children(func() {
-			cells := [3][2]string{{fmt.Sprintf("%.1f", k.Rating), o.Rating}, {number(c, k.Students), o.Students}, {number(c, k.Courses), o.Courses}}
-			for i, cell := range cells {
-				col := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(0.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius).
-					Background(t.SurfaceHover.Alpha(0.6))
-				kit.Stagger(c, stats, col, i).Children(func() {
-					kit.Numeric(c, cell[0]).FontSize(t.Rem(0.95)).Bold().FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
-					kit.Muted(c, cell[1]).FontSize(t.Rem(0.66)).FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
-				})
-			}
-		})
-		word, mark := o.Follow, "user-plus"
-		if *followed {
-			word, mark = o.Following, "user-check"
-		}
-		c.Key("follow")
-		b := kit.Press(ui.ButtonBase(c).Label(word).FillWidth().Padding(t.Space(2.5), 0).Radius(999).Checked(*followed))
-		b.Background(b.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(b.Hovered())).Mix(t.SurfaceHover, unit(*followed)), ui.Snappy))
-		b.TextColor(b.AnimateColor("ink", t.AccentText.Mix(t.Text, unit(*followed)), ui.Snappy))
-		b.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				c.Key(*followed)
-				kit.Arrive(glyph(c, mark, 16), ui.Pose{Scale: 0.5, Fade: 1}, 0)
-				ui.Text(c, word).FontSize(t.Rem(0.85)).Bold().Shrink(0)
-			})
-		})
-		if b.Clicked() {
-			*followed = !*followed
+		teacherStats(now, o)
+		word := either(followed.Get, o.Following, o.Follow)
+		b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Justify(s.Center), s.Gap(6), s.Padding(10, 0)).
+			Style(accentLook, filled, s.Checked(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)))).
+			Label(word).Checked(followed)
+		b.OnClick(func() {
+			followed.Set(!followed.Peek())
 			root.SetChanged()
 			sound.Play(sound.Toggle)
-			kit.Log("Instructor", "followed", "on", *followed)
-		}
+			kit.Log("Instructor", "followed", "on", followed.Peek())
+		})
+		b.Children(func() {
+			ui.DynamicOn(either(followed.Get, "user-check", "user-plus"), func(mark string) {
+				kit.Arrive(glyph(mark, 16), kit.From{Scale: 0.5, Fade: 1}, 0)
+			})
+			ui.Text(word).Style(rem(0.85), bold, kept)
+		})
 	})
-	return root
+}
+
+// teacherHead is the photo, name, role and stars.
+func teacherHead(now *ui.Memo[Teacher], stars string) {
+	ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Children(func() {
+		name := func() string { return now.Get().Name }
+		photo := display.Avatar(name, func() *ui.Bitmap { return now.Get().Photo }).Style(s.Size(kit.Space(15)))
+		kit.Arrive(photo, kit.From{Scale: 0.6, Fade: 1}, 0)
+		ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+			ui.Text(name).Style(bold, fullLine)
+			ui.Show(func() bool { return now.Get().Role != "" }, func() {
+				kit.Muted(func() string { return now.Get().Role }).Style(rem(0.76), fullLine)
+			})
+			rating(stars, func() float64 { return now.Get().Rating })
+		})
+	})
+}
+
+// teacherStats is the row of three figures.
+func teacherStats(now *ui.Memo[Teacher], o InstructorOptions) {
+	number := grouped()
+	stat := func(value func() string, label string) ui.Element {
+		return ui.Column().BaseStyle(s.Gap(2), s.Align(s.Center), s.Padding(8)).
+			Style(flexible, s.Basis(0), s.Radius(kit.Radius(1)), s.Background(s.Palette.SurfaceHover.Alpha(0.6))).Children(func() {
+			kit.Numeric(value).Style(rem(0.95), bold, fullLine, middle)
+			kit.Muted(label).Style(rem(0.66), fullLine, middle)
+		})
+	}
+	ui.Row().Style(filled, s.Gap(kit.Space(2))).Children(func() {
+		arrive := kit.Stagger()
+		arrive(stat(func() string { return fmt.Sprintf("%.1f", now.Get().Rating) }, o.Rating))
+		arrive(stat(func() string { return number(now.Get().Students) }, o.Students))
+		arrive(stat(func() string { return number(now.Get().Courses) }, o.Courses))
+	})
 }

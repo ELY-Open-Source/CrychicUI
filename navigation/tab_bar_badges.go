@@ -5,42 +5,43 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	badgeBase = s.Of(across, s.Padding(0, 6))
+	badgeLook = s.Of(snappy, round, muted, s.Background(s.Palette.Surface))
+	badgeOn   = s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+)
+
 // TabBarBadges are tabs with count badges whose digits roll.
-func TabBarBadges(c *ui.Context, label string, names []string, counts []int, active *int) ui.Element {
+func TabBarBadges[V ui.ListValue[int]](label string, names []string, counts V, active *ui.Signal[string]) ui.Element {
 	tabs("TabBarBadges", label, names, active)
-	if len(counts) != len(names) {
-		panic(fmt.Sprintf("navigation: TabBarBadges %q needs a count per tab", label))
+	short := fmt.Sprintf("navigation: TabBarBadges %q needs a count per tab", label)
+	read := kit.List[int](counts)
+	if read == nil {
+		panic(short)
 	}
-	for _, n := range counts {
-		if n < 0 {
+	count := func(i int) int {
+		now := read()
+		if len(now) != len(names) {
+			panic(short)
+		}
+		if now[i] < 0 {
 			panic(fmt.Sprintf("navigation: TabBarBadges %q counts must not be negative", label))
 		}
+		return now[i]
 	}
-	t := c.Theme()
-	shown := *active
-	parts := ui.TabsBase(c, active, len(names))
-	root := parts.List.Label(label).Gap(t.Space(1))
-	id := root.ID()
-	root.Children(func() {
+	parts, slide, size := tabRow("TabBarBadges", label, names, active), slides(), kit.Rem(0.75)
+	return parts.List.BaseStyle(tabsBase).Children(func() {
 		for i, name := range names {
-			c.Key(i)
-			underlined(c, parts.Tab(i), name, i == shown, id, func() {
-				badge := ui.Row(c).Padding(0, t.Space(1.5)).Radius(999).FontSize(t.Rem(0.75))
-				bg, fg := t.Surface, t.TextMuted
-				if i == shown {
-					bg, fg = t.Accent, t.AccentText
-				}
-				badge.Background(badge.AnimateColor("bg", bg, ui.Snappy)).TextColor(badge.AnimateColor("fg", fg, ui.Snappy)).
-					Children(func() { motion.RollingDigits(c, int64(counts[i])).FontSize(t.Rem(0.75)) })
+			on := func() bool { return active.Get() == name }
+			underlined(parts.Tab(), name, on, slide, func() {
+				ui.Row().BaseStyle(badgeBase).Style(badgeLook, s.When(on, badgeOn)).Children(func() {
+					motion.RollingDigits(func() int64 { return int64(count(i)) }).Style(s.FontSize(size))
+				})
 			})
 		}
 	})
-	if kit.Changed(root, sound.Select) {
-		kit.Log("TabBarBadges", "picked", "index", *active)
-	}
-	return root
 }

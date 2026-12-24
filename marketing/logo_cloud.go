@@ -3,45 +3,41 @@ package marketing
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Logo is a customer mark: an icon and a wordmark.
-type Logo struct{ Name, Icon string }
+type Logo struct{ ID, Name, Icon string }
 
 // LogoCloudOptions word the row.
 type LogoCloudOptions struct{ Title string }
 
 // LogoCloud scrolls customer logos in a loop; hover pauses it.
-func LogoCloud(c *ui.Context, logos []Logo, o LogoCloudOptions) ui.Element {
+func LogoCloud(logos []Logo, o LogoCloudOptions) ui.Element {
 	def(&o.Title, "Trusted by teams at")
 	if len(logos) < 2 {
 		panic(fmt.Sprintf("marketing: LogoCloud %q needs two logos or more", o.Title))
 	}
-	names := make([]string, len(logos))
-	for i, l := range logos {
+	for _, l := range logos {
 		if l.Icon == "" {
 			panic(fmt.Sprintf("marketing: LogoCloud logo %q needs an icon", l.Name))
 		}
-		names[i] = l.Name
 	}
-	unique("LogoCloud", names)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(4), 0).Role(ui.RoleGroup).Label(o.Title)
-	root.Children(func() {
-		kit.Muted(c, o.Title).FontSize(t.Rem(0.76)).Bold().FillWidth().TextAlign(ui.Center).Wrap()
-		motion.Marquee(c, motion.MarqueeOptions{}, func() {
-			ui.Row(c).Gap(t.Space(8)).AlignItems(ui.Center).Padding(0, t.Space(4)).TextColor(t.TextMuted).Children(func() {
+	distinct("LogoCloud", o.Title, logos, func(l Logo) string { return l.Name }, func(l Logo) string { return l.ID })
+	root := ui.Column().BaseStyle(s.Gap(12), s.Align(s.Center), s.Padding(16, 0)).Style(filled).Role(ui.RoleGroup).Label(o.Title)
+	return root.Children(func() {
+		mute(o.Title, 0.76, bold, midText)
+		motion.Marquee(motion.MarqueeOptions{}, func() {
+			ui.Box().BaseStyle(across, s.Gap(32), s.Padding(0, 16)).Style(muted).Children(func() {
 				for _, l := range logos {
-					ui.Row(c).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						glyph(c, l.Icon, 20)
-						ui.Text(c, l.Name).FontSize(t.Rem(1)).Bold().Shrink(0)
+					ui.Box().BaseStyle(across, s.Gap(6)).Style(kept).Children(func() {
+						glyph(l.Icon, 20)
+						say(l.Name, 1, bold, kept)
 					})
 				}
 			})
-		}).FillWidth()
+		}).Style(filled)
 	})
-	return root
 }

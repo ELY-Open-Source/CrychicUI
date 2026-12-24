@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,50 +12,67 @@ import (
 type SendLaterOptions struct{ Title, Tomorrow, Monday, Pick, Format string }
 
 // SendLater selects a scheduled send time; cue Select.
-func SendLater(c *ui.Context, at *time.Time, o SendLaterOptions) ui.Element {
-	if at == nil || at.IsZero() {
-		panic("mail: SendLater needs a time")
+func SendLater(at *ui.Signal[time.Time], o SendLaterOptions) ui.Element {
+	const want = "mail: SendLater needs a time"
+	if at == nil {
+		panic(want)
 	}
 	def(&o.Title, "Schedule send")
 	def(&o.Tomorrow, "Tomorrow morning")
 	def(&o.Monday, "Monday morning")
 	def(&o.Pick, "Pick date")
 	def(&o.Format, "Mon, Jan 2 15:04")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "calendar-clock", o.Title, nil)
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			now := c.Now()
-			choices := []struct {
-				label, mark string
-				at          time.Time
-			}{
-				{o.Tomorrow, "sunrise", time.Date(now.Year(), now.Month(), now.Day()+1, 9, 0, 0, 0, now.Location())},
-				{o.Monday, "calendar-days", mondayAfter(now)},
-			}
-			for i, choice := range choices {
-				c.Key(i)
-				b := timeChoice(c, choice.label, choice.mark, choice.at.Format(o.Format), at.Equal(choice.at), false)
-				kit.Stagger(c, list, b, i)
-				if b.Clicked() && !at.Equal(choice.at) {
-					*at = choice.at
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("SendLater", "selected", "choice", i)
+	return timeCard("SendLater", "calendar-clock", o.Title, want, at, o.Format, []timeOption{
+		{o.Tomorrow, "sunrise", tomorrowMorning},
+		{o.Monday, "calendar-days", func(now time.Time) (time.Time, bool) { return mondayAfter(now), true }},
+	}, "calendar", o.Pick)
+}
+
+// timeOption offers a time, worked out from now.
+type timeOption struct {
+	label, mark string
+	at          func(now time.Time) (at time.Time, available bool)
+}
+
+// timeCard offers times and a date for at; cue Select.
+func timeCard(component, mark, title, want string, at *ui.Signal[time.Time], format string, options []timeOption, pickMark, pick string) ui.Element {
+	ui.Effect(func() {
+		if at.Get().IsZero() {
+			panic(want)
+		}
+	})
+	now, root := hourly(), card()
+	return root.Children(func() {
+		kit.CardHead(mark, title, nil)
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(6)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			for i, option := range options {
+				offer := func() time.Time {
+					v, _ := option.at(now.Get())
+					return v
 				}
-			}
-			ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2.5)).Children(func() {
-				glyph(c, "calendar", 16).TextColor(t.TextMuted)
-				if kit.Changed(ui.DateInput(c, at).Label(o.Pick).Grow(1), sound.Select) {
-					root.SetChanged()
-					kit.Log("SendLater", "picked")
+				off := func() bool {
+					_, available := option.at(now.Get())
+					return !available
 				}
-			})
+				stagger(timeChoice(option.label, option.mark, func() string { return offer().Format(format) },
+					func() bool { return at.Get().Equal(offer()) }, off, func() {
+						v, available := option.at(now.Peek())
+						if !available || at.Peek().Equal(v) {
+							return
+						}
+						chooseTime(root, at, v)
+						kit.Log(component, "selected", "choice", i)
+					}))
+			}
+			dateLine(root, at, pickMark, pick, func() { kit.Log(component, "picked") })
 		})
 	})
-	return root
+}
+
+// tomorrowMorning is 9:00 on the next day.
+func tomorrowMorning(now time.Time) (time.Time, bool) {
+	return time.Date(now.Year(), now.Month(), now.Day()+1, 9, 0, 0, 0, now.Location()), true
 }
 
 // mondayAfter is 9:00 on the first Monday after tomorrow.

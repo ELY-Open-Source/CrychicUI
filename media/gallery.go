@@ -6,7 +6,13 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	scrimBase = s.Of(s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(16))
+	zooming   = s.Of(snappy, s.GroupHover(s.Scale(1.06)))
 )
 
 // GalleryOptions tune a Gallery.
@@ -19,9 +25,9 @@ type GalleryOptions struct {
 }
 
 // Gallery is an image grid; open shows one large.
-func Gallery(c *ui.Context, label string, images []*ui.Bitmap, open *int, o GalleryOptions) ui.Element {
-	pictures("Gallery", label, images)
-	chosen("Gallery", label, open, -1, len(images))
+func Gallery[V ui.ListValue[Photo]](label string, images V, open *ui.Signal[string], o GalleryOptions) ui.Element {
+	all := pictures("Gallery", label, images)
+	shown := chosen("Gallery", label, all, photoID, open, true)
 	if o.Columns < 0 {
 		panic(fmt.Sprintf("media: Gallery %q columns must not be negative", label))
 	}
@@ -32,87 +38,89 @@ func Gallery(c *ui.Context, label string, images []*ui.Bitmap, open *int, o Gall
 	def(&o.Back, "Previous")
 	def(&o.Forth, "Next")
 	def(&o.Close, "Close")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Label(label)
-	shown, last := *open, len(images)-1
-	set := func(to int, cue sound.Cue, event string) {
-		*open = to
+	root := columns(label, o.Columns)
+	set := func(id string, cue sound.Cue, event string) {
+		open.Set(id)
 		root.SetChanged()
 		sound.Play(cue)
-		kit.Log("Gallery", event, "index", to)
+		kit.Log("Gallery", event, "index", place(all(), photoID, id))
 	}
-	root.Children(func() {
-		for r := 0; r <= last; r += o.Columns {
-			c.Key(r)
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				for i := r; i < r+o.Columns; i++ {
-					c.Key(i)
-					if i > last {
-						ui.Box(c).Grow(1).Basis(0)
-						continue
-					}
-					name := fmt.Sprintf(o.Item, i+1)
-					tile := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Grow(1).Basis(0).AspectRatio(1).
-						Radius(t.Radius).Clip().Background(t.Surface))
-					tile.Children(func() {
-						pose := ui.Pose{}
-						if tile.Hovered() {
-							pose.Scale = 1.06
-						}
-						ui.Image(c, images[i]).Fill().Fit(ui.Cover).AnimatePose(pose, ui.Snappy)
-					})
-					kit.Arrive(tile, ui.Pose{Fade: 1, Y: t.Space(2)}, time.Duration(i)*40*time.Millisecond)
-					if tile.Clicked() {
-						set(i, sound.Open, "opened")
-					}
-				}
-			})
-		}
-	})
-	if shown < 0 {
-		return root
-	}
-	back, forth, prev, next := ends(c)
-	ink := t.Background
-	if t.Dark {
-		ink = t.Text
-	}
-	arrow := func(name, glyph string, off bool) bool {
-		b := round(c, name, glyph, t.Space(11)).Disabled(off)
-		b.Background(b.AnimateColor("plate", ink.Alpha(0.12+0.12*unit(b.Hovered())), ui.Snappy)).TextColor(ink)
-		return b.Clicked()
-	}
-	ui.Overlay(c, func() {
-		scrim := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Justify(ui.Center).AlignItems(ui.Center).
-			Gap(t.Space(3)).Padding(t.Space(4)).Modal().Role(ui.RoleDialog).Label(label)
-		kit.Arrive(scrim.Background(kit.Shade(0.88)), ui.Pose{Fade: 1}, 0).Children(func() {
-			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				if arrow(o.Close, "x", false) {
-					set(-1, sound.Close, "closed")
-				}
-			})
-			ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if arrow(o.Back, back, shown == 0) {
-					set(shown-1, sound.Swipe, "shown")
-				}
-				ui.Box(c).Grow(1).MaxWidth(t.Space(140)).Children(func() {
-					kit.Slide(c, shown, func() {
-						ui.Image(c, images[shown]).FillWidth().AspectRatio(1.4).Label(fmt.Sprintf(o.Item, shown+1))
-					})
-				})
-				if arrow(o.Forth, forth, shown == last) {
-					set(shown+1, sound.Swipe, "shown")
-				}
-			})
+	return root.Children(func() {
+		ui.For(all, photoID, func(p Photo) {
+			index := func() int { return place(all(), photoID, p.ID) }
+			name := func() string { return fmt.Sprintf(o.Item, index()+1) }
+			tile := kit.Press(ui.ButtonBase().BaseStyle(center).Label(name).Tooltip(name)).Group().OnClick(func() { set(p.ID, sound.Open, "opened") }).
+				Style(s.AspectRatio(1), s.Radius(kit.Radius(1)), clip, sunk).Children(func() { shot(p.Image).Style(zooming) })
+			kit.Arrive(tile, kit.From{Fade: 1, Y: 8}, time.Duration(ui.Untrack(index))*40*time.Millisecond)
 		})
-		switch {
-		case scrim.OverlayShortcut(0, ui.KeyEscape):
-			set(-1, sound.Close, "closed")
-		case scrim.OverlayShortcut(0, prev) && shown > 0:
-			set(shown-1, sound.Swipe, "shown")
-		case scrim.OverlayShortcut(0, next) && shown < last:
-			set(shown+1, sound.Swipe, "shown")
-		}
+		ui.Show(func() bool { return shown() >= 0 }, func() {
+			ui.Overlay(func() { lightbox(label, all, shown, set, o) })
+		})
 	})
-	return root
+}
+
+// lightbox shows one image over the window, dimmed.
+func lightbox(label string, all func() []Photo, shown func() int, set func(id string, cue sound.Cue, event string), o GalleryOptions) {
+	c, rtl := ui.Current(), mirrored()
+	back, forth := ends(rtl)
+	last := func() int { return len(all()) - 1 }
+	move := func(by int) {
+		if to := shown() + by; to >= 0 && to <= last() {
+			set(all()[to].ID, sound.Swipe, "shown")
+		}
+	}
+	prev, next := func() { move(-1) }, func() { move(1) }
+	shut := func() { set("", sound.Close, "closed") }
+	lit := s.Dynamic(func() s.Attr {
+		i := bright(c.Theme())
+		return s.Of(s.TextColor(i), s.Background(i.Alpha(0.12)), s.Hover(s.Background(i.Alpha(0.24))))
+	})
+	arrow := func(name string, icon func() string, off func() bool, fn func()) {
+		unless(round(name, kit.Space(11), icon), off).Style(lit).OnClick(fn)
+	}
+	scrim := ui.Column().BaseStyle(scrimBase).Style(absolute, s.Insets(0), s.Background(kit.Shade(0.88))).
+		Modal().Role(ui.RoleDialog).Label(label)
+	scrim.OverlayShortcut(0, ui.KeyEscape, shut)
+	flipped := func(ltr, mirrored func()) func() {
+		return func() {
+			if rtl() {
+				mirrored()
+			} else {
+				ltr()
+			}
+		}
+	}
+	scrim.OverlayShortcut(0, ui.KeyLeft, flipped(prev, next)).OverlayShortcut(0, ui.KeyRight, flipped(next, prev))
+	kit.Arrive(scrim, kit.From{Fade: 1}, 0).Children(func() {
+		ui.Row().Style(wide, s.Justify(s.End)).Children(func() {
+			round(o.Close, kit.Space(11), fixed("x")).Style(lit).OnClick(shut)
+		})
+		ui.Row().Style(wide, s.Gap(kit.Space(3)), s.Justify(s.Center)).Children(func() {
+			arrow(o.Back, back, func() bool { return shown() <= 0 }, prev)
+			ui.Box().BaseStyle(s.MaxWidth(560)).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				at := 0
+				kit.Slide(func() int {
+					if i := shown(); i >= 0 {
+						at = i
+					}
+					return at
+				}, func(i int) {
+					held := kept(all, shown, i)
+					ui.Image(func() ui.ImageSource { return held() }).Label(fmt.Sprintf(o.Item, i+1)).Style(wide, s.AspectRatio(1.4))
+				})
+			})
+			arrow(o.Forth, forth, func() bool { return shown() >= last() }, next)
+		})
+	})
+}
+
+// kept is image i, held once another is shown.
+func kept(all func() []Photo, shown func() int, i int) func() *ui.Bitmap {
+	was := ui.Untrack(all)[i].Image
+	return func() *ui.Bitmap {
+		if list := all(); shown() == i && i < len(list) {
+			was = list[i].Image
+		}
+		return was
+	}
 }

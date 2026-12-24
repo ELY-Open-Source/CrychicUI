@@ -4,60 +4,61 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Subscription is one recurring charge; Plan and Icon are optional.
 type Subscription struct {
-	Name, Next string
-	Amount     float64
-	Plan, Icon string
+	ID, Name, Next string
+	Amount         float64
+	Plan, Icon     string
 }
 
 // SubscriptionsOptions word the card; Renews takes the next date.
 type SubscriptionsOptions struct{ Title, Renews string }
 
 // Subscriptions lists recurring charges with their next renewal.
-func Subscriptions(c *ui.Context, rows []Subscription, currency string, o SubscriptionsOptions) ui.Element {
-	if len(rows) == 0 || currency == "" {
-		panic("finance: Subscriptions needs rows and a currency")
-	}
-	for _, row := range rows {
-		if row.Name == "" || row.Next == "" || row.Amount < 0 || !finite(row.Amount) {
-			panic(fmt.Sprintf("finance: Subscriptions row %q needs a next date and an amount of zero or more", row.Name))
-		}
-	}
+func Subscriptions[V ui.ListValue[Subscription]](rows V, currency string, o SubscriptionsOptions) ui.Element {
 	def(&o.Title, "Subscriptions")
-	def(&o.Renews, "Renews %s")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "repeat", o.Title, func() { kit.Chip(c, fmt.Sprint(len(rows)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, row := range rows {
-				c.Key(i)
-				glyph := row.Icon
-				if glyph == "" {
-					glyph = "repeat"
-				}
-				line := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(rows)-1)))
-				kit.Stagger(c, list, line, i).Children(func() {
-					tile(c, glyph, palette(t, i))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, row.Name).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-						meta := fmt.Sprintf(o.Renews, row.Next)
-						if row.Plan != "" {
-							meta = row.Plan + " · " + meta
-						}
-						kit.Muted(c, meta).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-					})
-					money(c, row.Amount, currency).Bold().FontSize(t.Rem(0.85)).Shrink(0)
-				})
+	list := listed(rows, func(r Subscription) string { return r.ID }, fmt.Sprintf("finance: Subscriptions %q", o.Title), func(all []Subscription) {
+		if len(all) == 0 || currency == "" {
+			panic("finance: Subscriptions needs rows and a currency")
+		}
+		for _, r := range all {
+			if r.Name == "" || r.Next == "" || r.Amount < 0 || !finite(r.Amount) {
+				panic(fmt.Sprintf("finance: Subscriptions row %q needs a next date and an amount of zero or more", r.Name))
 			}
+		}
+	})
+	def(&o.Renews, "Renews %s")
+	return card(8).Children(func() {
+		kit.CardHead("repeat", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(list.count()) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, item func() Subscription, at func() int) {
+				arrive(entry(list.notLast(at))).Children(func() {
+					tile(func() string {
+						if mark := item().Icon; mark != "" {
+							return mark
+						}
+						return "repeat"
+					}, hue(at), 10)
+					stack(2, func() {
+						line(func() string { return item().Name }, 0.9).Style(bold, filled)
+						line(func() string {
+							meta := fmt.Sprintf(o.Renews, item().Next)
+							if plan := item().Plan; plan != "" {
+								return plan + " · " + meta
+							}
+							return meta
+						}, 0.75).Style(muted, filled)
+					})
+					money(func() float64 { return item().Amount }, currency, 0.85).Style(bold, kept)
+				})
+			})
 		})
 	})
-	return root
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/motion"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,23 +17,26 @@ type AgeOptions struct {
 }
 
 // Age counts whole years since birth; digits roll.
-func Age(c *ui.Context, birth time.Time, o AgeOptions) ui.Element {
-	now := c.Now()
-	if birth.IsZero() || birth.After(now) {
-		panic(fmt.Sprintf("datetime: Age needs a birth date before now, not %v", birth))
+func Age(birth func() time.Time, o AgeOptions) ui.Element {
+	if birth == nil {
+		panic("datetime: Age requires non-nil birth")
 	}
 	def(&o.Unit, "years")
-	years := now.Year() - birth.Year()
-	if now.Month() < birth.Month() || now.Month() == birth.Month() && now.Day() < birth.Day() {
-		years--
-	}
-	next := time.Date(birth.Year()+years+1, birth.Month(), birth.Day(), 0, 0, 0, 0, now.Location())
-	c.After(next.Sub(now))
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(2)).Role(ui.RoleText).
-		Label(fmt.Sprintf("%d %s", years, o.Unit))
+	years := timed(func(now time.Time) (int, time.Time) {
+		born := birth()
+		if born.IsZero() || born.After(now) {
+			panic(fmt.Sprintf("datetime: Age needs a birth date before now, not %v", born))
+		}
+		n := now.Year() - born.Year()
+		if now.Month() < born.Month() || now.Month() == born.Month() && now.Day() < born.Day() {
+			n--
+		}
+		return n, time.Date(born.Year()+n+1, born.Month(), born.Day(), 0, 0, 0, 0, now.Location())
+	})
+	root := ui.Row().BaseStyle(line, s.Gap(8)).Style(start).Role(ui.RoleText).
+		Label(func() string { return fmt.Sprintf("%d %s", years(), o.Unit) })
 	return root.Children(func() {
-		motion.RollingDigits(c, int64(years))
-		kit.Muted(c, o.Unit)
+		motion.RollingDigits(func() int64 { return int64(years()) })
+		kit.Muted(o.Unit)
 	})
 }

@@ -1,12 +1,14 @@
-//go:build demos_schedule
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/schedule"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -74,19 +76,19 @@ func demoScheduleDays() []time.Time {
 	return days
 }
 
-func demoWeekView(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	selected := textState(root, "selected", "")
-	root.Children(func() {
-		o := schedule.WeekViewOptions{Now: at(23, 10, 40)}
-		if schedule.WeekView(c, demoScheduleDays(), demoScheduleEvents(), selected, o).Changed() {
-			log("selected " + *selected)
-		}
+// fixedTime is a clock that stands at v.
+func fixedTime(v time.Time) func() time.Time { return func() time.Time { return v } }
+
+func demoWeekView(log func(string)) {
+	selected := ui.NewSignal("")
+	ui.Column().Style(s.Width(520)).Children(func() {
+		o := schedule.WeekViewOptions{Now: fixedTime(at(23, 10, 40))}
+		schedule.WeekView(demoScheduleDays(), demoScheduleEvents(), selected, o).OnChange(func() { log("selected " + selected.Peek()) })
 	})
 }
 
-func demoDayView(c *ui.Context, log func(string)) {
-	now := c.Now()
+func demoDayView(log func(string)) {
+	now := ui.Current().Now()
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	slot := func(id, title, place string, h, m, mins, tint int) schedule.Event {
 		start := day.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute)
@@ -99,132 +101,115 @@ func demoDayView(c *ui.Context, log func(string)) {
 		slot("lunch", "Lunch with Priya Nair", "Cafe Lisboa", 12, 30, 60, 1),
 		slot("focus", "Focus: billing export", "", 14, 0, 120, 3),
 	}
-	ui.Column(c).Width(420).Children(func() { schedule.DayView(c, day, events, schedule.DayViewOptions{}) })
+	ui.Column().Style(s.Width(420)).Children(func() { schedule.DayView(fixedTime(day), events, schedule.DayViewOptions{}) })
 }
 
-func demoMonthView(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	selected := textState(root, "selected", "")
-	root.Children(func() {
-		o := schedule.MonthViewOptions{Now: at(23, 9, 0)}
-		if schedule.MonthView(c, at(1, 0, 0), demoScheduleEvents(), selected, o).Changed() {
-			log("selected " + *selected)
-		}
+func demoMonthView(log func(string)) {
+	selected := ui.NewSignal("")
+	ui.Column().Style(s.Width(520)).Children(func() {
+		o := schedule.MonthViewOptions{Now: fixedTime(at(23, 9, 0))}
+		schedule.MonthView(fixedTime(at(1, 0, 0)), demoScheduleEvents(), selected, o).OnChange(func() { log("selected " + selected.Peek()) })
 	})
 }
 
-func demoEventCard(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(380).Gap(8).Children(func() {
-		schedule.EventCard(c, demoScheduleEvent(), schedule.EventCardOptions{})
-		schedule.EventCard(c, demoScheduleEvents()[2], schedule.EventCardOptions{})
+func demoEventCard(log func(string)) {
+	ui.Column().Style(s.Width(380), s.Gap(8)).Children(func() {
+		schedule.EventCard(demoScheduleEvent, schedule.EventCardOptions{})
+		schedule.EventCard(func() schedule.Event { return demoScheduleEvents()[2] }, schedule.EventCardOptions{})
 	})
 }
 
-func demoEventBlock(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	event := ui.Local(root, "event", func() schedule.Event { return demoScheduleEvent() })
-	root.Children(func() {
-		if schedule.EventBlock(c, event).Changed() {
-			log("moved " + event.Start.Format("15:04"))
-		}
+func demoEventBlock(log func(string)) {
+	event := ui.NewSignal(demoScheduleEvent())
+	ui.Column().Style(s.Width(320)).Children(func() {
+		schedule.EventBlock(event).OnChange(func() { log("moved " + event.Peek().Start.Format("15:04")) })
 	})
 }
 
-func demoNowLine(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(400).Children(func() { schedule.NowLine(c, c.Now()) })
+func demoNowLine(log func(string)) {
+	ui.Column().Style(s.Width(400)).Children(func() { schedule.NowLine(ui.Current().Now) })
 }
 
-func demoBooking(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	day, slot, confirmed := intState(root, "day", -1), textState(root, "slot", ""), boolState(root, "confirmed", false)
-	slots := []string{"09:00", "09:30", "10:00", "11:00", "14:00", "15:30"}
-	root.Children(func() {
-		booking, book := schedule.Booking(c, demoScheduleDays(), slots, day, slot, confirmed, schedule.BookingOptions{Title: "Book a demo with Lena Fischer"})
-		if booking.Changed() {
-			log(fmt.Sprintf("day %d slot %s", *day, *slot))
-		}
-		if book.Clicked() {
-			log("booked " + *slot)
-		}
-	})
-}
-
-func demoAvailability(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	busy := map[int]bool{1: true, 2: true, 9: true, 13: true, 14: true, 20: true, 25: true, 28: true}
-	cells := ui.Local(root, "cells", func() []bool {
-		free := make([]bool, 30)
-		for i := range free {
-			free[i] = !busy[i]
-		}
-		return free
-	})
-	selected := ui.Local(root, "selected", func() []bool { return make([]bool, 30) })
-	o := schedule.AvailabilityOptions{Days: []string{"Mon", "Tue", "Wed", "Thu", "Fri"}, Hours: []string{"09:00", "10:00", "11:00", "13:00", "14:00", "15:00"}}
-	root.Children(func() {
-		if schedule.Availability(c, cells, selected, o).Changed() {
-			n := 0
-			for _, on := range *selected {
-				if on {
-					n++
-				}
+func demoBooking(log func(string)) {
+	day, slot, confirmed := ui.NewSignal(time.Time{}), ui.NewSignal(""), ui.NewSignal(false)
+	days, slots := demoScheduleDays(), []string{"09:00", "09:30", "10:00", "11:00", "14:00", "15:30"}
+	ui.Column().Style(s.Width(440)).Children(func() {
+		o := schedule.BookingOptions{Title: "Book a demo with Lena Fischer"}
+		schedule.Booking(days, slots, day, slot, confirmed, o).OnChange(func() {
+			log(fmt.Sprintf("day %d slot %s", slices.IndexFunc(days, day.Peek().Equal), slot.Peek()))
+			if confirmed.Peek() {
+				log("booked " + slot.Peek())
 			}
-			log(fmt.Sprintf("%d picked", n))
-		}
+		})
 	})
 }
 
-func demoMeetingCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	joined := boolState(root, "joined", false)
-	people := []string{"Maya Chen", "Daniel Okafor", "Priya Nair", "Lucas Martin", "Sofia Rossi"}
-	root.Children(func() {
-		if schedule.MeetingCard(c, "Design review", at(23, 10, 0), people, joined, schedule.MeetingCardOptions{}).Changed() {
-			log("joined")
-		}
+func demoAvailability(log func(string)) {
+	busy := map[int]bool{1: true, 2: true, 9: true, 13: true, 14: true, 20: true, 25: true, 28: true}
+	cells := make([]schedule.AvailabilityCell, 30)
+	for i := range cells {
+		cells[i] = schedule.AvailabilityCell{ID: strconv.Itoa(i), Free: !busy[i]}
+	}
+	selected := ui.NewSignalFunc[[]string](nil, slices.Equal)
+	o := schedule.AvailabilityOptions{
+		Days:  func() []string { return []string{"Mon", "Tue", "Wed", "Thu", "Fri"} },
+		Hours: func() []string { return []string{"09:00", "10:00", "11:00", "13:00", "14:00", "15:00"} },
+	}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		schedule.Availability(cells, selected, o).OnChange(func() { log(fmt.Sprintf("%d picked", len(selected.Peek()))) })
 	})
 }
 
-func demoAttendees(c *ui.Context, log func(string)) {
-	people := []schedule.Attendee{{Name: "Maya Chen", Response: schedule.Yes}, {Name: "Daniel Okafor", Response: schedule.Yes},
-		{Name: "Priya Nair", Response: schedule.Maybe}, {Name: "Lucas Martin", Response: schedule.No}, {Name: "Sofia Rossi"}}
-	ui.Column(c).Width(380).Children(func() { schedule.Attendees(c, people, schedule.AttendeesOptions{}) })
-}
-
-func demoRSVP(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	response := ui.Local(root, "response", func() schedule.RSVPResponse { return schedule.RSVPNone })
-	root.Children(func() {
-		if schedule.RSVP(c, response, schedule.RSVPOptions{Prompt: "Going to the team retro?"}).Changed() {
-			log("response " + fmt.Sprint(*response))
-		}
+func demoMeetingCard(log func(string)) {
+	joined := ui.NewSignal(false)
+	people := []display.AvatarGroupItem{{ID: "maya", Name: "Maya Chen"}, {ID: "daniel", Name: "Daniel Okafor"},
+		{ID: "priya", Name: "Priya Nair"}, {ID: "lucas", Name: "Lucas Martin"}, {ID: "sofia", Name: "Sofia Rossi"}}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		schedule.MeetingCard("Design review", fixedTime(at(23, 10, 0)), people, joined, schedule.MeetingCardOptions{}).
+			OnChange(func() { log("joined") })
 	})
 }
 
-func demoReminder(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	choice := textState(root, "choice", "15 min")
-	root.Children(func() {
-		options := []string{"At start", "5 min", "15 min", "1 hour", "1 day"}
-		if schedule.Reminder(c, choice, options, schedule.ReminderOptions{Label: "Remind me before Design review"}).Changed() {
-			log("reminder " + *choice)
-		}
+func demoAttendees(log func(string)) {
+	people := []schedule.Attendee{{ID: "maya", Name: "Maya Chen", Response: schedule.Yes}, {ID: "daniel", Name: "Daniel Okafor", Response: schedule.Yes},
+		{ID: "priya", Name: "Priya Nair", Response: schedule.Maybe}, {ID: "lucas", Name: "Lucas Martin", Response: schedule.No}, {ID: "sofia", Name: "Sofia Rossi"}}
+	ui.Column().Style(s.Width(380)).Children(func() { schedule.Attendees(people, schedule.AttendeesOptions{}) })
+}
+
+func demoRSVP(log func(string)) {
+	response := ui.NewSignal(schedule.RSVPNone)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		schedule.RSVP(response, schedule.RSVPOptions{Prompt: "Going to the team retro?"}).
+			OnChange(func() { log("response " + fmt.Sprint(response.Peek())) })
 	})
 }
 
-func demoUpcoming(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(400).Children(func() {
-		schedule.Upcoming(c, demoScheduleEvents()[2:], schedule.UpcomingOptions{})
+func demoReminder(log func(string)) {
+	choice := ui.NewSignal("15 min")
+	options := []string{"At start", "5 min", "15 min", "1 hour", "1 day"}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		schedule.Reminder(choice, options, schedule.ReminderOptions{Label: "Remind me before Design review"}).
+			OnChange(func() { log("reminder " + choice.Peek()) })
 	})
 }
 
-func demoCalendarList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	visible := ui.Local(root, "visible", func() []bool { return []bool{true, true, false, true} })
-	calendars := []schedule.Calendar{{Name: "Work", Tint: 0}, {Name: "Personal", Tint: 1}, {Name: "Team Atlas", Tint: 2}, {Name: "Holidays", Tint: 3}}
-	root.Children(func() {
-		if schedule.CalendarList(c, calendars, visible, schedule.CalendarListOptions{}).Changed() {
-			log(fmt.Sprint(*visible))
-		}
+func demoUpcoming(log func(string)) {
+	ui.Column().Style(s.Width(400)).Children(func() {
+		schedule.Upcoming(demoScheduleEvents()[2:], schedule.UpcomingOptions{})
+	})
+}
+
+func demoCalendarList(log func(string)) {
+	visible := ui.NewSignalFunc([]string{"work", "personal", "holidays"}, slices.Equal)
+	calendars := []schedule.Calendar{{ID: "work", Name: "Work", Tint: 0}, {ID: "personal", Name: "Personal", Tint: 1},
+		{ID: "atlas", Name: "Team Atlas", Tint: 2}, {ID: "holidays", Name: "Holidays", Tint: 3}}
+	ui.Column().Style(s.Width(320)).Children(func() {
+		schedule.CalendarList(calendars, visible, schedule.CalendarListOptions{}).OnChange(func() {
+			shown := make([]bool, len(calendars))
+			for i, calendar := range calendars {
+				shown[i] = slices.Contains(visible.Peek(), calendar.ID)
+			}
+			log(fmt.Sprint(shown))
+		})
 	})
 }

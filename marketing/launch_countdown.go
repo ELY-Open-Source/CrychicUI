@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,43 +16,50 @@ type LaunchCountdownOptions struct {
 }
 
 // LaunchCountdown counts down to a launch.
-func LaunchCountdown(c *ui.Context, launch time.Time, o LaunchCountdownOptions) ui.Element {
+func LaunchCountdown(launch func() time.Time, o LaunchCountdownOptions) ui.Element {
 	def(&o.Live, "We're live")
 	for i, d := range [4]string{"Days", "Hours", "Minutes", "Seconds"} {
 		def(&o.Units[i], d)
 	}
-	if launch.IsZero() {
-		panic(fmt.Sprintf("marketing: LaunchCountdown %q needs a launch time", o.Title))
-	}
-	t := c.Theme()
-	secs := countdown(c, launch)
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(6), t.Space(5)).AlignItems(ui.Center).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.Arrive(tile(c, "rocket", t.Accent, t.Space(12)).Radius(999), ui.Pose{Y: t.Space(3), Scale: 0.7, Fade: 1}, 0)
-		heading(c, o.Title, o.Text)
-		if secs == 0 {
-			c.Key("live")
-			live := ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(4)).Radius(999).
-				Background(t.Success.Alpha(0.14)).TextColor(t.Success)
-			kit.Arrive(live, ui.Pose{Scale: 0.6, Fade: 1}, 0).Children(func() {
-				glyph(c, "circle-check", 18)
-				ui.Text(c, o.Live).FontSize(t.Rem(1)).Bold().Shrink(0).MaxWidth(t.Space(60)).SingleLine()
-			})
-			return
+	until := orZero(launch)
+	secs := countdown(func() time.Time {
+		at := until()
+		if at.IsZero() {
+			panic(fmt.Sprintf("marketing: LaunchCountdown %q needs a launch time", o.Title))
 		}
-		values := [4]string{number(c, secs/86400), fmt.Sprintf("%02d", secs/3600%24), fmt.Sprintf("%02d", secs/60%60), fmt.Sprintf("%02d", secs%60)}
-		c.Key("tiles")
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			for i, v := range values {
-				cell := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(1)).
-					Radius(t.Radius).Background(t.SurfaceHover)
-				kit.Arrive(cell, ui.Pose{Y: t.Space(2), Fade: 1}, time.Duration(i)*70*time.Millisecond).Children(func() {
-					kit.Numeric(c, v).FontSize(t.Rem(1.6)).Bold().FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine().
-						ContentTransition(ui.ContentTransition{Numeric: true})
-					kit.Muted(c, o.Units[i]).FontSize(t.Rem(0.7)).FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
-				})
-			}
+		return at
+	})
+	format := formatter()
+	two := func(of func(secs int64) int64) func() string {
+		return func() string { return fmt.Sprintf("%02d", of(secs())) }
+	}
+	values := [4]func() string{
+		func() string { return format(secs()/86400, 0) },
+		two(func(n int64) int64 { return n / 3600 % 24 }),
+		two(func(n int64) int64 { return n / 60 % 60 }),
+		two(func(n int64) int64 { return n % 60 }),
+	}
+	return card(s.Gap(16), s.Padding(24, 20), s.Align(s.Center)).Role(ui.RoleGroup).Children(func() {
+		kit.Arrive(tile("rocket", s.Palette.Accent, 12).Style(pill), kit.From{Y: 12, Scale: 0.7, Fade: 1}, 0)
+		heading(always(o.Title), o.Text)
+		ui.Show(func() bool { return secs() == 0 }, func() {
+			live := ui.Box().BaseStyle(across, s.Gap(8), s.Padding(8, 16)).
+				Style(pill, s.Background(s.Palette.Success.Alpha(0.14)), s.TextColor(s.Palette.Success))
+			kit.Arrive(live, kit.From{Scale: 0.6, Fade: 1}, 0).Children(func() {
+				glyph("circle-check", 18)
+				say(o.Live, 1, bold, kept, line).BaseStyle(s.MaxWidth(240))
+			})
+		}, func() {
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8)).Style(filled).Children(func() {
+				for i, v := range values {
+					cell := ui.Column().BaseStyle(s.Gap(4), s.Align(s.Center), s.Padding(12, 4)).
+						Style(flexible, s.Basis(0), s.Radius(kit.Radius(1)), s.Background(s.Palette.SurfaceHover))
+					kit.Arrive(cell, rising, time.Duration(i)*70*time.Millisecond).Children(func() {
+						kit.Numeric(v).Style(rem(1.6), bold, midText, line)
+						mute(o.Units[i], 0.7, midText, line)
+					})
+				}
+			})
 		})
 	})
-	return root
 }

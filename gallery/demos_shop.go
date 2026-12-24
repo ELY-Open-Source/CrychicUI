@@ -1,14 +1,14 @@
-//go:build demos_shop
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/shop"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,258 +39,220 @@ func init() { register(shopEntries...) }
 
 // demoProducts is one home goods store's catalog.
 func demoProducts() []shop.Product {
-	s := productShots()
+	shots := productShots()
 	return []shop.Product{
-		{Name: "Arc desk lamp", Brand: "Lumen & Co", Price: 89, OldPrice: 119, Stock: 6, Image: s[0], Rating: 4.6, Reviews: 128},
-		{Name: "Stoneware mug", Brand: "Kiln Studio", Price: 24, Stock: 3, Image: s[1], Rating: 4.8, Reviews: 412},
-		{Name: "Globe pendant", Brand: "Lumen & Co", Price: 149, Stock: 12, Image: s[2], Rating: 4.4, Reviews: 86},
-		{Name: "Oak desk tray", Brand: "Grain", Price: 42, OldPrice: 52, Stock: 20, Image: s[3], Rating: 4.7, Reviews: 203},
-		{Name: "Linen floor cushion", Brand: "Fold", Price: 58, Image: s[4], Rating: 4.2, Reviews: 37},
-		{Name: "Glazed bud vase", Brand: "Kiln Studio", Price: 36, Stock: 9, Image: s[5], Rating: 4.5, Reviews: 64},
+		{ID: "lamp", Name: "Arc desk lamp", Brand: "Lumen & Co", Price: 89, OldPrice: 119, Stock: 6, Image: shots[0], Rating: 4.6, Reviews: 128},
+		{ID: "mug", Name: "Stoneware mug", Brand: "Kiln Studio", Price: 24, Stock: 3, Image: shots[1], Rating: 4.8, Reviews: 412},
+		{ID: "pendant", Name: "Globe pendant", Brand: "Lumen & Co", Price: 149, Stock: 12, Image: shots[2], Rating: 4.4, Reviews: 86},
+		{ID: "tray", Name: "Oak desk tray", Brand: "Grain", Price: 42, OldPrice: 52, Stock: 20, Image: shots[3], Rating: 4.7, Reviews: 203},
+		{ID: "cushion", Name: "Linen floor cushion", Brand: "Fold", Price: 58, Image: shots[4], Rating: 4.2, Reviews: 37},
+		{ID: "vase", Name: "Glazed bud vase", Brand: "Kiln Studio", Price: 36, Stock: 9, Image: shots[5], Rating: 4.5, Reviews: 64},
 	}
 }
 
 func demoShopProduct() shop.Product { return demoProducts()[0] }
 
-func demoProductCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	added := boolState(root, "added", false)
-	root.Children(func() {
-		if root, _ := shop.ProductCard(c, demoShopProduct(), "USD", added, shop.ProductCardOptions{}); root.Changed() {
-			log("added")
-		}
+// shopPlace is the place of the item with an ID.
+func shopPlace[T any](list []T, picked *ui.Signal[string], id func(T) string) int {
+	return slices.IndexFunc(list, func(it T) bool { return id(it) == picked.Peek() })
+}
+
+func demoProductCard(log func(string)) {
+	added := ui.NewSignal(false)
+	ui.Column().Style(s.Width(320)).Children(func() {
+		shop.ProductCard(demoShopProduct, "USD", added, shop.ProductCardOptions{}).OnChange(func() { log("added") })
 	})
 }
 
-func demoProductGallery(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	selected := intState(root, "selected", 0)
-	s := productShots()
-	root.Children(func() {
-		if shop.ProductGallery(c, []*ui.Bitmap{s[0], s[6], s[7]}, selected, shop.ProductGalleryOptions{}).Changed() {
-			log("selected " + fmt.Sprint(*selected))
-		}
-	})
-}
-
-func demoProductPrice(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(320).Children(func() { shop.ProductPrice(c, 89, 119, "USD", shop.ProductPriceOptions{}) })
-}
-
-func demoSaleBadge(c *ui.Context, log func(string)) {
-	ui.Row(c).Width(320).Gap(12).Children(func() {
-		for _, off := range []int{10, 25, 40} {
-			c.Key(off)
-			shop.SaleBadge(c, off, shop.SaleBadgeOptions{})
-		}
-	})
-}
-
-func demoAddToCart(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Width(420).Gap(12).AlignItems(ui.Center)
-	added := boolState(root, "added", false)
-	p := demoShopProduct()
-	root.Children(func() {
-		ui.Image(c, p.Image).Size(56, 56).Fit(ui.Cover).Radius(8)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, p.Name).Bold()
-			typography.Money(c, p.Price, "USD")
+func demoProductGallery(log func(string)) {
+	shots, selected := productShots(), ui.NewSignal("front")
+	images := []shop.ProductImage{{ID: "front", Image: shots[0]}, {ID: "side", Image: shots[6]}, {ID: "back", Image: shots[7]}}
+	ui.Column().Style(s.Width(360)).Children(func() {
+		shop.ProductGallery(images, selected, shop.ProductGalleryOptions{}).OnChange(func() {
+			log(fmt.Sprintf("selected %d", shopPlace(images, selected, func(it shop.ProductImage) string { return it.ID })))
 		})
-		if shop.AddToCart(c, "Add Arc desk lamp", added, shop.AddToCartOptions{}).Changed() {
-			log("added")
+	})
+}
+
+func demoProductPrice(log func(string)) {
+	ui.Column().Style(s.Width(320)).Children(func() { shop.ProductPrice(89, 119, "USD", shop.ProductPriceOptions{}) })
+}
+
+func demoSaleBadge(log func(string)) {
+	ui.Row().Style(s.Width(320), s.Gap(12)).Children(func() {
+		for _, off := range []int{10, 25, 40} {
+			shop.SaleBadge(off, shop.SaleBadgeOptions{})
 		}
 	})
 }
 
-func demoCartIcon(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Width(320).Gap(16).AlignItems(ui.Center)
-	count := intState(root, "count", 3)
-	root.Children(func() {
-		shop.CartIcon(c, *count, shop.CartIconOptions{})
-		if button.Outline(c, "Add item").Clicked() {
-			*count++
-			log(fmt.Sprintf("count %d", *count))
-		}
+func demoAddToCart(log func(string)) {
+	p := demoShopProduct()
+	ui.Row().Style(s.Width(420), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Image(p.Image).Fit(ui.Cover).Style(s.Size(56, 56), s.Radius(8))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(p.Name).Style(s.FontWeight(s.Bold))
+			typography.Money(p.Price, "USD")
+		})
+		shop.AddToCart("Add Arc desk lamp", func() { log("added") }, shop.AddToCartOptions{})
 	})
 }
 
-func demoCartDrawer(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	checkout := boolState(root, "checkout", false)
-	p := demoProducts()
-	items := []shop.CartItem{{Product: p[0], Quantity: 1}, {Product: p[1], Quantity: 2}, {Product: p[5], Quantity: 1}}
-	root.Children(func() {
-		shop.CartDrawer(c, items, "USD", checkout, shop.CartDrawerOptions{})
-		if *checkout {
-			log("checkout")
-			*checkout = false
-		}
+func demoCartIcon(log func(string)) {
+	count := ui.NewSignal(3)
+	ui.Row().Style(s.Width(320), s.Gap(16), s.Align(s.Center)).Children(func() {
+		shop.CartIcon(count.Get, shop.CartIconOptions{})
+		button.Outline("Add item", func() {
+			count.Set(count.Peek() + 1)
+			log(fmt.Sprintf("count %d", count.Peek()))
+		})
 	})
 }
 
-func demoCartRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	item := ui.Local(root, "item", func() shop.CartItem { return shop.CartItem{Product: demoProducts()[1], Quantity: 1} })
-	removed := boolState(root, "removed", false)
-	root.Children(func() {
-		if !*removed {
-			c.Key("cart-row")
-			if shop.CartRow(c, item, "USD", removed, shop.CartRowOptions{}).Changed() {
-				log(fmt.Sprintf("quantity %d removed %v", item.Quantity, *removed))
+func demoCartDrawer(log func(string)) {
+	ui.Column().Style(s.Width(380)).Children(func() {
+		shop.CartDrawer(demoCartItems(), "USD", func() { log("checkout") }, shop.CartDrawerOptions{})
+	})
+}
+
+func demoCartRow(log func(string)) {
+	item, removed := ui.NewSignal(shop.CartItem{Product: demoProducts()[1], Quantity: 1}), ui.NewSignal(false)
+	report := func() { log(fmt.Sprintf("quantity %d removed %v", item.Peek().Quantity, removed.Peek())) }
+	ui.Column().Style(s.Width(420)).Children(func() {
+		ui.Show(removed, func() {
+			button.Outline("Undo remove", func() {
+				removed.Set(false)
+				log("restored")
+			})
+		}, func() {
+			shop.CartRow(item, "USD", func() {
+				removed.Set(true)
+				report()
+			}, shop.CartRowOptions{}).OnChange(report)
+		})
+	})
+}
+
+func demoCheckoutSteps(log func(string)) {
+	current := ui.NewSignal(shop.Shipping)
+	ui.Column().Style(s.Width(480)).Children(func() {
+		shop.CheckoutSteps(current, shop.CheckoutStepsOptions{}).OnChange(func() { log(fmt.Sprintf("step %d", current.Peek())) })
+	})
+}
+
+func demoOrderSummary(log func(string)) {
+	lines := []shop.SummaryLine{{ID: "subtotal", Label: "Subtotal", Amount: 207}, {ID: "sale", Label: "Spring sale", Amount: -31.05},
+		{ID: "shipping", Label: "Shipping"}, {ID: "tax", Label: "Tax", Amount: 14.08}}
+	ui.Column().Style(s.Width(320)).Children(func() { shop.OrderSummary(lines, "USD", shop.OrderSummaryOptions{}) })
+}
+
+func demoCoupon(log func(string)) {
+	code, applied, last := ui.NewSignal("SPRING15"), ui.NewSignal(""), "SPRING15"
+	o := shop.CouponOptions{OnApply: func(bool) { log(fmt.Sprintf("applied %v", applied.Peek() != "")) }}
+	ui.Column().Style(s.Width(360)).Children(func() {
+		shop.Coupon(code, []string{"SPRING15", "WELCOME10"}, applied, o).OnChange(func() {
+			if now := code.Peek(); now != last {
+				last = now
+				log(fmt.Sprintf("code %d chars", utf8.RuneCountInString(now)))
 			}
-			return
-		}
-		if button.Outline(c, "Undo remove").Clicked() {
-			*removed = false
-			log("restored")
-		}
+		})
 	})
 }
 
-func demoCheckoutSteps(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	current := ui.Local(root, "current", func() shop.CheckoutStep { return shop.Shipping })
-	root.Children(func() {
-		if shop.CheckoutSteps(c, current, shop.CheckoutStepsOptions{}).Changed() {
-			log("step " + fmt.Sprint(*current))
-		}
+func demoVariants(log func(string)) {
+	color, size := ui.NewSignal(""), ui.NewSignal("medium")
+	colors := []shop.VariantStock{{ID: "brass", Name: "Brass", Stock: 2, Swatch: s.RGB(196, 150, 80)},
+		{ID: "black", Name: "Matte black", Stock: 8, Swatch: s.RGB(48, 48, 52)}, {ID: "white", Name: "Opal white", Swatch: s.RGB(236, 234, 226)}}
+	sizes := []shop.VariantStock{{ID: "small", Name: "Small", Stock: 4}, {ID: "medium", Name: "Medium", Stock: 12}, {ID: "large", Name: "Large"}}
+	id := func(v shop.VariantStock) string { return v.ID }
+	ui.Column().Style(s.Width(360)).Children(func() {
+		shop.Variants(colors, sizes, color, size, shop.VariantsOptions{}).OnChange(func() {
+			log(fmt.Sprintf("color %d size %d", shopPlace(colors, color, id), shopPlace(sizes, size, id)))
+		})
 	})
 }
 
-func demoOrderSummary(c *ui.Context, log func(string)) {
-	lines := []shop.SummaryLine{{Label: "Subtotal", Amount: 207}, {Label: "Spring sale", Amount: -31.05},
-		{Label: "Shipping", Amount: 0}, {Label: "Tax", Amount: 14.08}}
-	ui.Column(c).Width(320).Children(func() { shop.OrderSummary(c, lines, "USD", shop.OrderSummaryOptions{}) })
-}
-
-func demoCoupon(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	code, applied := textState(root, "code", "SPRING15"), textState(root, "applied", "")
-	root.Children(func() {
-		edit, apply := shop.Coupon(c, code, []string{"SPRING15", "WELCOME10"}, applied, shop.CouponOptions{})
-		switch {
-		case apply.Changed():
-			log("applied " + fmt.Sprint(*applied != ""))
-		case edit.Changed():
-			log(fmt.Sprintf("code %d chars", utf8.RuneCountInString(*code)))
-		}
-	})
-}
-
-func demoVariants(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	color, size := intState(root, "color", -1), intState(root, "size", 1)
-	colors := []shop.VariantStock{{Name: "Brass", Stock: 2, Swatch: ui.RGB(196, 150, 80)},
-		{Name: "Matte black", Stock: 8, Swatch: ui.RGB(48, 48, 52)}, {Name: "Opal white", Stock: 0, Swatch: ui.RGB(236, 234, 226)}}
-	sizes := []shop.VariantStock{{Name: "Small", Stock: 4}, {Name: "Medium", Stock: 12}, {Name: "Large", Stock: 0}}
-	root.Children(func() {
-		if shop.Variants(c, colors, sizes, color, size, shop.VariantsOptions{}).Changed() {
-			log(fmt.Sprintf("color %d size %d", *color, *size))
-		}
-	})
-}
-
-func demoStock(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(320).Gap(10).Children(func() {
+func demoStock(log func(string)) {
+	ui.Column().Style(s.Width(320), s.Gap(10)).Children(func() {
 		for _, n := range []int{24, 3, 0} {
-			c.Key(n)
-			shop.Stock(c, n, shop.StockOptions{})
+			shop.Stock(func() int { return n }, shop.StockOptions{})
 		}
 	})
 }
 
-func demoReviews(c *ui.Context, log func(string)) {
+func demoReviews(log func(string)) {
 	reviews := []shop.Review{
-		{Rating: 5, Author: "Maya Chen", Title: "Perfect reading light", Text: "The arm holds any angle and the warm setting is easy on the eyes.", Helpful: 14},
-		{Rating: 5, Author: "Daniel Okafor", Text: "Heavier than it looks, in a good way. The brass matches my shelf."},
-		{Rating: 4, Author: "Priya Raman", Text: "Lovely light. It sits a little high for a small desk."},
-		{Rating: 2, Author: "Sofia Rossi", Title: "Switch feels cheap", Text: "The switch wobbled after a month."},
+		{ID: "1", Rating: 5, Author: "Maya Chen", Title: "Perfect reading light", Text: "The arm holds any angle and the warm setting is easy on the eyes.", Helpful: 14},
+		{ID: "2", Rating: 5, Author: "Daniel Okafor", Text: "Heavier than it looks, in a good way. The brass matches my shelf."},
+		{ID: "3", Rating: 4, Author: "Priya Raman", Text: "Lovely light. It sits a little high for a small desk."},
+		{ID: "4", Rating: 2, Author: "Sofia Rossi", Title: "Switch feels cheap", Text: "The switch wobbled after a month."},
 	}
-	ui.Column(c).Width(480).Children(func() { shop.Reviews(c, reviews, shop.ReviewsOptions{}) })
+	ui.Column().Style(s.Width(480)).Children(func() { shop.Reviews(reviews, shop.ReviewsOptions{}) })
 }
 
-func demoReviewCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	helpful := boolState(root, "helpful", false)
-	review := shop.Review{Rating: 5, Author: "Maya Chen", Title: "Perfect reading light",
+func demoReviewCard(log func(string)) {
+	helpful := ui.NewSignal(false)
+	review := shop.Review{ID: "1", Rating: 5, Author: "Maya Chen", Title: "Perfect reading light",
 		Text: "The arm holds any angle and the warm setting is easy on the eyes late at night. Worth every cent.", Helpful: 14}
-	root.Children(func() {
-		if shop.ReviewCard(c, review, helpful, shop.ReviewCardOptions{}).Changed() {
-			log("helpful")
-		}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		shop.ReviewCard(func() shop.Review { return review }, helpful, shop.ReviewCardOptions{}).OnChange(func() { log("helpful") })
 	})
 }
 
-func demoWishlist(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380).Gap(8)
-	saved := ui.Local(root, "saved", func() []bool { return []bool{false, true, false} })
+func demoWishlist(log func(string)) {
 	p := demoProducts()
-	root.Children(func() {
+	ui.Column().Style(s.Width(380), s.Gap(8)).Children(func() {
 		for i, product := range []shop.Product{p[0], p[5], p[2]} {
-			c.Key(product.Name)
-			if shop.Wishlist(c, product, "USD", &(*saved)[i], shop.WishlistOptions{}).Changed() {
-				log(fmt.Sprintf("saved %d %v", i, (*saved)[i]))
-			}
+			saved := ui.NewSignal(i == 1)
+			shop.Wishlist(func() shop.Product { return product }, "USD", saved, shop.WishlistOptions{}).OnChange(func() {
+				log(fmt.Sprintf("saved %d %v", i, saved.Peek()))
+			})
 		}
 	})
 }
 
-func demoShopCompare(c *ui.Context, log func(string)) {
-	s := productShots()
+func demoShopCompare(log func(string)) {
+	shots := productShots()
 	products := []shop.Product{demoShopProduct(),
-		{Name: "Matte task lamp", Brand: "Northlight", Price: 69, Stock: 14, Image: s[6], Rating: 4.3, Reviews: 54},
-		{Name: "Opal desk lamp", Brand: "Hale", Price: 99, Stock: 7, Image: s[7], Rating: 4.5, Reviews: 210}}
+		{ID: "task", Name: "Matte task lamp", Brand: "Northlight", Price: 69, Stock: 14, Image: shots[6], Rating: 4.3, Reviews: 54},
+		{ID: "opal", Name: "Opal desk lamp", Brand: "Hale", Price: 99, Stock: 7, Image: shots[7], Rating: 4.5, Reviews: 210}}
 	specs := []shop.CompareSpec{
-		{Name: "Brightness", Values: []string{"450 lm", "380 lm", "520 lm"}},
-		{Name: "Color temp", Values: []string{"2700–4000 K", "3000 K", "2700–6500 K"}},
-		{Name: "Dimmable", Values: []string{"Yes", "No", "Yes"}},
-		{Name: "Material", Values: []string{"Brass", "Steel", "Aluminum"}},
-		{Name: "Warranty", Values: []string{"2 years", "2 years", "2 years"}},
+		{ID: "brightness", Name: "Brightness", Values: []string{"450 lm", "380 lm", "520 lm"}},
+		{ID: "color", Name: "Color temp", Values: []string{"2700–4000 K", "3000 K", "2700–6500 K"}},
+		{ID: "dimmable", Name: "Dimmable", Values: []string{"Yes", "No", "Yes"}},
+		{ID: "material", Name: "Material", Values: []string{"Brass", "Steel", "Aluminum"}},
+		{ID: "warranty", Name: "Warranty", Values: []string{"2 years", "2 years", "2 years"}},
 	}
-	ui.Column(c).Width(520).Children(func() { shop.Compare(c, products, specs, "USD") })
+	ui.Column().Style(s.Width(520)).Children(func() { shop.Compare(products, specs, "USD") })
 }
 
-func demoCategories(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	selected := intState(root, "selected", 0)
-	s := productShots()
-	categories := []shop.Category{{Name: "Lighting", Image: s[0], Count: 124}, {Name: "Tableware", Image: s[1], Count: 86},
-		{Name: "Ceiling", Image: s[2], Count: 42}, {Name: "Desks", Image: s[3], Count: 57},
-		{Name: "Textiles", Image: s[4], Count: 38}, {Name: "Decor", Image: s[5], Count: 73}}
-	root.Children(func() {
-		if shop.Categories(c, categories, selected, shop.CategoriesOptions{}).Changed() {
-			log("selected " + fmt.Sprint(*selected))
-		}
+func demoCategories(log func(string)) {
+	shots, selected := productShots(), ui.NewSignal("lighting")
+	categories := []shop.Category{{ID: "lighting", Name: "Lighting", Image: shots[0], Count: 124}, {ID: "tableware", Name: "Tableware", Image: shots[1], Count: 86},
+		{ID: "ceiling", Name: "Ceiling", Image: shots[2], Count: 42}, {ID: "desks", Name: "Desks", Image: shots[3], Count: 57},
+		{ID: "textiles", Name: "Textiles", Image: shots[4], Count: 38}, {ID: "decor", Name: "Decor", Image: shots[5], Count: 73}}
+	ui.Column().Style(s.Width(480)).Children(func() {
+		shop.Categories(categories, selected, shop.CategoriesOptions{}).OnChange(func() {
+			log(fmt.Sprintf("selected %d", shopPlace(categories, selected, func(it shop.Category) string { return it.ID })))
+		})
 	})
 }
 
-func demoShopFilters(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	low, high := numberState(root, "low", 40), numberState(root, "high", 320)
-	rating := intState(root, "rating", 4)
-	chosen := ui.Local(root, "chosen", func() []bool { return []bool{true, false, false, false} })
+func demoShopFilters(log func(string)) {
+	low, high, rating := ui.NewSignal(40.0), ui.NewSignal(320.0), ui.NewSignal(4)
+	chosen := ui.NewSignalFunc([]string{"Lumen & Co"}, nil)
 	brands := []string{"Lumen & Co", "Kiln Studio", "Fold", "Grain"}
-	root.Children(func() {
-		o := shop.ShopFiltersOptions{Max: 500, Step: 5}
-		if shop.ShopFilters(c, low, high, brands, chosen, rating, o).Changed() {
-			n := 0
-			for _, on := range *chosen {
-				if on {
-					n++
-				}
-			}
-			log(fmt.Sprintf("rating %d brands %d", *rating, n))
-		}
+	ui.Column().Style(s.Width(320)).Children(func() {
+		shop.ShopFilters(low, high, brands, chosen, rating, shop.ShopFiltersOptions{Max: 500, Step: 5}).OnChange(func() {
+			log(fmt.Sprintf("rating %d brands %d", rating.Peek(), len(chosen.Peek())))
+		})
 	})
 }
 
-func demoSortBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	sort := textState(root, "sort", "Featured")
+func demoSortBar(log func(string)) {
+	sort := ui.NewSignal("Featured")
 	choices := []string{"Featured", "Price: low to high", "Price: high to low", "Top rated", "Newest"}
-	root.Children(func() {
-		if shop.SortBar(c, 128, sort, choices, shop.SortBarOptions{}).Changed() {
-			log("sort " + *sort)
-		}
+	ui.Column().Style(s.Width(480)).Children(func() {
+		shop.SortBar(func() int { return 128 }, sort, choices, shop.SortBarOptions{}).OnChange(func() { log("sort " + sort.Peek()) })
 	})
 }

@@ -2,68 +2,76 @@ package agent
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // StreamCodeOptions name the copy button.
 type StreamCodeOptions struct {
 	Copy string
+	// OnCopy runs once the code is on the clipboard.
+	OnCopy func()
 }
 
+var (
+	codeLook = s.Of(filled, bordered, s.Background(s.Palette.Surface), s.Overflow(s.Clip))
+	codeHead = s.Of(across, s.Gap(8), s.Padding(4, 4, 4, 12))
+	codeBody = s.Of(s.Overflow(s.Scroll), s.MaxHeight(320), s.Padding(8, 12))
+)
+
 // StreamCode is a code block filling as it streams.
-func StreamCode(c *ui.Context, lang, code string, done bool, o StreamCodeOptions) (root, copy ui.Element) {
-	if lang == "" || code == "" {
-		panic(fmt.Sprintf("agent: StreamCode %q needs a language and code", lang))
+func StreamCode[T ui.StringValue, D ui.BoolValue](lang string, code T, done D, o StreamCodeOptions) ui.Element {
+	bad := fmt.Sprintf("agent: StreamCode %q needs a language and code", lang)
+	if lang == "" || kit.IsNil(code) {
+		panic(bad)
 	}
+	need(fmt.Sprintf("StreamCode %q", lang), "done", done)
 	def(&o.Copy, "Copy")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Radius(t.Radius).Background(t.Surface).Border(1, t.Border).Clip().Role(ui.RoleGroup).Label(lang)
-	shown := code
-	streaming := !done && !c.Preferences().ReduceMotion
-	if streaming {
-		since := ui.Local(root, "since", func() time.Time { return c.Now() })
-		const step = 60 * time.Millisecond
-		n := int(c.Now().Sub(*since) / step)
-		shown = prefixLines(code, n)
-		if len(shown) < len(code) {
-			c.After(step)
-		} else {
-			c.After(time.Second)
-		}
-	}
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(3)).
-			Background(t.SurfaceHover).Children(func() {
-			ui.Icon(c, icon.Must("file-code")).Size(16, 16).TextColor(t.TextMuted)
-			kit.Muted(c, lang).FontSize(t.Rem(0.75)).Bold().Grow(1).SingleLine()
-			copy = button.CopyButton(c, o.Copy, code).Disabled(streaming && len(shown) < len(code))
+	whole := filledText(str(code), bad)
+	now := reveal(whole.Get, flag(done), 60*time.Millisecond, prefixLines)
+	lines := ui.NewMemoFunc(func() []string { return strings.Split(strings.TrimSuffix(now.shown.Get(), "\n"), "\n") }, nil)
+	root := ui.Column().Style(codeLook, rounded()).Role(ui.RoleGroup).Label(lang)
+	return root.Children(func() {
+		ui.Row().BaseStyle(codeHead).Style(filled, s.Background(s.Palette.SurfaceHover)).Children(func() {
+			glyph("file-code").Style(muted)
+			note(lang, 0.75).Style(bold, restLine)
+			button.CopyButton(o.Copy, whole, button.CopyButtonOptions{OnCopy: func() {
+				kit.Log("StreamCode", "copied", "lines", strings.Count(strings.TrimSuffix(whole.Peek(), "\n"), "\n")+1)
+				if o.OnCopy != nil {
+					o.OnCopy()
+				}
+			}}).Disabled(now.behind)
 		})
-		lines := strings.Split(strings.TrimSuffix(shown, "\n"), "\n")
-		ui.Scroll(c).FillWidth().MaxHeight(t.Space(80)).Padding(t.Space(2), t.Space(3)).Children(func() {
-			for i, l := range lines {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3))
-				kit.Arrive(row, ui.Pose{X: -t.Space(1), Fade: 1}, 0).Children(func() {
-					kit.Numeric(c, strconv.Itoa(i+1)).Font("monospace").FontSize(t.Rem(0.75)).TextColor(t.TextMuted).Width(t.Space(5)).Shrink(0)
-					ui.Text(c, strings.ReplaceAll(l, "	", "    ")).Font("monospace").FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).Wrap()
-					if streaming && i == len(lines)-1 {
-						caret := ui.Box(c).Width(t.Space(0.5)).Height(t.Rem(0.9)).Shrink(0).Background(t.Accent)
-						ph := float64(caret.Loop("blink", time.Second, ui.Linear))
-						caret.Opacity(unit(ph < 0.6))
-					}
-				})
-			}
+		// The keyboard scrolls it; nothing inside takes focus.
+		view := ui.ScrollView().BaseStyle(codeBody).Style(filled, rounded()).Focusable().FocusRingOffset(-2).Label(lang)
+		view.Children(func() {
+			ui.For(func() []int {
+				places := make([]int, len(lines.Get()))
+				for i := range places {
+					places[i] = i
+				}
+				return places
+			}, func(i int) int { return i }, func(i int) { codeLine(lines, i, now.streaming) })
 		})
 	})
-	if copy.Clicked() {
-		kit.Log("StreamCode", "copied", "lines", strings.Count(strings.TrimSuffix(code, "\n"), "\n")+1)
-	}
-	return root, copy
+}
+
+// codeLine is a numbered line; the last has a caret.
+func codeLine(lines *ui.Memo[[]string], i int, streaming *ui.Memo[bool]) {
+	row := ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Gap(12)).Style(filled, kept)
+	kit.Arrive(row, kit.From{X: -4, Fade: 1}, 0).Children(func() {
+		lineNumber(i + 1)
+		ui.Text(func() string {
+			if all := lines.Get(); i < len(all) {
+				return strings.ReplaceAll(all[i], "\t", "    ")
+			}
+			return ""
+		}).Style(mono, rem(0.8), flexible)
+		ui.Show(func() bool { return streaming.Get() && i == len(lines.Get())-1 }, func() { caret(0.9, s.Palette.Accent) })
+	})
 }

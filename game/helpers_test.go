@@ -1,93 +1,94 @@
 package game
 
 import (
-	"fmt"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// start shows view padded, without waiting for its arrival.
+func start(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	return uitest.Open(t, uitest.Padded(view), width, height)
 }
 
-func settles(t *testing.T, tt *ui.Tester) {
+// open shows view padded, once its arrival is over.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
 	t.Helper()
-	tt.Advance(2 * time.Second)
+	tt := start(t, view, width, height)
+	uitest.Settles(t, tt, "arrival")
+	return tt
 }
 
-func click(t *testing.T, tt *ui.Tester, name string) {
+// list is a caller's list; every Set wakes its readers.
+func list[T any](items ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(items, nil) }
+
+func moving(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
+
+// shows checks for texts shown exactly so.
+func shows(t *testing.T, tt *ui.Tester, texts ...string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
+	for _, s := range texts {
+		if !tt.HasExactText(s) {
+			t.Errorf("missing %q: %q", s, tt.Texts())
+		}
 	}
+}
+
+// lacks checks that no text reads exactly so.
+func lacks(t *testing.T, tt *ui.Tester, texts ...string) {
+	t.Helper()
+	for _, s := range texts {
+		if tt.HasExactText(s) {
+			t.Errorf("still shows %q: %q", s, tt.Texts())
+		}
+	}
+}
+
+// panics checks the whole message as view is first built.
+func panics(t *testing.T, want string, view func()) {
+	t.Helper()
+	uitest.Panics(t, want, func() { ui.Render(view, 600, 600, 1) })
+}
+
+// tryClick clicks what may be disabled or gone.
+func tryClick(tt *ui.Tester, name string) {
+	_ = tt.Click(name)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Error)
-	}
-	return sound.Recent()
-}
-
-// heard lists cues played since baseline.
+// heard lists cues played since before, a Baseline.
 func heard(before []sound.Cue) []sound.Cue {
-	after := sound.Recent()
-	if len(before) != 32 || slices.Equal(before, after) {
-		return nil
+	after, n := sound.Recent(), 0
+	for !slices.Equal(before[n:], after[:len(after)-n]) {
+		n++
 	}
-	i := 0
-	for i < len(after) && after[i] == sound.Error {
-		i++
-	}
-	return after[i:]
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	if got := heard(before); !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
-}
-
-func exact(tt *ui.Tester, s string) bool { return slices.Contains(tt.Texts(), s) }
-
-func panics(t *testing.T, want string, view func(c *ui.Context)) {
-	t.Helper()
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
-			t.Errorf("panic %v, want %q", r, want)
-		}
-	}()
-	ui.Render(view, 600, 600, 1)
+	return after[len(after)-n:]
 }
 
 // swapUnderPress presses name, reorders, then releases there.
 func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
 	t.Helper()
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("%q missing: %q", name, tt.Texts())
-	}
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	at := uitest.Find(t, tt, name).Center()
+	tt.PressButton(at, 0, 1)
 	reorder()
 	tt.Frame()
-	tt.Release(x, y)
+	tt.ReleaseButton(at, 0)
 	tt.Frame()
 }
 
-func drag(tt *ui.Tester, from, to ui.Rect) {
-	tt.Press(from.X+from.W/2, from.Y+from.H/2)
-	tt.Move(to.X+to.W/2, to.Y+to.H/2)
-	tt.Release(to.X+to.W/2, to.Y+to.H/2)
-	tt.Frame()
+// swapped sets l to its first two items exchanged.
+func swapped[T any](l *ui.Signal[[]T]) {
+	all := slices.Clone(l.Peek())
+	all[0], all[1] = all[1], all[0]
+	l.Set(all)
 }
 
 // fixed is a Rand that always answers n.
 func fixed(n int) func(int) int { return func(int) int { return n } }
+
+const flipTime = 100 * time.Millisecond

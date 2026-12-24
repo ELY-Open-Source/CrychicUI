@@ -4,53 +4,59 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SummaryLine is one order amount; negative ones are discounts.
 type SummaryLine struct {
-	Label  string
-	Amount float64
+	ID, Label string
+	Amount    float64
 }
 
 // OrderSummaryOptions word the summary.
 type OrderSummaryOptions struct{ Title, Total string }
 
 // OrderSummary shows lines, green discounts and a rolling total.
-func OrderSummary(c *ui.Context, lines []SummaryLine, currency string, o OrderSummaryOptions) ui.Element {
-	if len(lines) == 0 || currency == "" {
-		panic("shop: OrderSummary needs lines and a currency")
-	}
-	total := 0.0
-	for _, line := range lines {
-		if line.Label == "" || !finite(line.Amount) {
-			panic(fmt.Sprintf("shop: OrderSummary line %q needs a label and a finite amount", line.Label))
-		}
-		total += line.Amount
+func OrderSummary[V ui.ListValue[SummaryLine]](lines V, currency string, o OrderSummaryOptions) ui.Element {
+	const text = "shop: OrderSummary needs lines and a currency"
+	read := kit.List[SummaryLine](lines)
+	if read == nil || currency == "" {
+		panic(text)
 	}
 	def(&o.Title, "Order summary")
 	def(&o.Total, "Total")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(o.Title)
-	root.Children(func() {
-		kit.CardHead(c, "receipt", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			for i, line := range lines {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().AlignItems(ui.Center)
-				kit.Stagger(c, root, row, i).Children(func() {
-					ui.Text(c, line.Label).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-					amount := signedMoney(c, line.Amount, currency).FontSize(t.Rem(0.85)).ContentTransition(ui.ContentTransition{Numeric: true})
-					if line.Amount < 0 {
-						amount.TextColor(t.Success)
-					}
-				})
+	list := listed(read, func(l SummaryLine) string { return l.ID }, fmt.Sprintf("shop: OrderSummary %q", o.Title), func(all []SummaryLine) {
+		if len(all) == 0 {
+			panic(text)
+		}
+		for _, l := range all {
+			if l.Label == "" || !finite(l.Amount) {
+				panic(fmt.Sprintf("shop: OrderSummary line %q needs a label and a finite amount", l.Label))
 			}
+		}
+	})
+	return kit.Card().Style(filled).Role(ui.RoleGroup).Label(o.Title).Children(func() {
+		kit.CardHead("receipt", o.Title, nil)
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(_ string, l func() SummaryLine) {
+				stagger(ui.Row().Style(filled)).Children(func() {
+					ui.Text(func() string { return l().Label }).Style(size(0.85), rest, s.SingleLine(true))
+					signedMoney(func() float64 { return l().Amount }, currency).
+						Style(size(0.85), s.When(func() bool { return l().Amount < 0 }, s.TextColor(s.Palette.Success)))
+				})
+			})
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(t.Space(3)).Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Text(c, o.Total).Bold().Grow(1)
-			signedMoney(c, total, currency).Bold().FontSize(t.Rem(1.2)).ContentTransition(ui.ContentTransition{Numeric: true})
+		ui.Row().BaseStyle(row, s.Padding(12)).Style(filled, above, s.Background(s.Palette.Surface)).Children(func() {
+			ui.Text(o.Total).Style(bold, s.Grow(1))
+			signedMoney(func() float64 {
+				var v float64
+				for _, l := range list.all.Get() {
+					v += l.Amount
+				}
+				return v
+			}, currency).Style(bold, size(1.2))
 		})
 	})
-	return root
 }

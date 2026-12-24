@@ -2,10 +2,12 @@ package devtools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,94 +21,136 @@ type Node struct {
 // InspectorOptions word the panel; Label takes tag and ID.
 type InspectorOptions struct{ Title, Label, Props, Pick, None string }
 
+// elements is a tree by ID; ids run top down.
+type elements struct {
+	ids   []string
+	nodes map[string]Node
+	depth map[string]int
+}
+
 // Inspector shows an element tree and props; cue Select.
-func Inspector(c *ui.Context, root Node, selected *string, o InspectorOptions) ui.Element {
+func Inspector(root func() Node, selected *ui.Signal[string], o InspectorOptions) ui.Element {
 	def(&o.Title, "Inspector")
 	if selected == nil {
 		panic(fmt.Sprintf("devtools: Inspector %q needs a selection", o.Title))
 	}
-	type row struct {
-		n     Node
-		depth int
-	}
-	var rows []row
-	var walk func(n Node, depth int)
-	walk = func(n Node, depth int) {
-		if strings.TrimSpace(n.Tag) == "" {
-			panic(fmt.Sprintf("devtools: Inspector %q node %q needs a tag", o.Title, n.ID))
+	read := orZero(root)
+	now := checked(func() elements {
+		v := elements{nodes: map[string]Node{}, depth: map[string]int{}}
+		var walk func(n Node, depth int)
+		walk = func(n Node, depth int) {
+			if strings.TrimSpace(n.Tag) == "" {
+				panic(fmt.Sprintf("devtools: Inspector %q node %q needs a tag", o.Title, n.ID))
+			}
+			v.ids, v.nodes[n.ID], v.depth[n.ID] = append(v.ids, n.ID), n, depth
+			for _, k := range n.Children {
+				walk(k, depth+1)
+			}
 		}
-		rows = append(rows, row{n, depth})
-		for _, k := range n.Children {
-			walk(k, depth+1)
-		}
-	}
-	walk(root, 0)
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = r.n.ID
-	}
-	unique("Inspector", ids)
+		walk(read(), 0)
+		unique("Inspector", v.ids)
+		return v
+	})
 	def(&o.Label, "%s %s")
 	def(&o.Props, "Props")
 	def(&o.Pick, "Pick an element to see its props")
 	def(&o.None, "No props")
-	t := c.Theme()
-	box := card(c).Role(ui.RoleTree)
-	box.Children(func() {
-		kit.CardHead(c, "code-xml", o.Title, func() { kit.Chip(c, fmt.Sprint(len(rows)), t.Accent) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, r := range rows {
-				on := *selected == r.n.ID
-				c.Key(r.n.ID)
-				b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Label, r.n.Tag, r.n.ID)).FillWidth().
-					Padding(t.Space(1), t.Space(2), t.Space(1), t.Space(2)+t.Space(4)*float32(r.depth)).Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.RichText(c, ui.Span{Text: "<", Color: t.TextMuted}, ui.Span{Text: r.n.Tag, Color: t.Accent, Weight: 700},
-							ui.Span{Text: ">", Color: t.TextMuted}).Font("monospace").FontSize(t.Rem(0.78)).Shrink(0).MaxWidth(t.Space(36)).SingleLine()
-						if len(r.n.Props) > 0 {
-							p := r.n.Props[0]
-							kit.Muted(c, p.Key+"="+p.Value).Font("monospace").FontSize(t.Rem(0.7)).Grow(1).MinWidth(0).SingleLine()
-						}
-					})
-				})
-				if b.Clicked() && !on {
-					*selected = r.n.ID
-					box.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("Inspector", "selected", "index", i, "depth", r.depth)
-				}
-			}
+	box := card(ui.RoleGroup)
+	pick := func(id string) {
+		if _, ok := now.Peek().nodes[id]; !ok || id == selected.Peek() {
+			return
+		}
+		selected.Set(id)
+		box.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("Inspector", "selected", "index", slices.Index(now.Peek().ids, id), "depth", now.Peek().depth[id])
+	}
+	return box.Children(func() {
+		kit.CardHead("code-xml", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get().ids)) }, s.Palette.Accent)
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2.5), t.Space(3)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			kit.Muted(c, o.Props).FontSize(t.Rem(0.7)).Bold()
-			picked := -1
-			for i, r := range rows {
-				if r.n.ID == *selected {
-					picked = i
-				}
+		ui.Column().BaseStyle(s.Padding(6)).Style(filled).Children(func() { elementTree(now, selected, pick, o) })
+		elementProps(func(id string) (Node, bool) { n, ok := now.Get().nodes[id]; return n, ok }, selected, o)
+	})
+}
+
+// elementTree is the whole tree, always open.
+func elementTree(now *ui.Memo[elements], selected *ui.Signal[string], pick func(string), o InspectorOptions) {
+	open, at, arrive := ui.NewSet(now.Peek().ids...), ui.NewSignal(selected.Peek()), kit.Stagger()
+	ui.WatchFunc(func() []string { return now.Get().ids }, func(ids, _ []string) { open.Replace(ids...) }, nil)
+	t := ui.TreeBase(func() []string { return now.Get().ids[:1] }, func(id string) string { return id },
+		func(id string) (kids []string) {
+			for _, k := range now.Get().nodes[id].Children {
+				kids = append(kids, k.ID)
 			}
-			if picked < 0 {
-				kit.Muted(c, o.Pick).FontSize(t.Rem(0.75)).Wrap()
+			return kids
+		}, func(id string, h ui.TreeRow) {
+			last := now.Peek().nodes[id]
+			n := func() Node {
+				if v, ok := now.Get().nodes[id]; ok {
+					last = v
+				}
+				return last
+			}
+			tint := s.Background(s.Palette.Accent.Alpha(0.1))
+			row := hoverRow(across, s.Gap(6), s.Padding(4, 8, 4, 8+16*float32(h.Depth())))
+			row.Style(s.When(func() bool { return selected.Get() == id }, tint, s.Hover(tint)))
+			arrive(kit.Press(row)).Label(func() string { return fmt.Sprintf(o.Label, n().Tag, id) }).OnClick(func() { pick(id) }).Children(func() { elementWords(n) })
+		})
+	t.Expanded(open).Select(at).RowLabel(func(id string) string { return fmt.Sprintf(o.Label, now.Peek().nodes[id].Tag, id) })
+	t.Label(o.Title).Style(filled).OnKey(func(k ui.KeyEvent) bool {
+		switch {
+		case k.Key == ui.KeyLeft || k.Key == ui.KeyRight:
+			return true // nothing folds here
+		case k.Mods != 0 || k.Key != ui.KeyEnter && k.Key != ui.KeySpace:
+			return false
+		}
+		pick(at.Peek())
+		return true
+	})
+}
+
+// elementWords is a tag with its first prop.
+func elementWords(n func() Node) {
+	ui.Spans(func() []ui.Span {
+		return []ui.Span{{Text: "<", Style: muted}, {Text: n().Tag, Style: s.Of(bold, s.TextColor(s.Palette.Accent))}, {Text: ">", Style: muted}}
+	}).BaseStyle(s.MaxWidth(144)).Style(mono, rem(0.78), kept, s.SingleLine(true))
+	first := func() string {
+		if len(n().Props) == 0 {
+			return ""
+		}
+		return n().Props[0].Key + "=" + n().Props[0].Value
+	}
+	given(first, func() { kit.Muted(first).Style(mono, rem(0.7), restLine) })
+}
+
+// elementProps lists the props of the pick.
+func elementProps(find func(id string) (Node, bool), selected *ui.Signal[string], o InspectorOptions) {
+	ui.Column().BaseStyle(s.Gap(4), s.Padding(10, 12)).Style(overRule).Children(func() {
+		kit.Muted(o.Props).Style(rem(0.7), bold)
+		ui.DynamicOn(func() string {
+			if _, ok := find(selected.Get()); ok {
+				return selected.Get()
+			}
+			return ""
+		}, func(id string) {
+			if id == "" {
+				kit.Muted(o.Pick).Style(rem(0.75))
 				return
 			}
-			n := rows[picked].n
-			c.Key(n.ID)
-			panel := ui.Column(c).FillWidth().Gap(t.Space(1))
-			kit.Arrive(panel, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() {
-				if len(n.Props) == 0 {
-					kit.Muted(c, o.None).FontSize(t.Rem(0.75))
-				}
-				for _, p := range n.Props {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-						kit.Muted(c, p.Key).Font("monospace").FontSize(t.Rem(0.72)).Width(t.Space(24)).Shrink(0).SingleLine()
-						ui.Text(c, p.Value).Font("monospace").FontSize(t.Rem(0.72)).TextColor(valueInk(t, p.Value)).Grow(1).MinWidth(0).Wrap()
+			props := func() []Attr { n, _ := find(id); return n.Props }
+			panel := ui.Column().BaseStyle(s.Gap(4)).Style(filled)
+			kit.Arrive(panel, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+				ui.Show(func() bool { return len(props()) == 0 }, func() { kit.Muted(o.None).Style(rem(0.75)) })
+				places(func() int { return len(props()) }, func(i int) {
+					value := func() string { return nth(props(), i).Value }
+					ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8)).Style(filled).Children(func() {
+						kit.Muted(func() string { return nth(props(), i).Key }).BaseStyle(s.Width(96)).
+							Style(mono, rem(0.72), kept, s.SingleLine(true))
+						ui.Text(value).Style(mono, rem(0.72), flexible, s.TextColor(func() s.Color { return valueInk(value()) }))
 					})
-				}
+				})
 			})
 		})
 	})
-	return box
 }

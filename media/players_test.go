@@ -2,369 +2,334 @@ package media
 
 import (
 	"bytes"
-	"image/color"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
-func rgba(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
-
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Children(func() { view(c) }) }
-}
+func still(d time.Duration) func() time.Duration { return func() time.Duration { return d } }
 
 func TestSeekBar(t *testing.T) {
-	pos := 30 * time.Second
-	var acc ui.Color
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		acc = c.Theme().Accent
-		SeekBar(c, "Seek", &pos, time.Minute, 2*time.Minute, SeekBarOptions{})
+	pos := ui.NewSignal(30 * time.Second)
+	tt := uitest.Open(t, uitest.Padded(func() {
+		SeekBar("Seek", pos, still(time.Minute), 2*time.Minute, SeekBarOptions{})
 	}), 420, 200)
-	settles(t, tt, "seek bar")
-	r := find(t, tt, "Seek")
-	if !slices.Contains(tt.Texts(), "0:30") || !slices.Contains(tt.Texts(), "2:00") {
+	uitest.Rests(t, tt, "seek bar")
+	r := uitest.Find(t, tt, "Seek")
+	if !shows(tt, "0:30") || !shows(tt, "2:00") {
 		t.Errorf("times %q", tt.Texts())
 	}
-	if !at(tt, r.X+r.W*0.12, r.Y+r.H/2, rgba(acc)) || at(tt, r.X+r.W*0.6, r.Y+r.H/2, rgba(acc)) {
+	if !at(tt, r.X+r.W*0.12, r.Y+r.H/2, accent()) || at(tt, r.X+r.W*0.6, r.Y+r.H/2, accent()) {
 		t.Error("played part should end near a quarter")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if pos != 35*time.Second || !slices.Contains(tt.Texts(), "0:35") {
-		t.Errorf("pos %v after Right, want 35s", pos)
+	if pos.Peek() != 35*time.Second || !shows(tt, "0:35") {
+		t.Errorf("pos %v after Right, want 35s", pos.Peek())
 	}
-	tt.Press(r.X+r.W*0.75, r.Y+r.H/2)
+	p := ui.Point{X: r.X + r.W*0.75, Y: r.Y + r.H/2}
+	tt.Press(p, 0)
 	tt.Frame()
-	tt.Release(r.X+r.W*0.75, r.Y+r.H/2)
+	tt.Release(p)
 	tt.Frame()
-	if d := pos - 90*time.Second; d < -6*time.Second || d > 6*time.Second {
-		t.Errorf("pos %v after a press at three quarters", pos)
+	if d := pos.Peek() - 90*time.Second; d < -6*time.Second || d > 6*time.Second {
+		t.Errorf("pos %v after a press at three quarters", pos.Peek())
 	}
-	cues(t, before, sound.Tick, sound.Tick)
-	panics(t, "pos past total", func() {
-		p := 3 * time.Minute
-		render(func(c *ui.Context) { SeekBar(c, "x", &p, 0, time.Minute, SeekBarOptions{}) })
-	})
-	panics(t, "no total", func() {
-		p := time.Duration(0)
-		render(func(c *ui.Context) { SeekBar(c, "x", &p, 0, 0, SeekBarOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	bad := `media: SeekBar "x" needs a total above 0 with pos and buffered within it`
+	rejects(t, bad, func() { SeekBar("x", ui.NewSignal(3*time.Minute), still(0), time.Minute, SeekBarOptions{}) })
+	rejects(t, bad, func() { SeekBar("x", ui.NewSignal(time.Duration(0)), still(0), 0, SeekBarOptions{}) })
 }
 
 func TestAudioPlayer(t *testing.T) {
 	clip := Clip{Notes: []float64{440, 0, 523.25}, Beat: 500 * time.Millisecond}
-	pos, playing, changed := time.Duration(0), false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if AudioPlayer(c, "Tune", clip, &pos, &playing, AudioPlayerOptions{}).Changed() {
-			changed++
-		}
+	pos, playing, changed := ui.NewSignal(time.Duration(0)), ui.NewSignal(false), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		AudioPlayer("Tune", clip, pos, playing, AudioPlayerOptions{}).OnChange(func() { changed++ })
 	}), 500, 200)
 	tt.Frame()
-	before := baseline()
+	before, start := uitest.Baseline(), tt.Now()
 	click(t, tt, "Play")
-	if !playing {
+	if !playing.Peek() {
 		t.Fatal("Play did not start")
 	}
 	tt.Advance(600 * time.Millisecond)
-	if d := pos - 600*time.Millisecond; d < -40*time.Millisecond || d > 40*time.Millisecond {
-		t.Errorf("pos %v after 600 ms", pos)
+	if d := pos.Peek() - tt.Now().Sub(start); d < -40*time.Millisecond || d > 40*time.Millisecond {
+		t.Errorf("pos %v after %v", pos.Peek(), tt.Now().Sub(start))
 	}
-	cues(t, before, sound.Toggle, sound.Note)
+	uitest.Cues(t, before, sound.Toggle, sound.Note)
 	tt.Advance(500 * time.Millisecond)
-	cues(t, before, sound.Toggle, sound.Note, sound.Note)
+	uitest.Cues(t, before, sound.Toggle, sound.Note, sound.Note)
 	tt.Advance(time.Second)
-	if playing || pos != 1500*time.Millisecond {
-		t.Errorf("playing %v at %v, want stopped at the end", playing, pos)
+	if playing.Peek() || pos.Peek() != 1500*time.Millisecond {
+		t.Errorf("playing %v at %v, want stopped at the end", playing.Peek(), pos.Peek())
 	}
-	settles(t, tt, "player")
-	if changed < 2 {
+	uitest.Rests(t, tt, "player")
+	if changed != 2 {
 		t.Errorf("changed %d times, want play and end", changed)
 	}
-	cues(t, before, sound.Toggle, sound.Note, sound.Note)
-	panics(t, "bad note", func() {
-		p, on := time.Duration(0), false
-		render(func(c *ui.Context) {
-			AudioPlayer(c, "x", Clip{Notes: []float64{5}, Beat: time.Second}, &p, &on, AudioPlayerOptions{})
-		})
+	uitest.Cues(t, before, sound.Toggle, sound.Note, sound.Note)
+	rejects(t, `media: AudioPlayer "x" notes must be 0 or 20–20000 Hz`, func() {
+		AudioPlayer("x", Clip{Notes: []float64{5}, Beat: time.Second}, ui.NewSignal(time.Duration(0)), ui.NewSignal(false), AudioPlayerOptions{})
 	})
-	panics(t, "no beat", func() {
-		p, on := time.Duration(0), false
-		render(func(c *ui.Context) { AudioPlayer(c, "x", Clip{Notes: []float64{440}}, &p, &on, AudioPlayerOptions{}) })
+	rejects(t, `media: AudioPlayer "x" needs a label, notes, a beat and state`, func() {
+		AudioPlayer("x", Clip{Notes: []float64{440}}, ui.NewSignal(time.Duration(0)), ui.NewSignal(false), AudioPlayerOptions{})
 	})
 }
 
 func TestAudioPlayerOutsidePause(t *testing.T) {
 	clip := Clip{Notes: []float64{440, 0, 523.25, 0, 440, 0}, Beat: 500 * time.Millisecond}
-	pos, playing := time.Duration(0), false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		AudioPlayer(c, "Tune", clip, &pos, &playing, AudioPlayerOptions{})
-	}), 500, 200)
+	pos, playing := ui.NewSignal(time.Duration(0)), ui.NewSignal(false)
+	tt := uitest.Open(t, uitest.Padded(func() { AudioPlayer("Tune", clip, pos, playing, AudioPlayerOptions{}) }), 500, 200)
 	tt.Frame()
 	click(t, tt, "Play")
 	tt.Advance(400 * time.Millisecond)
-	playing = false
+	playing.Set(false)
 	tt.Frame()
-	paused := pos
+	paused := pos.Peek()
 	tt.Advance(2 * time.Second)
-	if pos != paused {
-		t.Fatalf("pos moved from %v to %v while paused", paused, pos)
+	if pos.Peek() != paused {
+		t.Fatalf("pos moved from %v to %v while paused", paused, pos.Peek())
 	}
-	playing = true
+	playing.Set(true)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
-	if d := pos - paused - 100*time.Millisecond; d < -40*time.Millisecond || d > 40*time.Millisecond {
-		t.Errorf("pos %v after resuming at %v for 100 ms", pos, paused)
+	if d := pos.Peek() - paused - 100*time.Millisecond; d < -40*time.Millisecond || d > 40*time.Millisecond {
+		t.Errorf("pos %v after resuming at %v for 100 ms", pos.Peek(), paused)
 	}
 }
 
 func TestWaveform(t *testing.T) {
-	var acc ui.Color
 	levels := []float64{1, 1, 1, 1, 1, 1, 1, 1, 1, 1}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		acc = c.Theme().Accent
-		Waveform(c, "Clip", levels, 0.5, WaveformOptions{})
-	}), 420, 200)
+	played := ui.NewSignal(0.5)
+	tt := uitest.Open(t, uitest.Padded(func() { Waveform("Clip", levels, played, WaveformOptions{}) }), 420, 200)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("bars do not grow in")
-	}
-	settles(t, tt, "waveform")
-	r := find(t, tt, "Clip")
-	if !at(tt, r.X+r.W*0.25, r.Y+r.H/2, rgba(acc)) || at(tt, r.X+r.W*0.85, r.Y+r.H/2, rgba(acc)) {
+	uitest.Settles(t, tt, "waveform")
+	r := uitest.Find(t, tt, "Clip")
+	if !at(tt, r.X+r.W*0.25, r.Y+r.H/2, accent()) || at(tt, r.X+r.W*0.85, r.Y+r.H/2, accent()) {
 		t.Error("played half should be accent, the rest not")
 	}
-	panics(t, "level above 1", func() { render(func(c *ui.Context) { Waveform(c, "x", []float64{2}, 0, WaveformOptions{}) }) })
-	panics(t, "played below 0", func() { render(func(c *ui.Context) { Waveform(c, "x", levels, -0.1, WaveformOptions{}) }) })
+	played.Set(1)
+	tt.Frame()
+	uitest.Rests(t, tt, "waveform")
+	if !at(tt, r.X+r.W*0.85, r.Y+r.H/2, accent()) {
+		t.Error("the tint does not follow played")
+	}
+	rejects(t, `media: Waveform "x" levels must be from 0 to 1`, func() { Waveform("x", []float64{2}, 0, WaveformOptions{}) })
+	rejects(t, `media: Waveform "x" needs a label, levels and played from 0 to 1`, func() { Waveform("x", levels, -0.1, WaveformOptions{}) })
 }
 
 func TestSpectrum(t *testing.T) {
-	playing := true
-	tt := ui.NewTester(padded(func(c *ui.Context) { Spectrum(c, "Spec", playing, SpectrumOptions{}) }), 420, 200)
+	playing := ui.NewSignal(true)
+	tt := uitest.Open(t, uitest.Padded(func() { Spectrum("Spec", playing, SpectrumOptions{}) }), 420, 200)
 	tt.Advance(200 * time.Millisecond)
 	a := bytes.Clone(tt.Image().Pix)
 	tt.Advance(300 * time.Millisecond)
-	if bytes.Equal(a, tt.Image().Pix) || !tt.FramePending() {
+	if bytes.Equal(a, tt.Image().Pix) || !stirs(tt) {
 		t.Error("bars do not move while playing")
 	}
-	playing = false
+	playing.Set(false)
 	tt.Frame()
-	settles(t, tt, "stopped spectrum")
-	playing = true
+	uitest.Rests(t, tt, "stopped spectrum")
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	playing.Set(true)
 	tt.Frame()
-	settles(t, tt, "spectrum under reduced motion")
+	uitest.Rests(t, tt, "spectrum under reduced motion")
 }
 
 func TestPlayerControls(t *testing.T) {
-	playing, shuffle, rep := false, false, RepeatOff
+	playing, shuffle, rep := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(RepeatOff)
 	changed, prevs, nexts := 0, 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		root, prev, next := PlayerControls(c, "Player", &playing, &shuffle, &rep, PlayerControlsOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if prev.Clicked() {
-			prevs++
-		}
-		if next.Clicked() {
-			nexts++
-		}
+	tt := uitest.Open(t, func() {
+		PlayerControls("Player", playing, shuffle, rep, PlayerControlsOptions{
+			OnPrevious: func() { prevs++ }, OnNext: func() { nexts++ },
+		}).OnChange(func() { changed++ })
 	}, 500, 200)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Shuffle")
-	if !shuffle {
+	if !shuffle.Peek() {
 		t.Error("Shuffle did not turn on")
 	}
 	for _, want := range []Repeat{RepeatAll, RepeatOne, RepeatOff} {
 		click(t, tt, "Repeat")
-		if rep != want {
-			t.Errorf("repeat %d, want %d", rep, want)
+		if rep.Peek() != want {
+			t.Errorf("repeat %d, want %d", rep.Peek(), want)
 		}
 	}
 	click(t, tt, "Previous")
 	click(t, tt, "Next")
 	click(t, tt, "Play")
-	if !playing || prevs != 1 || nexts != 1 || changed != 5 {
-		t.Errorf("playing %v, prev %d, next %d, changed %d", playing, prevs, nexts, changed)
+	if !playing.Peek() || prevs != 1 || nexts != 1 || changed != 5 {
+		t.Errorf("playing %v, prev %d, next %d, changed %d", playing.Peek(), prevs, nexts, changed)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle)
-	panics(t, "unknown repeat", func() {
-		r := Repeat(7)
-		render(func(c *ui.Context) { PlayerControls(c, "x", &playing, &shuffle, &r, PlayerControlsOptions{}) })
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle)
+	rejects(t, `media: PlayerControls "x" needs a label and play, shuffle and repeat state`, func() {
+		PlayerControls("x", playing, shuffle, ui.NewSignal(Repeat(7)), PlayerControlsOptions{})
 	})
 }
 
 func TestVolume(t *testing.T) {
-	level := 60.0
-	tt := ui.NewTester(padded(func(c *ui.Context) { Volume(c, "Volume", &level, VolumeOptions{}) }), 420, 200)
+	level := ui.NewSignal(60.0)
+	tt := uitest.Open(t, uitest.Padded(func() { Volume("Volume", level, VolumeOptions{}) }), 420, 200)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Mute")
-	if level != 0 {
-		t.Fatalf("level %v after Mute", level)
+	if level.Peek() != 0 {
+		t.Fatalf("level %v after Mute", level.Peek())
 	}
 	click(t, tt, "Unmute")
-	if level != 60 {
-		t.Fatalf("level %v after Unmute, want 60", level)
+	if level.Peek() != 60 {
+		t.Fatalf("level %v after Unmute, want 60", level.Peek())
 	}
 	// The click left focus on the speaker button.
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if level != 61 {
-		t.Errorf("level %v after Right, want 61", level)
+	if level.Peek() != 61 {
+		t.Errorf("level %v after Right, want 61", level.Peek())
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Tick)
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Tick)
 }
 
 func TestPlaylist(t *testing.T) {
-	tracks := []Track{{Title: "First", Artist: "A", Length: 200 * time.Second}, {Title: "Second", Artist: "B", Length: 3 * time.Minute}}
-	playing := -1
-	tt := ui.NewTester(func(c *ui.Context) { Playlist(c, "Queue", tracks, &playing, PlaylistOptions{}) }, 500, 300)
-	settles(t, tt, "playlist")
-	before := baseline()
+	tracks := []Track{{ID: "a", Title: "First", Artist: "A", Length: 200 * time.Second}, {ID: "b", Title: "Second", Artist: "B", Length: 3 * time.Minute}}
+	playing := ui.NewSignal("")
+	tt := uitest.Open(t, func() { Playlist("Queue", tracks, playing, PlaylistOptions{}) }, 500, 300)
+	uitest.Rests(t, tt, "playlist")
+	before := uitest.Baseline()
 	click(t, tt, "Second")
 	click(t, tt, "Second")
-	if playing != 1 {
-		t.Fatalf("playing %d, want 1", playing)
+	if playing.Peek() != "b" {
+		t.Fatalf("playing %q, want b", playing.Peek())
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select)
 	tt.Advance(time.Second)
-	if !tt.FramePending() || slices.Contains(tt.Texts(), "2") || !slices.Contains(tt.Texts(), "1") {
+	if !stirs(tt) || shows(tt, "2") || !shows(tt, "1") {
 		t.Errorf("the playing row should show moving bars for its number: %q", tt.Texts())
 	}
-	panics(t, "no length", func() {
-		p := -1
-		render(func(c *ui.Context) { Playlist(c, "x", []Track{{Title: "a"}}, &p, PlaylistOptions{}) })
+	rejects(t, "media: Playlist tracks need a title and a length", func() {
+		Playlist("x", []Track{{ID: "a", Title: "a"}}, ui.NewSignal(""), PlaylistOptions{})
 	})
 }
 
 func TestNowPlaying(t *testing.T) {
-	track := Track{Title: "Blue Hour", Artist: "Kai", Length: 3 * time.Minute}
-	tt := ui.NewTester(padded(func(c *ui.Context) { NowPlaying(c, track, time.Minute, NowPlayingOptions{}) }), 500, 300)
+	track, pos := Track{Title: "Blue Hour", Artist: "Kai", Length: 3 * time.Minute}, ui.NewSignal(time.Minute)
+	fixed := func() Track { return track }
+	tt := uitest.Open(t, uitest.Padded(func() { NowPlaying(fixed, pos.Get, NowPlayingOptions{}) }), 500, 300)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("NowPlaying does not arrive")
-	}
-	settles(t, tt, "now playing")
-	for _, s := range []string{"Blue Hour", "Kai", "1:00", "3:00"} {
-		if !slices.Contains(tt.Texts(), s) {
-			t.Errorf("%q missing from %q", s, tt.Texts())
+	uitest.Settles(t, tt, "now playing")
+	for _, text := range []string{"Blue Hour", "Kai", "1:00", "3:00"} {
+		if !shows(tt, text) {
+			t.Errorf("%q missing from %q", text, tt.Texts())
 		}
 	}
-	panics(t, "pos past length", func() {
-		render(func(c *ui.Context) { NowPlaying(c, track, 4*time.Minute, NowPlayingOptions{}) })
+	pos.Set(90 * time.Second)
+	tt.Frame()
+	if !shows(tt, "1:30") {
+		t.Errorf("the time does not follow pos: %q", tt.Texts())
+	}
+	rejects(t, `media: NowPlaying "Blue Hour" needs a position within the track`, func() {
+		NowPlaying(fixed, still(4*time.Minute), NowPlayingOptions{})
 	})
 }
 
 func TestMiniBar(t *testing.T) {
-	track := Track{Title: "Blue Hour", Artist: "Kai", Length: 4 * time.Minute}
-	playing, changed := false, 0
-	var acc ui.Color
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		acc = c.Theme().Accent
-		if MiniBar(c, track, &playing, 2*time.Minute, MiniBarOptions{}).Changed() {
-			changed++
-		}
+	track := func() Track { return Track{Title: "Blue Hour", Artist: "Kai", Length: 4 * time.Minute} }
+	playing, changed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		MiniBar(track, playing, still(2*time.Minute), MiniBarOptions{}).OnChange(func() { changed++ })
 	}), 500, 200)
-	settles(t, tt, "mini bar")
-	r := find(t, tt, "Blue Hour")
+	uitest.Rests(t, tt, "mini bar")
+	r := uitest.Find(t, tt, "Blue Hour")
 	y := r.Y + r.H - 2
-	if !at(tt, r.X+r.W*0.25, y, rgba(acc)) || at(tt, r.X+r.W*0.75, y, rgba(acc)) {
+	if !at(tt, r.X+r.W*0.25, y, accent()) || at(tt, r.X+r.W*0.75, y, accent()) {
 		t.Error("progress line should end at half")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Play")
-	if !playing || changed != 1 {
-		t.Errorf("playing %v, changed %d", playing, changed)
+	if !playing.Peek() || changed != 1 {
+		t.Errorf("playing %v, changed %d", playing.Peek(), changed)
 	}
-	cues(t, before, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle)
 }
 
 func TestLyrics(t *testing.T) {
 	var lines []Line
 	for i := range 12 {
-		lines = append(lines, Line{At: time.Duration(i) * 2 * time.Second, Text: "Line " + string(rune('A'+i))})
+		name := string(rune('A' + i))
+		lines = append(lines, Line{name, time.Duration(i) * 2 * time.Second, "Line " + name})
 	}
-	pos := time.Duration(0)
-	tt := ui.NewTester(padded(func(c *ui.Context) { Lyrics(c, "Song", lines, pos, LyricsOptions{}) }), 420, 300)
-	settles(t, tt, "lyrics")
-	view := find(t, tt, "Song")
+	pos := ui.NewSignal(time.Duration(0))
+	tt := uitest.Open(t, uitest.Padded(func() { Lyrics("Song", lines, pos.Get, LyricsOptions{}) }), 420, 300)
+	uitest.Rests(t, tt, "lyrics")
+	view := uitest.Find(t, tt, "Song")
 	if r, ok := tt.Find("Line L"); ok && r.Y+r.H > view.Y && r.Y < view.Y+view.H && r.H > 1 {
 		t.Fatalf("last line visible at the start: %v in %v", r, view)
 	}
-	pos = 23 * time.Second
+	pos.Set(23 * time.Second)
 	tt.Frame()
-	settles(t, tt, "lyrics")
-	if r := find(t, tt, "Line L"); r.Y < view.Y || r.Y+r.H > view.Y+view.H+1 {
+	uitest.Rests(t, tt, "lyrics")
+	if r := uitest.Find(t, tt, "Line L"); r.Y < view.Y || r.Y+r.H > view.Y+view.H+1 {
 		t.Errorf("lit line %v not scrolled into %v", r, view)
 	}
-	panics(t, "falling times", func() {
-		render(func(c *ui.Context) {
-			Lyrics(c, "x", []Line{{At: time.Second, Text: "a"}, {At: 0, Text: "b"}}, 0, LyricsOptions{})
-		})
+	rejects(t, `media: Lyrics "x" lines need text and rising times`, func() {
+		Lyrics("x", []Line{{"a", time.Second, "a"}, {"b", 0, "b"}}, still(0), LyricsOptions{})
 	})
 }
 
 func TestPodcastCard(t *testing.T) {
 	ep := Track{Title: "Episode 9", Artist: "Night Talk", Length: 41*time.Minute + 40*time.Second}
-	playing := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		PodcastCard(c, ep, &playing, PodcastCardOptions{Minutes: "%d Min."})
-	}), 500, 300)
-	settles(t, tt, "podcast card")
-	if !slices.Contains(tt.Texts(), "42 Min.") {
+	playing := ui.NewSignal(false)
+	tt := uitest.Open(t, uitest.Padded(func() { PodcastCard(ep, playing, PodcastCardOptions{Minutes: "%d Min."}) }), 500, 300)
+	uitest.Rests(t, tt, "podcast card")
+	if !shows(tt, "42 Min.") {
 		t.Errorf("length missing from %q", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Play")
-	if !playing {
+	if !playing.Peek() {
 		t.Error("Play did not start")
 	}
-	cues(t, before, sound.Toggle)
+	uitest.Cues(t, before, sound.Toggle)
 }
 
 func TestRecorder(t *testing.T) {
-	state, changed := Idle, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Recorder(c, "Memo", &state, 0.6, RecorderOptions{}).Changed() {
-			changed++
-		}
+	state, changed := ui.NewSignal(Idle), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Recorder("Memo", state, 0.6, RecorderOptions{}).OnChange(func() { changed++ })
 	}), 500, 300)
 	tt.Frame()
-	before := baseline()
-	shows := func(s string) {
+	before := uitest.Baseline()
+	want := func(text string) {
 		t.Helper()
-		if !slices.Contains(tt.Texts(), s) {
-			t.Errorf("want %q in %q", s, tt.Texts())
+		if !shows(tt, text) {
+			t.Errorf("want %q in %q", text, tt.Texts())
 		}
 	}
 	click(t, tt, "Record")
 	tt.Advance(2100 * time.Millisecond)
-	shows("0:02")
+	want("0:02")
 	click(t, tt, "Pause")
 	tt.Advance(3 * time.Second)
-	shows("0:02")
+	want("0:02")
 	click(t, tt, "Resume")
 	tt.Advance(1000 * time.Millisecond)
-	shows("0:03")
+	want("0:03")
 	click(t, tt, "Stop")
-	shows("0:00")
+	want("0:00")
 	_ = tt.Click("Stop")
 	tt.Frame()
-	if state != Idle || changed != 4 {
-		t.Errorf("state %d, changed %d", state, changed)
+	if state.Peek() != Idle || changed != 4 {
+		t.Errorf("state %d, changed %d", state.Peek(), changed)
 	}
-	cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle)
-	panics(t, "level above 1", func() {
-		s := Idle
-		render(func(c *ui.Context) { Recorder(c, "x", &s, 2, RecorderOptions{}) })
+	uitest.Cues(t, before, sound.Toggle, sound.Toggle, sound.Toggle, sound.Toggle)
+	rejects(t, `media: Recorder "x" needs a label, a known state and a level from 0 to 1`, func() {
+		Recorder("x", ui.NewSignal(Idle), 2, RecorderOptions{})
 	})
 }

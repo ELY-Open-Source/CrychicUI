@@ -1,5 +1,3 @@
-//go:build demos_navigation
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,28 +33,32 @@ func TestNavigationDemosLog(t *testing.T) {
 	scrollThen := func(area, label string) func(*ui.Tester) error {
 		return func(tt *ui.Tester) error {
 			r, _ := tt.Find(area)
-			tt.Scroll(r.X+20, r.Y+20, 0, 2000)
+			tt.Scroll(ui.Point{X: r.X + 20, Y: r.Y + 20}, 0, 2000)
 			tt.Advance(time.Second)
 			return tt.Click(label)
 		}
 	}
 	acts := map[string]func(*ui.Tester) error{
-		"Navbar":            click("Docs"),
-		"TopBar":            click("Back"),
-		"SideNav":           click("Inbox"),
-		"CollapsibleNav":    click("Collapse"),
-		"NavRail":           click("Inbox"),
-		"BottomTabs":        click("Inbox"),
-		"UnderlineTabs":     click("Activity"),
-		"PillTabs":          click("Activity"),
-		"VerticalTabs":      click("Activity"),
-		"ClosableTabs":      click("New tab"),
-		"ScrollTabs":        click("Month 2"),
-		"Crumbs":            click("Home"),
-		"Pagination":        click("Next"),
-		"Pager":             click("Next"),
-		"LoadMore":          click("Show more"),
-		"InfiniteList":      func(tt *ui.Tester) error { r, _ := tt.Find("Feed"); tt.Scroll(r.X+20, r.Y+20, 0, 5000); return nil },
+		"Navbar":         click("Docs"),
+		"TopBar":         click("Back"),
+		"SideNav":        click("Inbox"),
+		"CollapsibleNav": click("Collapse"),
+		"NavRail":        click("Inbox"),
+		"BottomTabs":     click("Inbox"),
+		"UnderlineTabs":  click("Activity"),
+		"PillTabs":       click("Activity"),
+		"VerticalTabs":   click("Activity"),
+		"ClosableTabs":   click("New tab"),
+		"ScrollTabs":     click("Month 2"),
+		"Crumbs":         click("Home"),
+		"Pagination":     click("Next"),
+		"Pager":          click("Next"),
+		"LoadMore":       click("Show more"),
+		"InfiniteList": func(tt *ui.Tester) error {
+			r, _ := tt.Find("Feed")
+			tt.Scroll(ui.Point{X: r.X + 20, Y: r.Y + 20}, 0, 5000)
+			return nil
+		},
 		"Steps":             click("Payment"),
 		"TOC":               keys(ui.KeyTab, ui.KeyDown, ui.KeyEnter),
 		"AnchorNav":         keys(ui.KeyTab, ui.KeyRight, ui.KeyEnter),
@@ -101,7 +104,7 @@ func TestNavigationDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 600)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 600)
 		tt.Advance(time.Second)
 		if err := act(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -132,7 +135,7 @@ func TestNavigationDemosLogMoves(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 600)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 600)
 		tt.Advance(time.Second)
 		if err := tt.Click(m[0]); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -151,7 +154,7 @@ func TestRecentNavDemoLogsBack(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 600)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 600)
 		for _, l := range []string{"Open Sent", "Back"} {
 			if err := tt.Click(l); err != nil {
 				t.Fatal(err)

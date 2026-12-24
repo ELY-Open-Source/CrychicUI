@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,7 +23,7 @@ type CronFieldOptions struct {
 var cronRange = [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 6}}
 
 // CronField edits five cron fields and summarizes them.
-func CronField(c *ui.Context, label string, fields *[5]string, o CronFieldOptions) ui.Element {
+func CronField(label string, fields *ui.Signal[[5]string], o CronFieldOptions) ui.Element {
 	if label == "" || fields == nil {
 		panic("datetime: CronField needs a label and fields")
 	}
@@ -31,41 +32,49 @@ func CronField(c *ui.Context, label string, fields *[5]string, o CronFieldOption
 	}
 	def(&o.Every, "Every minute")
 	def(&o.Invalid, "Check the %s field")
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(2)).Label(label)
-	return kit.Arrive(root, ui.Pose{Y: 4, Fade: 1}, 0).Children(func() {
-		ui.Row(c).Gap(t.Space(2)).Children(func() {
-			for i := range fields {
-				c.Key(i)
-				ui.Column(c).Gap(t.Space(1)).Children(func() {
-					kit.Muted(c, o.Names[i]).FontSize(t.Rem(0.75))
-					if kit.Changed(ui.TextInput(c, &fields[i]).Label(o.Names[i]).Width(t.Space(16)), sound.Tick) {
+	bad := func() int {
+		for i, f := range fields.Get() {
+			if !cronValid(f, cronRange[i][0], cronRange[i][1]) {
+				return i
+			}
+		}
+		return -1
+	}
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(start).Label(label)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		ui.Row().BaseStyle(side, s.Gap(8)).Children(func() {
+			for i, name := range o.Names {
+				ui.Column().BaseStyle(s.Gap(4)).Children(func() {
+					kit.Muted(name).Style(s.FontSize(kit.Rem(0.75)))
+					part, sync := mirror(func() string { return fields.Get()[i] })
+					in := ui.TextInput(part).Label(name).Style(s.Width(kit.Space(16)))
+					kit.OnChange(in, sound.Tick).OnChange(func() {
+						next := fields.Peek()
+						next[i] = part.Peek()
+						fields.Set(next)
 						root.SetChanged()
+						sync()
 						kit.Log("CronField", "edited", "field", i)
-					}
+					})
 				})
 			}
 		})
-		var parts []string
-		bad := -1
-		for i, f := range fields {
-			if !cronValid(f, cronRange[i][0], cronRange[i][1]) {
-				bad = i
-				break
+		fades(ui.Text(func() string {
+			if i := bad(); i >= 0 {
+				return fmt.Sprintf(o.Invalid, o.Names[i])
 			}
-			if f != "*" {
-				parts = append(parts, o.Names[i]+" "+f)
+			var parts []string
+			for i, f := range fields.Get() {
+				if f != "*" {
+					parts = append(parts, o.Names[i]+" "+f)
+				}
 			}
-		}
-		text, ink := o.Every, t.TextMuted
-		switch {
-		case bad >= 0:
-			text, ink = fmt.Sprintf(o.Invalid, o.Names[bad]), t.Danger
-		case len(parts) > 0:
-			text = strings.Join(parts, ", ")
-		}
-		line := ui.Text(c, text).FontSize(t.Rem(0.85)).ContentTransition(ui.ContentTransition{})
-		line.TextColor(line.AnimateColor("ink", ink, ui.Snappy))
+			if len(parts) == 0 {
+				return o.Every
+			}
+			return strings.Join(parts, ", ")
+		})).Style(snappy, s.FontSize(kit.Rem(0.85)), s.TextColor(s.Palette.TextMuted),
+			s.When(func() bool { return bad() >= 0 }, s.TextColor(s.Palette.Danger)))
 	})
 }
 

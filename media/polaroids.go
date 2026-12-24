@@ -5,8 +5,21 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+var (
+	printBase = s.Of(s.Gap(8), s.Padding(8, 8, 20, 8))
+	printLook = s.Of(cell, bouncy, s.JustifySelf(s.Center), s.AlignSelf(s.Center), s.Background(s.Palette.Background), edged, paperShadow)
+)
+
+// Print is a captioned photo.
+type Print struct {
+	ID      string
+	Image   *ui.Bitmap
+	Caption string
+}
 
 // PolaroidsOptions tune a Polaroids.
 type PolaroidsOptions struct {
@@ -15,31 +28,32 @@ type PolaroidsOptions struct {
 }
 
 // Polaroids stacks tilted prints; the top one lifts on hover.
-func Polaroids(c *ui.Context, label string, images []*ui.Bitmap, captions []string, o PolaroidsOptions) ui.Element {
-	pictures("Polaroids", label, images)
-	if len(captions) != len(images) {
-		panic(fmt.Sprintf("media: Polaroids %q needs one caption per image", label))
+func Polaroids[V ui.ListValue[Print]](label string, prints V, o PolaroidsOptions) ui.Element {
+	read, id := kit.List[Print](prints), func(p Print) string { return p.ID }
+	if label == "" || read == nil || len(ui.Untrack(read)) == 0 {
+		panic(fmt.Sprintf("media: Polaroids %q needs a label and images", label))
 	}
-	t := c.Theme()
-	size("Polaroids", label, &o.Size, t.Space(40))
-	tilts := [...]float32{-7, 5, -3, 8, -5, 3}
-	root := ui.Grid(c).Columns(1).Padding(t.Space(6)).Label(label)
-	return root.Children(func() {
-		top := len(images) - 1
-		for i, img := range images {
-			c.Key(i)
-			card := ui.Column(c).ColumnStart(1).RowStart(1).JustifySelf(ui.Center).AlignSelf(ui.Center).Gap(t.Space(2)).
-				Padding(t.Space(2), t.Space(2), t.Space(5), t.Space(2)).Background(t.Background).Border(1, t.Border).
-				Shadow(0, t.Space(1), t.Space(3), 0, kit.Shade(0.12))
-			pose := ui.Pose{Rotate: tilts[i%len(tilts)]}
-			if i == top && card.Hovered() {
-				pose = ui.Pose{Y: -t.Space(3), Scale: 1.04}
-			}
-			kit.Arrive(card.AnimatePose(pose, ui.Bouncy), ui.Pose{Fade: 1, Y: t.Space(4)}, time.Duration(i)*60*time.Millisecond).
-				Children(func() {
-					ui.Image(c, img).Size(o.Size, o.Size).Fit(ui.Cover)
-					kit.Muted(c, captions[i]).SingleLine().FontSize(t.Rem(0.8))
-				})
+	all := listed("Polaroids", label, read, id, func(now []Print) {
+		for _, p := range now {
+			picture("Polaroids", label, p.Image)
 		}
+	})
+	side, rise := size("Polaroids", label, o.Size, 40), kit.Space(-3)
+	tilts := [...]float32{-7, 5, -3, 8, -5, 3}
+	return group(ui.Box(), label).BaseStyle(s.Columns(s.Tracks(s.Fr(1))), s.Padding(24)).Children(func() {
+		ui.For(all, id, func(p Print) {
+			index, over := func() int { return place(all(), id, p.ID) }, ui.NewSignal(false)
+			card := ui.Column().BaseStyle(printBase).OnHover(over.Set).Style(printLook, s.Pose(func() s.Transform {
+				i := index()
+				if i == len(all())-1 && over.Get() {
+					return s.Transform{Y: rise(), Scale: 1.04}
+				}
+				return s.Transform{Rotate: tilts[max(0, i)%len(tilts)]}
+			}))
+			kit.Arrive(card, kit.From{Fade: 1, Y: 16}, time.Duration(ui.Untrack(index))*60*time.Millisecond).Children(func() {
+				ui.Image(p.Image).Fit(ui.Cover).Style(s.Size(side))
+				kit.Muted(p.Caption).Style(single, s.FontSize(kit.Rem(0.8)))
+			})
+		})
 	})
 }

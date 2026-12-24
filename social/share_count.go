@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,24 +12,17 @@ import (
 type ShareCountOptions struct{ One, Label string }
 
 // ShareCount rolls a share count.
-func ShareCount(c *ui.Context, count int, o ShareCountOptions) ui.Element {
-	if count < 0 {
-		panic("social: ShareCount must not be negative")
-	}
+func ShareCount(count func() int, o ShareCountOptions) ui.Element {
+	needed(count, "ShareCount", "count")
+	n := counted(count, "social: ShareCount must not be negative")
 	def(&o.One, "%s share")
 	def(&o.Label, "%s shares")
-	format := o.Label
-	if count == 1 {
-		format = o.One
-	}
-	t := c.Theme()
-	root := ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).AlignSelf(ui.Start).Padding(t.Space(1), t.Space(3), t.Space(1), t.Space(1)).
-		Radius(999).Background(t.Accent.Alpha(0.08))
-	kit.Arrive(root, ui.Pose{Scale: 0.9, Fade: 1}, 0)
-	root.Children(func() {
-		ui.Box(c).Size(t.Space(7), t.Space(7)).Shrink(0).Center().Radius(999).Background(t.Accent).TextColor(t.AccentText).
-			Children(func() { glyph(c, "share-2", 14) })
-		kit.Numeric(c, fmt.Sprintf(format, number(c, count))).FontSize(t.Rem(0.85)).Bold().TextColor(t.Accent).Shrink(0)
+	number := numbers()
+	format := pick(func() bool { return n.Get() == 1 }, o.One, o.Label)
+	root := ui.Box().BaseStyle(across, s.Gap(8), s.Padding(4, 12, 4, 4)).Style(s.AlignSelf(s.Start), round, s.Background(s.Palette.Accent.Alpha(0.08)))
+	return kit.Arrive(root, kit.From{Scale: 0.9, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(centered, s.Size(28)).Style(kept, round, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).
+			Children(func() { glyph("share-2", 14) })
+		kit.Numeric(func() string { return fmt.Sprintf(format(), number(n.Get())) }).Style(size(0.85), bold, accented, kept)
 	})
-	return root
 }

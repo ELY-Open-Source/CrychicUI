@@ -3,69 +3,92 @@ package dashboard
 import (
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // WidgetGridOptions word the grid; Hint sits under each title.
 type WidgetGridOptions struct{ Hint string }
 
-// WidgetGrid lays widgets in two columns, dragged; cue Drop.
-func WidgetGrid(c *ui.Context, titles *[]string, o WidgetGridOptions) ui.Element {
-	if titles == nil || len(*titles) == 0 {
-		panic("dashboard: WidgetGrid needs widgets")
-	}
-	unique("WidgetGrid", *titles)
-	def(&o.Hint, "Drag to reorder")
-	t := c.Theme()
-	root := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	gridID := ui.Local(root, "gridID", func() *int { return new(int) })
-	moveTitle, moveTo := "", -1
-	root.Children(func() {
-		for i, title := range *titles {
-			c.Key(title)
-			tile := kit.Card(c).Row().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2.5)).MinWidth(0).
-				Focusable().Label(title).Cursor(ui.CursorGrab).Drag(widgetDrag{id: *gridID, title: title}).
-				Transition(ui.ElementTransition{Animation: &ui.Snappy, Position: true})
-			over := false
-			if d, ok := ui.DragOver[widgetDrag](tile); ok && d.id == *gridID && d.title != title {
-				over = true
-			}
-			lift := unit(tile.Hovered()) * 0.5
-			tile.Background(tile.AnimateColor("bg", t.Background.Mix(t.Surface, lift).Mix(t.Accent.Alpha(0.1), unit(over)).
-				Mix(t.Surface, unit(tile.Dragging())), ui.Snappy)).
-				BorderColor(tile.AnimateColor("edge", t.Border.Mix(t.Accent, unit(over)), ui.Snappy))
-			kit.Stagger(c, root, tile, i).Children(func() {
-				ink := palette(t, i)
-				ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink).
-					Children(func() { ui.Icon(c, icon.Must("layout-dashboard")).Size(14, 14) })
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-					ui.Text(c, title).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-					kit.Muted(c, o.Hint).FontSize(t.Rem(0.7)).FillWidth().SingleLine()
-				})
-				ui.Icon(c, icon.Must("grip-vertical")).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
-			})
-			if d, ok := ui.Drop[widgetDrag](tile); ok && d.id == *gridID {
-				moveTitle, moveTo = d.title, i
-			}
-		}
-	})
-	if moveTitle != "" {
-		from := slices.Index(*titles, moveTitle)
-		if from >= 0 && from != moveTo {
-			*titles = slices.Delete(*titles, from, from+1)
-			*titles = slices.Insert(*titles, moveTo, moveTitle)
-			root.SetChanged()
-			sound.Play(sound.Drop)
-			kit.Log("WidgetGrid", "moved", "from", from, "to", moveTo)
-		}
-	}
-	return root
+// widgetDrag is a title dragged out of one grid.
+type widgetDrag struct {
+	of    *int
+	title string
 }
 
-type widgetDrag struct {
-	id    *int
-	title string
+var (
+	widgetsBase = s.Of(halves, s.Gap(8))
+	widgetBase  = s.Of(across, s.Gap(10), s.Padding(10))
+	widgetLook  = s.Of(s.MinWidth(0), s.Cursor(s.CursorGrab),
+		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Position: true}))
+)
+
+// WidgetGrid lays widgets in two columns, dragged; cue Drop.
+func WidgetGrid(titles *ui.Signal[[]string], o WidgetGridOptions) ui.Element {
+	const bad = "dashboard: WidgetGrid needs widgets"
+	if titles == nil {
+		panic(bad)
+	}
+	def(&o.Hint, "Drag to reorder")
+	same := func(title string) string { return title }
+	list := listed(titles.Get, same, "dashboard: WidgetGrid", func(all []string) {
+		if len(all) == 0 {
+			panic(bad)
+		}
+		unique("WidgetGrid", all)
+	})
+	root, of := ui.Box().BaseStyle(widgetsBase).Style(filled).Role(ui.RoleGroup), new(int)
+	move := func(title, onto string) {
+		now := titles.Peek()
+		from, to := slices.Index(now, title), slices.Index(now, onto)
+		if from < 0 || to < 0 || from == to {
+			return
+		}
+		titles.Set(slices.Insert(slices.Delete(slices.Clone(now), from, from+1), to, title))
+		root.SetChanged()
+		sound.Play(sound.Drop)
+		kit.Log("WidgetGrid", "moved", "from", from, "to", to)
+	}
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		list.each(func(title string, _ func() string, place func() int) {
+			over, lifted := ui.NewSignal(false), ui.NewSignal(false)
+			box := kit.Card().BaseStyle(widgetBase).Style(widgetLook, widgetFill(over.Get, lifted.Get)).Focusable().Label(title)
+			box.Drag(widgetDrag{of, title}).OnDragging(lifted.Set)
+			box.OnDragOver(func(d widgetDrag, in bool) { over.Set(in && d.of == of && d.title != title) })
+			box.OnDrop(func(d widgetDrag, _ ui.Point) {
+				if d.of == of {
+					move(d.title, title)
+				}
+			})
+			arrive(box).Children(func() { widgetWords(title, o.Hint, paletteOf(place)) })
+		})
+	})
+}
+
+// widgetFill lights a drop target and a hovered widget.
+func widgetFill(over, lifted func() bool) s.Attr {
+	c := ui.Current()
+	return s.Dynamic(func() s.Attr {
+		switch {
+		case lifted():
+			return s.Background(s.Palette.Surface)
+		case over():
+			return s.Of(s.Background(s.Palette.Accent.Alpha(0.1)), s.BorderColor(s.Palette.Accent))
+		}
+		return s.Hover(s.Background(mixed(c.Theme(), s.Palette.Background, s.Palette.Surface, 0.5)))
+	})
+}
+
+// widgetWords is a widget's icon, title, hint and grip.
+func widgetWords(title, hint string, ink func() s.Color) {
+	ui.Box().BaseStyle(middle, s.Size(32)).Style(kept, s.Radius(kit.Radius(1)), s.Background(faint(ink, 0.12)), s.TextColor(ink)).
+		Children(func() { glyph("layout-dashboard", 14) })
+	ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+		ui.Text(title).Style(rem(0.85), bold, fullLine)
+		kit.Muted(hint).Style(rem(0.7), fullLine)
+	})
+	glyph("grip-vertical", 16).Style(muted)
 }

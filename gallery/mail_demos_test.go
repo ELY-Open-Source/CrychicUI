@@ -1,5 +1,3 @@
-//go:build demos_mail
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,9 +24,7 @@ func TestMailDemosLog(t *testing.T) {
 			if !ok {
 				return fmt.Errorf("subject not found: %q", tt.Texts())
 			}
-			tt.Press(r.X+5, r.Y+5)
-			tt.Move(r.X+600, r.Y+5)
-			tt.Release(r.X+600, r.Y+5)
+			tt.Drag(ui.Point{X: r.X + 5, Y: r.Y + 5}, ui.Point{X: r.X + 600, Y: r.Y + 5})
 			tt.Advance(3 * time.Second)
 			return nil
 		}, "archived true"},
@@ -54,8 +51,8 @@ func TestMailDemosLog(t *testing.T) {
 		"IncomingCall":     {press("Accept"), "accepted true"},
 		"CallControls":     {press("Mute"), "muted true"},
 		"ScreenShare":      {press("Stop"), "sharing false"},
-		"Voicemail":        {press("Play"), "playing 0"},
-		"MessageTemplates": {press("Next week"), "reply 1"},
+		"Voicemail":        {press("Play"), "playing v1"},
+		"MessageTemplates": {press("Next week"), "reply later"},
 		"Unsubscribe": {func(tt *ui.Tester) error {
 			if err := tt.Click("I never signed up"); err != nil {
 				return err
@@ -84,7 +81,7 @@ func TestMailDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

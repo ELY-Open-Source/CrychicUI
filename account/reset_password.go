@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,10 +19,11 @@ type ResetValue struct {
 type ResetPasswordOptions struct{ Title, Subtitle, Password, Confirm, Submit, Weak, Strong, Mismatch string }
 
 // ResetPassword resets with strength and confirmation; cue Success.
-func ResetPassword(c *ui.Context, value *ResetValue, o ResetPasswordOptions) (root, submit ui.Element) {
+func ResetPassword(value *ui.Signal[ResetValue], onReset func(password string), o ResetPasswordOptions) ui.Element {
 	if value == nil {
 		panic("account: ResetPassword needs a value")
 	}
+	needs("ResetPassword", "onReset", onReset)
 	def(&o.Title, "Choose a new password")
 	def(&o.Subtitle, "Mix letters, numbers and symbols.")
 	def(&o.Password, "New password")
@@ -30,51 +32,52 @@ func ResetPassword(c *ui.Context, value *ResetValue, o ResetPasswordOptions) (ro
 	def(&o.Weak, "Weak")
 	def(&o.Strong, "Strong")
 	def(&o.Mismatch, "Passwords do not match")
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		head(c, "shield-check", o.Title, o.Subtitle)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			password := field(c, o.Password, "lock", &value.Password, true)
-			score := passwordStrength(value.Password)
-			long := utf8.RuneCountInString(value.Password) >= 8
-			label, ink := o.Weak, t.Danger
-			if score >= 2 {
-				ink = t.Warning
-			}
-			if long && score >= 3 {
-				label, ink = o.Strong, t.Success
-			}
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1).Gap(t.Space(1)).Children(func() {
+	score := func() int { return passwordStrength(value.Get().Password) }
+	long := func() bool { return utf8.RuneCountInString(value.Get().Password) >= 8 }
+	strong := func() bool { return long() && score() >= 3 }
+	ink := func() s.Color {
+		switch {
+		case strong():
+			return s.Palette.Success
+		case score() >= 2:
+			return s.Palette.Warning
+		}
+		return s.Palette.Danger
+	}
+	root := card(formBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		head("shield-check", o.Title, o.Subtitle)
+		var password ui.Element
+		ui.Column().BaseStyle(s.Gap(12)).Style(filled).Children(func() {
+			edited := func() { root.SetChanged() }
+			password = partField(o.Password, "lock", value, func(v *ResetValue) *string { return &v.Password }, true, edited)
+			ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+				ui.Row().BaseStyle(row, s.Gap(4)).Style(s.Grow(1)).Children(func() {
 					for i := range 4 {
-						seg := ui.Box(c).Grow(1).Height(t.Space(1.25)).Radius(999)
-						seg.Background(seg.AnimateColor("ink", t.SurfaceHover.Mix(ink, unit(i < score)), ui.Snappy))
+						ui.Box().BaseStyle(s.Height(5)).Style(s.Grow(1), pill, eased, s.Background(func() s.Color {
+							if i < score() {
+								return ink()
+							}
+							return s.Palette.SurfaceHover
+						}))
 					}
 				})
-				text := ui.Text(c, label).FontSize(t.Rem(0.75)).Bold().Shrink(0)
-				text.TextColor(text.AnimateColor("ink", ink, ui.Snappy))
+				ui.Text(pick(strong, o.Strong, o.Weak)).Style(size(0.75), bold, kept, eased, s.TextColor(ink))
 			})
-			confirm := field(c, o.Confirm, "lock-keyhole", &value.Confirm, true)
-			if password.Changed() || confirm.Changed() {
-				root.SetChanged()
-			}
-			if value.Confirm != "" && value.Confirm != value.Password {
-				c.Key("mismatch")
-				note(c, "circle-alert", o.Mismatch, t.Danger)
-			}
+			partField(o.Confirm, "lock-keyhole", value, func(v *ResetValue) *string { return &v.Confirm }, true, edited)
+			ui.Show(func() bool {
+				v := value.Get()
+				return v.Confirm != "" && v.Confirm != v.Password
+			}, func() { note("circle-alert", o.Mismatch, s.Palette.Danger) })
 		})
-		score := passwordStrength(value.Password)
-		valid := utf8.RuneCountInString(value.Password) >= 8 && score >= 2 && value.Password == value.Confirm
-		submit = primary(c, o.Submit, "").FillWidth().Disabled(!valid)
-		if submit.Clicked() && valid {
-			submit.SetChanged()
-			root.SetChanged()
-			sound.Play(sound.Success)
-			kit.Log("ResetPassword", "reset", "strength", score)
-		}
+		submits(o.Submit, "", password, func() bool {
+			v := value.Get()
+			return long() && score() >= 2 && v.Password == v.Confirm
+		}, sound.Success, func() {
+			kit.Log("ResetPassword", "reset", "strength", ui.Untrack(score))
+			onReset(value.Peek().Password)
+		}).Style(filled)
 	})
-	return root, submit
 }
 
 func passwordStrength(s string) int {

@@ -5,14 +5,21 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AccountCardOptions word the face; Mask takes the last four digits.
 type AccountCardOptions struct{ Mask, Holder, Expires, Network string }
 
+var (
+	faceBase = s.Of(s.MaxWidth(360), s.MinHeight(200), s.Justify(s.SpaceBetween), s.Gap(12), s.Padding(20))
+	faceLook = s.Of(filled, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.12)}))
+)
+
 // AccountCard is a bank card face with a masked number.
-func AccountCard(c *ui.Context, bank, last4 string, o AccountCardOptions) ui.Element {
+func AccountCard(bank, last4 string, o AccountCardOptions) ui.Element {
 	if bank == "" || len(last4) != 4 {
 		panic(fmt.Sprintf("finance: AccountCard %q needs four digits, got %q", bank, last4))
 	}
@@ -22,34 +29,38 @@ func AccountCard(c *ui.Context, bank, last4 string, o AccountCardOptions) ui.Ele
 		}
 	}
 	def(&o.Mask, "•••• %s")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().MaxWidth(t.Space(90)).MinHeight(t.Space(50)).Justify(ui.SpaceBetween).Gap(t.Space(3)).
-		Padding(t.Space(5)).Radius(t.Radius).Background(t.Accent).TextColor(t.AccentText).Shadow(0, 1, 3, 0, kit.Shade(0.12)).
-		Role(ui.RoleGroup).Label(bank)
-	kit.Arrive(root, ui.Pose{Y: t.Space(3), Rotate: -2, Fade: 1}, 0)
-	sweep := root.Keyframes("crychic.sheen", []ui.Keyframe{{Value: 0}, {At: 900 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-	root.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-		ring := t.AccentText.Alpha(0.1)
-		big, small := r.H*1.2, r.H*0.7
-		p.Fill(ui.Rect{X: r.X + r.W - big*0.6*sweep, Y: r.Y - big*0.5, W: big, H: big}, ring, 999)
-		p.Fill(ui.Rect{X: r.X + r.W - small*0.8, Y: r.Y + r.H - small*0.5, W: small, H: small}, ring, 999)
-	}))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, bank).Bold().Grow(1).MinWidth(0).SingleLine()
+	root := ui.Column().BaseStyle(faceBase).Style(faceLook, corners()).Role(ui.RoleGroup).Label(bank)
+	ease := func(from, to float32, fade bool) *ui.Animated {
+		return ui.Keyframes([]ui.Keyframe{{Value: from}, {At: 200 * time.Millisecond, Value: to, Ease: ui.EaseOut}},
+			ui.KeyframeOptions{NonMotion: fade})
+	}
+	// kit.Arrive has no turn.
+	root.Style(ui.LivePose(ui.AnimatedPose{Y: ease(12, 0, false), Rotate: ease(-2, 0, false)}), ui.LiveOpacity(ease(0, 1, true)))
+	sweep := drawIn(900 * time.Millisecond)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		kit.Inside(p.Theme().Radius, func(p *ui.Painter, r ui.Rect) {
+			ring := s.Palette.AccentText.Alpha(0.1)
+			big, small := r.H*1.2, r.H*0.7
+			p.Fill(ui.Rect{X: r.X + r.W - big*0.6*sweep.Peek(), Y: r.Y - big*0.5, W: big, H: big}, ring, 999)
+			p.Fill(ui.Rect{X: r.X + r.W - small*0.8, Y: r.Y + r.H - small*0.5, W: small, H: small}, ring, 999)
+		})(p, r)
+	})
+	repaint(root, sweep.Get)
+	return root.Children(func() {
+		row(8, func() {
+			ui.Text(bank).Style(bold, rest, s.SingleLine(true))
 			if o.Network != "" {
-				ui.Text(c, o.Network).Bold().FontSize(t.Rem(0.9)).Italic().Shrink(0)
+				word(o.Network, 0.9).Style(bold, s.Italic(true))
 			}
 		})
-		ui.Box(c).Size(t.Space(10), t.Space(7.5)).Radius(t.Space(1.5)).Background(t.Warning.Mix(t.AccentText, 0.35)).
-			Border(1, t.AccentText.Alpha(0.35))
-		ui.Text(c, fmt.Sprintf(o.Mask, last4)).Font("monospace").FontSize(t.Rem(1.15)).Shrink(0)
+		ui.Box().BaseStyle(s.Size(40, 30)).Style(s.Radius(kit.Space(1.5)), s.BorderWidth(1),
+			s.Background(blend(s.Palette.Warning, s.Palette.AccentText, 0.35)), s.BorderColor(s.Palette.AccentText.Alpha(0.35)))
+		word(fmt.Sprintf(o.Mask, last4), 1.15).Style(s.Font("monospace"))
 		if o.Holder != "" || o.Expires != "" {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, o.Holder).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-				kit.Numeric(c, o.Expires).FontSize(t.Rem(0.8)).Shrink(0)
+			row(8, func() {
+				line(o.Holder, 0.8).Style(rest)
+				figure(o.Expires, 0.8)
 			})
 		}
 	})
-	return root
 }

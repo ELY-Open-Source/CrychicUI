@@ -3,63 +3,79 @@ package mail
 import (
 	"fmt"
 
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ParticipantsOptions word the card and the speaking mark.
 type ParticipantsOptions struct{ Title, Speaking, Muted string }
 
+var ringBase = s.Of(middle, s.Size(36))
+
 // Participants lists call participants with mute marks.
-func Participants(c *ui.Context, participants []Participant, o ParticipantsOptions) ui.Element {
+func Participants[V ui.ListValue[Participant]](participants V, o ParticipantsOptions) ui.Element {
 	def(&o.Title, "In this call")
 	def(&o.Speaking, "Speaking")
 	def(&o.Muted, "Muted")
-	if len(participants) == 0 {
-		panic(fmt.Sprintf("mail: Participants %q needs people", o.Title))
+	want, read := fmt.Sprintf("mail: Participants %q needs people", o.Title), kit.List[Participant](participants)
+	if read == nil {
+		panic(want)
 	}
-	ids := make([]string, len(participants))
-	for i, p := range participants {
-		if p.Name == "" {
-			panic(fmt.Sprintf("mail: Participants person %q needs a name", p.ID))
+	list := listed(read, participantID, func(all []Participant) {
+		if len(all) == 0 {
+			panic(want)
 		}
-		ids[i] = p.ID
-	}
-	unique("Participants", ids)
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "users", o.Title, func() { kit.Chip(c, fmt.Sprint(len(participants)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5)).Role(ui.RoleList)
-		list.Children(func() {
-			for i, p := range participants {
-				c.Key(p.ID)
-				line := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius)
-				line.Background(line.AnimateColor("bg", t.Background.Mix(t.Accent.Alpha(0.08), unit(p.Speaking)), ui.Snappy))
-				kit.Stagger(c, list, line, i).Children(func() {
-					ring := ui.Box(c).Size(t.Space(9), t.Space(9)).Shrink(0).Center().Radius(999)
-					ring.Border(t.Space(0.5), ring.AnimateColor("ring", t.Accent.Alpha(unit(p.Speaking)), ui.Snappy))
-					ring.Children(func() { avatar(c, p.Name, 7) })
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-						ui.Text(c, p.Name).FontSize(t.Rem(0.85)).FillWidth().MinWidth(0).SingleLine()
-						switch {
-						case p.Speaking:
-							ui.Text(c, o.Speaking).FontSize(t.Rem(0.7)).TextColor(t.Accent)
-						case p.Muted:
-							kit.Muted(c, o.Muted).FontSize(t.Rem(0.7))
-						}
-					})
-					switch {
-					case p.Muted:
-						glyph(c, "mic-off", 16).TextColor(t.Danger)
-					case p.Speaking:
-						glyph(c, "audio-lines", 16).TextColor(t.Accent)
-					default:
-						glyph(c, "mic", 16).TextColor(t.TextMuted)
-					}
-				})
+		for _, p := range all {
+			if p.Name == "" {
+				panic(fmt.Sprintf("mail: Participants person %q needs a name", p.ID))
 			}
+		}
+		unique("Participants", column(all, participantID))
+	})
+	return card().Children(func() {
+		kit.CardHead("users", o.Title, func() { kit.Chip(list.count, s.Palette.TextMuted) })
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(6)).Style(filled).Role(ui.RoleList).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(_ string, p func() Participant) {
+				line := bar(s.Gap(10), s.Padding(6, 8)).Style(filled, eased, s.Radius(kit.Radius(1)), s.Background(s.Palette.Background),
+					s.When(func() bool { return p().Speaking }, s.Background(s.Palette.Accent.Alpha(0.08))))
+				stagger(line).Children(func() { participantFace(p, o) })
+			})
 		})
 	})
-	return root
+}
+
+// participantFace is a ringed avatar, name, state and microphone.
+func participantFace(p func() Participant, o ParticipantsOptions) {
+	name, speaking := func() string { return p().Name }, func() bool { return p().Speaking }
+	ui.Box().BaseStyle(ringBase).Style(kept, pill, eased, s.BorderWidth(kit.Space(0.5)), s.BorderColor(speakerInk(p))).
+		Children(func() { avatar(name, 7) })
+	ui.Column().BaseStyle(s.Gap(1)).Style(rest).Children(func() {
+		text(name, 0.85, line)
+		text(pick(speaking, o.Speaking, o.Muted), 0.7, s.TextColor(pick(speaking, s.Palette.Accent, s.Palette.TextMuted))).
+			Hidden(func() bool { return !p().Speaking && !p().Muted })
+	})
+	look := func() (string, s.Color) {
+		switch v := p(); {
+		case v.Muted:
+			return "mic-off", s.Palette.Danger
+		case v.Speaking:
+			return "audio-lines", s.Palette.Accent
+		}
+		return "mic", s.Palette.TextMuted
+	}
+	ui.Icon(func() *ui.SVG {
+		mark, _ := look()
+		return icon.Must(mark)
+	}).Style(s.Size(16), kept, s.TextColor(func() s.Color {
+		_, ink := look()
+		return ink
+	}))
+}
+
+// speakerInk is a speaker's ring, clear while silent.
+func speakerInk(p func() Participant) func() s.Color {
+	return func() s.Color { return s.Palette.Accent.Alpha(unit(p().Speaking)) }
 }

@@ -4,67 +4,76 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// opener is a pill whose chevron turns.
-func opener(c *ui.Context, name, text string, open bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(name+": "+text).Tooltip(name).AlignSelf(ui.Start).Row().Gap(t.Space(1.5)).AlignItems(ui.Center).
-		Padding(t.Space(1.5), t.Space(3)).Radius(999).Border(1, t.Border))
-	b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered() || open)), ui.Snappy))
-	return b.Children(func() {
-		kit.Numeric(c, text).ContentTransition(ui.ContentTransition{})
-		ui.Icon(c, icon.Must("chevron-down")).Size(16, 16).AnimatePose(ui.Pose{Rotate: 180 * unit(open)}, ui.Snappy)
-	})
-}
+var (
+	openerBase = s.Of(line, s.NoShrink(true), s.Gap(6), s.Padding(6, 12))
+	openerLook = s.Of(s.AlignSelf(s.Start), pill, edged, hoverable)
+	opened     = s.Background(s.Palette.SurfaceHover)
+	panelBase  = s.Of(s.MinWidth(144), s.Padding(4))
+	panelLook  = s.Of(s.Background(s.Palette.Background), edged, s.Origin(0, 0), s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: kit.Shade(0.16)}))
+	itemBase   = s.Of(line, s.Gap(8), s.Padding(6, 10))
+	itemLook   = s.Of(wide, hoverable, s.Focused(s.Background(s.Palette.SurfaceHover)))
+)
 
-// menu lists names under trigger, checking one.
-func menu(c *ui.Context, trigger ui.Element, component, label string, names []string, at *int, open *bool) {
-	t := c.Theme()
-	if trigger.Clicked() {
-		*open = !*open
-		trigger.SetChanged()
-		if *open {
-			sound.Play(sound.Open)
-		} else {
-			sound.Play(sound.Close)
+// menu is a pill opening a list, checking one.
+func menu[K comparable](component, label string, items func() []K, same func(K) K, name func(K) string, at *ui.Signal[K], open *ui.Signal[bool]) ui.Element {
+	// shown differs from open by the user only.
+	shown, pressed := ui.NewSignal(open.Peek()), false
+	m := ui.MenuBase(shown)
+	b := m.Trigger
+	b.OnPointer(func(ev ui.PointerEvent) { pressed = pressed || ev.Kind == ui.PointerPress && ev.Button == 0 })
+	ui.Watch(open.Get, func(on, _ bool) { shown.Set(on) })
+	ui.Watch(shown.Get, func(on, _ bool) {
+		byTrigger := pressed
+		pressed = false
+		if on == open.Peek() {
+			return
 		}
-		kit.Log(component, "toggled", "open", *open)
-	}
-	shown := *at
-	if ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-		panel.Margin(t.Space(1), 0, 0, 0).MinWidth(t.Space(36)).Padding(t.Space(1)).Radius(t.Radius).Background(t.Background).
-			Border(1, t.Border).Shadow(0, t.Space(2), t.Space(6), 0, kit.Shade(0.16)).TransformOrigin(0, 0).Role(ui.RoleMenu).
-			Label(label)
-		kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-		ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {
-			for i, name := range names {
-				c.Key(i)
-				on := i == shown
-				item := kit.Press(ui.ButtonBase(c).Label(name).Checked(on).FillWidth().Row().Gap(t.Space(2)).
-					AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius))
-				if on {
-					item.AutoFocus()
-				}
-				item.Background(item.AnimateColor("bg", t.SurfaceHover.Alpha(unit(item.Hovered())), ui.Snappy)).Children(func() {
-					ui.Box(c).Size(16, 16).Shrink(0).Children(func() {
-						if on {
-							kit.Arrive(ui.Icon(c, icon.Must("check")).Size(16, 16).TextColor(t.Accent), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-						}
-					})
-					ui.Text(c, name).SingleLine()
-				})
-				if item.Clicked() {
-					*at, *open = i, false
-					trigger.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log(component, "chose", "index", i)
-				}
+		open.Set(on)
+		b.SetChanged()
+		switch {
+		case on:
+			sound.Play(sound.Open)
+		case byTrigger:
+			sound.Play(sound.Close)
+		default:
+			kit.Log(component, "dismissed")
+			return
+		}
+		kit.Log(component, "toggled", "open", on)
+	})
+	now := func() string { return name(at.Get()) }
+	kit.Press(b.BaseStyle(openerBase).Label(func() string { return label + ": " + now() }).Tooltip(label)).
+		Style(openerLook, s.When(open, opened)).Children(func() {
+		ui.Text(now).ContentTransition(ui.ContentTransition{})
+		ui.Icon(icon.Must("chevron-down")).Style(small, snappy, s.When(open, s.Rotate(180)))
+	})
+	m.Popup(func(panel ui.Element) {
+		panel.BaseStyle(panelBase).Style(panelLook, s.Radius(kit.Radius(1))).Label(label)
+		kit.Arrive(panel, kit.From{Scale: 0.95, Fade: 1}, 0)
+		ui.For(items, same, func(k K) {
+			on := func() bool { return at.Get() == k }
+			item := kit.Press(m.RadioItem(at, k).BaseStyle(itemBase).Label(name(k))).FocusRing(false).Style(itemLook, s.Radius(kit.Radius(1)))
+			if at.Peek() == k {
+				item.AutoFocus()
 			}
+			item.OnClick(func() {
+				open.Set(false)
+				b.SetChanged()
+				sound.Play(sound.Select)
+				kit.Log(component, "chose", "index", place(items(), same, k))
+			}).Children(func() {
+				ui.Box().Style(small).Children(func() {
+					ui.Show(on, func() {
+						kit.Arrive(glyph("check").Style(s.TextColor(s.Palette.Accent)), kit.From{Scale: 0.4, Fade: 1}, 0)
+					})
+				})
+				ui.Text(name(k)).Style(single)
+			})
 		})
-	}).Dismissed() {
-		trigger.SetChanged()
-		kit.Log(component, "dismissed")
-	}
+	})
+	return b
 }

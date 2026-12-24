@@ -1,104 +1,55 @@
 package mail
 
 import (
-	"fmt"
 	"math"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
-// exact reports a text shown verbatim, not as a substring.
-func exact(tt *ui.Tester, s string) bool { return slices.Contains(tt.Texts(), s) }
-
-func panics(t *testing.T, want string, view func(c *ui.Context)) {
-	t.Helper()
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
-			t.Errorf("panic %v, want %q", r, want)
-		}
-	}()
-	ui.Render(view, 600, 600, 1)
-}
-
-// swapUnderPress presses name, reorders the data, then releases there.
-func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
-	t.Helper()
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("%q missing", name)
-	}
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	reorder()
-	tt.Frame()
-	tt.Release(x, y)
-	tt.Frame()
-}
-
-func twoMails() []Mail {
-	a := Mail{ID: "a", Sender: "Maya Chen", Subject: "Launch", Time: "9:42", Unread: true}
-	b := Mail{ID: "b", Sender: "Daniel Okafor", Subject: "Crash fix", Time: "9:10"}
-	return []Mail{a, b}
-}
-
 func TestInboxIdentityAndEmpty(t *testing.T) {
-	mails, selected := twoMails(), ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Inbox(c, mails, &selected, InboxOptions{}) }), 500, 400)
-	settles(t, tt)
-	if !exact(tt, "1 unread") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	swapUnderPress(t, tt, "Launch", func() { mails[0], mails[1] = mails[1], mails[0] })
-	if selected == "b" {
+	mails, selected := lists(twoMails()...), sig("")
+	tt := open(t, func() { Inbox(mails, selected, InboxOptions{}) }, 500, 400)
+	shows(t, tt, "1 unread")
+	swapUnderPress(t, tt, "Launch", func() { swap2(mails) })
+	if selected.Peek() == "b" {
 		t.Error("release picked the mail that slid in")
 	}
-	mails = nil
+	mails.Set(nil)
 	tt.Frame()
-	if !exact(tt, "No mail here") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, `repeated "a"`, func(c *ui.Context) {
-		Inbox(c, []Mail{twoMails()[0], twoMails()[0]}, &selected, InboxOptions{})
+	shows(t, tt, "No mail here")
+	hides(t, tt, "1 unread", "Launch")
+	refuses(t, `mail: Inbox has an empty or repeated "a"`, func() {
+		Inbox([]Mail{twoMails()[0], twoMails()[0]}, selected, InboxOptions{})
 	})
 }
 
 func TestLabelsAndTemplatesKeepIdentity(t *testing.T) {
-	labels := []MailLabel{{ID: "launch", Name: "Launch"}, {ID: "bugs", Name: "Bugs"}}
-	on := map[string]bool{}
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailLabels(c, labels, &on) }), 500, 200)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Launch", func() { labels[0], labels[1] = labels[1], labels[0] })
-	if on["bugs"] {
+	labels, on := lists(MailLabel{ID: "launch", Name: "Launch"}, MailLabel{ID: "bugs", Name: "Bugs"}), flags()
+	tt := open(t, func() { MailLabels(labels, on) }, 500, 200)
+	swapUnderPress(t, tt, "Launch", func() { swap2(labels) })
+	if on.Peek()["bugs"] {
 		t.Error("toggled the label that slid in")
 	}
-	replies := []SavedReply{{ID: "a", Title: "Thanks", Body: "x"}, {ID: "b", Title: "Later", Body: "y"}}
-	selected := -1
-	tt = ui.NewTester(padded(func(c *ui.Context) { MessageTemplates(c, replies, &selected, MessageTemplatesOptions{}) }), 500, 400)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Thanks", func() { replies[0], replies[1] = replies[1], replies[0] })
-	if selected >= 0 && replies[selected].ID != "a" {
-		t.Errorf("selected the reply that slid in: %d", selected)
+	replies, selected := lists(SavedReply{ID: "a", Title: "Thanks", Body: "x"}, SavedReply{ID: "b", Title: "Later", Body: "y"}), sig("")
+	tt = open(t, func() { MessageTemplates(replies, selected, MessageTemplatesOptions{}) }, 500, 400)
+	swapUnderPress(t, tt, "Thanks", func() { swap2(replies) })
+	if got := selected.Peek(); got == "b" {
+		t.Errorf("selected the reply that slid in: %q", got)
 	}
 }
 
 func TestAttachmentsSummary(t *testing.T) {
-	files := []Attachment{{Name: "notes.pdf", Size: 2048}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailAttachments(c, files, MailAttachmentsOptions{}) }), 500, 200)
+	files := lists(Attachment{ID: "n", Name: "notes.pdf", Size: 2048})
+	tt := open(t, func() { MailAttachments(files, MailAttachmentsOptions{}) }, 500, 200)
+	shows(t, tt, "1 attachment · 2.0 KB")
+	files.Set(append(files.Peek(), Attachment{ID: "m", Name: "map.png", Size: 1024}))
 	tt.Frame()
-	if !exact(tt, "1 attachment · 2.0 KB") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	files = append(files, Attachment{Name: "map.png", Size: 1024})
-	tt.Frame()
-	if !exact(tt, "2 attachments · 3.0 KB") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "invalid file", func(c *ui.Context) {
-		MailAttachments(c, []Attachment{{Name: "a", Size: math.MaxInt64}, {Name: "b", Size: 1}}, MailAttachmentsOptions{})
+	shows(t, tt, "2 attachments · 3.0 KB")
+	refuses(t, `mail: MailAttachments has an invalid file "b"`, func() {
+		MailAttachments([]Attachment{{ID: "a", Name: "a", Size: math.MaxInt64}, {ID: "b", Name: "b", Size: 1}}, MailAttachmentsOptions{})
 	})
 }
 
@@ -112,17 +63,11 @@ func TestLaterTodayHoldsWithinTheHour(t *testing.T) {
 }
 
 func TestSendLaterChoicesDiffer(t *testing.T) {
-	var at time.Time
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if at.IsZero() {
-			at = c.Now()
-		}
-		SendLater(c, &at, SendLaterOptions{})
-	}), 500, 400)
-	settles(t, tt)
-	click(t, tt, "Monday morning")
-	if !at.Equal(mondayAfter(tt.Now())) {
-		t.Errorf("at %v", at)
+	at := sig(now())
+	tt := open(t, func() { SendLater(at, SendLaterOptions{}) }, 500, 400)
+	uitest.Click(t, tt, "Monday morning")
+	if !at.Peek().Equal(mondayAfter(tt.Now())) {
+		t.Errorf("at %v", at.Peek())
 	}
 	sunday := time.Date(2026, 10, 25, 20, 0, 0, 0, time.UTC)
 	for _, now := range []time.Time{sunday, sunday.AddDate(0, 0, 1), sunday.AddDate(0, 0, 6)} {
@@ -134,59 +79,49 @@ func TestSendLaterChoicesDiffer(t *testing.T) {
 }
 
 func TestOutOfOfficeFoldsFields(t *testing.T) {
-	var value AutoReply
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if value.Start.IsZero() {
-			value = AutoReply{Start: c.Now(), End: c.Now().AddDate(0, 0, 1), Message: "Away until Monday"}
-		}
-		OutOfOffice(c, &value, OutOfOfficeOptions{})
-	}), 500, 400)
-	settles(t, tt)
-	if exact(tt, "Start") || !exact(tt, "Automatic replies are off") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	click(t, tt, "Out of office")
-	settles(t, tt)
-	if !exact(tt, "Start") || !tt.HasText("Replying") {
+	value := sig(away())
+	tt := open(t, func() { OutOfOffice(value, OutOfOfficeOptions{}) }, 500, 400)
+	hides(t, tt, "Start")
+	shows(t, tt, "Automatic replies are off")
+	uitest.Click(t, tt, "Out of office")
+	settles(tt)
+	shows(t, tt, "Start")
+	if !tt.HasText("Replying") {
 		t.Errorf("texts %q", tt.Texts())
 	}
 }
 
 func TestContactsLetters(t *testing.T) {
-	people := []Contact{{ID: "s", Name: "Sofia Rossi", Email: "s@x.io"}, {ID: "d", Name: "Daniel Okafor", Email: "d@x.io"}}
-	selected := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Contacts(c, people, &selected, ContactsOptions{}) }), 500, 400)
-	settles(t, tt)
-	d, _ := tt.Find("D")
-	s, _ := tt.Find("S")
+	people := lists(Contact{ID: "s", Name: "Sofia Rossi", Email: "s@x.io"}, Contact{ID: "d", Name: "Daniel Okafor", Email: "d@x.io"})
+	tt := open(t, func() { Contacts(people, sig(""), ContactsOptions{}) }, 500, 400)
+	d, s := uitest.Find(t, tt, "D"), uitest.Find(t, tt, "S")
 	if d.W == 0 || s.Y <= d.Y {
 		t.Errorf("letters not sorted: D %v S %v", d, s)
 	}
-	people = nil
+	people.Set(nil)
 	tt.Frame()
-	if !exact(tt, "No contacts") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	shows(t, tt, "No contacts")
+	hides(t, tt, "D", "S")
 }
 
 func TestCallLoopsStop(t *testing.T) {
-	sharing := true
-	tt := ui.NewTester(padded(func(c *ui.Context) { ScreenShare(c, &sharing, ScreenShareOptions{}) }), 500, 200)
-	tt.Advance(time.Second)
-	click(t, tt, "Stop")
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Error("stopped share still animates")
+	sharing := sig(true)
+	tt := open(t, func() { ScreenShare(sharing, ScreenShareOptions{}) }, 500, 200)
+	if !tt.Animating() {
+		t.Error("a live share does not beat")
 	}
-	playing := 0
-	messages := []VoiceMessage{{ID: "v", Sender: "Daniel Okafor", Time: "10:24", Transcript: "Beta is up"}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Voicemail(c, messages, &playing, VoicemailOptions{}) }), 500, 400)
-	tt.Advance(time.Second)
-	click(t, tt, "Pause")
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() || tt.HasText("Beta is up") {
-		t.Errorf("paused voicemail still plays: texts %q", tt.Texts())
+	uitest.Click(t, tt, "Stop")
+	settles(tt)
+	still(t, tt, "stopped share")
+	playing, m := sig("v1"), voice()
+	tt = open(t, func() { Voicemail([]VoiceMessage{m}, playing, VoicemailOptions{}) }, 500, 400)
+	if !tt.Animating() {
+		t.Error("a playing voicemail does not sweep")
 	}
+	uitest.Click(t, tt, "Pause")
+	settles(tt)
+	still(t, tt, "paused voicemail")
+	hides(t, tt, m.Transcript)
 }
 
 func TestClockPastAnHour(t *testing.T) {
@@ -199,58 +134,67 @@ func TestClockPastAnHour(t *testing.T) {
 }
 
 func TestUnsubscribeDoneNote(t *testing.T) {
-	reason, confirmed := "", false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Unsubscribe(c, []string{"Too many", "Never signed up"}, &reason, &confirmed, UnsubscribeOptions{})
-	}), 500, 500)
-	settles(t, tt)
-	click(t, tt, "Never signed up")
-	click(t, tt, "Unsubscribe")
-	if !confirmed || !exact(tt, "You are unsubscribed") {
-		t.Errorf("confirmed %v texts %q", confirmed, tt.Texts())
-	}
-	panics(t, `repeated "Other"`, func(c *ui.Context) {
-		Unsubscribe(c, []string{"Other", "Other"}, &reason, &confirmed, UnsubscribeOptions{})
+	reason, confirmed := sig(""), sig(false)
+	tt := open(t, func() {
+		Unsubscribe([]string{"Too many", "Never signed up"}, reason, confirmed, UnsubscribeOptions{})
+	}, 500, 500)
+	uitest.Click(t, tt, "Never signed up")
+	uitest.Click(t, tt, "Unsubscribe")
+	holds(t, "confirmed", confirmed, true)
+	shows(t, tt, "You are unsubscribed")
+	refuses(t, `mail: Unsubscribe has an empty or repeated "Other"`, func() {
+		Unsubscribe([]string{"Other", "Other"}, reason, confirmed, UnsubscribeOptions{})
 	})
 }
 
 func TestPriorityInboxEmptyAndRepeats(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { PriorityInbox(c, twoMails(), nil, PriorityInboxOptions{}) }), 500, 500)
-	tt.Frame()
-	if !exact(tt, "Nothing here") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, `repeated "a"`, func(c *ui.Context) {
-		PriorityInbox(c, twoMails()[:1], twoMails()[:1], PriorityInboxOptions{})
+	tt := open(t, func() { PriorityInbox(twoMails(), []Mail(nil), PriorityInboxOptions{}) }, 500, 500)
+	shows(t, tt, "Nothing here")
+	refuses(t, `mail: PriorityInbox has an empty or repeated "a"`, func() {
+		PriorityInbox(twoMails()[:1], twoMails()[:1], PriorityInboxOptions{})
 	})
 }
 
 func TestReadingPaneKeepsIdentity(t *testing.T) {
-	mails := append(twoMails(), Mail{ID: "c", Sender: "Priya Nair", Subject: "Copy pass", Time: "Mon"})
-	mails[0].Body = "Three items left"
-	selected := "a"
-	tt := ui.NewTester(padded(func(c *ui.Context) { ReadingPane(c, mails, &selected) }), 700, 400)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Crash fix", func() { mails[1], mails[2] = mails[2], mails[1] })
-	if selected == "c" {
+	all := append([]Mail{{ID: "c", Sender: "Priya Nair", Subject: "Copy pass", Time: "Mon"}}, twoMails()...)
+	all[0], all[1], all[2] = all[2], all[0], all[1] // Crash fix, Copy pass, Launch
+	all[2].Body = "Three items left"
+	mails, selected := lists(all...), sig("a")
+	tt := open(t, func() { ReadingPane(mails, selected) }, 700, 400)
+	swapUnderPress(t, tt, "Crash fix", func() { swap2(mails) })
+	if selected.Peek() == "c" {
 		t.Error("release selected the mail that slid in")
 	}
-	panics(t, `selection "zz"`, func(c *ui.Context) {
-		gone := "zz"
-		ReadingPane(c, mails, &gone)
-	})
+	refuses(t, `mail: ReadingPane selection "zz" needs a message with a body`, func() { ReadingPane(mails, sig("zz")) })
 }
 
 func TestRecipientsLabelsAndRepeats(t *testing.T) {
-	to, cc, bcc := []string{"maya@atlas.app"}, []string{}, []string{}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Recipients(c, &to, &cc, &bcc, RecipientsOptions{}) }), 600, 300)
-	settles(t, tt)
-	click(t, tt, "Remove maya@atlas.app")
-	if len(to) != 0 {
-		t.Errorf("to %v", to)
+	to, none := lists("maya@atlas.app"), lists[string]()
+	tt := open(t, func() { Recipients(to, none, none, RecipientsOptions{}) }, 600, 300)
+	uitest.Click(t, tt, "Remove maya@atlas.app")
+	if len(to.Peek()) != 0 {
+		t.Errorf("to %v", to.Peek())
 	}
-	panics(t, `Cc has an invalid address "nope"`, func(c *ui.Context) {
-		bad := []string{"nope"}
-		Recipients(c, &to, &bad, &bcc, RecipientsOptions{})
-	})
+	refuses(t, `mail: Recipients Cc has an invalid address "nope"`, func() { Recipients(to, lists("nope"), none, RecipientsOptions{}) })
+}
+
+func TestDateMovesTheOther(t *testing.T) {
+	value := sig(away())
+	v := value.Peek()
+	v.Enabled = true
+	value.Set(v)
+	changes := 0
+	tt := open(t, func() { OutOfOffice(value, OutOfOfficeOptions{}).OnChange(func() { changes++ }) }, 600, 700)
+	before := value.Peek()
+	uitest.Click(t, tt, "Start")
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	settles(tt)
+	after := value.Peek()
+	if after.Start.Equal(before.Start) || after.End.Before(after.Start) || !after.End.Equal(after.Start) {
+		t.Errorf("start a week on gives %v to %v, from %v to %v", after.Start, after.End, before.Start, before.End)
+	}
+	if changes != 1 {
+		t.Errorf("%d changes for one date", changes)
+	}
 }

@@ -3,9 +3,9 @@ package shop
 import (
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,59 +23,61 @@ const (
 // CheckoutStepsOptions name the stages.
 type CheckoutStepsOptions struct{ Cart, Shipping, Payment, Done string }
 
+var (
+	stepColumn = s.Of(s.Gap(6), s.Align(s.Center), s.Padding(4))
+	stepLook   = s.Of(kept, plain, s.Checked(s.Background(s.Palette.SurfaceHover.Alpha(0))))
+	dotLook    = s.Of(kept, pill, eased, muted, s.Background(s.Palette.Surface))
+	dotLit     = s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+)
+
 // CheckoutSteps steps through checkout, done stages checked; cue Tick.
-func CheckoutSteps(c *ui.Context, current *CheckoutStep, o CheckoutStepsOptions) ui.Element {
-	if current == nil || *current > Done {
-		panic("shop: CheckoutSteps needs a known step")
+func CheckoutSteps(current *ui.Signal[CheckoutStep], o CheckoutStepsOptions) ui.Element {
+	const text = "shop: CheckoutSteps needs a known step"
+	if current == nil {
+		panic(text)
 	}
 	def(&o.Cart, "Cart")
 	def(&o.Shipping, "Shipping")
 	def(&o.Payment, "Payment")
 	def(&o.Done, "Done")
-	t := c.Theme()
 	names := [...]string{o.Cart, o.Shipping, o.Payment, o.Done}
-	root := ui.Row(c).FillWidth().AlignItems(ui.Start).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(names[*current])
-	root.Children(func() {
+	now := valid(current.Get, func(v CheckoutStep) {
+		if v > Done {
+			panic(text)
+		}
+	})
+	root := ui.Row().Style(filled, s.Align(s.Start)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup)
+	return root.Label(func() string { return names[now()] }).Children(func() {
 		for i, name := range names {
 			step := CheckoutStep(i)
-			c.Key(step)
 			if i > 0 {
-				line := ui.Box(c).Grow(1).Height(t.Space(0.5)).Margin(t.Space(4), t.Space(1), 0, t.Space(1)).Radius(999).Background(t.Border)
-				fill := line.AnimateTo("fill", unit(step <= *current), ui.Smooth)
-				line.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, t.Accent, 999)
-				}))
+				link(16, s.Palette.Accent, func() bool { return step <= now() })
 			}
-			done, on := step < *current, step == *current
-			b := kit.Press(ui.ButtonBase(c).Label(name).Column().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1)).Radius(t.Radius).Checked(on))
-			b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered() && !on)), ui.Snappy))
-			b.Children(func() {
-				dot := ui.Box(c).Size(t.Space(7), t.Space(7)).Center().Radius(999)
-				dot.Background(dot.AnimateColor("bg", t.Surface.Mix(t.Accent, unit(done || on)), ui.Snappy))
-				dot.TextColor(dot.AnimateColor("ink", t.TextMuted.Mix(t.AccentText, unit(done || on)), ui.Snappy))
-				ring := dot.AnimateTo("ring", unit(on), ui.Snappy)
-				dot.Border(t.Space(0.75)*ring, t.Accent.Alpha(0.25))
-				dot.Children(func() {
-					if done {
-						ui.Icon(c, icon.Must("check")).Size(14, 14)
-					} else {
-						ui.Text(c, strconv.Itoa(i+1)).FontSize(t.Rem(0.75)).Bold()
-					}
-				})
-				txt := ui.Text(c, name).FontSize(t.Rem(0.75)).Shrink(0)
-				if on {
-					txt.Bold()
-				} else {
-					txt.TextColor(t.TextMuted)
+			on := func() bool { return step == now() }
+			b := kit.Press(ui.ButtonBase().BaseStyle(stepColumn).Label(name).Checked(on).Style(stepLook, round()))
+			b.OnClick(func() {
+				if current.Peek() == step {
+					return
 				}
-			})
-			if b.Clicked() && !on {
-				*current = step
+				current.Set(step)
 				root.SetChanged()
 				sound.Play(sound.Tick)
 				kit.Log("CheckoutSteps", "step", "value", int(step))
-			}
+			}).Children(func() {
+				stepDot(7, 0.75, 0.25, ui.Snappy, func() bool { return step <= now() }, on).Children(func() {
+					ui.Show(func() bool { return step < now() }, func() { glyph("check", 14) }, func() {
+						ui.Text(strconv.Itoa(i+1)).Style(size(0.75), bold)
+					})
+				})
+				ui.Text(name).Style(size(0.75), kept, muted, s.When(on, bold, s.TextColor(s.Palette.Text)))
+			})
 		}
 	})
-	return root
+}
+
+// stepDot is a round mark, lit once reached, ringed on.
+func stepDot(n, ring, faint float32, a ui.Animation, lit, on func() bool) ui.Element {
+	at, wide := ui.AnimateTo(func() float32 { return unit(on()) }, a), kit.Space(ring)
+	return tile(n, dotLook, s.BorderColor(s.Palette.Accent.Alpha(faint)), s.When(lit, dotLit),
+		s.BorderWidth(func() float32 { return wide() * max(0, at.Get()) }))
 }

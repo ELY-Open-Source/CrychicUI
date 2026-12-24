@@ -3,59 +3,75 @@ package files
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	crumbsBase = s.Of(across, s.Wrap(true), s.Gap(2))
+	crumbBase  = s.Of(line, s.Gap(6))
+	crumbLook  = s.Of(s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Checked(s.Background(s.Palette.Background), s.TextColor(s.Palette.Text)))
+)
+
+// crumb is a folder keyed by its path.
+type crumb struct {
+	key, name string
+	depth     int
+}
+
+// crumbs follows a path and a place on it.
+func crumbs[V ui.ListValue[string]](component, label string, parts V, at *ui.Signal[int]) *ui.Memo[[]crumb] {
+	bad := fmt.Sprintf("files: %s %q needs a path and a position", component, label)
+	read := kit.List[string](parts)
+	if label == "" || read == nil || at == nil {
+		panic(bad)
+	}
+	path := ui.NewMemoFunc(func() []crumb {
+		now := read()
+		out := make([]crumb, len(now))
+		for i, part := range now {
+			if part == "" {
+				panic(fmt.Sprintf("files: %s %q parts must not be empty", component, label))
+			}
+			out[i] = crumb{fmt.Sprintf("%q", now[:i+1]), part, i}
+		}
+		return out
+	}, nil)
+	needs(func() bool { return at.Get() >= 0 && at.Get() < len(path.Get()) }, bad)
+	return path
+}
+
+// chevron stands before every folder but the first.
+func chevron(depth int) {
+	if depth > 0 {
+		mark("chevron-right", 14, s.TextColor(s.Palette.TextMuted.Alpha(0.6)))
+	}
+}
+
 // PathBar shows the folders of a path; cue Tap.
-func PathBar(c *ui.Context, label string, parts []string, at *int) ui.Element {
-	if label == "" || len(parts) == 0 || at == nil || *at < 0 || *at >= len(parts) {
-		panic(fmt.Sprintf("files: PathBar %q needs a path and a position", label))
-	}
-	for _, part := range parts {
-		if part == "" {
-			panic(fmt.Sprintf("files: PathBar %q parts must not be empty", label))
-		}
-	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(0.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1.5)).
-		Radius(t.Radius).Background(t.Surface).Border(1, t.Border).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		for i, part := range parts {
-			// Keyed by the path prefix: a new path, new folders.
-			c.Key(fmt.Sprintf("%q", parts[:i+1]))
-			ui.Row(c).Gap(t.Space(0.5)).AlignItems(ui.Center).Children(func() {
-				if i > 0 {
-					ui.Icon(c, icon.Must("chevron-right")).Size(14, 14).TextColor(t.TextMuted.Alpha(0.6))
-				}
-				on := i == *at
-				b := kit.Press(ui.ButtonBase(c).Label(part).Tooltip(part).Padding(t.Space(0.75), t.Space(1.5)).Radius(t.Radius).Checked(on))
-				kit.Stagger(c, root, b, i)
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Background, unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Text, unit(on || b.Hovered())), ui.Snappy))
-				b.Children(func() {
-					ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						glyph := "folder"
-						if i == 0 {
-							glyph = "house"
-						}
-						ui.Icon(c, icon.Must(glyph)).Size(14, 14).Shrink(0)
-						txt := ui.Text(c, part).FontSize(t.Rem(0.85)).Shrink(0).MaxWidth(t.Space(40)).SingleLine()
-						if on {
-							txt.Bold()
-						}
-					})
+func PathBar[V ui.ListValue[string]](label string, parts V, at *ui.Signal[int]) ui.Element {
+	path := crumbs("PathBar", label, parts, at)
+	root, stagger := ui.Box().BaseStyle(crumbsBase, s.Padding(4, 6)).Style(filled, edged, s.Radius(kit.Radius(1)), s.Background(s.Palette.Surface)).
+		FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label), kit.Stagger()
+	return root.Children(func() {
+		ui.For(path, func(c crumb) string { return c.key }, func(c crumb) {
+			ui.Box().BaseStyle(line, s.Gap(2)).Children(func() {
+				chevron(c.depth)
+				on := is(at, c.depth)
+				b := ui.ButtonBase().Label(c.name).Tooltip(c.name).Checked(on).BaseStyle(crumbBase, s.Padding(3, 6)).Style(crumbLook, s.Radius(kit.Radius(1)))
+				pick(root, b, at, c.depth, sound.Tap, func() { kit.Log("PathBar", "opened", "depth", c.depth) })
+				stagger(kit.Press(b)).Children(func() {
+					glyph := "folder"
+					if c.depth == 0 {
+						glyph = "house"
+					}
+					mark(glyph, 14)
+					text(c.name, 0.85, whole, single, s.When(on, bold)).BaseStyle(s.MaxWidth(160))
 				})
-				if b.Clicked() && !on {
-					*at = i
-					root.SetChanged()
-					sound.Play(sound.Tap)
-					kit.Log("PathBar", "opened", "depth", i)
-				}
 			})
-		}
+		})
 	})
-	return root
 }

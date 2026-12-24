@@ -1,17 +1,15 @@
 package navigation
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var sideNavBase = s.Of(upward, s.Width(224), s.Gap(2), s.Padding(8))
 
 // SideNav is a column of destinations; the highlight slides.
-func SideNav(c *ui.Context, label string, list []NavItem, active *int) ui.Element {
+func SideNav(label string, list []NavItem, active *ui.Signal[string]) ui.Element {
 	items("SideNav", label, list, active)
-	t := c.Theme()
-	root := ui.Column(c).Width(t.Space(56)).Gap(t.Space(0.5)).Padding(t.Space(2)).FocusGroup(ui.Vertical).Label(label)
-	id := root.ID()
-	root.Children(func() {
-		if navList(c, "SideNav", id, list, active, 0) {
-			root.SetChanged()
-		}
-	})
-	return root
+	root := ui.Column().BaseStyle(sideNavBase).FocusGroup(ui.Vertical).Label(label)
+	return root.Children(func() { navList(root, "SideNav", list, active, nil) })
 }

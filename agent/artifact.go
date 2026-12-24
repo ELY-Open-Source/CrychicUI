@@ -6,6 +6,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,42 +29,41 @@ type ArtifactOptions struct {
 	Open string
 }
 
+var (
+	previewBase = s.Of(centered, s.Height(80))
+	previewLook = s.Of(filled, s.Background(s.Palette.Accent.Alpha(0.06)))
+	footBase    = s.Of(across, s.Gap(12), s.Padding(12))
+	footLook    = s.Of(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+	openBase    = s.Of(across, s.Justify(s.Center), s.NoShrink(true), s.Gap(4), s.Padding(6, 12))
+)
+
 // Artifact is a card of a generated file with open.
-func Artifact(c *ui.Context, name string, kind ArtifactKind, meta string, o ArtifactOptions) (root, open ui.Element) {
+func Artifact(name string, kind ArtifactKind, meta string, onOpen func(), o ArtifactOptions) ui.Element {
 	if name == "" || kind > Web {
 		panic(fmt.Sprintf("agent: Artifact %q needs a name and a known kind", name))
 	}
+	need(fmt.Sprintf("Artifact %q", name), "onOpen", onOpen)
 	def(&o.Open, "Open")
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Clip().Role(ui.RoleGroup).Label(name)
-	kit.Lift(root)
-	root.Children(func() {
-		preview := ui.Box(c).FillWidth().Height(t.Space(20)).Center().Background(t.Accent.Alpha(0.06))
-		preview.Children(func() {
-			ic := ui.Icon(c, icon.Must(artifactGlyphs[kind])).Size(t.Space(10), t.Space(10)).TextColor(t.Accent)
-			s := ic.AnimateTo("hover", 1+0.08*unit(root.Hovered()), ui.Snappy)
-			ic.Scale(s, s)
+	root := kit.Lift(kit.Card().Style(filled, s.Overflow(s.Clip))).Role(ui.RoleGroup).Label(name).Group()
+	return root.Children(func() {
+		ui.Box().BaseStyle(previewBase).Style(previewLook).Children(func() {
+			ui.Icon(icon.Must(artifactGlyphs[kind])).Style(s.Size(kit.Space(10)), accent, s.GroupHover(s.Scale(1.08)), snappy)
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, name).Bold().SingleLine()
+		ui.Row().BaseStyle(footBase).Style(footLook).Children(func() {
+			ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+				ui.Text(name).Style(bold, oneLine)
 				if meta != "" {
-					kit.Muted(c, meta).FontSize(t.Rem(0.8)).SingleLine()
+					note(meta, 0.8).Style(oneLine)
 				}
 			})
-			open = kit.Press(ui.ButtonBase(c).Label(o.Open).Row().Gap(t.Space(1)).AlignItems(ui.Center).
-				Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius))
-			open.Background(open.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(open.Hovered())), ui.Snappy)).TextColor(t.AccentText).
-				Children(func() {
-					ui.Text(c, o.Open).Bold().Shrink(0)
-					ui.Icon(c, icon.Must("arrow-up-right")).Size(16, 16)
-				})
+			b := kit.Press(ui.ButtonBase().BaseStyle(openBase).Style(solid, rounded()).Label(o.Open))
+			kit.OnClick(b, sound.Open, func() {
+				kit.Log("Artifact", "opened", "kind", kind)
+				onOpen()
+			}).Children(func() {
+				ui.Text(o.Open).Style(bold, kept)
+				glyph("arrow-up-right")
+			})
 		})
 	})
-	if open.Clicked() {
-		root.SetChanged()
-		sound.Play(sound.Open)
-		kit.Log("Artifact", "opened", "kind", kind)
-	}
-	return root, open
 }

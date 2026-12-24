@@ -3,9 +3,11 @@ package social
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,51 +18,54 @@ type Reaction struct {
 	Active         bool
 }
 
+func reactionID(r Reaction) string { return r.ID }
+
 // ReactionBar toggles reactions and counts; cue Pop.
-func ReactionBar(c *ui.Context, reactions *[]Reaction) ui.Element {
-	if reactions == nil || len(*reactions) == 0 {
-		panic("social: ReactionBar needs reactions")
+func ReactionBar(reactions *ui.Signal[[]Reaction]) ui.Element {
+	const bad = "social: ReactionBar needs reactions"
+	if reactions == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(*reactions))
-	for i, reaction := range *reactions {
-		if reaction.Name == "" || reaction.Icon == "" || reaction.Count < 0 || reaction.Active && reaction.Count == 0 {
-			panic(fmt.Sprintf("social: ReactionBar reaction %q is invalid", reaction.ID))
+	all := listed(reactions, reactionID, bad, func(all []Reaction) {
+		if len(all) == 0 {
+			panic(bad)
 		}
-		ids[i] = reaction.ID
-	}
-	unique("ReactionBar", ids)
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, reaction := range *reactions {
-			c.Key(reaction.ID)
-			on := reaction.Active
-			b := kit.Press(ui.ButtonBase(c).Label(reaction.Name).Row().Gap(t.Space(1.5)).AlignItems(ui.Center).Shrink(0).
-				Padding(t.Space(1), t.Space(2.5)).Radius(999).Checked(on).Disabled(!on && reaction.Count == math.MaxInt))
-			hover := unit(b.Hovered())
-			b.Background(b.AnimateColor("bg", t.Surface.Mix(t.SurfaceHover, hover).Mix(t.Accent.Alpha(0.14), unit(on)), ui.Snappy))
-			b.Border(1, b.AnimateColor("line", t.Border.Alpha(0).Mix(t.Accent, unit(on)), ui.Snappy))
-			b.TextColor(b.AnimateColor("ink", t.Text.Mix(t.Accent, unit(on)), ui.Snappy))
-			kit.Stagger(c, root, b, i).Children(func() {
-				c.Key(on)
-				mark := glyph(c, reaction.Icon, 16)
-				if on {
-					kit.Arrive(mark, ui.Pose{Scale: 1.6, Rotate: -15}, 0)
-				}
-				kit.Numeric(c, number(c, reaction.Count)).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-			})
-			if b.Clicked() && (on || reaction.Count < math.MaxInt) {
-				(*reactions)[i].Active = !on
-				if on {
-					(*reactions)[i].Count--
-				} else {
-					(*reactions)[i].Count++
-				}
-				root.SetChanged()
-				sound.Play(sound.Pop)
-				kit.Log("ReactionBar", "toggled", "index", i, "count", (*reactions)[i].Count)
+		for _, reaction := range all {
+			if reaction.Name == "" || reaction.Icon == "" || reaction.Count < 0 || reaction.Active && reaction.Count == 0 {
+				panic(fmt.Sprintf("social: ReactionBar reaction %q is invalid", reaction.ID))
 			}
 		}
+		unique("ReactionBar", column(all, reactionID))
 	})
-	return root
+	number, accent := numbers(), s.Palette.Accent
+	root := ui.Box().BaseStyle(across, s.Gap(6), s.Wrap(true)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		each(all, func(id string, at func() spot[Reaction]) {
+			on := func() bool { return at().item.Active }
+			b := ui.ButtonBase().BaseStyle(buttonRow, s.Gap(6), s.Padding(4, 10)).Label(func() string { return at().item.Name }).
+				Checked(on).Disabled(func() bool { return !on() && at().item.Count == math.MaxInt })
+			kit.Press(b.Style(round, s.BorderWidth(1), s.BorderColor(hue(on, accent, s.Palette.Border.Alpha(0))),
+				s.TextColor(hue(on, accent, s.Palette.Text)), s.Background(hue(on, accent.Alpha(0.14), s.Palette.Surface)),
+				over(func() s.Attr { return s.Background(hue(on, accent.Alpha(0.14), s.Palette.SurfaceHover)()) })))
+			arrive(b).Children(func() {
+				mark := func() ui.Element { return glyph(func() string { return at().item.Icon }, 16) }
+				ui.Show(on, func() { turn(mark(), -15, 1.6, 0) }, func() { mark() })
+				kit.Numeric(func() string { return number(at().item.Count) }).Style(size(0.8), bold, kept)
+			})
+			kit.OnClick(b, sound.Pop, func() {
+				next := slices.Clone(reactions.Peek())
+				i := all.Peek().at[id].index
+				if next[i].Active {
+					next[i].Count--
+				} else {
+					next[i].Count++
+				}
+				next[i].Active = !next[i].Active
+				reactions.Set(next)
+				kit.Log("ReactionBar", "toggled", "index", i, "count", next[i].Count)
+				root.SetChanged()
+			})
+		})
+	})
 }

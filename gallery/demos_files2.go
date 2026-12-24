@@ -1,9 +1,8 @@
-//go:build demos_files
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/files"
@@ -32,20 +31,20 @@ var filesEntries2 = []Entry{
 
 func init() { register(filesEntries2...) }
 
-func demoFileStorage(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(440).Children(func() {
-		files.Storage(c, "Acme workspace", []files.StoragePart{
-			{Name: "Documents", Bytes: 21_400_000_000},
-			{Name: "Images", Bytes: 14_800_000_000},
-			{Name: "Video", Bytes: 9_600_000_000},
-			{Name: "Archives", Bytes: 3_100_000_000},
-		}, 100_000_000_000, files.StorageOptions{})
+func demoFileStorage(log func(string)) {
+	fileColumn(440, func() {
+		files.Storage("Acme workspace", []files.StoragePart{
+			{ID: "documents", Name: "Documents", Bytes: 21_400_000_000},
+			{ID: "images", Name: "Images", Bytes: 14_800_000_000},
+			{ID: "video", Name: "Video", Bytes: 9_600_000_000},
+			{ID: "archives", Name: "Archives", Bytes: 3_100_000_000},
+		}, func() int64 { return 100_000_000_000 }, files.StorageOptions{})
 	})
 }
 
-func demoFileSyncRow(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(440).Gap(8).Children(func() {
-		for i, row := range []struct {
+func demoFileSyncRow(log func(string)) {
+	fileColumn(440, func() {
+		for _, row := range []struct {
 			item  files.FileItem
 			state files.SyncState
 		}{
@@ -53,205 +52,191 @@ func demoFileSyncRow(c *ui.Context, log func(string)) {
 			{files.FileItem{Name: "office-floorplan.png", Size: 1_120_000, Path: "Facilities"}, files.Syncing},
 			{files.FileItem{Name: "payroll-october.xlsx", Size: 310_000, Path: "HR"}, files.SyncFailed},
 		} {
-			c.Key(i)
-			files.SyncRow(c, row.item, row.state, files.SyncRowOptions{})
+			files.SyncRow(row.item, func() files.SyncState { return row.state }, files.SyncRowOptions{})
 		}
 	})
 }
 
-func demoDownloadRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440).Gap(8)
-	opened := boolState(root, "opened", false)
-	root.Children(func() {
-		files.DownloadRow(c, files.FileItem{Name: "customer-export.csv", Size: 48_000_000}, 0.42, 3_200_000, opened, files.DownloadRowOptions{})
-		c.Key("done")
-		if _, open := files.DownloadRow(c, files.FileItem{Name: "brand-assets.zip", Size: 126_000_000}, 1, 0, opened, files.DownloadRowOptions{}); open.Clicked() {
-			log("opened download")
-		}
+func demoDownloadRow(log func(string)) {
+	opened := ui.NewSignal(false)
+	fileColumn(440, func() {
+		files.DownloadRow(files.FileItem{Name: "customer-export.csv", Size: 48_000_000}, 0.42,
+			func() int64 { return 3_200_000 }, opened, files.DownloadRowOptions{})
+		files.DownloadRow(files.FileItem{Name: "brand-assets.zip", Size: 126_000_000}, 1,
+			func() int64 { return 0 }, opened, files.DownloadRowOptions{}).OnChange(func() { log("opened download") })
 	})
 }
 
-func demoZipList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	opened := intState(root, "opened", -1)
-	root.Children(func() {
-		if files.ZipList(c, "brand-assets.zip", []files.ZipEntry{
-			{Name: "logo.svg", Size: 18_400, Compressed: 6_100},
-			{Name: "guidelines.pdf", Size: 4_200_000, Compressed: 3_800_000},
-			{Name: "palette.json", Size: 2_300, Compressed: 640},
-			{Name: "launch-hero.png", Size: 2_900_000, Compressed: 2_860_000},
-		}, opened, files.ZipListOptions{}).Changed() {
-			log(fmt.Sprintf("open %d", *opened))
-		}
+func demoZipList(log func(string)) {
+	opened := ui.NewSignal("")
+	entries := []files.ZipEntry{
+		{ID: "logo", Name: "logo.svg", Size: 18_400, Compressed: 6_100},
+		{ID: "guidelines", Name: "guidelines.pdf", Size: 4_200_000, Compressed: 3_800_000},
+		{ID: "palette", Name: "palette.json", Size: 2_300, Compressed: 640},
+		{ID: "hero", Name: "launch-hero.png", Size: 2_900_000, Compressed: 2_860_000},
+	}
+	fileColumn(440, func() {
+		files.ZipList("brand-assets.zip", entries, opened, files.ZipListOptions{}).OnChange(func() {
+			log(fmt.Sprintf("open %d", slices.IndexFunc(entries, func(e files.ZipEntry) bool { return e.ID == opened.Peek() })))
+		})
 	})
 }
 
-func demoImageFiles(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	selected := intState(root, "selected", 0)
-	p := photos()
+func demoImageFiles(log func(string)) {
+	selected, p := ui.NewSignal("harbor"), photos()
 	images := []files.ImageFile{
-		{Item: files.FileItem{Name: "harbor-dawn.jpg", Size: 3_400_000}, Image: p[0]},
-		{Item: files.FileItem{Name: "lake-house.jpg", Size: 2_900_000}, Image: p[1]},
-		{Item: files.FileItem{Name: "meadow.jpg", Size: 4_100_000}, Image: p[2]},
+		{Item: files.FileItem{ID: "harbor", Name: "harbor-dawn.jpg", Size: 3_400_000}, Image: p[0]},
+		{Item: files.FileItem{ID: "lake", Name: "lake-house.jpg", Size: 2_900_000}, Image: p[1]},
+		{Item: files.FileItem{ID: "meadow", Name: "meadow.jpg", Size: 4_100_000}, Image: p[2]},
 	}
-	root.Children(func() {
-		if files.ImageFiles(c, "Photos", images, selected).Changed() {
-			log("selected " + images[*selected].Item.Name)
-		}
+	fileColumn(480, func() {
+		files.ImageFiles("Photos", images, selected).OnChange(func() {
+			i := slices.IndexFunc(images, func(it files.ImageFile) bool { return it.Item.ID == selected.Peek() })
+			log("selected " + images[i].Item.Name)
+		})
 	})
 }
 
-func demoCompress(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(440).Children(func() {
-		files.Compress(c, "brand-assets.zip", 7_120_000, 2_650_000, files.CompressOptions{})
+func demoCompress(log func(string)) {
+	fileColumn(440, func() {
+		files.Compress("brand-assets.zip", func() int64 { return 7_120_000 }, func() int64 { return 2_650_000 }, files.CompressOptions{})
 	})
 }
 
-func demoFileSearch(c *ui.Context, log func(string)) {
+func demoFileSearch(log func(string)) {
 	list := []files.FileItem{
-		{Name: "Q3 board report.pdf", Size: 2_480_000, Path: "Finance/Reports"},
-		{Name: "Q3 revenue.xlsx", Size: 184_000, Path: "Finance"},
-		{Name: "q3-launch-notes.md", Size: 6_200, Path: "Marketing/Launch"},
-		{Name: "billing.go", Size: 14_800, Path: "Engineering/api"},
-		{Name: "Q2 board report.pdf", Size: 2_310_000, Path: "Finance/Reports"},
+		{ID: "q3", Name: "Q3 board report.pdf", Size: 2_480_000, Path: "Finance/Reports"},
+		{ID: "revenue", Name: "Q3 revenue.xlsx", Size: 184_000, Path: "Finance"},
+		{ID: "notes", Name: "q3-launch-notes.md", Size: 6_200, Path: "Marketing/Launch"},
+		{ID: "billing", Name: "billing.go", Size: 14_800, Path: "Engineering/api"},
+		{ID: "q2", Name: "Q2 board report.pdf", Size: 2_310_000, Path: "Finance/Reports"},
 	}
-	root := ui.Column(c).Width(480)
-	query, kind, selected := textState(root, "query", "q3"), textState(root, "kind", ""), intState(root, "selected", -1)
-	root.Children(func() {
-		kindBefore, queryBefore, selBefore := *kind, *query, *selected
-		if files.FileSearch(c, "Search files", list, query, kind, selected, files.FileSearchOptions{}).Changed() {
+	query, kind, selected := ui.NewSignal("q3"), ui.NewSignal(""), ui.NewSignal("")
+	fileColumn(480, func() {
+		kindBefore, queryBefore := kind.Peek(), query.Peek()
+		files.FileSearch("Search files", list, query, kind, selected, files.FileSearchOptions{}).OnChange(func() {
 			switch {
-			case *kind != kindBefore:
-				log("kind " + *kind)
-			case *query != queryBefore:
-				log(fmt.Sprintf("query %d chars", utf8.RuneCountInString(*query)))
-			case *selected != selBefore:
-				log("selected " + list[*selected].Name)
+			case kind.Peek() != kindBefore:
+				log("kind " + kind.Peek())
+			case query.Peek() != queryBefore:
+				log(fmt.Sprintf("query %d chars", utf8.RuneCountInString(query.Peek())))
+			default:
+				log("selected " + list[filePlace(list, selected.Peek())].Name)
 			}
-		}
+			kindBefore, queryBefore = kind.Peek(), query.Peek()
+		})
 	})
 }
 
-func demoColumnBrowser(c *ui.Context, log func(string)) {
+func demoColumnBrowser(log func(string)) {
 	columns := [][]string{
 		{"Finance", "Marketing", "Engineering"},
 		{"Reports", "Receipts", "Payroll"},
 		{"Q3 board report.pdf", "Q2 board report.pdf", "Annual 2025.pdf"},
 	}
-	root := ui.Column(c).Width(520)
-	selected := ui.Local(root, "selected", func() []int { return []int{0, 0, -1} })
-	root.Children(func() {
-		if files.ColumnBrowser(c, "Browse Acme", columns, selected).Changed() {
-			log(fmt.Sprint(*selected))
-		}
+	selected := ui.NewSignalFunc([]string{"Finance", "Reports", ""}, nil)
+	fileColumn(520, func() {
+		files.ColumnBrowser("Browse Acme", columns, selected).OnChange(func() {
+			at := make([]int, len(columns))
+			for i, name := range selected.Peek() {
+				at[i] = slices.Index(columns[i], name)
+			}
+			log(fmt.Sprint(at))
+		})
 	})
 }
 
-func demoFileCrumbs(c *ui.Context, log func(string)) {
-	parts := []string{"Acme", "Finance", "Reports", "2026"}
-	root := ui.Column(c).Width(480)
-	at := intState(root, "at", 3)
-	root.Children(func() {
-		if files.FileCrumbs(c, "Path", parts, at, files.FileCrumbsOptions{}).Changed() {
-			log(fmt.Sprintf("opened %d", *at))
-		}
+func demoFileCrumbs(log func(string)) {
+	parts, at := []string{"Acme", "Finance", "Reports", "2026"}, ui.NewSignal(3)
+	fileColumn(480, func() {
+		files.FileCrumbs("Path", parts, at, files.FileCrumbsOptions{}).OnChange(func() { log(fmt.Sprintf("opened %d", at.Peek())) })
 	})
 }
 
-func demoQuotaWarning(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	upgraded := boolState(root, "upgraded", false)
-	root.Children(func() {
-		if r, _ := files.QuotaWarning(c, 91_400_000_000, 100_000_000_000, upgraded, files.QuotaWarningOptions{}); r.Changed() {
-			log("upgraded")
-		}
+func demoQuotaWarning(log func(string)) {
+	upgraded := ui.NewSignal(false)
+	fileColumn(480, func() {
+		files.QuotaWarning(func() int64 { return 91_400_000_000 }, func() int64 { return 100_000_000_000 }, upgraded,
+			files.QuotaWarningOptions{}).OnChange(func() { log("upgraded") })
 	})
 }
 
-func demoStarred(c *ui.Context, log func(string)) {
+func demoStarred(log func(string)) {
 	list := []files.FileItem{
-		{Name: "Q3 board report.pdf", Path: "Finance/Reports"},
-		{Name: "brand-guidelines.pdf", Path: "Marketing"},
-		{Name: "roadmap-2027.md", Path: "Product"},
-		{Name: "office-floorplan.png", Path: "Facilities"},
+		{ID: "report", Name: "Q3 board report.pdf", Path: "Finance/Reports"},
+		{ID: "guidelines", Name: "brand-guidelines.pdf", Path: "Marketing"},
+		{ID: "roadmap", Name: "roadmap-2027.md", Path: "Product"},
+		{ID: "floorplan", Name: "office-floorplan.png", Path: "Facilities"},
 	}
-	root := ui.Column(c).Width(440)
-	starred := ui.Local(root, "starred", func() []bool { return []bool{true, true, false, false} })
-	root.Children(func() {
-		if files.Starred(c, "Starred", list, starred, files.StarredOptions{}).Changed() {
-			log(fmt.Sprint(*starred))
-		}
+	starred := ui.NewSignalFunc([]string{"report", "guidelines"}, nil)
+	fileColumn(440, func() {
+		files.Starred("Starred", list, starred, files.StarredOptions{}).OnChange(func() {
+			on := make([]bool, len(list))
+			for i, f := range list {
+				on[i] = slices.Contains(starred.Peek(), f.ID)
+			}
+			log(fmt.Sprint(on))
+		})
 	})
 }
 
-func demoConflict(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	choice := ui.Local(root, "choice", func() files.ConflictChoice { return files.ConflictNone })
+func demoConflict(log func(string)) {
+	choice := ui.NewSignal(files.ConflictNone)
 	mine := files.FileItem{Name: "budget-2027.xlsx", Size: 212_000, Modified: fileDay(0, 1)}
 	theirs := files.FileItem{Name: "budget-2027.xlsx", Size: 198_000, Modified: fileDay(0, 0)}
-	root.Children(func() {
-		if files.Conflict(c, "budget-2027.xlsx changed in two places", mine, theirs, choice, files.ConflictOptions{}).Changed() {
-			log(fmt.Sprintf("choice %d", *choice))
-		}
+	fileColumn(480, func() {
+		files.Conflict("budget-2027.xlsx changed in two places", mine, theirs, choice, files.ConflictOptions{}).
+			OnChange(func() { log(fmt.Sprintf("choice %d", choice.Peek())) })
 	})
 }
 
-func demoSelectBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	action := ui.Local(root, "action", func() files.SelectAction { return files.SelectNone })
-	root.Children(func() {
-		if files.SelectBar(c, 3, action, files.SelectBarOptions{}).Changed() {
-			log(fmt.Sprintf("action %d", *action))
-		}
+func demoSelectBar(log func(string)) {
+	fileColumn(480, func() {
+		files.SelectBar(3, func(a files.SelectAction) { log(fmt.Sprintf("action %d", a)) }, files.SelectBarOptions{})
 	})
 }
 
-func demoFileTags(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	selected := ui.Local(root, "selected", func() []bool { return []bool{true, false, false, true, false} })
-	root.Children(func() {
-		if files.FileTags(c, "Tags", []string{"Invoices", "Urgent", "Contracts", "Q3", "Archive"}, selected).Changed() {
-			log(fmt.Sprint(*selected))
-		}
+func demoFileTags(log func(string)) {
+	tags := []string{"Invoices", "Urgent", "Contracts", "Q3", "Archive"}
+	selected := ui.NewSignalFunc([]string{"Invoices", "Q3"}, nil)
+	fileColumn(440, func() {
+		files.FileTags("Tags", tags, selected).OnChange(func() {
+			on := make([]bool, len(tags))
+			for i, tag := range tags {
+				on[i] = slices.Contains(selected.Peek(), tag)
+			}
+			log(fmt.Sprint(on))
+		})
 	})
 }
 
-func demoUploadButtonRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	action := ui.Local(root, "action", func() files.UploadAction { return files.UploadNone })
-	root.Children(func() {
-		if r, _, _ := files.UploadButtonRow(c, action, files.UploadButtonRowOptions{}); r.Changed() {
-			log(fmt.Sprintf("action %d", *action))
-		}
+func demoUploadButtonRow(log func(string)) {
+	fileColumn(440, func() {
+		files.UploadButtonRow(func(a files.UploadAction) { log(fmt.Sprintf("action %d", a)) }, files.UploadButtonRowOptions{})
 	})
 }
 
-func demoFileTypeFilter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	selected := intState(root, "selected", -1)
+func demoFileTypeFilter(log func(string)) {
+	selected := ui.NewSignal("")
 	types := []files.TypeCount{
-		{Kind: "Documents", Sample: "a.pdf", Count: 128},
-		{Kind: "Spreadsheets", Sample: "a.xlsx", Count: 42},
-		{Kind: "Images", Sample: "a.png", Count: 311},
-		{Kind: "Code", Sample: "a.go", Count: 57},
-		{Kind: "Archives", Sample: "a.zip", Count: 9},
+		{ID: "documents", Kind: "Documents", Sample: "a.pdf", Count: 128},
+		{ID: "spreadsheets", Kind: "Spreadsheets", Sample: "a.xlsx", Count: 42},
+		{ID: "images", Kind: "Images", Sample: "a.png", Count: 311},
+		{ID: "code", Kind: "Code", Sample: "a.go", Count: 57},
+		{ID: "archives", Kind: "Archives", Sample: "a.zip", Count: 9},
 	}
-	root.Children(func() {
-		if files.FileTypeFilter(c, "File types", types, selected).Changed() {
-			log(fmt.Sprintf("selected %d", *selected))
-		}
+	fileColumn(480, func() {
+		files.FileTypeFilter("File types", types, selected).OnChange(func() {
+			log(fmt.Sprintf("selected %d", slices.IndexFunc(types, func(t files.TypeCount) bool { return t.ID == selected.Peek() })))
+		})
 	})
 }
 
-func demoFileThumbs(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	zoom := ui.Local(root, "zoom", func() float64 { return 1 })
-	selected := intState(root, "selected", -1)
-	list := demoFileItems()
-	root.Children(func() {
-		if files.Thumbs(c, "Documents", list, zoom, selected, files.ThumbsOptions{}).Changed() {
-			log(fmt.Sprintf("selected %d zoom %.2f", *selected, *zoom))
-		}
+func demoFileThumbs(log func(string)) {
+	list, zoom, selected := demoFileItems(), ui.NewSignal(1.0), ui.NewSignal("")
+	fileColumn(520, func() {
+		files.Thumbs("Documents", list, zoom, selected, files.ThumbsOptions{}).OnChange(func() {
+			log(fmt.Sprintf("selected %d zoom %.2f", filePlace(list, selected.Peek()), zoom.Peek()))
+		})
 	})
 }

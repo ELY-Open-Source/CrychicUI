@@ -3,41 +3,37 @@ package mail
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // UndoSendOptions are the sent toast labels.
 type UndoSendOptions struct{ Sent, Undo string }
 
+var (
+	sentLook = s.Of(filled, s.Background(s.Palette.Text), s.TextColor(s.Palette.Background),
+		s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: kit.Shade(0.18)}))
+	undoLook = s.Of(kept, s.Background(s.Palette.Background.Alpha(0)), s.Hover(s.Background(s.Palette.Background.Alpha(0.12))))
+)
+
 // UndoSend undoes a sent message; cue Close.
-func UndoSend(c *ui.Context, visible *bool, o UndoSendOptions) ui.Element {
+func UndoSend(visible *ui.Signal[bool], o UndoSendOptions) ui.Element {
 	if visible == nil {
 		panic("mail: UndoSend needs state")
 	}
 	def(&o.Sent, "Message sent")
 	def(&o.Undo, "Undo")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(2), t.Space(2), t.Space(3)).
-		Radius(t.Radius).Background(t.Text).TextColor(t.Background).Shadow(0, 4, 12, 0, kit.Shade(0.18)).Role(ui.RoleStatus)
-	shown := root.AnimateTo("visible", unit(*visible), ui.Snappy)
-	root.Opacity(shown).Translate(0, t.Space(3)*(1-shown))
-	root.Children(func() {
-		glyph(c, "circle-check", 16).TextColor(t.Success.Mix(t.Background, 0.25))
-		ui.Text(c, o.Sent).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-		undo := kit.Press(ui.ButtonBase(c).Label(o.Undo).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Shrink(0).Disabled(!*visible))
-		undo.Background(undo.AnimateColor("bg", t.Background.Alpha(0.12*unit(undo.Hovered())), ui.Snappy))
-		undo.TextColor(t.Accent.Mix(t.Background, 0.35)).Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "undo-2", 14)
-				ui.Text(c, o.Undo).FontSize(t.Rem(0.82)).Bold().Shrink(0)
+	root := bar(s.Gap(10), s.Padding(8, 8, 8, 12)).Style(sentLook, s.Radius(kit.Radius(1))).Role(ui.RoleStatus)
+	return slip(root, 3, visible.Get).Children(func() {
+		glyph("circle-check", 16).Style(s.TextColor(mix(s.Palette.Success, s.Palette.Background, 0.25)))
+		text(o.Sent, 0.85, rest, cut)
+		undo := kit.Press(ui.ButtonBase().BaseStyle(s.Padding(6, 10)).Style(undoLook, s.Radius(kit.Radius(1)),
+			s.TextColor(mix(s.Palette.Accent, s.Palette.Background, 0.35))).Label(o.Undo))
+		undo.Disabled(func() bool { return !visible.Get() }).OnClick(turnOff(root, visible, sound.Close, "UndoSend", "undone")).Children(func() {
+			bar(s.Gap(6)).Children(func() {
+				glyph("undo-2", 14)
+				text(o.Undo, 0.82, bold, kept)
 			})
 		})
-		if undo.Clicked() && *visible {
-			*visible = false
-			root.SetChanged()
-			sound.Play(sound.Close)
-			kit.Log("UndoSend", "undone")
-		}
 	})
-	return root
 }

@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,37 +15,32 @@ type MonthPickerOptions struct {
 	Previous, Next string
 }
 
+var pickerBase = s.Of(s.Gap(8), s.Width(288))
+
 // MonthPicker picks a month from a year's twelve.
-func MonthPicker(c *ui.Context, date *time.Time, o MonthPickerOptions) ui.Element {
+func MonthPicker(date *ui.Signal[time.Time], o MonthPickerOptions) ui.Element {
 	if date == nil {
 		panic("datetime: MonthPicker needs a date")
 	}
-	def(&o.Previous, "Previous year")
-	def(&o.Next, "Next year")
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2)).Width(t.Space(72))
-	year := ui.Local(root, "year", func() int { return date.Year() })
+	where, root := regional(), ui.Column().BaseStyle(pickerBase)
 	return root.Children(func() {
-		loc := locale(c)
-		shown := time.Date(*year, 1, 1, 0, 0, 0, 0, time.UTC)
-		back, ahead := head(c, i18n.FormatDate(loc, shown, i18n.DateOptions{Skeleton: "y"}), o.Previous, o.Next)
-		if back.Clicked() {
-			(*year)--
-		}
-		if ahead.Clicked() {
-			(*year)++
-		}
-		names := i18n.Months(loc, i18n.Abbreviated, true)
-		kit.Slide(c, *year, func() {
-			tiles(c, names[:], 3, func(i int, name string) {
+		years(date.Peek().Year(), o.Previous, o.Next, func(year int) {
+			tiles(12, 3, func(i int) {
 				mo := time.Month(i + 1)
-				if tile(c, name, date.Year() == *year && date.Month() == mo, false).Clicked() {
-					*date = withYearMonth(*date, *year, mo)
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("MonthPicker", "picked", "month", i+1)
-				}
+				tile(func() string { return i18n.Months(where().locale, i18n.Abbreviated, true)[i] },
+					func() bool { return date.Get().Year() == year && date.Get().Month() == mo }, false,
+					func() { pick(root, date, withYearMonth(date.Peek(), year, mo), "MonthPicker", "month", i+1) })
 			})
 		})
 	})
+}
+
+// years is a head turning years over sliding content.
+func years(at int, prev, next string, content func(year int)) {
+	def(&prev, "Previous year")
+	def(&next, "Next year")
+	where, year := regional(), ui.NewSignal(at)
+	head(func() string { return where().write(time.Date(year.Get(), 1, 1, 0, 0, 0, 0, time.UTC), "y") }, prev, next,
+		func(by int) { year.Set(year.Peek() + by) })
+	kit.Slide(year.Get, content)
 }

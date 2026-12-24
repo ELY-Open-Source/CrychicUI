@@ -5,38 +5,35 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	accountBase = s.Of(center, s.Padding(2))
+	accountName = s.Padding(6, 12)
+	halo        = s.Background(s.Palette.Accent.Alpha(0.3))
+)
+
 // AccountNav is an avatar opening an account menu.
-func AccountNav(c *ui.Context, name string, image *ui.Bitmap, items []string, picked *int, open *bool) ui.Element {
-	if name == "" || len(items) == 0 || picked == nil || open == nil || *picked < -1 || *picked >= len(items) {
+func AccountNav(name string, image func() *ui.Bitmap, items []string, onPick func(item string), open *ui.Signal[bool]) ui.Element {
+	if name == "" || len(items) == 0 || onPick == nil || open == nil {
 		panic(fmt.Sprintf("navigation: AccountNav %q needs items, a pick or -1, and open", name))
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	was := *open
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Radius(999).Padding(t.Space(0.5))).Expanded(*open)
-		trigger.Background(trigger.AnimateColor("ring", t.Accent.Alpha(0.3*unit(*open || trigger.Hovered())), ui.Snappy)).Children(func() {
-			display.Avatar(c, name, image)
-		})
-		popup(c, trigger, open, func() {
-			ui.Column(c).Width(t.Space(52)).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, name).Bold().SingleLine().Padding(t.Space(1.5), t.Space(3))
-				ui.Box(c).FillWidth().Height(1).Background(t.Border)
-				for i, item := range items {
-					c.Key(i)
-					if kit.Clicked(row(c, item), sound.Tap) {
-						*picked, *open = i, false
-						root.SetChanged()
-						kit.Log("AccountNav", "picked", "index", i)
-					}
-				}
+	kit.Unique(items, same, who("AccountNav", name))
+	m := dropdown("AccountNav", open)
+	kit.Press(m.Trigger.Label(name).Tooltip(name).BaseStyle(accountBase).
+		Style(start, round, s.Background(s.Palette.Accent.Alpha(0)), s.Hover(halo), s.When(open, halo))).
+		Children(func() { display.Avatar(name, image) })
+	popup(m, 52, func() {
+		ui.Text(name).BaseStyle(accountName).Style(bold, single)
+		rule()
+		for i, item := range items {
+			linkRow(m, item, func() {
+				onPick(item)
+				kit.Log("AccountNav", "picked", "index", i)
 			})
-		})
+		}
 	})
-	reopened(root, was, *open, "AccountNav")
-	return root
+	return m.Trigger
 }

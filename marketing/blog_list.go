@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,76 +17,74 @@ type BlogListOptions struct {
 	PostWords
 }
 
-// BlogList lists posts by title; cue Tap.
-func BlogList(c *ui.Context, posts []Post, opened *string, o BlogListOptions) ui.Element {
+var (
+	postBase  = s.Of(across, s.Gap(12), s.Padding(8))
+	thumbBase = s.Of(centered, s.Size(64, 48))
+)
+
+// BlogList lists posts, opened by ID; cue Tap.
+func BlogList[V ui.ListValue[Post]](posts V, opened *ui.Signal[string], o BlogListOptions) ui.Element {
 	def(&o.Title, "Latest posts")
 	def(&o.Empty, "No posts yet")
 	o.fill()
-	titles := make([]string, len(posts))
-	for i, p := range posts {
-		validPost("BlogList", p)
-		titles[i] = p.Title
+	bad := fmt.Sprintf("marketing: BlogList %q needs an opened post among its posts", o.Title)
+	read := kit.List[Post](posts)
+	if read == nil || opened == nil {
+		panic(bad)
 	}
-	unique("BlogList", titles)
-	if opened == nil || *opened != "" && !slices.Contains(titles, *opened) {
-		panic(fmt.Sprintf("marketing: BlogList %q needs an opened post among its posts", o.Title))
-	}
-	t := c.Theme()
-	root := card(c).Gap(t.Space(1)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(0, t.Space(1), t.Space(2), t.Space(1)).Children(func() {
-			glyph(c, "newspaper", 16).TextColor(t.TextMuted)
-			ui.Text(c, o.Title).FontSize(t.Rem(0.95)).Bold().Grow(1).MinWidth(0).SingleLine()
-			kit.Chip(c, strconv.Itoa(len(posts)), t.TextMuted)
+	id := func(p Post) string { return p.ID }
+	list := listed(read, id, func(all []Post) {
+		for _, p := range all {
+			validPost("BlogList", p)
+		}
+		distinct("BlogList", o.Title, all, func(p Post) string { return p.Title }, id)
+		if at := opened.Get(); at != "" && !slices.Contains(column(all, id), at) {
+			panic(bad)
+		}
+	})
+	root := card(s.Gap(4), s.Padding(16)).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(0, 4, 8, 4)).Style(filled).Children(func() {
+			glyph("newspaper", 16).Style(muted)
+			say(o.Title, 0.95, bold, restLine)
+			kit.Chip(func() string { return strconv.Itoa(len(list.all.Get())) }, s.Palette.TextMuted)
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(1))
-		list.Children(func() {
-			if len(posts) == 0 {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Padding(t.Space(6), 0).Children(func() {
-					glyph(c, "newspaper", 28).TextColor(t.TextMuted.Alpha(0.6))
-					kit.Muted(c, o.Empty).FontSize(t.Rem(0.84)).Shrink(0)
-				})
-				return
-			}
-			for i, p := range posts {
-				on := p.Title == *opened
-				c.Key(strconv.Quote(p.Title))
-				b := kit.Press(ui.ButtonBase(c).Label(p.Title).Checked(on).FillWidth().Row().Gap(t.Space(3)).AlignItems(ui.Center).
-					Padding(t.Space(2)).Radius(t.Radius))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent, 0.08*unit(on)), ui.Snappy))
-				nudge := b.AnimateTo("nudge", unit(b.Hovered()), ui.Snappy)
-				kit.Stagger(c, list, b, i).Children(func() {
-					thumb := ui.Box(c).Size(t.Space(16), t.Space(12)).Shrink(0).Center().Radius(t.Radius).Clip().Background(t.SurfaceHover)
-					thumb.Children(func() {
-						if p.Cover != nil {
-							ui.Image(c, p.Cover).Fill().Fit(ui.Cover)
-						} else {
-							glyph(c, "newspaper", 18).TextColor(t.TextMuted)
-						}
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							if p.Tag != "" {
-								ui.Text(c, p.Tag).FontSize(t.Rem(0.68)).Bold().TextColor(t.Accent).Shrink(0).MaxWidth(t.Space(24)).SingleLine()
-								dot(c)
-							}
-							kit.Muted(c, p.Author).FontSize(t.Rem(0.68)).Grow(1).MinWidth(0).SingleLine()
-						})
-						ui.Text(c, p.Title).FontSize(t.Rem(0.86)).Bold().TextColor(t.Text.Mix(t.Accent, unit(on))).FillWidth().MinWidth(0).SingleLine()
-						meta(c, p, o.PostWords)
-					})
-					glyph(c, "chevron-right", 16).TextColor(t.TextMuted).Translate(t.Space(0.75)*nudge, 0)
-				})
-				if b.Clicked() {
-					sound.Play(sound.Tap)
-					kit.Log("BlogList", "opened", "index", i)
-					if !on {
-						*opened = p.Title
+		ui.Column().BaseStyle(s.Gap(4)).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(list.all.Get()) == 0 }, func() { empty("newspaper", o.Empty) })
+			arrive := kit.Stagger()
+			list.each(func(id string, post func() Post) {
+				on := func() bool { return opened.Get() == id }
+				b := kit.Press(ui.ButtonBase().BaseStyle(postBase).Style(filled, s.Radius(kit.Radius(1)), picked, rowLook(on)).
+					Label(func() string { return post().Title }).Checked(on).Group())
+				kit.OnClick(b, sound.Tap, func() {
+					kit.Log("BlogList", "opened", "index", list.index(id))
+					if opened.Peek() != id {
+						opened.Set(id)
 						root.SetChanged()
 					}
-				}
-			}
+				})
+				arrive(b).Children(func() { postRow(post, o.PostWords) })
+			})
 		})
 	})
-	return root
+}
+
+// postRow is a post's thumbnail, tag, title and meta.
+func postRow(post func() Post, w PostWords) {
+	ui.Box().BaseStyle(thumbBase).Style(kept, s.Radius(kit.Radius(1)), clipped, s.Background(s.Palette.SurfaceHover)).Children(func() {
+		ui.Show(func() bool { return post().Cover != nil }, func() { cover(func() *ui.Bitmap { return post().Cover }) },
+			func() { glyph("newspaper", 18).Style(muted) })
+	})
+	ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(6)).Style(filled, s.MinWidth(0)).Children(func() {
+			ui.Show(func() bool { return post().Tag != "" }, func() {
+				say(func() string { return post().Tag }, 0.68, bold, accented, kept, line).BaseStyle(s.MaxWidth(96))
+				dot()
+			})
+			mute(func() string { return post().Author }, 0.68, restLine)
+		})
+		say(func() string { return post().Title }, 0.86, bold, fullLine)
+		meta(post, w)
+	})
+	glyph("chevron-right", 16).Style(muted, nudged)
 }

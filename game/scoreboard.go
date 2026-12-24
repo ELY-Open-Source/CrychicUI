@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,61 +22,61 @@ type Team struct {
 type ScoreboardOptions struct{ Period, Add, Point string }
 
 // Scoreboard shows two scores that roll and bump; cue Pop.
-func Scoreboard(c *ui.Context, teams *[2]Team, o ScoreboardOptions) ui.Element {
+func Scoreboard(teams *ui.Signal[[2]Team], o ScoreboardOptions) ui.Element {
 	if teams == nil {
 		panic("game: Scoreboard needs two teams")
 	}
-	for _, tm := range teams {
-		if strings.TrimSpace(tm.Name) == "" || tm.Score < 0 {
-			panic(fmt.Sprintf("game: Scoreboard team %q needs a name and a score of at least 0", tm.Name))
+	now := ui.NewMemo(func() [2]Team {
+		all := teams.Get()
+		for _, tm := range all {
+			if strings.TrimSpace(tm.Name) == "" || tm.Score < 0 {
+				panic(fmt.Sprintf("game: Scoreboard team %q needs a name and a score of at least 0", tm.Name))
+			}
 		}
-	}
-	if teams[0].Name == teams[1].Name {
-		panic(fmt.Sprintf("game: Scoreboard has two teams named %q", teams[0].Name))
-	}
+		if all[0].Name == all[1].Name {
+			panic(fmt.Sprintf("game: Scoreboard has two teams named %q", all[0].Name))
+		}
+		return all
+	})
 	def(&o.Add, "Add a point to %s")
 	def(&o.Point, "+1")
-	t := c.Theme()
-	root := card(c).Row().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(5), t.Space(4)).Role(ui.RoleGroup)
-	bumps := ui.Local(root, "bumps", func() [2]time.Time { return [2]time.Time{} })
-	now := c.Now()
-	root.Children(func() {
-		side := func(i int) {
-			tm := teams[i]
-			lead := tm.Score > teams[1-i].Score
-			c.Key(tm.Name)
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				display.Avatar(c, tm.Name, nil).Size(t.Space(10), t.Space(10))
-				ui.Text(c, tm.Name).FontSize(t.Rem(0.85)).Bold().MaxWidth(t.Space(36)).SingleLine()
-				fresh := now.Sub(bumps[i]) < 120*time.Millisecond
-				if fresh {
-					c.After(120*time.Millisecond - now.Sub(bumps[i]))
-				}
-				n := kit.Numeric(c, fmt.Sprint(tm.Score)).FontSize(t.Rem(2.6)).Bold().FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine().
-					ContentTransition(ui.ContentTransition{Numeric: true})
-				s := n.AnimateTo("bump", 1+0.25*unit(fresh), ui.Bouncy)
-				n.Scale(s, s).TextColor(n.AnimateColor("ink", t.Text.Mix(t.Accent, unit(lead)), ui.Snappy))
-				b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Add, tm.Name)).Padding(t.Space(1), t.Space(3.5)).
-					Radius(999).Border(1, t.Border).Shrink(0).Disabled(tm.Score == math.MaxInt))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-				b.Children(func() { ui.Text(c, o.Point).FontSize(t.Rem(0.8)).Bold().Shrink(0) })
-				if b.Clicked() && tm.Score < math.MaxInt {
-					teams[i].Score++
-					bumps[i] = now
+	root := card(across, s.Gap(8), s.Padding(20, 16)).Role(ui.RoleGroup)
+	side := func(i int) {
+		// A press ends as the teams swap sides.
+		ui.DynamicOn(func() string { return now.Get()[i].Name }, func(name string) {
+			size, bump := bounce(1.25)
+			score := func() int { return now.Get()[i].Score }
+			ui.Column().BaseStyle(s.Gap(8), s.Align(s.Center)).Style(flexible, s.Basis(0)).Children(func() {
+				display.Avatar(name, nil)
+				ui.Text(name).BaseStyle(s.MaxWidth(144)).Style(rem(0.85), bold, s.SingleLine(true))
+				kit.Numeric(func() string { return fmt.Sprint(score()) }).Style(rem(2.6), bold, fullLine, eased, s.TextAlign(s.Center),
+					s.TextColor(either(func() bool { return score() > now.Get()[1-i].Score }, s.Palette.Accent, s.Palette.Text)),
+					ui.LivePose(ui.AnimatedPose{Scale: size}))
+				b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Justify(s.Center), s.Padding(4, 14)).Style(quietLook)).
+					Label(fmt.Sprintf(o.Add, name)).Disabled(func() bool { return score() == math.MaxInt })
+				b.OnClick(func() {
+					all := teams.Peek()
+					if all[i].Score == math.MaxInt {
+						return
+					}
+					all[i].Score++
+					teams.Set(all)
+					bump()
 					root.SetChanged()
 					sound.Play(sound.Pop)
-					kit.Log("Scoreboard", "scored", "side", i, "score", teams[i].Score)
-				}
+					kit.Log("Scoreboard", "scored", "side", i, "score", all[i].Score)
+				}).Children(func() { ui.Text(o.Point).Style(rem(0.8), bold, kept) })
 			})
-		}
+		})
+	}
+	return root.Children(func() {
 		side(0)
-		ui.Column(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(t.Space(4), t.Space(0.75)).Radius(999).Background(t.TextMuted)
+		ui.Column().BaseStyle(s.Gap(4), s.Align(s.Center)).Style(kept).Children(func() {
+			ui.Box().BaseStyle(s.Size(16, 3)).Style(pill, s.Background(s.Palette.TextMuted))
 			if o.Period != "" {
-				kit.Chip(c, o.Period, t.Accent)
+				kit.Chip(o.Period, s.Palette.Accent)
 			}
 		})
 		side(1)
 	})
-	return root
 }

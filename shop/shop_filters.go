@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,10 +20,19 @@ type ShopFiltersOptions struct {
 	Min, Max, Step float64
 }
 
+var (
+	brandsBase = s.Of(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(4))
+	filterRow  = s.Of(row, s.Gap(8), s.Padding(4, 6))
+)
+
 // ShopFilters edits price, brands and a minimum rating; cue Toggle.
-func ShopFilters(c *ui.Context, low, high *float64, brands []string, chosen *[]bool, rating *int, o ShopFiltersOptions) ui.Element {
-	if low == nil || high == nil || len(brands) == 0 || chosen == nil || len(*chosen) != len(brands) || rating == nil || *rating < 0 || *rating > 4 {
-		panic(fmt.Sprintf("shop: ShopFilters needs bound filters, one flag per brand and a rating in 0..4, got %d brands", len(brands)))
+func ShopFilters[V ui.ListValue[string]](low, high *ui.Signal[float64], brands V, chosen *ui.Signal[[]string], rating *ui.Signal[int], o ShopFiltersOptions) ui.Element {
+	refuse := func(n int) {
+		panic(fmt.Sprintf("shop: ShopFilters needs bound filters, one flag per brand and a rating in 0..4, got %d brands", n))
+	}
+	read := kit.List[string](brands)
+	if low == nil || high == nil || read == nil || chosen == nil || rating == nil {
+		refuse(0)
 	}
 	def(&o.Title, "Filters")
 	def(&o.Price, "Price")
@@ -34,80 +44,76 @@ func ShopFilters(c *ui.Context, low, high *float64, brands []string, chosen *[]b
 	if o.Min == 0 && o.Max == 0 {
 		o.Min, o.Max, o.Step = 0, 1000, 10
 	}
-	active := 0
-	for _, on := range *chosen {
-		active += int(unit(on))
+	list := listed(read, func(b string) string { return b }, fmt.Sprintf("shop: ShopFilters %q", o.Title), func(all []string) {
+		for i, b := range all {
+			if b == "" || slices.Index(all, b) != i {
+				panic(fmt.Sprintf("shop: ShopFilters brand %q must be unique text", b))
+			}
+		}
+		if len(all) == 0 || !subset(chosen.Get(), all) || rating.Get() < 0 || rating.Get() > 4 {
+			refuse(len(all))
+		}
+	})
+	active := func() int {
+		return len(chosen.Get()) + int(unit(rating.Get() > 0)) + int(unit(low.Get() > o.Min || high.Get() < o.Max))
 	}
-	active += int(unit(*rating > 0)) + int(unit(*low > o.Min || *high < o.Max))
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+	root := card(8).Role(ui.RoleGroup)
 	section := func(title string, last bool, body func()) {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(!last))).Children(func() {
-			ui.Text(c, title).Bold().FontSize(t.Rem(0.85)).Shrink(0)
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(filled, below, lastEdge(always(last))).Children(func() {
+			ui.Text(title).Style(bold, size(0.85), kept)
 			body()
 		})
 	}
-	root.Children(func() {
-		kit.CardHead(c, "sliders-horizontal", o.Title, func() {
-			c.Key("active")
-			kit.Chip(c, fmt.Sprint(active), t.Accent).Opacity(unit(active > 0))
+	return root.Children(func() {
+		kit.CardHead("sliders-horizontal", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(active()) }, s.Palette.Accent).
+				Style(s.Opacity(func() float32 { return unit(active() > 0) }))
 		})
 		section(o.Price, false, func() {
-			slider := choice.RangeSlider(c, o.Price, low, high, o.Min, o.Max, o.Step, choice.RangeSliderOptions{})
-			if slider.Changed() {
-				root.SetChanged()
-			}
-			kit.Muted(c, moneyText(c, *low, o.Currency)+" – "+moneyText(c, *high, o.Currency)).FontSize(t.Rem(0.8)).
-				ContentTransition(ui.ContentTransition{Numeric: true})
+			choice.RangeSlider(o.Price, low, high, o.Min, o.Max, o.Step, choice.RangeSliderOptions{}).OnChange(func() { root.SetChanged() })
+			price := moneyText(o.Currency)
+			kit.Numeric(func() string { return price(low.Get()) + " – " + price(high.Get()) }).Style(size(0.8), muted)
 		})
 		section(o.Brands, false, func() {
-			ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(1)).Children(func() {
-				for i, brand := range brands {
-					if brand == "" || slices.Index(brands, brand) != i {
-						panic(fmt.Sprintf("shop: ShopFilters brand %q must be unique text", brand))
-					}
-					c.Key(brand)
-					on := (*chosen)[i]
-					b := kit.Press(ui.ButtonBase(c).Label(brand).Row().Gap(t.Space(2)).AlignItems(ui.Center).
-						Padding(t.Space(1), t.Space(1.5)).Radius(t.Radius).Checked(on))
-					b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy))
-					b.Children(func() {
-						checkbox(c, on)
-						ui.Text(c, brand).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-					})
-					if b.Clicked() {
-						(*chosen)[i] = !on
+			ui.Box().BaseStyle(brandsBase).Style(filled).Children(func() {
+				list.each(func(brand string, _ func() string) {
+					on := func() bool { return slices.Contains(chosen.Get(), brand) }
+					b := kit.Press(ui.ButtonBase().BaseStyle(filterRow).Label(brand).Checked(on).Style(s.MinWidth(0), round(), plain))
+					kit.OnClick(b, sound.Toggle, func() {
+						chosen.Set(flip(chosen.Peek(), brand))
 						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("ShopFilters", "brand", "index", i, "chosen", !on)
-					}
-				}
+						kit.Log("ShopFilters", "brand", "index", list.at(brand), "chosen", slices.Contains(chosen.Peek(), brand))
+					}).Children(func() {
+						checkbox(on)
+						ui.Text(brand).Style(size(0.85), rest, s.SingleLine(true))
+					})
+				})
 			})
 		})
 		section(o.Rating, true, func() {
 			for n := 4; n >= 1; n-- {
-				c.Key(n)
-				on := *rating == n
-				b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Stars, n)).FillWidth().Row().Gap(t.Space(2)).AlignItems(ui.Center).Justify(ui.Start).
-					Padding(t.Space(1), t.Space(1.5)).Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-				b.Children(func() {
-					radio(c, on)
-					stars(c, float64(n), t.Space(3.5))
-					kit.Muted(c, o.Up).FontSize(t.Rem(0.8)).Shrink(0)
-				})
-				if b.Clicked() {
-					*rating = n
-					if on {
-						*rating = 0
-					}
-					root.SetChanged()
-					sound.Play(sound.Toggle)
-					kit.Log("ShopFilters", "rating", "value", *rating)
-				}
+				ratingRow(n, rating, o, func() { root.SetChanged() })
 			}
 		})
 	})
-	return root
+}
+
+// ratingRow picks a minimum rating, or none again.
+func ratingRow(n int, rating *ui.Signal[int], o ShopFiltersOptions, changed func()) {
+	on := func() bool { return rating.Get() == n }
+	b := kit.Press(ui.ButtonBase().BaseStyle(filterRow).Label(fmt.Sprintf(o.Stars, n)).Checked(on).
+		Style(filled, round(), plain, s.Checked(s.Background(s.Palette.Accent.Alpha(0.1)))))
+	kit.OnClick(b, sound.Toggle, func() {
+		if rating.Peek() == n {
+			rating.Set(0)
+		} else {
+			rating.Set(n)
+		}
+		changed()
+		kit.Log("ShopFilters", "rating", "value", rating.Peek())
+	}).Children(func() {
+		radio(on)
+		starRow(always(float32(n)), 3.5)
+		kit.Muted(o.Up).Style(size(0.8), kept)
+	})
 }

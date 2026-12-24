@@ -4,60 +4,94 @@ import (
 	"image"
 	"slices"
 	"testing"
-	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// open shows view inset and lets its arrival settle.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	uitest.Rests(t, tt, "arrival")
+	return tt
 }
 
-func settles(t *testing.T, tt *ui.Tester) {
+// clicked clicks name and checks the cues it plays.
+func clicked(t *testing.T, tt *ui.Tester, name string, want ...sound.Cue) {
 	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Error("animation did not settle")
-	}
-}
-
-func click(t *testing.T, tt *ui.Tester, name string) {
-	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+	before := uitest.Baseline()
+	uitest.Click(t, tt, name)
+	uitest.Cues(t, before, want...)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
+// shows checks that each text shows, whole.
+func shows(t *testing.T, tt *ui.Tester, want ...string) {
+	t.Helper()
+	for _, s := range want {
+		if !tt.HasExactText(s) {
+			t.Errorf("no %q in %q", s, tt.Texts())
+		}
 	}
-	return sound.Recent()
 }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
+// hides checks that no text holds any of gone.
+func hides(t *testing.T, tt *ui.Tester, gone ...string) {
 	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
+	for _, s := range gone {
+		if tt.HasText(s) {
+			t.Errorf("%q in %q", s, tt.Texts())
 		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
 	}
 }
+
+func holds[T comparable](t *testing.T, what string, v *ui.Signal[T], want T) {
+	t.Helper()
+	if got := v.Peek(); got != want {
+		t.Errorf("%s: %v, want %v", what, got, want)
+	}
+}
+
+func chose(t *testing.T, what string, v *ui.Signal[[]string], want ...string) {
+	t.Helper()
+	if got := v.Peek(); !slices.Equal(got, want) {
+		t.Errorf("%s: %q, want %q", what, got, want)
+	}
+}
+
+// refuses checks that view panics with want.
+func refuses(t *testing.T, want string, view func()) {
+	t.Helper()
+	uitest.Panics(t, want, func() { ui.NewTester(view, 600, 600) })
+}
+
+func middleOf(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
+
+func sig[T comparable](v T) *ui.Signal[T] { return ui.NewSignal(v) }
+
+func lists[T any](v ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(v, nil) }
+
+// turn reverses a list.
+func turn[T any](v *ui.Signal[[]T]) {
+	list := slices.Clone(v.Peek())
+	slices.Reverse(list)
+	v.Set(list)
+}
+
+func bitmap() *ui.Bitmap { return ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 2, 2))) }
 
 func testProduct() Product {
-	return Product{Name: "Desk lamp", Price: 80, OldPrice: 100, Stock: 4,
-		Image: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 2, 2)))}
+	return Product{ID: "lamp", Name: "Desk lamp", Price: 80, OldPrice: 100, Stock: 4, Image: bitmap()}
+}
+
+func named(name string, price float64) Product {
+	p := testProduct()
+	p.ID, p.Name, p.Price, p.OldPrice = name, name, price, 0
+	return p
 }
 
 func testReviews() []Review {
-	return []Review{{Rating: 5, Author: "Ana", Text: "Great", Helpful: 2}, {Rating: 3, Author: "Kai", Text: "Fine"}}
+	return []Review{{ID: "1", Rating: 5, Author: "Ana", Text: "Great", Helpful: 2}, {ID: "2", Rating: 3, Author: "Kai", Text: "Fine"}}
 }

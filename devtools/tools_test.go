@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -15,245 +16,228 @@ func logLines() []LogLine {
 }
 
 func TestLogViewSearchAndFollow(t *testing.T) {
-	query, follow := "", true
-	tt := ui.NewTester(padded(func(c *ui.Context) { LogView(c, logLines(), &query, &follow, LogViewOptions{Height: 200}) }), 600, 400)
-	settles(t, tt)
-	if !exact(tt, "ERROR") || !exact(tt, "2") {
-		t.Fatalf("lines: %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "Follow")
-	if follow {
+	query, follow := ui.NewSignal(""), ui.NewSignal(true)
+	tt := open(t, func() { LogView(logLines(), query, follow, LogViewOptions{Height: 200}) }, 600, 400)
+	shows(t, tt, "ERROR", "2")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Follow")
+	if follow.Peek() {
 		t.Error("follow did not turn off")
 	}
-	cues(t, before, sound.Toggle)
-	click(t, tt, "Search logs")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Click(t, tt, "Search logs")
 	tt.Type("zzz")
 	tt.Frame()
-	if !exact(tt, "No matching logs") || !exact(tt, "0") {
-		t.Errorf("empty search: %q", tt.Texts())
-	}
+	shows(t, tt, "No matching logs", "0")
 }
 
 func TestLevelFilterAndMetrics(t *testing.T) {
-	on := [4]bool{false, true, true, true}
-	tt := ui.NewTester(padded(func(c *ui.Context) { LevelFilter(c, &on, [4]int{2, 3, 4, 5}, LevelFilterOptions{}) }), 600, 200)
-	settles(t, tt)
-	click(t, tt, "Debug")
-	if !on[0] {
+	on := ui.NewSignal([4]bool{false, true, true, true})
+	tt := open(t, func() { LevelFilter(on, fixed([4]int{2, 3, 4, 5}), LevelFilterOptions{}) }, 600, 200)
+	uitest.Click(t, tt, "Debug")
+	if !on.Peek()[0] {
 		t.Error("Debug did not turn on")
 	}
 	metrics := []Metric{{Name: "Requests", Unit: "req/s", Points: []float64{100, 150}},
 		{Name: "Queue", Unit: "jobs", Points: []float64{0, 5}}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Metrics(c, metrics, MetricsOptions{}) }), 600, 400)
-	settles(t, tt)
-	if !exact(tt, "+50%") || !exact(tt, "150") {
-		t.Errorf("metrics: %q", tt.Texts())
-	}
-	for _, s := range tt.Texts() {
-		if s == "+Inf%" || s == "NaN%" {
-			t.Errorf("a zero start showed %q", s)
-		}
-	}
-	panics(t, "two points", func(c *ui.Context) { Metrics(c, []Metric{{Name: "A", Points: []float64{1}}}, MetricsOptions{}) })
+	tt = open(t, func() { Metrics(metrics, MetricsOptions{}) }, 600, 400)
+	shows(t, tt, "+50%", "150")
+	lacks(t, tt, "+Inf%", "NaN%")
+	panics(t, `devtools: Metrics "A" needs at least two points`, func() {
+		Metrics([]Metric{{Name: "A", Points: []float64{1}}}, MetricsOptions{})
+	})
 }
 
 func TestTracesPickAndGuards(t *testing.T) {
 	ms := time.Millisecond
-	spans := []Span{{ID: "a", Name: "POST /checkout", Service: "gateway", Duration: 100 * ms},
-		{ID: "b", Parent: "a", Name: "auth.verify", Service: "auth", Start: 4 * ms, Duration: 20 * ms},
-		{ID: "c", Parent: "a", Name: "cart.load", Service: "api", Start: 30 * ms, Duration: 40 * ms}}
-	selected := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Traces(c, spans, &selected, TracesOptions{}) }), 600, 400)
-	settles(t, tt)
-	before := baseline()
-	swapUnderPress(t, tt, "cart.load", func() { spans[1], spans[2] = spans[2], spans[1] })
-	if selected == "b" {
+	spans := list(Span{ID: "a", Name: "POST /checkout", Service: "gateway", Duration: 100 * ms},
+		Span{ID: "b", Parent: "a", Name: "auth.verify", Service: "auth", Start: 4 * ms, Duration: 20 * ms},
+		Span{ID: "c", Parent: "a", Name: "cart.load", Service: "api", Start: 30 * ms, Duration: 40 * ms})
+	selected := ui.NewSignal("")
+	tt := open(t, func() { Traces(spans, selected, TracesOptions{}) }, 600, 400)
+	swapUnderPress(t, tt, "cart.load", func() {
+		all := spans.Peek()
+		spans.Set([]Span{all[0], all[2], all[1]})
+	})
+	if selected.Peek() == "b" {
 		t.Error("Traces picked the span that slid in")
 	}
-	click(t, tt, "auth.verify")
-	if selected != "b" {
-		t.Errorf("selected %q", selected)
+	selected.Set("")
+	uitest.Settles(t, tt, "the change")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "auth.verify")
+	if selected.Peek() != "b" {
+		t.Errorf("selected %q", selected.Peek())
 	}
-	cues(t, before, sound.Select)
-	panics(t, "before its parent", func(c *ui.Context) {
-		Traces(c, []Span{{ID: "b", Parent: "a", Name: "x", Service: "s", Duration: time.Millisecond}}, new(string), TracesOptions{})
+	uitest.Cues(t, before, sound.Select)
+	panics(t, `devtools: Traces span "b" comes before its parent "a"`, func() {
+		Traces([]Span{{ID: "b", Parent: "a", Name: "x", Service: "s", Duration: time.Millisecond}}, ui.NewSignal(""), TracesOptions{})
 	})
-	panics(t, "past the largest duration", func(c *ui.Context) {
-		Traces(c, []Span{{ID: "a", Name: "x", Service: "s", Start: math.MaxInt64, Duration: 1}}, new(string), TracesOptions{})
+	panics(t, `devtools: Traces span "a" ends past the largest duration`, func() {
+		Traces([]Span{{ID: "a", Name: "x", Service: "s", Start: math.MaxInt64, Duration: 1}}, ui.NewSignal(""), TracesOptions{})
 	})
 }
 
 func TestRequestsAndDetail(t *testing.T) {
 	reqs := []Request{{ID: "1", Method: "GET", Path: "/api/products", Status: 200, Time: 40 * time.Millisecond, Size: 1024},
 		{ID: "2", Method: "POST", Path: "/api/checkout", Status: 502, Time: 1240 * time.Millisecond, Size: 88}}
-	selected := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Requests(c, reqs, &selected, RequestsOptions{}) }), 700, 400)
-	settles(t, tt)
-	if !exact(tt, "1.24 s") || !exact(tt, "40 ms") {
-		t.Errorf("times: %q", tt.Texts())
+	selected := ui.NewSignal("")
+	tt := open(t, func() { Requests(reqs, selected, RequestsOptions{}) }, 700, 400)
+	shows(t, tt, "1.24 s", "40 ms")
+	uitest.Click(t, tt, "POST /api/checkout")
+	if selected.Peek() != "2" {
+		t.Errorf("selected %q", selected.Peek())
 	}
-	click(t, tt, "POST /api/checkout")
-	if selected != "2" {
-		t.Errorf("selected %q", selected)
-	}
-	panics(t, "status 100-599", func(c *ui.Context) {
-		Requests(c, []Request{{ID: "1", Method: "GET", Path: "/", Status: 700}}, new(string), RequestsOptions{})
+	panics(t, `devtools: Requests "1" needs a method, path, status 100-599 and non-negative time and size`, func() {
+		Requests([]Request{{ID: "1", Method: "GET", Path: "/", Status: 700}}, ui.NewSignal(""), RequestsOptions{})
 	})
-	tab := 0
+	tab := ui.NewSignal(0)
 	info := RequestInfo{Method: "POST", URL: "/api/cart", Status: 201, Headers: []Header{{Name: "content-type", Value: "json"}}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { RequestDetail(c, info, &tab, RequestDetailOptions{}) }), 600, 400)
-	settles(t, tt)
-	click(t, tt, "Body")
-	settles(t, tt)
-	if tab != 1 || !exact(tt, "No body") || !exact(tt, "Headers 1") {
-		t.Errorf("tab %d texts %q", tab, tt.Texts())
+	tt = open(t, func() { RequestDetail(fixed(info), tab, RequestDetailOptions{}) }, 600, 400)
+	uitest.Click(t, tt, "Body")
+	uitest.Settles(t, tt, "the change")
+	if tab.Peek() != 1 {
+		t.Errorf("tab %d", tab.Peek())
 	}
+	shows(t, tt, "No body", "Headers 1")
 }
 
 func TestFlameGraphPicksByName(t *testing.T) {
 	frame := Frame{Name: "main", Value: 1000, Children: []Frame{
 		{Name: "checkout", Value: 400, Children: []Frame{{Name: "json.Encode", Value: 120}}},
 		{Name: "products", Value: 300, Children: []Frame{{Name: "json.Encode", Value: 50}}}}}
-	selected := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { FlameGraph(c, frame, &selected, FlameGraphOptions{}) }), 700, 400)
-	settles(t, tt)
-	click(t, tt, "checkout")
-	settles(t, tt)
-	if selected != "checkout" || !exact(tt, "checkout · 40.0% of samples") {
-		t.Errorf("selected %q texts %q", selected, tt.Texts())
+	selected := ui.NewSignal("")
+	tt := open(t, func() { FlameGraph(fixed(frame), selected, FlameGraphOptions{}) }, 700, 400)
+	uitest.Click(t, tt, "checkout")
+	uitest.Settles(t, tt, "the change")
+	if selected.Peek() != "checkout" {
+		t.Errorf("selected %q", selected.Peek())
 	}
-	selected = "json.Encode"
+	shows(t, tt, "checkout · 40.0% of samples")
+	selected.Set("json.Encode")
 	tt.Frame()
-	if !exact(tt, "json.Encode · 17.0% of samples") {
-		t.Errorf("same name sums: %q", tt.Texts())
-	}
+	shows(t, tt, "json.Encode · 17.0% of samples")
 	nested := Frame{Name: "main", Value: 1000, Children: []Frame{{Name: "render", Value: 500, Children: []Frame{{Name: "render", Value: 200}}}}}
-	pick := "render"
-	tt = ui.NewTester(padded(func(c *ui.Context) { FlameGraph(c, nested, &pick, FlameGraphOptions{}) }), 700, 400)
-	settles(t, tt)
-	if !exact(tt, "render · 50.0% of samples") {
-		t.Errorf("recursion counted twice: %q", tt.Texts())
-	}
-	panics(t, "children over its value", func(c *ui.Context) {
-		FlameGraph(c, Frame{Name: "a", Value: 1, Children: []Frame{{Name: "b", Value: 2}}}, new(string), FlameGraphOptions{})
+	tt = open(t, func() { FlameGraph(fixed(nested), ui.NewSignal("render"), FlameGraphOptions{}) }, 700, 400)
+	shows(t, tt, "render · 50.0% of samples")
+	panics(t, `devtools: FlameGraph frame "a" has children over its value`, func() {
+		FlameGraph(fixed(Frame{Name: "a", Value: 1, Children: []Frame{{Name: "b", Value: 2}}}), ui.NewSignal(""), FlameGraphOptions{})
 	})
 }
 
 func TestGauges(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Memory(c, []float64{200, 402, 380}, 512, MemoryOptions{}) }), 600, 400)
-	settles(t, tt)
-	if !exact(tt, "Peak 402 MB") || !exact(tt, "380 MB") {
-		t.Errorf("memory: %q", tt.Texts())
-	}
-	tt = ui.NewTester(padded(func(c *ui.Context) { CPU(c, []float64{0.5, 0.6}, CPUOptions{}) }), 600, 400)
-	settles(t, tt)
-	if !exact(tt, "55% average") {
-		t.Errorf("cpu: %q", tt.Texts())
-	}
-	tt = ui.NewTester(padded(func(c *ui.Context) { FPS(c, []float64{60, 30, 59, 1e300}, FPSOptions{}) }), 600, 300)
-	settles(t, tt)
-	if !exact(tt, "1 dropped") || !exact(tt, "1e+300") {
-		t.Errorf("fps: %q", tt.Texts())
-	}
-	panics(t, "outside 0..1", func(c *ui.Context) { CPU(c, []float64{1.5}, CPUOptions{}) })
-	panics(t, "positive limit", func(c *ui.Context) { Memory(c, []float64{1, 2}, 0, MemoryOptions{}) })
-	panics(t, "is negative", func(c *ui.Context) { FPS(c, []float64{-1, 2}, FPSOptions{}) })
+	tt := open(t, func() { Memory([]float64{200, 402, 380}, 512, MemoryOptions{}) }, 600, 400)
+	shows(t, tt, "Peak 402 MB", "380 MB")
+	tt = open(t, func() { CPU([]float64{0.5, 0.6}, CPUOptions{}) }, 600, 400)
+	shows(t, tt, "55% average")
+	tt = open(t, func() { FPS([]float64{60, 30, 59, 1e300}, FPSOptions{}) }, 600, 300)
+	shows(t, tt, "1 dropped", "1e+300")
+	panics(t, "devtools: CPU core 0 load 1.5 is outside 0..1", func() { CPU([]float64{1.5}, CPUOptions{}) })
+	panics(t, `devtools: Memory "" needs two or more non-negative samples and a positive limit`, func() {
+		Memory([]float64{1, 2}, 0, MemoryOptions{})
+	})
+	panics(t, "devtools: FPS rate -1 is negative", func() { FPS([]float64{-1, 2}, FPSOptions{}) })
 }
 
 func TestStateTreeFlashAndFold(t *testing.T) {
-	items := "2"
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		StateTree(c, StateNode{Key: "store", Children: []StateNode{{Key: "cart", Children: []StateNode{{Key: "items", Value: items}}}}}, StateTreeOptions{})
-	}), 600, 400)
-	settles(t, tt)
-	if !exact(tt, "cart") || exact(tt, "items") {
-		t.Fatalf("root open, cart shut: %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "cart")
-	settles(t, tt)
-	if !exact(tt, "items") {
-		t.Fatalf("cart did not open: %q", tt.Texts())
-	}
-	cues(t, before, sound.Toggle)
-	items = "3"
+	items := ui.NewSignal("2")
+	tt := open(t, func() {
+		StateTree(func() StateNode {
+			return StateNode{Key: "store", Children: []StateNode{{Key: "cart", Children: []StateNode{{Key: "items", Value: items.Get()}}}}}
+		}, StateTreeOptions{})
+	}, 600, 400)
+	shows(t, tt, "cart")
+	lacks(t, tt, "items")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "cart")
+	uitest.Settles(t, tt, "the change")
+	shows(t, tt, "items")
+	uitest.Cues(t, before, sound.Toggle)
+	uitest.Rests(t, tt, "the open tree")
+	items.Set("3")
 	tt.Frame()
-	if !tt.FramePending() {
+	if atRest(tt) {
 		t.Error("a changed value did not flash")
 	}
+	shows(t, tt, "3")
+	uitest.Settles(t, tt, "the flash")
 }
 
 func TestFlagsDeploysPods(t *testing.T) {
-	flags := []Flag{{Key: "new-checkout", On: true, Rollout: 25}, {Key: "gift-cards", Rollout: 100}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Flags(c, &flags, FlagsOptions{}) }), 600, 400)
-	settles(t, tt)
-	swapUnderPress(t, tt, "gift-cards", func() { flags[0], flags[1] = flags[1], flags[0] })
-	for _, f := range flags {
+	flags := list(Flag{Key: "new-checkout", On: true, Rollout: 25}, Flag{Key: "gift-cards", Rollout: 100})
+	tt := open(t, func() { Flags(flags, FlagsOptions{}) }, 600, 400)
+	swapUnderPress(t, tt, "gift-cards", func() { swap(flags) })
+	for _, f := range flags.Peek() {
 		if f.Key == "new-checkout" && !f.On {
 			t.Error("Flags toggled the row that slid in")
 		}
 	}
-	panics(t, "outside 0..100", func(c *ui.Context) { Flags(c, &[]Flag{{Key: "a", Rollout: 101}}, FlagsOptions{}) })
-	panics(t, "Development to Production", func(c *ui.Context) { EnvBadge(c, Stage(9), EnvBadgeOptions{}) })
+	panics(t, `devtools: Flags "a" rollout 101 is outside 0..100`, func() { Flags(list(Flag{Key: "a", Rollout: 101}), FlagsOptions{}) })
+	panics(t, "devtools: EnvBadge stage 9 is not Development to Production", func() { EnvBadge(fixed(Stage(9)), EnvBadgeOptions{}) })
 
 	steps := []DeployStep{{Name: "Build", State: StepDone}, {Name: "Ship", State: StepRunning}}
-	tt = ui.NewTester(padded(func(c *ui.Context) {
-		Deploy(c, DeployInfo{Commit: "a41f9c2", Message: "Gift cards", Author: "Daniel Okafor", Branch: "main", Steps: steps}, DeployOptions{})
+	tt = uitest.Open(t, uitest.Padded(func() {
+		Deploy(fixed(DeployInfo{Commit: "a41f9c2", Message: "Gift cards", Author: "Daniel Okafor", Branch: "main", Steps: steps}), DeployOptions{})
 	}), 600, 500)
 	tt.Advance(2 * time.Second)
-	if !exact(tt, "Building") || !tt.FramePending() {
-		t.Errorf("running deploy: %q", tt.Texts())
+	shows(t, tt, "Building")
+	if atRest(tt) {
+		t.Error("a running step does not spin")
 	}
 
-	rollback := ""
+	rollback := ui.NewSignal("")
 	deploys := []DeployRecord{{ID: "d2", Version: "v2", Commit: "b", Author: "Maya", When: "now", Current: true},
 		{ID: "d1", Version: "v1", Commit: "a", Author: "Maya", When: "then"}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Deploys(c, deploys, &rollback, DeploysOptions{}) }), 600, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Roll back to v1")
-	if rollback != "d1" {
-		t.Errorf("rollback %q", rollback)
+	tt = open(t, func() { Deploys(deploys, rollback, DeploysOptions{}) }, 600, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Roll back to v1")
+	if rollback.Peek() != "d1" {
+		t.Errorf("rollback %q", rollback.Peek())
 	}
-	cues(t, before, sound.Warning)
-	panics(t, "one current deploy", func(c *ui.Context) {
-		Deploys(c, []DeployRecord{{ID: "a", Version: "v", Commit: "c", Author: "M", When: "w"}}, new(string), DeploysOptions{})
+	uitest.Cues(t, before, sound.Warning)
+	panics(t, "devtools: Deploys needs one current deploy, has 0", func() {
+		Deploys([]DeployRecord{{ID: "a", Version: "v", Commit: "c", Author: "M", When: "w"}}, ui.NewSignal(""), DeploysOptions{})
 	})
 
 	pods := []Pod{{Name: "api-1", Age: "2d", CPU: 0.3, Memory: 0.5}, {Name: "search-0", Status: PodFailed, Age: "1m", Restarts: 4},
 		{Name: "worker-2", Status: PodPending, Age: "5s"}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Pods(c, pods, PodsOptions{}) }), 700, 400)
-	settles(t, tt)
-	tt.Advance(2 * time.Second)
-	if !exact(tt, "1 of 3 ready") || !exact(tt, "4 restarts") {
-		t.Errorf("pods: %q", tt.Texts())
+	tt = uitest.Open(t, uitest.Padded(func() { Pods(pods, PodsOptions{}) }), 700, 400)
+	tt.Advance(4 * time.Second)
+	shows(t, tt, "1 of 3 ready", "4 restarts")
+	if atRest(tt) {
+		t.Error("a pending pod does not pulse")
 	}
 }
 
 func TestDevtoolsRepeatsPanic(t *testing.T) {
-	cases := map[string]func(c *ui.Context){
-		"LogView": func(c *ui.Context) {
+	none := func() *ui.Signal[string] { return ui.NewSignal("") }
+	cases := map[string]struct {
+		item string
+		view func()
+	}{
+		"LogView": {"a", func() {
 			l := LogLine{ID: "a", Time: "t", Message: "m"}
-			LogView(c, []LogLine{l, l}, new(string), new(bool), LogViewOptions{})
-		},
-		"Requests": func(c *ui.Context) {
+			LogView([]LogLine{l, l}, none(), ui.NewSignal(false), LogViewOptions{})
+		}},
+		"Requests": {"a", func() {
 			r := Request{ID: "a", Method: "GET", Path: "/", Status: 200}
-			Requests(c, []Request{r, r}, new(string), RequestsOptions{})
-		},
-		"Events": func(c *ui.Context) {
+			Requests([]Request{r, r}, none(), RequestsOptions{})
+		}},
+		"Events": {"a", func() {
 			e := Event{ID: "a", Time: "t", Name: "n"}
-			Events(c, []Event{e, e}, new(string), EventsOptions{})
-		},
-		"Pods": func(c *ui.Context) {
+			Events([]Event{e, e}, none(), EventsOptions{})
+		}},
+		"Pods": {"a", func() {
 			p := Pod{Name: "a", Age: "1d"}
-			Pods(c, []Pod{p, p}, PodsOptions{})
-		},
-		"StateTree": func(c *ui.Context) {
-			StateTree(c, StateNode{Key: "r", Children: []StateNode{{Key: "a"}, {Key: "a"}}}, StateTreeOptions{})
-		},
+			Pods([]Pod{p, p}, PodsOptions{})
+		}},
+		"StateTree": {"a", func() {
+			StateTree(fixed(StateNode{Key: "r", Children: []StateNode{{Key: "a"}, {Key: "a"}}}), StateTreeOptions{})
+		}},
 	}
-	for name, view := range cases {
-		t.Run(name, func(t *testing.T) { panics(t, "devtools: "+name, view) })
+	for name, k := range cases {
+		t.Run(name, func(t *testing.T) {
+			panics(t, "devtools: "+name+` item "`+k.item+`" is blank or repeated`, k.view)
+		})
 	}
 }

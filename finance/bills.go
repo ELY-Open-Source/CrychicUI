@@ -4,110 +4,121 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Bill is one due bill; Icon is a Lucide name.
 type Bill struct {
-	Name, Due string
-	Amount    float64
-	Icon      string
-	Overdue   bool
+	ID, Name, Due string
+	Amount        float64
+	Icon          string
+	Overdue       bool
 }
 
 // BillsOptions word the card; PayFor names each pay button.
 type BillsOptions struct{ Title, Pay, PayFor, Paid, AllPaid string }
 
-// Bills lists due bills under their unpaid total; cue Success.
-func Bills(c *ui.Context, bills []Bill, paid *[]bool, currency string, o BillsOptions) ui.Element {
-	if len(bills) == 0 || paid == nil || len(*paid) != len(bills) || currency == "" {
-		panic("finance: Bills needs bills, one paid flag each and a currency")
-	}
-	due := 0.0
-	for i, b := range bills {
-		if b.Name == "" || b.Due == "" || b.Amount <= 0 || !finite(b.Amount) ||
-			slices.IndexFunc(bills, func(x Bill) bool { return x.Name == b.Name }) != i {
-			panic(fmt.Sprintf("finance: Bills bill %q needs a unique name, a due date and a positive amount", b.Name))
-		}
-		if !(*paid)[i] {
-			due += b.Amount
-		}
-	}
-	if !finite(due) {
-		panic("finance: Bills total overflows")
-	}
+var payLook = s.Of(kept, pill, s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Accent),
+	s.Hover(s.Background(s.Palette.AccentHover)))
+
+// Bills lists bills; paid holds paid IDs; cue Success.
+func Bills[V ui.ListValue[Bill]](bills V, paid *ui.Signal[[]string], currency string, o BillsOptions) ui.Element {
 	def(&o.Title, "Upcoming bills")
+	const short = "finance: Bills needs bills, one paid flag each and a currency"
+	if paid == nil {
+		panic(short)
+	}
+	done := func(id string) bool { return slices.Contains(paid.Get(), id) }
+	name := func(b Bill) string { return b.Name }
+	list := listed(bills, func(b Bill) string { return b.ID }, fmt.Sprintf("finance: Bills %q", o.Title), func(all []Bill) {
+		if len(all) == 0 || currency == "" {
+			panic(short)
+		}
+		for i, b := range all {
+			if b.Name == "" || b.Due == "" || b.Amount <= 0 || !finite(b.Amount) || twins(all, i, name) {
+				panic(fmt.Sprintf("finance: Bills bill %q needs a unique name, a due date and a positive amount", b.Name))
+			}
+		}
+	})
+	due := checked(func() float64 {
+		for _, id := range paid.Get() {
+			if !list.has(id) {
+				panic(short)
+			}
+		}
+		sum := list.sum(func(b Bill) float64 {
+			if done(b.ID) {
+				return 0
+			}
+			return b.Amount
+		})
+		if !finite(sum) {
+			panic("finance: Bills total overflows")
+		}
+		return sum
+	})
 	def(&o.Pay, "Pay")
 	def(&o.PayFor, "Pay %s")
 	def(&o.Paid, "Paid")
 	def(&o.AllPaid, "All bills paid")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "calendar", o.Title, func() {
-			money(c, due, currency).Bold().Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
-		})
-		if due == 0 {
-			c.Key("all")
-			banner := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-				Margin(t.Space(2), t.Space(3), 0, t.Space(3)).Radius(t.Radius).Background(t.Success.Alpha(0.1)).TextColor(t.Success)
-			kit.Arrive(banner, ui.Pose{Scale: 0.95, Fade: 1}, 0).Children(func() {
-				ui.Icon(c, icon.Must("circle-check")).Size(16, 16)
-				ui.Text(c, o.AllPaid).Bold().FontSize(t.Rem(0.85)).Shrink(0)
-			})
+	root := card(8)
+	pay := func(id string) {
+		if slices.Contains(paid.Peek(), id) {
+			return
 		}
-		c.Key("rows")
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, b := range bills {
-				c.Key(b.Name)
-				done := (*paid)[i]
-				late := b.Overdue && !done
-				glyph := b.Icon
-				if glyph == "" {
-					glyph = "receipt"
-				}
-				ink := palette(t, i)
-				if late {
-					ink = t.Danger
-				}
-				var pay ui.Element
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(bills)-1)))
-				kit.Stagger(c, list, row, i).Children(func() {
-					tile(c, glyph, ink)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, b.Name).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-						when := kit.Muted(c, b.Due).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-						if late {
-							when.TextColor(t.Danger)
+		paid.Set(append(slices.Clone(paid.Peek()), id))
+		root.SetChanged()
+		sound.Play(sound.Success)
+		kit.Log("Bills", "paid", "index", list.index(id))
+	}
+	return root.Children(func() {
+		kit.CardHead("calendar", o.Title, func() { money(due.Get, currency, 1).Style(bold, kept) })
+		ui.Show(func() bool { return due.Get() == 0 }, func() {
+			banner := ui.Row().BaseStyle(noteBase, s.Margin(8, 12, 0, 12)).Style(noteLook, corners())
+			// The margin stands outside the width.
+			banner.Style(s.Width(s.Auto), s.AlignSelf(s.Stretch))
+			kit.Arrive(banner, kit.From{Scale: 0.95, Fade: 1}, 0).Children(func() {
+				glyph("circle-check", 16)
+				word(o.AllPaid, 0.85).Style(bold)
+			})
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(id string, bill func() Bill, at func() int) {
+				settled := func() bool { return done(id) }
+				late := func() bool { return bill().Overdue && !settled() }
+				tint := hue(at)
+				arrive(entry(list.notLast(at))).Children(func() {
+					tile(func() string {
+						if mark := bill().Icon; mark != "" {
+							return mark
 						}
+						return "receipt"
+					}, func() s.Color {
+						if late() {
+							return s.Palette.Danger
+						}
+						return tint()
+					}, 10)
+					stack(2, func() {
+						line(func() string { return bill().Name }, 0.9).Style(bold, filled)
+						line(func() string { return bill().Due }, 0.75).
+							Style(filled, s.TextColor(pick(late, s.Palette.Danger, s.Palette.TextMuted)))
 					})
-					amount := money(c, b.Amount, currency).Bold().FontSize(t.Rem(0.85)).Shrink(0)
-					if done {
-						amount.TextColor(t.TextMuted).Strikethrough()
-						kit.Arrive(kit.Chip(c, o.Paid, t.Success), ui.Pose{Scale: 0.8, Fade: 1}, 0)
-						return
-					}
-					name := fmt.Sprintf(o.PayFor, b.Name)
-					pay = kit.Press(ui.ButtonBase(c).Label(name).Radius(999).Shrink(0).TextColor(t.AccentText))
-					pay.Background(pay.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(pay.Hovered())), ui.Snappy))
-					pay.Children(func() {
-						ui.Text(c, o.Pay).FontSize(t.Rem(0.8)).Bold().Padding(t.Space(1), t.Space(3)).Shrink(0)
+					money(func() float64 { return bill().Amount }, currency, 0.85).Style(bold, kept,
+						s.When(settled, s.TextColor(s.Palette.TextMuted), s.Strikethrough(true)))
+					ui.Show(settled, func() {
+						kit.Arrive(kit.Chip(o.Paid, s.Palette.Success), popping, 0)
+					}, func() {
+						kit.Press(ui.ButtonBase().BaseStyle(across, centered, s.Padding(4, 12)).Style(payLook)).
+							Label(func() string { return fmt.Sprintf(o.PayFor, bill().Name) }).
+							OnClick(func() { pay(id) }).Children(func() { word(o.Pay, 0.8).Style(bold) })
 					})
 				})
-				if !done && pay.Clicked() {
-					(*paid)[i] = true
-					root.SetChanged()
-					sound.Play(sound.Success)
-					kit.Log("Bills", "paid", "index", i)
-				}
-			}
+			})
 		})
 	})
-	return root
 }

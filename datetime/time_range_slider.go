@@ -7,7 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,36 +18,43 @@ type TimeRangeSliderOptions struct {
 }
 
 // TimeRangeSlider is two thumbs over one day.
-func TimeRangeSlider(c *ui.Context, label string, from, to *time.Duration, o TimeRangeSliderOptions) ui.Element {
+func TimeRangeSlider(label string, from, to *ui.Signal[time.Duration], o TimeRangeSliderOptions) ui.Element {
 	const day = 24 * time.Hour
 	if o.Step == 0 {
 		o.Step = 30 * time.Minute
 	}
-	if label == "" || from == nil || to == nil || o.Step < time.Minute || day%o.Step != 0 ||
-		*from < 0 || *from > *to || *to > day || *from%o.Step != 0 || *to%o.Step != 0 {
-		panic(fmt.Sprintf("datetime: TimeRangeSlider %q needs 0 <= from <= to <= 24h on a %v step", label, o.Step))
+	bad := fmt.Sprintf("datetime: TimeRangeSlider %q needs 0 <= from <= to <= 24h on a %v step", label, o.Step)
+	if label == "" || from == nil || to == nil || o.Step < time.Minute || day%o.Step != 0 {
+		panic(bad)
 	}
-	t := c.Theme()
-	loc := locale(c)
-	write := func(d time.Duration) string {
-		return i18n.FormatDate(loc, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Add(d), i18n.DateOptions{Skeleton: "jm"})
+	always(func() bool {
+		lo, hi := from.Get(), to.Get()
+		return lo >= 0 && lo <= hi && hi <= day && lo%o.Step == 0 && hi%o.Step == 0
+	}, says(bad))
+	where := regional()
+	write := func(d func() time.Duration) func() string {
+		return func() string { return where().write(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Add(d()), "jm") }
 	}
-	root := ui.Column(c).FillWidth().Gap(t.Space(2))
+	lo, syncLow := mirror(func() float64 { return from.Get().Minutes() })
+	hi, syncHigh := mirror(func() float64 { return to.Get().Minutes() })
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(wide)
 	return root.Children(func() {
-		ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			kit.Numeric(c, write(*from)).FontWeight(600)
-			kit.Muted(c, "–")
-			kit.Numeric(c, write(*to)).FontWeight(600)
+		ui.Row().BaseStyle(line, s.Gap(4)).Children(func() {
+			kit.Numeric(write(from.Get)).Style(s.FontWeight(600))
+			kit.Muted("–")
+			kit.Numeric(write(to.Get)).Style(s.FontWeight(600))
 		})
-		lo, hi := from.Minutes(), to.Minutes()
-		if kit.Changed(ui.RangeSlider(c, &lo, &hi, 0, day.Minutes(), o.Step.Minutes()).Label(label).FillWidth(), sound.Tick) {
-			*from, *to = onStep(lo, o.Step), onStep(hi, o.Step)
+		kit.OnChange(ui.RangeSlider(lo, hi, 0, day.Minutes(), o.Step.Minutes()).Label(label).Style(wide), sound.Tick).OnChange(func() {
+			from.Set(onStep(lo.Peek(), o.Step))
+			to.Set(onStep(hi.Peek(), o.Step))
 			root.SetChanged()
+			syncLow()
+			syncHigh()
 			kit.Log("TimeRangeSlider", "changed")
-		}
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+		})
+		ui.Row().BaseStyle(apart).Style(wide).Children(func() {
 			for h := 0; h <= 24; h += 6 {
-				kit.Muted(c, write(time.Duration(h)*time.Hour)).FontSize(t.Rem(0.75))
+				kit.Muted(write(func() time.Duration { return time.Duration(h) * time.Hour })).Style(s.FontSize(kit.Rem(0.75)))
 			}
 		})
 	})

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,54 +16,88 @@ type CalendarHeatOptions struct {
 }
 
 // CalendarHeat shades day cells by count, one column per week.
-func CalendarHeat(c *ui.Context, label string, from time.Time, counts []int, o CalendarHeatOptions) ui.Element {
-	if label == "" || from.IsZero() || len(counts) == 0 {
-		panic("datetime: CalendarHeat needs a label, a first day and counts")
-	}
-	top := 0
-	for i, n := range counts {
-		if n < 0 {
-			panic(fmt.Sprintf("datetime: CalendarHeat count %d is %d", i, n))
-		}
-		top = max(top, n)
+func CalendarHeat[V ui.ListValue[int]](label string, from func() time.Time, counts V, o CalendarHeatOptions) ui.Element {
+	const bad = "datetime: CalendarHeat needs a label, a first day and counts"
+	read := kit.List[int](counts)
+	if label == "" || from == nil || read == nil {
+		panic(bad)
 	}
 	def(&o.Caption, "%d on %s")
-	t := c.Theme()
-	lead := (int(from.Weekday()) - int(c.Region().FirstWeekday) + 7) % 7
-	cols := (lead + len(counts) + 6) / 7
-	s, g := t.Space(2.5), t.Space(0.5)
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1.5))
-	return root.Children(func() {
-		heat := ui.Box(c).Size(float32(cols)*(s+g)-g, 7*(s+g)-g).Role(ui.RoleImage).Label(label)
-		k := heat.Keyframes("crychic.sweep", []ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-		hover := -1
-		if x, y, over := heat.PointerPosition(); over {
-			if i := int(x/(s+g))*7 + int(y/(s+g)) - lead; i >= 0 && i < len(counts) {
-				hover = i
-			}
+	type heat struct {
+		from            time.Time
+		counts          []int
+		lead, cols, top int
+	}
+	c, where := ui.Current(), regional()
+	data := ui.NewMemoFunc(func() heat {
+		h := heat{from: from(), counts: read()}
+		if h.from.IsZero() || len(h.counts) == 0 {
+			panic(bad)
 		}
-		heat.Draw(func(p *ui.Painter, r ui.Rect) {
-			for i, n := range counts {
-				col, row := (lead+i)/7, (lead+i)%7
-				a := min(1, max(0, k*float32(cols)-float32(col)))
+		for i, n := range h.counts {
+			if n < 0 {
+				panic(fmt.Sprintf("datetime: CalendarHeat count %d is %d", i, n))
+			}
+			h.top = max(h.top, n)
+		}
+		h.lead = where().weekday(h.from)
+		h.cols = (h.lead + len(h.counts) + 6) / 7
+		return h
+	}, nil)
+	hover := ui.NewSignal(-1)
+	// Seven cells and six gaps of a fifth each.
+	pitch := func(height float32) (cell, step float32) { return height / 8.2, height / 8.2 * 1.2 }
+	root := ui.Column().BaseStyle(s.Gap(6)).Style(start)
+	return root.Children(func() {
+		plot := ui.Box().BaseStyle(s.Height(82)).Style(s.Width(func() float32 {
+			t := c.Theme()
+			return float32(data.Get().cols)*t.Space(3) - t.Space(0.5)
+		})).Role(ui.RoleImage).Label(label)
+		sweep := ui.Keyframes([]ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+		plot.OnPointerMove(func(x, y float32) {
+			h := data.Peek()
+			_, step := pitch(plot.LayoutBounds().H)
+			i := int(x/step)*7 + int(y/step) - h.lead
+			if i < 0 || i >= len(h.counts) {
+				i = -1
+			}
+			hover.Set(i)
+		}).OnHover(func(in bool) {
+			if !in {
+				hover.Set(-1)
+			}
+		})
+		plot.Draw(func(p *ui.Painter, r ui.Rect) {
+			h, k := data.Peek(), sweep.Peek()
+			cell, step := pitch(r.H)
+			for i, n := range h.counts {
+				col, row := (h.lead+i)/7, (h.lead+i)%7
+				a := min(1, max(0, k*float32(h.cols)-float32(col)))
 				if a == 0 {
 					continue
 				}
-				fill := t.Border
+				fill := s.Palette.Border
 				if n > 0 {
-					fill = t.Accent.Alpha(0.25 + 0.75*float32(n)/float32(top))
+					fill = s.Palette.Accent.Alpha(0.25 + 0.75*float32(n)/float32(h.top))
 				}
-				if i == hover {
-					fill = t.Text
+				if i == hover.Peek() {
+					fill = s.Palette.Text
 				}
-				p.Fill(ui.Rect{X: r.X + float32(col)*(s+g), Y: r.Y + float32(row)*(s+g), W: s, H: s}, fill.Alpha(a), t.Space(0.5))
+				p.Fill(ui.Rect{X: r.X + float32(col)*step, Y: r.Y + float32(row)*step, W: cell, H: cell}, fill.Alpha(a), cell/5)
 			}
 		})
-		caption := ""
-		if hover >= 0 {
-			caption = fmt.Sprintf(o.Caption, counts[hover],
-				i18n.FormatDate(locale(c), from.AddDate(0, 0, hover), i18n.DateOptions{Skeleton: "yMMMd"}))
-		}
-		kit.Muted(c, caption).FontSize(t.Rem(0.85)).MinHeight(t.Space(5))
+		ui.Effect(func() {
+			data.Get()
+			sweep.Get()
+			hover.Get()
+			plot.Repaint()
+		})
+		kit.Muted(func() string {
+			h, i := data.Get(), hover.Get()
+			if i < 0 || i >= len(h.counts) {
+				return ""
+			}
+			return fmt.Sprintf(o.Caption, h.counts[i], where().write(h.from.AddDate(0, 0, i), "yMMMd"))
+		}).BaseStyle(s.MinHeight(20)).Style(s.FontSize(kit.Rem(0.85)))
 	})
 }

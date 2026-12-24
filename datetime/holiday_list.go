@@ -2,18 +2,20 @@ package datetime
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Holiday is a named date.
 type Holiday struct {
-	Name string
-	Date time.Time
+	ID, Name string
+	Date     time.Time
 }
 
 // HolidayListOptions tune a HolidayList.
@@ -22,44 +24,44 @@ type HolidayListOptions struct {
 	Today string
 }
 
+var holidayRow = s.Of(line, s.Gap(12), s.Padding(8, 12))
+
 // HolidayList lists dated rows; today's row is marked.
-func HolidayList(c *ui.Context, label string, holidays []Holiday, o HolidayListOptions) ui.Element {
-	if label == "" || len(holidays) == 0 {
-		panic("datetime: HolidayList needs a label and holidays")
+func HolidayList[V ui.ListValue[Holiday]](label string, holidays V, o HolidayListOptions) ui.Element {
+	const bad = "datetime: HolidayList needs a label and holidays"
+	read, id := kit.List[Holiday](holidays), func(h Holiday) string { return h.ID }
+	if label == "" || read == nil {
+		panic(bad)
 	}
-	for i, h := range holidays {
-		if h.Name == "" || h.Date.IsZero() {
-			panic(fmt.Sprintf("datetime: HolidayList row %d needs a name and a date", i))
+	list := ui.NewMemoFunc(func() []Holiday {
+		all := read()
+		if len(all) == 0 {
+			panic(bad)
 		}
-	}
-	def(&o.Today, "Today")
-	t := c.Theme()
-	loc := locale(c)
-	now := c.Now()
-	c.After(tomorrow(now).Sub(now))
-	weekdays := i18n.Weekdays(loc, i18n.Abbreviated, true)
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Label(label)
-	return root.Children(func() {
-		for i, h := range holidays {
-			n := days(now, h.Date)
-			c.Key(i)
-			row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(t.Radius)
-			bg, fg := t.Accent.Alpha(0), t.Text
-			switch {
-			case n == 0:
-				bg = t.Accent.Alpha(0.12)
-			case n < 0:
-				fg = t.TextMuted
+		for i, h := range all {
+			if h.Name == "" || h.Date.IsZero() {
+				panic(fmt.Sprintf("datetime: HolidayList row %d needs a name and a date", i))
 			}
-			row.Background(row.AnimateColor("bg", bg, ui.Snappy)).TextColor(row.AnimateColor("fg", fg, ui.Snappy))
-			kit.Arrive(row, ui.Pose{Y: 4, Fade: 1}, time.Duration(min(i, 10))*30*time.Millisecond).Children(func() {
-				kit.Numeric(c, i18n.FormatDate(loc, h.Date, i18n.DateOptions{Skeleton: "MMMd"})).Bold().MinWidth(t.Space(16))
-				ui.Text(c, h.Name).Grow(1)
-				if n == 0 {
-					display.Badge(c, o.Today, display.BadgeOptions{Variant: display.BadgeAccent})
-				}
-				kit.Muted(c, weekdays[h.Date.Weekday()])
-			})
 		}
+		kit.Unique(all, id, fmt.Sprintf("datetime: HolidayList %q", label))
+		return all
+	}, nil)
+	def(&o.Today, "Today")
+	where, now := regional(), today()
+	return ui.Column().BaseStyle(s.Gap(2)).Style(wide).Label(label).Children(func() {
+		ui.For(list, id, func(h Holiday) {
+			left := func() int { return days(now(), h.Date) }
+			isToday := func() bool { return left() == 0 }
+			i := slices.IndexFunc(list.Peek(), func(x Holiday) bool { return x.ID == h.ID })
+			row := ui.Row().BaseStyle(holidayRow).Style(wide, snappy, s.Radius(kit.Radius(1)), clear, s.TextColor(s.Palette.Text),
+				s.When(isToday, s.Background(s.Palette.Accent.Alpha(0.12))),
+				s.When(func() bool { return left() < 0 }, s.TextColor(s.Palette.TextMuted)))
+			kit.Arrive(row, kit.From{Y: 4, Fade: 1}, time.Duration(min(i, 10))*30*time.Millisecond).Children(func() {
+				kit.Numeric(func() string { return where().write(h.Date, "MMMd") }).BaseStyle(s.MinWidth(64)).Style(bold)
+				ui.Text(h.Name).Style(s.Grow(1))
+				ui.Show(isToday, func() { display.Badge(o.Today, display.BadgeOptions{Variant: display.BadgeAccent}) })
+				kit.Muted(func() string { return i18n.Weekdays(where().locale, i18n.Abbreviated, true)[h.Date.Weekday()] })
+			})
+		})
 	})
 }

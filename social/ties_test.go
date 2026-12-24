@@ -11,17 +11,17 @@ import (
 )
 
 func TestRankingBarsFollowScores(t *testing.T) {
-	u := people()
+	u := team()
 	rows := func(second int) []RankedUser {
 		return []RankedUser{{User: u[0], Score: 100}, {User: u[1], Score: second}}
 	}
-	live := rows(50)
-	tt := ui.NewTester(padded(func(c *ui.Context) { Ranking(c, live, RankingOptions{}) }), 500, 400)
+	live := held(rows(50))
+	tt := open(t, padded(func() { Ranking(live, RankingOptions{}) }), 500, 400)
 	settles(t, tt)
-	live = rows(25)
+	live.Set(rows(25))
 	tt.Frame()
 	settles(t, tt)
-	want := ui.NewTester(padded(func(c *ui.Context) { Ranking(c, rows(25), RankingOptions{}) }), 500, 400)
+	want := open(t, padded(func() { Ranking(rows(25), RankingOptions{}) }), 500, 400)
 	settles(t, want)
 	if !bytes.Equal(tt.Image().Pix, want.Image().Pix) {
 		t.Error("second bar kept its old share after the score fell")
@@ -33,8 +33,8 @@ func TestReviewOverflowTileVisible(t *testing.T) {
 	for i := range photos {
 		photos[i] = opaque(color.RGBA{uint8(40 * i), 90, 120, 255})
 	}
-	review := ReviewData{ID: "r", Author: people()[0], Rating: 4, Text: "Lovely", Photos: photos}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Review(c, review) }), 500, 500)
+	review := ReviewData{ID: "r", Author: team()[0], Rating: 4, Text: "Lovely", Photos: photos}
+	tt := open(t, padded(func() { Review(review) }), 500, 500)
 	settles(t, tt)
 	r, ok := tt.Find("+2")
 	if !ok || r.W == 0 || r.H == 0 {
@@ -43,27 +43,29 @@ func TestReviewOverflowTileVisible(t *testing.T) {
 }
 
 func TestCommunityJoinKeepsFocus(t *testing.T) {
-	community := CommunityData{ID: "k", Name: "Kiln", Description: "Potters", Members: 12}
-	joined := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { Community(c, community, &joined, CommunityOptions{}) }), 500, 500)
+	community := held(CommunityData{ID: "k", Name: "Kiln", Description: "Potters", Members: 12})
+	joined := ui.NewSignal(false)
+	tt := open(t, padded(func() { Community(community.Get, joined, CommunityOptions{}) }), 500, 500)
 	settles(t, tt)
 	click(t, tt, "Join")
-	community.Faces = []string{"Priya Nair", "Daniel Okafor"}
+	more := community.Peek()
+	more.Faces = []string{"Priya Nair", "Daniel Okafor"}
+	community.Set(more)
 	tt.Frame()
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if joined {
+	if joined.Peek() {
 		t.Error("Space did not leave: Join lost focus when faces appeared")
 	}
 }
 
 func TestGiftCountsStayInTiles(t *testing.T) {
-	gifts := []GiftData{{ID: "a", Name: "Heart", Icon: "heart", Count: math.MaxInt},
-		{ID: "b", Name: "Coffee", Icon: "coffee", Count: math.MaxInt - 1}, {ID: "c", Name: "Gem", Icon: "gem", Count: math.MaxInt - 2}}
-	selected := -1
-	tt := ui.NewTester(narrow(func(c *ui.Context) { Gift(c, &gifts, &selected, GiftOptions{}) }), 500, 400)
+	gifts := held([]GiftData{{ID: "a", Name: "Heart", Icon: "heart", Count: math.MaxInt},
+		{ID: "b", Name: "Coffee", Icon: "coffee", Count: math.MaxInt - 1}, {ID: "c", Name: "Gem", Icon: "gem", Count: math.MaxInt - 2}})
+	selected := ui.NewSignal("")
+	tt := open(t, narrow(func() { Gift(gifts, selected, GiftOptions{}) }), 500, 400)
 	settles(t, tt)
-	for _, g := range gifts {
+	for _, g := range gifts.Peek() {
 		tile, _ := tt.Find(g.Name)
 		count, ok := tt.Find(fmt.Sprintf("×%s", grouped(g.Count)))
 		if !ok || count.X < tile.X-0.5 || count.X+count.W > tile.X+tile.W+0.5 {
@@ -77,7 +79,7 @@ func TestProfileCompleteExactPercent(t *testing.T) {
 	for i := range steps {
 		steps[i] = ProfileStep{ID: fmt.Sprint(i), Title: fmt.Sprint("Step ", i), Done: i < 53}
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) { ProfileComplete(c, steps, ProfileCompleteOptions{}) }), 500, 600)
+	tt := open(t, padded(func() { ProfileComplete(steps, ProfileCompleteOptions{}) }), 500, 600)
 	settles(t, tt)
 	if !exact(tt, "53%") || !exact(tt, "53/100 complete") {
 		t.Errorf("texts %q", tt.Texts()[:4])
@@ -86,13 +88,13 @@ func TestProfileCompleteExactPercent(t *testing.T) {
 
 func TestCirclePanicsNameCaller(t *testing.T) {
 	notices := []SocialNotification{{ID: "n1", Kind: "like", Time: "2m", Actors: []string{"Priya Nair"}}}
-	panics(t, "one %s", func(c *ui.Context) {
-		NotificationsFeed(c, notices, NotificationsFeedOptions{Like: "%s and %s liked your post"})
+	panics(t, "one %s", func() {
+		NotificationsFeed(notices, NotificationsFeedOptions{Like: "%s and %s liked your post"})
 	})
-	panics(t, `Testimonial "Priya Nair"`, func(c *ui.Context) { Testimonial(c, "", "Priya Nair", "Potter") })
-	for _, vote := range []*int{new(2), nil} {
-		panics(t, `Question "Why glaze?"`, func(c *ui.Context) {
-			Question(c, &QuestionData{ID: "q", Title: "Why glaze?", Body: "Asking"}, vote, QuestionOptions{})
+	panics(t, `Testimonial "Priya Nair"`, func() { Testimonial("", "Priya Nair", "Potter") })
+	for _, vote := range []*ui.Signal[int]{ui.NewSignal(2), nil} {
+		panics(t, `Question "Why glaze?"`, func() {
+			Question(held(QuestionData{ID: "q", Title: "Why glaze?", Body: "Asking"}), vote, QuestionOptions{})
 		})
 	}
 }

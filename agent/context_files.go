@@ -7,23 +7,32 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ContextFile is one file attached to a prompt.
 type ContextFile struct {
-	Name string
-	Size int64
+	ID, Name string
+	Size     int64
 }
 
 // ContextFilesOptions tune the file chips.
 type ContextFilesOptions struct {
 	Remove, Empty string
 }
+
+var (
+	fileBase = s.Of(across, s.Gap(8), s.Padding(4, 4, 4, 6))
+	fileLook = s.Of(bordered, s.MaxWidth(s.Percent(100)), s.Background(s.Palette.Background),
+		ui.Animate(&ui.Transition{Animation: ui.Bouncy, Colors: true, Opacity: true, Pose: true, Position: true, Size: true}),
+		s.Exit(s.Scale(0.9), s.Opacity(0)))
+	dropBase = s.Of(across, s.Justify(s.Center), s.Size(24))
+	dropLook = s.Of(kept, pill, muted, s.Hover(s.Background(s.Palette.Danger.Alpha(0.15)), s.TextColor(s.Palette.Danger)))
+)
 
 // fileGlyph picks a Lucide icon by extension.
 func fileGlyph(name string) string {
@@ -39,58 +48,54 @@ func fileGlyph(name string) string {
 }
 
 // ContextFiles shows attached files as chips with remove.
-func ContextFiles(c *ui.Context, label string, files *[]ContextFile, o ContextFilesOptions) ui.Element {
+func ContextFiles(label string, files *ui.Signal[[]ContextFile], o ContextFilesOptions) ui.Element {
 	if label == "" || files == nil {
 		panic(fmt.Sprintf("agent: ContextFiles %q needs a label and files", label))
 	}
-	seen := map[string]bool{}
-	for _, f := range *files {
-		if f.Name == "" || f.Size < 0 || seen[f.Name] {
-			panic(fmt.Sprintf("agent: ContextFiles %q files need unique names and sizes", label))
-		}
-		seen[f.Name] = true
-	}
-	def(&o.Remove, "Remove")
-	def(&o.Empty, "No files attached")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
-	delAt := -1
-	root.Children(func() {
-		if len(*files) == 0 {
-			empty := ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-				Border(1, t.Border)
-			kit.Arrive(empty, ui.Pose{Fade: 1}, 0).Children(func() {
-				ui.Icon(c, icon.Must("paperclip")).Size(16, 16).TextColor(t.TextMuted)
-				kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-			})
-		}
-		for i, f := range *files {
-			c.Key(f.Name)
-			chip := ui.Row(c).MaxWidthPercent(100).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(1.5)).
-				Radius(t.Radius).Background(t.Background).Border(1, t.Border).Transition(kit.Pop)
-			kit.Arrive(chip, ui.Pose{Scale: 0.8, Fade: 1}, time.Duration(i)*40*time.Millisecond)
-			var del ui.Element
-			chip.Children(func() {
-				tile(c, fileGlyph(f.Name), t.Accent, t.Space(7))
-				ui.Column(c).Shrink(0).Children(func() {
-					ui.Text(c, f.Name).FontSize(t.Rem(0.85)).Shrink(0).MaxWidth(t.Space(48)).SingleLine()
-					typography.Bytes(c, f.Size).FontSize(t.Rem(0.7)).TextColor(t.TextMuted)
-				})
-				del = kit.Press(ui.ButtonBase(c).Label(o.Remove+" "+f.Name).Tooltip(o.Remove).Size(t.Space(6), t.Space(6)).Shrink(0).Center().Radius(999))
-				del.Background(del.AnimateColor("bg", t.Danger.Alpha(0.15*unit(del.Hovered())), ui.Snappy)).
-					TextColor(del.AnimateColor("ink", t.TextMuted.Mix(t.Danger, unit(del.Hovered())), ui.Snappy)).
-					Children(func() { ui.Icon(c, icon.Must("x")).Size(16, 16) })
-			})
-			if del.Clicked() {
-				delAt = i
+	attached := listed(files.Get, func(f ContextFile) string { return f.ID }, fmt.Sprintf("agent: ContextFiles %q", label), func(all []ContextFile) {
+		seen := map[string]bool{}
+		for _, f := range all {
+			if f.Name == "" || f.Size < 0 || seen[f.Name] {
+				panic(fmt.Sprintf("agent: ContextFiles %q files need unique names and sizes", label))
 			}
+			seen[f.Name] = true
 		}
 	})
-	if delAt >= 0 {
-		*files = slices.Delete(slices.Clone(*files), delAt, delAt+1)
+	def(&o.Remove, "Remove")
+	def(&o.Empty, "No files attached")
+	root := ui.Row().BaseStyle(across, s.Wrap(true), s.Gap(6)).Style(filled).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
+	remove := func(id string) {
+		files.Set(slices.DeleteFunc(slices.Clone(files.Peek()), func(f ContextFile) bool { return f.ID == id }))
 		root.SetChanged()
 		sound.Play(sound.Delete)
-		kit.Log("ContextFiles", "removed", "left", len(*files))
+		kit.Log("ContextFiles", "removed", "left", len(files.Peek()))
 	}
-	return root
+	return root.Children(func() {
+		ui.Show(attached.empty, func() {
+			empty := ui.Row().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(bordered, rounded())
+			kit.Arrive(empty, kit.From{Fade: 1}, 0).Children(func() {
+				glyph("paperclip").Style(muted)
+				note(o.Empty, 0.85)
+			})
+		})
+		arrive := staggered(kit.From{Scale: 0.8, Fade: 1}, 0, 40*time.Millisecond)
+		attached.each(func(id string, file func() ContextFile) {
+			arrive(fileChip(file, o.Remove, func() { remove(id) }))
+		})
+	})
+}
+
+// fileChip is a file's icon, name, size and remove button.
+func fileChip(file func() ContextFile, word string, remove func()) ui.Element {
+	name := func() string { return file().Name }
+	return ui.Row().BaseStyle(fileBase).Style(fileLook, rounded()).Children(func() {
+		tile(func() string { return fileGlyph(name()) }, always(s.Palette.Accent), 7)
+		ui.Column().Style(kept).Children(func() {
+			ui.Text(name).BaseStyle(s.MaxWidth(192)).Style(rem(0.85), kept, oneLine)
+			typography.Bytes(func() int64 { return file().Size }).Style(rem(0.7), muted)
+		})
+		b := kit.Press(ui.ButtonBase().BaseStyle(dropBase).Style(dropLook).Tooltip(word).
+			Label(func() string { return word + " " + name() }))
+		b.OnClick(remove).Children(func() { glyph("x") })
+	})
 }

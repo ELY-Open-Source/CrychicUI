@@ -3,74 +3,72 @@ package marketing
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // QA is one question and its answer.
-type QA struct{ Question, Answer string }
+type QA struct{ ID, Question, Answer string }
 
 // FAQOptions word the list.
 type FAQOptions struct{ Title string }
 
-// FAQ opens one answer at a time; cue Toggle.
-func FAQ(c *ui.Context, items []QA, open *string, o FAQOptions) ui.Element {
+var questionBase = s.Of(across, s.Gap(12), s.Padding(12, 8))
+
+// FAQ opens one answer, by ID; cue Toggle.
+func FAQ(items []QA, open *ui.Signal[string], o FAQOptions) ui.Element {
 	def(&o.Title, "Frequently asked questions")
-	questions := make([]string, len(items))
-	for i, q := range items {
+	for _, q := range items {
 		if q.Answer == "" {
 			panic(fmt.Sprintf("marketing: FAQ question %q needs an answer", q.Question))
 		}
-		questions[i] = q.Question
 	}
-	unique("FAQ", questions)
-	if len(items) == 0 || open == nil || *open != "" && !slices.Contains(questions, *open) {
-		panic(fmt.Sprintf("marketing: FAQ %q needs questions and an open one among them", o.Title))
+	id := func(q QA) string { return q.ID }
+	distinct("FAQ", o.Title, items, func(q QA) string { return q.Question }, id)
+	bad := fmt.Sprintf("marketing: FAQ %q needs questions and an open one among them", o.Title)
+	if len(items) == 0 || open == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "circle-help", o.Title, nil)
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(2))
-		list.Children(func() {
+	now := ui.NewMemo(func() string {
+		at := open.Get()
+		if at != "" && !slices.Contains(column(items, id), at) {
+			panic(bad)
+		}
+		return at
+	})
+	root := card().Role(ui.RoleList)
+	return root.Children(func() {
+		kit.CardHead("circle-help", o.Title, nil)
+		ui.Column().BaseStyle(s.Padding(4, 8)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
 			for i, q := range items {
-				on := q.Question == *open
-				c.Key(strconv.Quote(q.Question))
-				item := ui.Column(c).FillWidth().Role(ui.RoleListItem)
+				on := func() bool { return now.Get() == q.ID }
+				item := ui.Column().Style(filled).Role(ui.RoleListItem)
 				if i > 0 {
-					item.BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
+					item.Style(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 				}
-				kit.Stagger(c, list, item, i).Children(func() {
-					b := kit.Press(ui.ButtonBase(c).Label(q.Question).Checked(on).FillWidth().AlignItems(ui.Stretch).
-						Padding(t.Space(3), t.Space(2)).Radius(t.Radius))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-					b.Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, q.Question).FontSize(t.Rem(0.88)).Bold().TextColor(t.Text.Mix(t.Accent, unit(on))).Grow(1).MinWidth(0).Wrap()
-							chev := glyph(c, "chevron-down", 16).TextColor(t.TextMuted)
-							chev.Rotate(180 * chev.AnimateTo("turn", unit(on), ui.Snappy))
-						})
-					})
-					if b.Clicked() {
-						next := q.Question
-						if on {
+				arrive(item).Children(func() {
+					b := kit.Press(ui.ButtonBase().BaseStyle(questionBase).Style(filled, s.Radius(kit.Radius(1)), picked,
+						s.Hover(s.Background(s.Palette.SurfaceHover))).Label(q.Question).Checked(on))
+					kit.OnClick(b, sound.Toggle, func() {
+						next := q.ID
+						if open.Peek() == q.ID {
 							next = ""
 						}
-						*open = next
+						open.Set(next)
 						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("FAQ", "toggled", "index", i, "open", !on)
-					}
-					layout.Collapse(c, on, func() {
-						kit.Muted(c, q.Answer).FontSize(t.Rem(0.84)).FillWidth().Padding(0, t.Space(2), t.Space(3), t.Space(2)).Wrap()
+						kit.Log("FAQ", "toggled", "index", i, "open", next != "")
+					}).Children(func() {
+						say(q.Question, 0.88, bold, flexible)
+						glyph("chevron-down", 16).Style(muted, snappy, s.When(on, s.Rotate(180)))
 					})
+					layout.Collapse(on, func() { mute(q.Answer, 0.84, filled).BaseStyle(s.Padding(0, 8, 12, 8)) })
 				})
 			}
 		})
 	})
-	return root
 }

@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Caption is text shown from From until To.
 type Caption struct {
+	ID       string
 	From, To time.Duration
 	Text     string
 }
@@ -18,39 +20,43 @@ type Caption struct {
 type CaptionsOptions struct{}
 
 // Captions shows the caption at pos, fading between lines.
-func Captions(c *ui.Context, label string, lines []Caption, pos time.Duration, o CaptionsOptions) ui.Element {
-	if label == "" || len(lines) == 0 || pos < 0 {
-		panic(fmt.Sprintf("media: Captions %q needs a label, lines and a pos not negative", label))
+func Captions[V ui.ListValue[Caption]](label string, lines V, pos func() time.Duration, o CaptionsOptions) ui.Element {
+	bad := fmt.Sprintf("media: Captions %q needs a label, lines and a pos not negative", label)
+	read := kit.List[Caption](lines)
+	if label == "" || read == nil || len(ui.Untrack(read)) == 0 || pos == nil {
+		panic(bad)
 	}
-	var end time.Duration
-	for _, l := range lines {
-		if l.Text == "" || l.From < end || l.To <= l.From {
-			panic(fmt.Sprintf("media: Captions %q lines need text and must run in order without overlap", label))
+	all := listed("Captions", label, read, func(l Caption) string { return l.ID }, func(now []Caption) {
+		var end time.Duration
+		for _, l := range now {
+			if l.Text == "" || l.From < end || l.To <= l.From {
+				panic(fmt.Sprintf("media: Captions %q lines need text and must run in order without overlap", label))
+			}
+			end = l.To
 		}
-		end = l.To
-	}
-	t := c.Theme()
-	at := -1
-	for i, l := range lines {
-		if pos >= l.From && pos < l.To {
-			at = i
+	})
+	at := checked(pos, func(d time.Duration) bool { return d >= 0 }, bad)
+	shown := func() Caption {
+		for _, l := range all() {
+			if at.Get() >= l.From && at.Get() < l.To {
+				return l
+			}
 		}
+		return Caption{}
 	}
-	ink := t.Background
-	if t.Dark {
-		ink = t.Text
-	}
-	root := ui.Grid(c).Columns(1).FillWidth().MinHeight(t.Space(10)).Label(label)
-	return root.Children(func() {
-		if at < 0 {
-			return
-		}
-		c.Key(at)
-		row := ui.Row(c).ColumnStart(1).RowStart(1).FillWidth().Justify(ui.Center).AlignSelf(ui.End).
-			Transition(ui.ElementTransition{Duration: 200 * time.Millisecond, Exit: &ui.Motion{}})
-		kit.Arrive(row, ui.Pose{Fade: 1, Y: t.Space(1)}, 0).Children(func() {
-			ui.Text(c, lines[at].Text).TextAlign(ui.Center).Padding(t.Space(1), t.Space(2.5)).Radius(t.Radius).
-				Background(kit.Shade(0.72)).TextColor(ink)
+	return group(ui.Box(), label).BaseStyle(s.Columns(s.Tracks(s.Fr(1))), s.MinHeight(40)).Style(wide).Children(func() {
+		ui.DynamicOn(shown, func(l Caption) {
+			if l == (Caption{}) {
+				return
+			}
+			row := ui.Row().Style(cell, wide, s.Justify(s.Center), s.AlignSelf(s.End), leaving)
+			kit.Arrive(row, kit.From{Fade: 1, Y: 4}, 0).Children(func() {
+				ui.Text(l.Text).BaseStyle(s.Padding(4, 10)).Style(s.TextAlign(s.Center), s.Radius(kit.Radius(1)),
+					s.Background(kit.Shade(0.72)), s.TextColor(ink()))
+			})
 		})
 	})
 }
+
+// leaving fades an arrived element out.
+var leaving = s.Of(ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 200 * time.Millisecond}}), s.Exit(s.Opacity(0)))

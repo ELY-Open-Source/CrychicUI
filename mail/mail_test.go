@@ -4,239 +4,201 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestInbox(t *testing.T) {
-	selected := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Inbox(c, []Mail{testMail()}, &selected, InboxOptions{}) }), 500, 220)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Release")
-	if selected != "m1" {
-		t.Errorf("selected %q", selected)
-	}
-	cues(t, before, sound.Select)
+	selected := sig("")
+	tt := open(t, func() { Inbox([]Mail{testMail()}, selected, InboxOptions{}) }, 500, 220)
+	clicked(t, tt, "Release", sound.Select)
+	holds(t, "selected", selected, "m1")
+}
+
+func swipe(t *testing.T, tt *ui.Tester, by float32) {
+	t.Helper()
+	r := uitest.Find(t, tt, "Release")
+	from := ui.Point{X: r.X + 5, Y: r.Y + 5}
+	tt.Drag(from, ui.Point{X: from.X + by, Y: from.Y})
 }
 
 func TestMailRowSwipe(t *testing.T) {
-	archived := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailRow(c, testMail(), &archived) }), 500, 220)
-	settles(t, tt)
-	r, _ := tt.Find("Release")
-	before := baseline()
-	tt.Press(r.X+5, r.Y+5)
-	tt.Move(r.X+500, r.Y+5)
-	tt.Release(r.X+500, r.Y+5)
+	archived := sig(false)
+	tt := open(t, func() { MailRow(testMail, archived) }, 500, 220)
+	before := uitest.Baseline()
+	swipe(t, tt, 495)
 	tt.Advance(time.Second)
-	if !archived {
-		t.Error("message not archived")
-	}
-	cues(t, before, sound.Swipe)
+	holds(t, "archived", archived, true)
+	uitest.Cues(t, before, sound.Swipe)
 }
 
 func TestMailRowSwipeWide(t *testing.T) {
-	archived := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailRow(c, testMail(), &archived) }), 900, 700)
-	settles(t, tt)
-	r, _ := tt.Find("Release")
-	tt.Press(r.X+5, r.Y+5)
-	tt.Move(r.X+600, r.Y+5)
-	tt.Release(r.X+600, r.Y+5)
+	archived := sig(false)
+	tt := open(t, func() { MailRow(testMail, archived) }, 900, 700)
+	swipe(t, tt, 595)
 	tt.Advance(3 * time.Second)
-	if !archived {
-		t.Errorf("message not archived at rect %v", r)
+	holds(t, "archived", archived, true)
+}
+
+func TestMailRowShortSwipeReturns(t *testing.T) {
+	archived := sig(false)
+	tt := open(t, func() { MailRow(testMail, archived) }, 500, 220)
+	at := uitest.Find(t, tt, "Release")
+	before := uitest.Baseline()
+	from := ui.Point{X: at.X + 5, Y: at.Y + 5}
+	tt.Press(from, 0)
+	tt.MoveTo(ui.Point{X: from.X + 60, Y: from.Y})
+	if r := uitest.Find(t, tt, "Release"); r.X < at.X+50 {
+		t.Errorf("row at %.1f did not follow from %.1f", r.X, at.X)
 	}
+	tt.Advance(time.Second)
+	tt.Release(ui.Point{X: from.X + 60, Y: from.Y})
+	settles(tt)
+	if r := uitest.Find(t, tt, "Release"); r != at {
+		t.Errorf("row rests at %v, want %v", r, at)
+	}
+	holds(t, "archived", archived, false)
+	uitest.Cues(t, before)
 }
 
 func TestComposeWindow(t *testing.T) {
-	value := Compose{To: "ana@example.com", Subject: "Release", Body: "Ready"}
-	sent := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, send := ComposeWindow(c, &value, ComposeWindowOptions{})
-		sent = sent || send.Changed()
-	}), 500, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Send")
-	if !sent {
-		t.Error("send not reported")
+	value, sent := sig(Compose{To: "ana@example.com", Subject: "Release", Body: "Ready"}), 0
+	tt := open(t, func() { ComposeWindow(value, func() { sent++ }, ComposeWindowOptions{}) }, 500, 400)
+	clicked(t, tt, "Send", sound.Send)
+	if sent != 1 {
+		t.Errorf("sent %d times", sent)
 	}
-	cues(t, before, sound.Send)
 }
 
 func TestComposeWindowValidation(t *testing.T) {
-	value := Compose{To: "bad", Subject: "Release", Body: "Ready"}
-	sent := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, send := ComposeWindow(c, &value, ComposeWindowOptions{})
-		sent = sent || send.Changed()
-	}), 500, 400)
-	settles(t, tt)
-	if err := tt.Click("Send"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if sent {
+	value, sent := sig(Compose{To: "bad", Subject: "Release", Body: "Ready"}), 0
+	tt := open(t, func() { ComposeWindow(value, func() { sent++ }, ComposeWindowOptions{}) }, 500, 400)
+	uitest.Click(t, tt, "Send")
+	if sent != 0 {
 		t.Error("invalid message sent")
+	}
+	value.Set(Compose{To: "ana@example.com", Subject: "Release", Body: "Ready"})
+	tt.Frame()
+	uitest.Click(t, tt, "Send")
+	if sent != 1 {
+		t.Error("a corrected message is not sent")
 	}
 }
 
 func TestRecipients(t *testing.T) {
-	to := []string{"ana@example.com", "ben@example.com"}
-	cc, bcc := []string{}, []string{}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Recipients(c, &to, &cc, &bcc, RecipientsOptions{}) }), 600, 250)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "ana@example.com")
-	if len(to) != 1 || to[0] != "ben@example.com" {
-		t.Errorf("recipients %v", to)
+	to := lists("ana@example.com", "ben@example.com")
+	tt := open(t, func() { Recipients(to, lists[string](), lists[string](), RecipientsOptions{}) }, 600, 250)
+	clicked(t, tt, "ana@example.com", sound.Pop)
+	if got := to.Peek(); len(got) != 1 || got[0] != "ben@example.com" {
+		t.Errorf("recipients %v", got)
 	}
-	cues(t, before, sound.Pop)
 }
 
 func TestFolders(t *testing.T) {
-	selected := "inbox"
+	selected := sig("inbox")
 	folders := []Folder{{ID: "inbox", Name: "Inbox", Count: 2}, {ID: "sent", Name: "Sent"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Folders(c, folders, &selected) }), 500, 220)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Sent")
-	if selected != "sent" || !tt.HasText("2") {
-		t.Errorf("selected %q texts %q", selected, tt.Texts())
-	}
-	cues(t, before, sound.Select)
+	tt := open(t, func() { Folders(folders, selected) }, 500, 220)
+	clicked(t, tt, "Sent", sound.Select)
+	holds(t, "selected", selected, "sent")
+	shows(t, tt, "2")
+	clicked(t, tt, "Sent")
 }
 
 func TestMailLabels(t *testing.T) {
-	selected := map[string]bool{}
-	labels := []MailLabel{{ID: "work", Name: "Work", Color: ui.Color{R: 1, A: 1}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailLabels(c, labels, &selected) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Work")
-	if !selected["work"] {
-		t.Errorf("labels %v", selected)
+	selected := flags()
+	tt := open(t, func() { MailLabels([]MailLabel{{ID: "work", Name: "Work", Color: red}}, selected) }, 500, 180)
+	clicked(t, tt, "Work", sound.Toggle)
+	if !selected.Peek()["work"] {
+		t.Errorf("labels %v", selected.Peek())
 	}
-	cues(t, before, sound.Toggle)
+}
+
+func twoMessages() []ThreadMessage {
+	return []ThreadMessage{{ID: "m1", Sender: "Ana", Body: "First", Time: "09:00"}, {ID: "m2", Sender: "Ben", Body: "Last", Time: "10:00"}}
 }
 
 func TestMailThread(t *testing.T) {
-	open := map[string]bool{"m2": true}
-	messages := []ThreadMessage{{ID: "m1", Sender: "Ana", Body: "First", Time: "09:00"}, {ID: "m2", Sender: "Ben", Body: "Last", Time: "10:00"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailThread(c, messages, &open) }), 500, 300)
-	settles(t, tt)
-	if tt.HasText("First") || !tt.HasText("Last") {
-		t.Errorf("initial texts %q", tt.Texts())
+	shown := flags("m2")
+	tt := open(t, func() { MailThread(twoMessages(), shown) }, 500, 300)
+	hides(t, tt, "First")
+	shows(t, tt, "Last")
+	clicked(t, tt, "Ana", sound.Toggle)
+	shows(t, tt, "First")
+	if !shown.Peek()["m1"] {
+		t.Errorf("open %v", shown.Peek())
 	}
-	before := baseline()
-	click(t, tt, "Ana")
-	if !open["m1"] || !tt.HasText("First") {
-		t.Errorf("open %v texts %q", open, tt.Texts())
-	}
-	cues(t, before, sound.Toggle)
 }
 
 func TestMailAttachments(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		MailAttachments(c, []Attachment{{Name: "notes.pdf", Size: 2048}}, MailAttachmentsOptions{})
-	}), 500, 180)
-	settles(t, tt)
-	if !tt.HasText("notes.pdf") || !tt.HasText("2.0 KB") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() {
+		MailAttachments([]Attachment{{ID: "n", Name: "notes.pdf", Size: 2048}}, MailAttachmentsOptions{})
+	}, 500, 180)
+	shows(t, tt, "notes.pdf", "2.0 KB")
 }
 
 func TestSnooze(t *testing.T) {
-	var at time.Time
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if at.IsZero() {
-			at = c.Now()
-		}
-		Snooze(c, &at, SnoozeOptions{})
-	}), 500, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Tomorrow")
+	at := sig(now())
+	tt := open(t, func() { Snooze(at, SnoozeOptions{}) }, 500, 300)
+	clicked(t, tt, "Tomorrow", sound.Select)
 	want := tt.Now().AddDate(0, 0, 1)
-	if at.YearDay() != want.YearDay() || at.Hour() != 9 {
-		t.Errorf("at %v want %v", at, want)
+	if got := at.Peek(); got.YearDay() != want.YearDay() || got.Hour() != 9 {
+		t.Errorf("at %v want %v", got, want)
 	}
-	cues(t, before, sound.Select)
 }
 
 func TestSendLater(t *testing.T) {
-	var at time.Time
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if at.IsZero() {
-			at = c.Now()
-		}
-		SendLater(c, &at, SendLaterOptions{})
-	}), 500, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Tomorrow morning")
-	if at.Hour() != 9 || at.YearDay() != tt.Now().AddDate(0, 0, 1).YearDay() {
-		t.Errorf("at %v", at)
+	at := sig(now())
+	tt := open(t, func() { SendLater(at, SendLaterOptions{}) }, 500, 300)
+	clicked(t, tt, "Tomorrow morning", sound.Select)
+	if got := at.Peek(); got.Hour() != 9 || got.YearDay() != tt.Now().AddDate(0, 0, 1).YearDay() {
+		t.Errorf("at %v", got)
 	}
-	cues(t, before, sound.Select)
 }
 
 func TestNotification(t *testing.T) {
-	opened := false
-	notice := Notice{ID: "n1", Text: "New reply", Time: "now"}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Notification(c, notice, &opened) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "New reply")
-	if !opened {
-		t.Error("notification not opened")
-	}
-	cues(t, before, sound.Tap)
+	opened := sig(false)
+	tt := open(t, func() { Notification(Notice{ID: "n1", Text: "New reply", Time: "now"}, opened) }, 500, 180)
+	clicked(t, tt, "New reply", sound.Tap)
+	holds(t, "opened", opened, true)
 }
 
 func TestNotificationSettings(t *testing.T) {
-	settings := []NotificationSetting{{Event: "Replies", Email: true}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { NotificationSettings(c, &settings, NotificationSettingsOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Replies Push")
-	if !settings[0].Push || !settings[0].Email {
-		t.Errorf("settings %+v", settings[0])
+	settings := lists(NotificationSetting{ID: "r", Event: "Replies", Email: true})
+	tt := open(t, func() { NotificationSettings(settings, NotificationSettingsOptions{}) }, 500, 180)
+	clicked(t, tt, "Replies Push", sound.Toggle)
+	if got := settings.Peek()[0]; !got.Push || !got.Email {
+		t.Errorf("settings %+v", got)
 	}
-	cues(t, before, sound.Toggle)
 }
 
 func TestSignature(t *testing.T) {
-	text := "Ana"
-	tt := ui.NewTester(padded(func(c *ui.Context) { Signature(c, &text, SignatureOptions{}) }), 500, 300)
-	settles(t, tt)
-	before := baseline()
-	if err := tt.Click("Signature"); err != nil {
-		t.Fatal(err)
-	}
+	text := sig("Ana")
+	tt := open(t, func() { Signature(text, SignatureOptions{}) }, 500, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Signature")
+	tt.Key(0, ui.KeyEnd)
 	tt.Type("!")
-	tt.Frame()
-	if text != "Ana!" || !tt.HasText("Ana!") {
-		t.Errorf("text %q texts %q", text, tt.Texts())
+	holds(t, "text", text, "Ana!")
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "Ana!" {
+			n++
+		}
 	}
-	cues(t, before, sound.Tick)
+	if n != 2 {
+		t.Errorf("field and preview not both changed: %q", tt.Texts())
+	}
+	uitest.Cues(t, before, sound.Tick)
 }
 
+func away() AutoReply { return AutoReply{Start: now(), End: now().AddDate(0, 0, 1), Message: "Away"} }
+
 func TestOutOfOffice(t *testing.T) {
-	var value AutoReply
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if value.Start.IsZero() {
-			value = AutoReply{Start: c.Now(), End: c.Now().AddDate(0, 0, 1), Message: "Away"}
-		}
-		OutOfOffice(c, &value, OutOfOfficeOptions{})
-	}), 500, 350)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Out of office")
-	if !value.Enabled {
+	value := sig(away())
+	tt := open(t, func() { OutOfOffice(value, OutOfOfficeOptions{}) }, 500, 350)
+	clicked(t, tt, "Out of office", sound.Toggle)
+	if !value.Peek().Enabled {
 		t.Error("automatic reply disabled")
 	}
-	cues(t, before, sound.Toggle)
 }

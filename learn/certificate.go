@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,9 +19,16 @@ type Award struct {
 // CertificateOptions word the certificate; Date is a time layout.
 type CertificateOptions struct{ Title, Awarded, For, Date, Signed, Number string }
 
+var (
+	frameBase = s.Of(s.Gap(10), s.Align(s.Center), s.Padding(20, 16))
+	frameLook = s.Of(filled, s.BorderWidth(1), s.BorderColor(s.Palette.Warning.Alpha(0.5)), s.Background(s.Palette.Warning.Alpha(0.04)))
+	sealLook  = s.Of(s.Background(s.Palette.Warning.Alpha(0.16)), s.BorderColor(s.Palette.Warning.Alpha(0.6)), s.TextColor(s.Palette.Warning))
+	signBase  = s.Of(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(16), s.Padding(12, 0, 0, 0))
+)
+
 // Certificate shows a completion certificate with a seal.
-func Certificate(c *ui.Context, a Award, o CertificateOptions) ui.Element {
-	if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Course) == "" || strings.TrimSpace(a.Issuer) == "" || a.Date.IsZero() {
+func Certificate(a Award, o CertificateOptions) ui.Element {
+	if blank(a.Name) || blank(a.Course) || blank(a.Issuer) || a.Date.IsZero() {
 		panic(fmt.Sprintf("learn: Certificate %q needs a name, course, issuer and date", a.Course))
 	}
 	def(&o.Title, "Certificate of completion")
@@ -29,41 +37,36 @@ func Certificate(c *ui.Context, a Award, o CertificateOptions) ui.Element {
 	def(&o.Date, "January 2, 2006")
 	def(&o.Signed, "Signed")
 	def(&o.Number, "No. %s")
-	t := c.Theme()
-	root := card(c).Padding(t.Space(2)).Role(ui.RoleGroup).Label(o.Title)
-	root.Children(func() {
-		frame := ui.Column(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(5), t.Space(4)).Radius(t.Radius).
-			Border(1, t.Warning.Alpha(0.5)).Background(t.Warning.Alpha(0.04))
-		frame.Children(func() {
-			seal := ui.Box(c).Size(t.Space(14), t.Space(14)).Shrink(0).Center().Radius(999).Background(t.Warning.Alpha(0.16)).
-				Border(t.Space(0.5), t.Warning.Alpha(0.6)).TextColor(t.Warning)
-			kit.Arrive(seal, ui.Pose{Scale: 0.4, Rotate: -45, Fade: 1}, 200*time.Millisecond).Children(func() { glyph(c, "award", 28) })
-			ui.Text(c, strings.ToUpper(o.Title)).FontSize(t.Rem(0.72)).Bold().TextColor(t.Warning.Mix(t.Text, 0.4)).
-				FillWidth().TextAlign(ui.Center).Wrap()
-			kit.Muted(c, o.Awarded).FontSize(t.Rem(0.76)).FillWidth().TextAlign(ui.Center).Wrap()
-			name := ui.Text(c, a.Name).Font("serif").FontSize(t.Rem(1.6)).Bold().FillWidth().TextAlign(ui.Center).Wrap()
-			kit.Arrive(name, ui.Pose{Y: t.Space(1.5), Fade: 1}, 350*time.Millisecond)
-			ui.Box(c).Width(t.Space(24)).Height(1).Background(t.Warning.Alpha(0.5))
-			kit.Muted(c, o.For).FontSize(t.Rem(0.76)).FillWidth().TextAlign(ui.Center).Wrap()
-			ui.Text(c, a.Course).FontSize(t.Rem(1)).Bold().FillWidth().TextAlign(ui.Center).Wrap()
-			ui.Row(c).FillWidth().Gap(t.Space(4)).AlignItems(ui.End).Padding(t.Space(3), 0, 0, 0).Children(func() {
-				side := func(top, under string) {
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, top).FontSize(t.Rem(0.8)).Bold().FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
-						ui.Box(c).FillWidth().Height(1).Background(t.Border)
-						kit.Muted(c, under).FontSize(t.Rem(0.66)).FillWidth().MinWidth(0).TextAlign(ui.Center).SingleLine()
-					})
-				}
-				side(a.Date.Format(o.Date), a.Issuer)
+	small := func(text string) { kit.Muted(text).Style(rem(0.76), filled, middle) }
+	return card(s.Padding(8)).Role(ui.RoleGroup).Label(o.Title).Children(func() {
+		ui.Column().BaseStyle(frameBase).Style(frameLook, s.Radius(kit.Radius(1))).Children(func() {
+			kit.Arrive(disc(14).Style(sealLook, s.BorderWidth(kit.Space(0.5))), kit.From{Scale: 0.4, Fade: 1}, 200*time.Millisecond).
+				Children(func() { glyph("award", 28) })
+			ui.Text(strings.ToUpper(o.Title)).
+				Style(rem(0.72), bold, filled, middle, s.TextColor(blend(s.Palette.Warning, s.Palette.Text, 0.4)))
+			small(o.Awarded)
+			kit.Arrive(ui.Text(a.Name).Style(s.Font("serif"), rem(1.6), bold, filled, middle), rising, 350*time.Millisecond)
+			ui.Box().BaseStyle(s.Width(96)).Style(s.Height(1), s.Background(s.Palette.Warning.Alpha(0.5)))
+			small(o.For)
+			ui.Text(a.Course).Style(bold, filled, middle)
+			ui.Box().BaseStyle(signBase).Style(filled).Children(func() {
+				signed(a.Date.Format(o.Date), a.Issuer)
 				if a.Signer != "" {
-					side(a.Signer, o.Signed)
+					signed(a.Signer, o.Signed)
 				}
 			})
 			if a.ID != "" {
-				kit.Muted(c, fmt.Sprintf(o.Number, a.ID)).Font("monospace").FontSize(t.Rem(0.62)).FillWidth().MinWidth(0).
-					TextAlign(ui.Center).SingleLine()
+				kit.Muted(fmt.Sprintf(o.Number, a.ID)).Style(s.Font("monospace"), rem(0.62), fullLine, middle)
 			}
 		})
 	})
-	return root
+}
+
+// signed is a name on a line above words.
+func signed(top, under string) {
+	ui.Column().BaseStyle(s.Gap(4), s.Align(s.Center)).Style(flexible, s.Basis(0)).Children(func() {
+		ui.Text(top).Style(rem(0.8), bold, fullLine, middle)
+		ui.Box().Style(filled, s.Height(1), s.Background(s.Palette.Border))
+		kit.Muted(under).Style(rem(0.66), fullLine, middle)
+	})
 }

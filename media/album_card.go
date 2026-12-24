@@ -5,7 +5,13 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	risen     = s.Of(s.Y(0), s.Opacity(1))
+	riserLook = s.Of(cell, snappy, s.AlignSelf(s.End), s.JustifySelf(s.End), s.Y(12), s.Opacity(0), s.GroupHover(risen), s.GroupFocusWithin(risen))
 )
 
 // AlbumCardOptions tune an AlbumCard.
@@ -16,29 +22,24 @@ type AlbumCardOptions struct {
 }
 
 // AlbumCard is a cover whose play button rises.
-func AlbumCard(c *ui.Context, title, artist string, art *ui.Bitmap, playing *bool, o AlbumCardOptions) ui.Element {
+func AlbumCard(title, artist string, art *ui.Bitmap, playing *ui.Signal[bool], o AlbumCardOptions) ui.Element {
 	if title == "" || playing == nil {
 		panic(fmt.Sprintf("media: AlbumCard %q needs a title and state", title))
 	}
 	def(&o.Play, "Play")
-	t := c.Theme()
-	size("AlbumCard", title, &o.Width, t.Space(44))
-	root := kit.Lift(ui.Column(c).Width(o.Width).Gap(t.Space(2)).Label(title))
+	width := size("AlbumCard", title, o.Width, 44)
+	root := kit.Lift(group(ui.Column(), title).BaseStyle(s.Gap(8)).Style(s.Width(width))).Group()
 	return root.Children(func() {
-		ui.Grid(c).Columns(1).FillWidth().AspectRatio(1).Radius(t.Radius).Clip().Background(t.Surface).Children(func() {
-			cover(c, art, o.Width).ColumnStart(1).RowStart(1)
-			wrap := ui.Box(c).ColumnStart(1).RowStart(1).AlignSelf(ui.End).JustifySelf(ui.End).Padding(t.Space(2))
-			wrap.Children(func() {
-				play := button.PlayButton(c, playing, button.PlayButtonOptions{Label: o.Play})
-				if play.Changed() {
+		ui.Box().Style(layers, wide, s.AspectRatio(1), s.Radius(kit.Radius(1)), clip, sunk).Children(func() {
+			cover(art, width).Style(cell)
+			ui.Box().BaseStyle(s.Padding(8)).Style(riserLook, s.When(playing, risen)).Children(func() {
+				button.PlayButton(playing, button.PlayButtonOptions{Label: o.Play}).OnChange(func() {
 					root.SetChanged()
-					kit.Log("AlbumCard", "toggled", "playing", *playing)
-				}
-				up := unit(root.Hovered() || play.Focused() || *playing)
-				wrap.AnimatePose(ui.Pose{Y: t.Space(3) * (1 - up), Fade: 1 - up}, ui.Snappy)
+					kit.Log("AlbumCard", "toggled", "playing", playing.Peek())
+				})
 			})
 		})
-		ui.Text(c, title).SingleLine().Bold()
-		kit.Muted(c, artist).SingleLine().FontSize(t.Rem(0.8))
+		ui.Text(title).Style(single, bold)
+		kit.Muted(artist).Style(single, s.FontSize(kit.Rem(0.8)))
 	})
 }

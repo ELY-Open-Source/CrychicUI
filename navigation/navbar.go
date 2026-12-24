@@ -3,46 +3,42 @@ package navigation
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	barBase  = s.Of(across, s.Gap(24), s.Padding(4, 16))
+	barLook  = s.Of(fill, framed, s.Background(s.Palette.Background))
+	barLinks = s.Of(across, s.Gap(4))
+	barLink  = s.Of(upward, s.NoShrink(true), s.Gap(6), s.Padding(8, 8, 0, 8))
+	barEnd   = s.Of(across, s.Gap(8))
+)
+
 // Navbar is a brand, links and actions; the underline slides.
-func Navbar(c *ui.Context, brand string, links []string, active *int, actions func()) ui.Element {
-	if brand == "" || len(links) == 0 || active == nil || !valid(*active, len(links)) {
-		panic("navigation: Navbar needs a brand, links and an active index")
+func Navbar(brand string, links []string, active *ui.Signal[string], actions func()) ui.Element {
+	const bad = "navigation: Navbar needs a brand, links and an active index"
+	if brand == "" || len(links) == 0 || active == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(6)).Padding(t.Space(1), t.Space(4)).
-		Background(t.Background).Border(1, t.Border).Radius(t.Radius)
-	id, shown := root.ID(), *active
+	kit.Unique(links, same, who("Navbar", brand))
+	oneOf(bad, links, active)
+	slide := slides()
+	root := ui.Row().BaseStyle(barBase).Style(barLook, s.Radius(kit.Radius(1)))
 	return root.Children(func() {
-		ui.Text(c, brand).Bold().FontSize(t.Rem(1.1)).SingleLine()
-		ui.Row(c).Grow(1).Gap(t.Space(1)).FocusGroup(ui.Horizontal).Label(brand).Children(func() {
+		ui.Text(brand).Style(bold, single, s.FontSize(kit.Rem(1.1)))
+		ui.Row().BaseStyle(barLinks).Style(s.Grow(1)).FocusGroup(ui.Horizontal).Label(brand).Children(func() {
 			for i, l := range links {
-				c.Key(i)
-				b := kit.Press(ui.ButtonBase(c).Label(l).Checked(i == shown).Padding(t.Space(2), t.Space(2), 0, t.Space(2)))
-				fg := t.TextMuted
-				if i == shown || b.Hovered() {
-					fg = t.Text
-				}
-				b.TextColor(b.AnimateColor("fg", fg, ui.Snappy)).Children(func() {
-					ui.Column(c).Gap(t.Space(1.5)).AlignItems(ui.Stretch).Children(func() {
-						ui.Text(c, l).SingleLine()
-						line := ui.Box(c).Height(2).Radius(999)
-						if i == shown {
-							line.Background(t.Accent).Transition(glide(id))
-						}
-					})
+				on := func() bool { return active.Get() == l }
+				b := kit.Press(ui.ButtonBase().Label(l).Checked(on).BaseStyle(barLink).Style(fgLook))
+				kit.OnClick(b, sound.Tap, choose(root, "Navbar", active, l, i)).Children(func() {
+					ui.Text(l).Style(single)
+					underline(on, slide)
 				})
-				if kit.Clicked(b, sound.Tap) && i != *active {
-					*active = i
-					root.SetChanged()
-					kit.Log("Navbar", "picked", "index", i)
-				}
 			}
 		})
 		if actions != nil {
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(actions)
+			ui.Row().BaseStyle(barEnd).Children(actions)
 		}
 	})
 }

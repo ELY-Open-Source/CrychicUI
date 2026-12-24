@@ -5,15 +5,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Command is one entry of SlashCommands.
 type Command struct {
-	Name, Description, Icon string
+	ID, Name, Description, Icon string
 }
 
 // SlashCommandsOptions word the empty list.
@@ -21,61 +21,70 @@ type SlashCommandsOptions struct {
 	Empty string
 }
 
+var (
+	commandsLook = s.Of(panel, s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: kit.Shade(0.12)}))
+	commandBase  = s.Of(across, s.Gap(10), s.Padding(6, 8))
+	commandOn    = s.Of(hovering, s.Checked(tinted))
+)
+
 // SlashCommands lists the commands matching a "/" prompt.
-func SlashCommands(c *ui.Context, label string, commands []Command, query string, chosen *string, o SlashCommandsOptions) ui.Element {
-	if label == "" || len(commands) == 0 || chosen == nil {
-		panic(fmt.Sprintf("agent: SlashCommands %q needs a label, commands and a choice", label))
+func SlashCommands[V ui.ListValue[Command], Q ui.StringValue](label string, commands V, query Q, picked *ui.Signal[string], o SlashCommandsOptions) ui.Element {
+	missing := fmt.Sprintf("agent: SlashCommands %q needs a label, commands and a choice", label)
+	read := kit.List[Command](commands)
+	if label == "" || read == nil || picked == nil {
+		panic(missing)
 	}
-	seen := map[string]bool{}
-	for _, cmd := range commands {
-		if len(cmd.Name) < 2 || cmd.Name[0] != '/' || cmd.Icon == "" || seen[cmd.Name] {
-			panic(fmt.Sprintf("agent: SlashCommands %q commands need unique /names and icons", label))
+	need(fmt.Sprintf("SlashCommands %q", label), "query", query)
+	all := listed(read, func(c Command) string { return c.ID }, fmt.Sprintf("agent: SlashCommands %q", label), func(now []Command) {
+		if len(now) == 0 {
+			panic(missing)
 		}
-		seen[cmd.Name] = true
-	}
+		seen := map[string]bool{}
+		for _, c := range now {
+			if len(c.Name) < 2 || c.Name[0] != '/' || c.Icon == "" || seen[c.Name] {
+				panic(fmt.Sprintf("agent: SlashCommands %q commands need unique /names and icons", label))
+			}
+			seen[c.Name] = true
+		}
+	})
 	def(&o.Empty, "No matching commands")
-	t := c.Theme()
-	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(query), "/"))
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1)).Radius(t.Radius).Background(t.Background).
-		Border(1, t.Border).Shadow(0, 4, 12, 0, kit.Shade(0.12)).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	return root.Children(func() {
-		n := 0
-		for _, cmd := range commands {
-			if !strings.HasPrefix(strings.ToLower(cmd.Name[1:]), q) {
-				continue
-			}
-			c.Key(cmd.Name)
-			on := cmd.Name == *chosen
-			b := kit.Press(ui.ButtonBase(c).Label(cmd.Name).Row().FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).
-				Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Checked(on))
-			kit.Arrive(b, ui.Pose{Y: t.Space(1), Fade: 1}, time.Duration(n)*25*time.Millisecond)
-			n++
-			bg := t.SurfaceHover.Alpha(unit(b.Hovered()))
-			if on {
-				bg = t.Accent.Alpha(0.12)
-			}
-			b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-				tile(c, cmd.Icon, t.Accent, t.Space(7))
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, cmd.Name).Font("monospace").FontSize(t.Rem(0.85)).Bold().SingleLine()
-					if cmd.Description != "" {
-						kit.Muted(c, cmd.Description).FontSize(t.Rem(0.8)).MinWidth(0).SingleLine()
-					}
-				})
-			})
-			if b.Clicked() && !on {
-				*chosen = cmd.Name
+	typed := str(query)
+	q := ui.NewMemo(func() string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(typed()), "/")) })
+	hits := all.where(func(c Command) bool { return strings.HasPrefix(strings.ToLower(c.Name[1:]), q.Get()) })
+	root := ui.Column().BaseStyle(s.Gap(2), s.Padding(4)).Style(commandsLook, rounded()).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		arrive := staggered(kit.From{Y: 4, Fade: 1}, 0, 25*time.Millisecond)
+		hits.each(func(id string, command func() Command) {
+			arrive(commandRow(command, func() bool { return picked.Get() == id })).OnClick(func() {
+				if picked.Peek() == id {
+					return
+				}
+				picked.Set(id)
 				root.SetChanged()
 				sound.Play(sound.Select)
 				kit.Log("SlashCommands", "selected")
-			}
-		}
-		if n == 0 {
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3)).Children(func() {
-				ui.Icon(c, icon.Must("search-x")).Size(16, 16).TextColor(t.TextMuted)
-				kit.Muted(c, o.Empty)
 			})
-		}
+		})
+		ui.Show(hits.empty, func() {
+			ui.Row().BaseStyle(across, s.Gap(8), s.Padding(12)).Children(func() {
+				glyph("search-x").Style(muted)
+				kit.Muted(o.Empty)
+			})
+		})
+	})
+}
+
+// commandRow is a command's icon, name and description.
+func commandRow(command func() Command, on func() bool) ui.Element {
+	name := func() string { return command().Name }
+	b := kit.Press(ui.ButtonBase().BaseStyle(commandBase).Style(filled, commandOn, rounded()).Label(name).Checked(on))
+	return b.Children(func() {
+		tile(func() string { return command().Icon }, always(s.Palette.Accent), 7)
+		ui.Column().Style(flexible).Children(func() {
+			ui.Text(name).Style(mono, rem(0.85), bold, oneLine)
+			ui.Show(func() bool { return command().Description != "" }, func() {
+				note(func() string { return command().Description }, 0.8).Style(s.MinWidth(0), oneLine)
+			})
+		})
 	})
 }

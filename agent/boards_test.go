@@ -4,234 +4,236 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestAgentAvatar(t *testing.T) {
-	working := true
-	tt := ui.NewTester(padded(func(c *ui.Context) { AgentAvatar(c, "Planner Bot", nil, working) }), 300, 200)
-	tt.Frame()
-	if !tt.HasText("PB") || !moves(tt, 300*time.Millisecond) {
+	working := ui.NewSignal(true)
+	tt := first(t, func() { AgentAvatar("Planner Bot", nil, working) }, 300, 200)
+	if !tt.HasExactText("PB") || !moves(tt, 300*time.Millisecond) {
 		t.Errorf("working avatar %q does not spin", tt.Texts())
 	}
-	working = false
+	working.Set(false)
 	tt.Frame()
-	settles(t, tt, "idle avatar")
-	panics(t, "no name", func() { render(func(c *ui.Context) { AgentAvatar(c, "", nil, false) }) })
+	uitest.Rests(t, tt, "idle avatar")
+	working.Set(true)
+	tt.Advance(time.Second)
+	if !moves(tt, 300*time.Millisecond) {
+		t.Error("avatar at work again does not spin")
+	}
+	panics(t, `agent: AgentAvatar "" needs a name`, func() { AgentAvatar("", nil, false) })
 }
 
 func TestVoiceOrb(t *testing.T) {
-	level := 0.2
-	var accent ui.Color
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		accent = c.Theme().Accent
-		VoiceOrb(c, level, VoiceOrbOptions{})
+	level := ui.NewSignal(0.2)
+	var accent s.Color
+	tt := uitest.Open(t, uitest.Padded(func() {
+		c := ui.Current()
+		ui.Effect(func() { accent = c.Theme().Accent })
+		VoiceOrb(level, VoiceOrbOptions{})
 	}), 300, 300)
 	tt.Advance(time.Second)
 	quiet := inked(tt, accent)
-	level = 1
+	level.Set(1)
 	tt.Advance(time.Second)
-	if loud := inked(tt, accent); loud <= quiet*3/2 {
+	if loud := inked(tt, accent); quiet == 0 || loud <= quiet*3/2 {
 		t.Errorf("core did not grow: %d then %d pixels", quiet, loud)
 	}
 	if !moves(tt, 300*time.Millisecond) {
 		t.Error("orb does not breathe")
 	}
-	panics(t, "over one", func() { render(func(c *ui.Context) { VoiceOrb(c, 1.5, VoiceOrbOptions{}) }) })
-}
-
-// inked counts pixels near ink.
-func inked(tt *ui.Tester, ink ui.Color) int {
-	img, want, n := tt.Image(), rgba(ink), 0
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if p := img.RGBAAt(x, y); near(p.R, want.R) && near(p.G, want.G) && near(p.B, want.B) {
-				n++
-			}
-		}
-	}
-	return n
+	panics(t, "agent: VoiceOrb needs a level from 0 to 1, got 1.5", func() { VoiceOrb(1.5, VoiceOrbOptions{}) })
 }
 
 func TestMemories(t *testing.T) {
-	facts := []Memory{{Fact: "Prefers metric units", Saved: "Saved 2 days ago"}, {Fact: "Works in Lisbon"}}
-	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Memories(c, "Memory", &facts, MemoriesOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 400)
-	settles(t, tt, "memories")
-	if !tt.HasText("2 remembered") || !tt.HasText("Saved 2 days ago") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	facts, changed := items(Memory{"a", "Prefers metric units", "Saved 2 days ago"}, Memory{ID: "b", Fact: "Works in Lisbon"}), 0
+	tt := open(t, func() { counted(Memories("Memory", facts, MemoriesOptions{}), &changed) }, 500, 400)
+	shows(t, tt, "2 remembered", "Saved 2 days ago")
+	before := uitest.Baseline()
 	click(t, tt, "Forget Prefers metric units")
-	if len(facts) != 1 || facts[0].Fact != "Works in Lisbon" || changed != 1 {
-		t.Fatalf("facts %v changed %d", facts, changed)
+	if now := facts.Peek(); len(now) != 1 || now[0].Fact != "Works in Lisbon" || changed != 1 {
+		t.Fatalf("facts %v changed %d", now, changed)
 	}
 	click(t, tt, "Forget Works in Lisbon")
-	settles(t, tt, "empty memories")
-	if !tt.HasText("Nothing remembered yet") {
-		t.Errorf("texts %q", tt.Texts())
+	uitest.Rests(t, tt, "empty memories")
+	shows(t, tt, "Nothing remembered yet")
+	uitest.Cues(t, before, sound.Delete, sound.Delete)
+	facts.Set([]Memory{{ID: "c", Fact: "Likes tea"}})
+	uitest.Rests(t, tt, "a new memory")
+	shows(t, tt, "Likes tea", "1 remembered")
+	lacks(t, tt, "Nothing remembered yet")
+	if changed != 2 {
+		t.Errorf("changed %d, want only the user's 2", changed)
 	}
-	cues(t, before, sound.Delete, sound.Delete)
-	panics(t, "duplicate", func() {
-		dup := []Memory{{Fact: "a"}, {Fact: "a"}}
-		render(func(c *ui.Context) { Memories(c, "M", &dup, MemoriesOptions{}) })
+	panics(t, `agent: Memories "M" facts must be unique and not empty`, func() {
+		Memories("M", items(Memory{ID: "a", Fact: "a"}, Memory{ID: "b", Fact: "a"}), MemoriesOptions{})
 	})
 }
 
 func TestAgentStatus(t *testing.T) {
-	state := Working
-	tt := ui.NewTester(padded(func(c *ui.Context) { AgentStatus(c, state, AgentStatusOptions{}) }), 300, 200)
-	tt.Frame()
-	if !tt.HasText("Working") || !moves(tt, 300*time.Millisecond) {
+	state := ui.NewSignal(Working)
+	tt := first(t, func() { AgentStatus(state.Get, AgentStatusOptions{}) }, 300, 200)
+	if !tt.HasExactText("Working") || !moves(tt, 300*time.Millisecond) {
 		t.Errorf("working status %q does not pulse", tt.Texts())
 	}
-	state = Blocked
+	state.Set(Blocked)
 	tt.Frame()
-	settles(t, tt, "blocked status")
-	if !tt.HasText("Blocked") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "unknown state", func() { render(func(c *ui.Context) { AgentStatus(c, runStateCount, AgentStatusOptions{}) }) })
+	uitest.Rests(t, tt, "blocked status")
+	shows(t, tt, "Blocked")
+	panics(t, "agent: AgentStatus state 4 unknown", func() { AgentStatus(always(runStateCount), AgentStatusOptions{}) })
 }
 
 func TestRunTimeline(t *testing.T) {
-	steps := []RunStep{
-		{Name: "Plan", Duration: 2 * time.Second, State: StepDone},
-		{Name: "Search", Duration: 9 * time.Second, State: StepDone},
-		{Name: "Write", Duration: 4 * time.Second, State: StepRunning},
+	steps := items(RunStep{"a", "Plan", 2 * time.Second, StepDone}, RunStep{"b", "Search", 9 * time.Second, StepDone},
+		RunStep{"c", "Write", 4 * time.Second, StepRunning})
+	tt := first(t, func() { RunTimeline("Run", steps, RunTimelineOptions{}) }, 500, 300)
+	shows(t, tt, "3 steps · 0:15", "0:09")
+	if !moves(tt, 200*time.Millisecond) {
+		t.Error("bars do not grow")
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) { RunTimeline(c, "Run", steps, RunTimelineOptions{}) }), 500, 300)
-	tt.Frame()
-	if !tt.HasText("3 steps · 0:15") || !tt.HasText("0:09") || !moves(tt, 200*time.Millisecond) {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "zero total", func() {
-		render(func(c *ui.Context) { RunTimeline(c, "R", []RunStep{{Name: "x"}}, RunTimelineOptions{}) })
-	})
+	steps.Set([]RunStep{{"a", "Plan", 2 * time.Second, StepDone}, {"c", "Write", 5 * time.Second, StepDone}})
+	uitest.Rests(t, tt, "finished run")
+	shows(t, tt, "2 steps · 0:07", "0:05")
+	lacks(t, tt, "Search")
+	panics(t, `agent: RunTimeline "R" needs a positive total`, func() { RunTimeline("R", []RunStep{{ID: "x", Name: "x"}}, RunTimelineOptions{}) })
 }
 
 func TestAgentBoard(t *testing.T) {
-	agents := []BoardAgent{{Name: "Planner", Task: "Outline", Status: Working}, {Name: "Writer", Status: Idle}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { AgentBoard(c, "Team", agents, AgentBoardOptions{}) }), 900, 400)
+	agents := items(BoardAgent{"p", "Planner", "Outline", Working}, BoardAgent{ID: "w", Name: "Writer", Status: Idle})
+	tt := uitest.Open(t, uitest.Padded(func() { AgentBoard("Team", agents, AgentBoardOptions{}) }), 900, 400)
 	tt.Advance(time.Second)
-	working, _ := tt.Find("Planner")
-	agents[0].Status = Done
+	working := uitest.Find(t, tt, "Planner")
+	agents.Set([]BoardAgent{{"p", "Planner", "Outline", Done}, {ID: "w", Name: "Writer", Status: Idle}})
 	tt.Frame()
 	tt.Advance(time.Second)
-	done, _ := tt.Find("Planner")
-	if done.X <= working.X {
+	if done := uitest.Find(t, tt, "Planner"); done.X <= working.X {
 		t.Errorf("card stayed in its column: %v then %v", working, done)
 	}
-	if !tt.HasText("None") || !tt.HasText("Outline") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "duplicate", func() {
-		render(func(c *ui.Context) { AgentBoard(c, "T", []BoardAgent{{Name: "a"}, {Name: "a"}}, AgentBoardOptions{}) })
+	shows(t, tt, "None", "Outline")
+	panics(t, `agent: AgentBoard "T" needs unique named agents in known states`, func() {
+		AgentBoard("T", []BoardAgent{{ID: "a", Name: "a"}, {ID: "b", Name: "a"}}, AgentBoardOptions{})
 	})
 }
 
 func TestContextFiles(t *testing.T) {
-	files := []ContextFile{{Name: "brief.pdf", Size: 248_000}, {Name: "main.go", Size: 1200}}
-	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if ContextFiles(c, "Files", &files, ContextFilesOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 200)
-	settles(t, tt, "files")
-	before := baseline()
+	files, changed := items(ContextFile{"a", "brief.pdf", 248_000}, ContextFile{"b", "main.go", 1200}), 0
+	tt := open(t, func() { counted(ContextFiles("Files", files, ContextFilesOptions{}), &changed) }, 500, 200)
+	before := uitest.Baseline()
 	click(t, tt, "Remove brief.pdf")
-	if len(files) != 1 || files[0].Name != "main.go" || changed != 1 {
-		t.Errorf("files %v changed %d", files, changed)
+	if now := files.Peek(); len(now) != 1 || now[0].Name != "main.go" || changed != 1 {
+		t.Errorf("files %v changed %d", now, changed)
 	}
-	cues(t, before, sound.Delete)
+	uitest.Cues(t, before, sound.Delete)
+	files.Set([]ContextFile{{"c", "data.csv", 10}})
+	uitest.Rests(t, tt, "another file")
+	shows(t, tt, "data.csv")
+	lacks(t, tt, "main.go")
+	if changed != 1 {
+		t.Errorf("changed %d by the app's own Set", changed)
+	}
 	if fileGlyph("a.go") != "file-code" || fileGlyph("a.PNG") != "file-image" || fileGlyph("a.md") != "file-text" {
 		t.Error("file glyphs")
 	}
 }
 
 func TestSlashCommands(t *testing.T) {
-	cmds := []Command{{Name: "/deploy", Description: "Ship to production", Icon: "rocket"}, {Name: "/review", Icon: "eye"}}
-	chosen, query, changed := "", "/de", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if SlashCommands(c, "Commands", cmds, query, &chosen, SlashCommandsOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "commands")
-	if tt.HasText("/review") || !tt.HasText("Ship to production") {
-		t.Fatalf("filter %q", tt.Texts())
-	}
-	before := baseline()
+	cmds := []Command{{"d", "/deploy", "Ship to production", "rocket"}, {ID: "r", Name: "/review", Icon: "eye"}}
+	picked, query, changed := ui.NewSignal(""), ui.NewSignal("/de"), 0
+	tt := open(t, func() { counted(SlashCommands("Commands", cmds, query, picked, SlashCommandsOptions{}), &changed) }, 500, 300)
+	shows(t, tt, "Ship to production")
+	lacks(t, tt, "/review")
+	before := uitest.Baseline()
 	click(t, tt, "/deploy")
-	if chosen != "/deploy" || changed != 1 {
-		t.Errorf("chosen %q changed %d", chosen, changed)
+	if picked.Peek() != "d" || changed != 1 || !tt.Checked("/deploy") {
+		t.Errorf("picked %q changed %d", picked.Peek(), changed)
 	}
-	cues(t, before, sound.Select)
-	query = "/zz"
+	uitest.Cues(t, before, sound.Select)
+	query.Set("/zz")
 	tt.Frame()
-	if !tt.HasText("No matching commands") {
-		t.Errorf("empty %q", tt.Texts())
+	shows(t, tt, "No matching commands")
+	query.Set("/")
+	picked.Set("r")
+	tt.Frame()
+	if !tt.Checked("/review") || tt.Checked("/deploy") || changed != 1 {
+		t.Errorf("the app's pick shows wrong, changed %d", changed)
 	}
 }
 
 func TestSystemPrompt(t *testing.T) {
-	text, changed := "Be brief.", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if SystemPrompt(c, "System prompt", &text, SystemPromptOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "system prompt")
-	if !tt.HasText("≈ 3 tokens") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "System prompt")
+	text, changed := ui.NewSignal("Be brief."), 0
+	tt := open(t, func() { counted(SystemPrompt("System prompt", text, SystemPromptOptions{}), &changed) }, 500, 300)
+	shows(t, tt, "≈ 3 tokens")
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnd)
+	before := uitest.Baseline()
 	tt.Type(" Cite sources.")
 	tt.Frame()
-	if text != "Be brief. Cite sources." || changed == 0 || !tt.HasText("≈ 6 tokens") {
-		t.Errorf("text %q changed %d texts %q", text, changed, tt.Texts())
+	if text.Peek() != "Be brief. Cite sources." || changed == 0 {
+		t.Errorf("text %q changed %d", text.Peek(), changed)
 	}
-	for i, cue := range sound.Recent() {
-		if i >= 32-changed && cue != sound.Tick || len(before) != 32 {
-			t.Errorf("cues %v after %d edits", sound.Recent(), changed)
-			break
-		}
+	shows(t, tt, "≈ 6 tokens")
+	want := make([]sound.Cue, changed)
+	for i := range want {
+		want[i] = sound.Tick
+	}
+	uitest.Cues(t, before, want...)
+	edits := changed
+	text.Set("Hi")
+	tt.Frame()
+	shows(t, tt, "≈ 1 tokens")
+	if changed != edits {
+		t.Error("the app's own Set reported a change")
 	}
 }
 
 func TestTemperature(t *testing.T) {
-	value, changed := 0.5, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Temperature(c, &value, TemperatureOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 200)
-	settles(t, tt, "temperature")
-	if !tt.HasText("Balanced") || !tt.HasText("0.50") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	value, changed := ui.NewSignal(0.5), 0
+	tt := open(t, func() { counted(Temperature(value, TemperatureOptions{}), &changed) }, 500, 200)
+	shows(t, tt, "Balanced", "0.50")
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
-	if value != 1 || changed != 1 || !tt.HasText("1.00") {
-		t.Fatalf("value %v changed %d texts %q", value, changed, tt.Texts())
+	if value.Peek() != 1 || changed != 1 {
+		t.Fatalf("value %v changed %d texts %q", value.Peek(), changed, tt.Texts())
 	}
-	settles(t, tt, "creative")
-	if tt.HasText("Balanced") {
-		t.Errorf("mood stayed: %q", tt.Texts())
+	shows(t, tt, "1.00")
+	uitest.Rests(t, tt, "creative")
+	lacks(t, tt, "Balanced")
+	uitest.Cues(t, before, sound.Tick)
+	value.Set(0.5)
+	uitest.Rests(t, tt, "balanced again")
+	shows(t, tt, "Balanced", "0.50")
+	uitest.Cues(t, before, sound.Tick)
+	if changed != 1 {
+		t.Error("the app's own Set reported a change")
 	}
-	cues(t, before, sound.Tick)
-	panics(t, "over one", func() {
-		v := 1.5
-		render(func(c *ui.Context) { Temperature(c, &v, TemperatureOptions{}) })
-	})
+	panics(t, "agent: Temperature needs a value from 0 to 1", func() { Temperature(ui.NewSignal(1.5), TemperatureOptions{}) })
+}
+
+func TestTemperatureTicksOnceADrag(t *testing.T) {
+	value := ui.NewSignal(0.5)
+	tt := open(t, func() { Temperature(value, TemperatureOptions{}) }, 500, 200)
+	a, ok := tt.AccessByRole(ui.RoleSlider, "Temperature")
+	if !ok {
+		t.Fatal("no slider")
+	}
+	at := a.Bounds.Center()
+	before := uitest.Baseline()
+	tt.PressButton(at, 0, 1)
+	for range 5 {
+		at.X += 20
+		tt.MoveTo(at)
+		tt.Frame()
+	}
+	uitest.Cues(t, before)
+	tt.ReleaseButton(at, 0)
+	tt.Frame()
+	uitest.Cues(t, before, sound.Tick)
+	if value.Peek() <= 0.6 {
+		t.Errorf("value %v", value.Peek())
+	}
 }

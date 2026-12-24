@@ -4,84 +4,93 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // IncidentEvent is one timeline entry, oldest first.
 type IncidentEvent struct {
-	Stage, Text, Time string
+	ID, Stage, Text, Time string
 }
 
 // IncidentOptions word the card; Meta sits under the title.
 type IncidentOptions struct {
-	Timeline, Meta, Ongoing, Fixed string
-	Resolved                       bool
+	Timeline, Ongoing, Fixed string
+	// Meta follows; nil or empty shows none.
+	Meta func() string
+	// Resolved follows; nil is ongoing.
+	Resolved func() bool
 }
 
+var (
+	incidentBase = s.Of(across, s.Gap(12), s.Padding(12))
+	momentBase   = s.Of(across, s.Gap(12))
+)
+
 // Incident shows an incident, its status and timeline.
-func Incident(c *ui.Context, title string, events []IncidentEvent, o IncidentOptions) ui.Element {
-	if title == "" || len(events) == 0 {
-		panic(fmt.Sprintf("dashboard: Incident %q needs a title and events", title))
-	}
-	for _, event := range events {
-		if event.Text == "" || event.Time == "" {
-			panic(fmt.Sprintf("dashboard: Incident %q event needs text and a time", title))
+func Incident[V ui.ListValue[IncidentEvent]](title string, events V, o IncidentOptions) ui.Element {
+	list := listed(items[IncidentEvent](events), func(e IncidentEvent) string { return e.ID }, fmt.Sprintf("dashboard: Incident %q", title), func(all []IncidentEvent) {
+		if title == "" || len(all) == 0 {
+			panic(fmt.Sprintf("dashboard: Incident %q needs a title and events", title))
 		}
-	}
+		for _, e := range all {
+			if e.Text == "" || e.Time == "" {
+				panic(fmt.Sprintf("dashboard: Incident %q event needs text and a time", title))
+			}
+		}
+	})
 	def(&o.Timeline, "Timeline")
 	def(&o.Ongoing, "Ongoing")
 	def(&o.Fixed, "Resolved")
-	t := c.Theme()
-	ink, glyph, state := t.Danger, "siren", o.Ongoing
-	if o.Resolved {
-		ink, glyph, state = t.Success, "circle-check", o.Fixed
-	}
-	root := card(c)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
-			Children(func() {
-				tile(c, glyph, ink)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, title).Bold().FillWidth().Wrap()
-					if o.Meta != "" {
-						kit.Muted(c, o.Meta).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-					}
-				})
-				kit.Chip(c, state, ink)
+	resolved, meta := optional(o.Resolved), optional(o.Meta)
+	ink := either(resolved, s.Palette.Success, s.Palette.Danger)
+	return card().Children(func() {
+		ui.Box().BaseStyle(incidentBase).Style(filled, s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			tile(either(resolved, "circle-check", "siren"), ink)
+			ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+				ui.Text(title).Style(bold, filled)
+				kit.Muted(meta).Style(rem(0.75), fullLine).Hidden(func() bool { return meta() == "" })
 			})
-		list := ui.Column(c).FillWidth().Padding(t.Space(3))
-		list.Children(func() {
-			kit.Muted(c, o.Timeline).FontSize(t.Rem(0.7)).Bold().Padding(0, 0, t.Space(2), 0)
-			for i, event := range events {
-				c.Key(i)
-				last := i == len(events)-1
-				dot := t.TextMuted
-				if last {
-					dot = ink
-				}
-				row := ui.Row(c).FillWidth().Gap(t.Space(3))
-				kit.Stagger(c, list, row, i).Children(func() {
-					rail := ui.Box(c).Width(t.Space(4)).Shrink(0).FillHeight()
-					rail.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-						cx, d := r.X+r.W/2, t.Space(2.5)
-						if !last {
-							p.Fill(ui.Rect{X: cx - 0.5, Y: r.Y + t.Space(1) + d, W: 1, H: r.H - d}, t.Border, 0)
-						}
-						if last {
-							p.Fill(ui.Rect{X: cx - d, Y: r.Y + t.Space(1.25) - d/2, W: 2 * d, H: 2 * d}, dot.Alpha(0.18), 999)
-						}
-						p.Fill(ui.Rect{X: cx - d/2, Y: r.Y + t.Space(1.25), W: d, H: d}, dot, 999)
-					}))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Padding(0, 0, t.Space(3), 0).Children(func() {
-						if event.Stage != "" {
-							ui.Text(c, event.Stage).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						}
-						ui.Text(c, event.Text).FontSize(t.Rem(0.8)).TextColor(t.TextMuted).FillWidth().Wrap()
+			kit.Chip(either(resolved, o.Fixed, o.Ongoing), ink)
+		})
+		stack(s.Padding(12)).Children(func() {
+			kit.Muted(o.Timeline).BaseStyle(s.Padding(0, 0, 8, 0)).Style(rem(0.7), bold)
+			arrive := kit.Stagger()
+			list.each(func(_ string, event func() IncidentEvent, place func() int) {
+				arrive(ui.Box().BaseStyle(momentBase).Style(filled)).Children(func() {
+					rail(func() bool { return place() == list.last() }, ink)
+					ui.Column().BaseStyle(s.Gap(2), s.Padding(0, 0, 12, 0)).Style(flexible).Children(func() {
+						ui.Text(func() string { return event().Stage }).Style(rem(0.85), bold, fullLine).
+							Hidden(func() bool { return event().Stage == "" })
+						ui.Text(func() string { return event().Text }).Style(rem(0.8), muted, filled)
 					})
-					kit.Muted(c, event.Time).FontSize(t.Rem(0.75)).Shrink(0)
+					kit.Muted(func() string { return event().Time }).Style(rem(0.75), kept)
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// rail is an event's dot, ringed at the last.
+func rail(last func() bool, ink func() s.Color) {
+	at := ui.NewMemo(last)
+	dot := ui.NewMemo(func() s.Color {
+		if at.Get() {
+			return ink()
+		}
+		return s.Palette.TextMuted
+	})
+	el := ui.Box().BaseStyle(s.Width(16)).Style(kept, s.Height(s.Fill))
+	el.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		u := r.W / 4
+		x, y, d := r.X+r.W/2, r.Y+2.5*u, 2.5*u
+		if at.Peek() {
+			disc(p, x, y, 2*d, dot.Peek().Alpha(0.18))
+		} else {
+			p.Fill(ui.Rect{X: x - 0.5, Y: r.Y + u + d, W: 1, H: r.H - d}, s.Palette.Border, 0)
+		}
+		disc(p, x, y, d, dot.Peek())
+	}))
+	repaint(el, at.Get)
+	repaint(el, dot.Get)
 }

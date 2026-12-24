@@ -1,262 +1,243 @@
 package agent
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPromptBox(t *testing.T) {
-	draft, changed := "", 0
+	draft, changed, attached := ui.NewSignal(""), 0, 0
 	var sent []string
-	var attached int
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, send, attach := PromptBox(c, &draft, "GPT-6.1", func(s string) { sent = append(sent, s) }, PromptBoxOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if send.Clicked() && draft != "" {
-			t.Error("send clicked with a draft left")
-		}
-		if attach.Clicked() {
-			attached++
-		}
-	}), 500, 300)
-	settles(t, tt, "prompt box")
-	if !tt.HasText("GPT-6.1") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	tt := open(t, func() {
+		counted(PromptBox(draft, "GPT-6.1", func(x string) {
+			sent = append(sent, x)
+			if draft.Peek() != "" {
+				t.Error("sent with a draft left")
+			}
+		}, PromptBoxOptions{OnAttach: func() { attached++ }}), &changed)
+	}, 500, 300)
+	shows(t, tt, "GPT-6.1")
+	before := uitest.Baseline()
 	click(t, tt, "Ask anything")
 	tt.Type("review the deck")
 	tt.Frame()
 	if changed == 0 {
 		t.Fatal("typing did not report a change")
 	}
+	edits := changed
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if len(sent) != 1 || sent[0] != "review the deck" || draft != "" {
-		t.Fatalf("sent %q draft %q", sent, draft)
+	if len(sent) != 1 || sent[0] != "review the deck" || draft.Peek() != "" || changed != edits+1 {
+		t.Fatalf("sent %q draft %q changed %d after %d", sent, draft.Peek(), changed, edits)
 	}
-	cues(t, before, sound.Send)
-	again := baseline()
+	uitest.Cues(t, before, sound.Send)
+	again := uitest.Baseline()
 	click(t, tt, "Attach")
 	if attached != 1 {
 		t.Errorf("attached %d", attached)
 	}
-	cues(t, again, sound.Tap)
-	panics(t, "empty model", func() {
-		render(func(c *ui.Context) { PromptBox(c, &draft, "", func(string) {}, PromptBoxOptions{}) })
-	})
-	panics(t, "nil send", func() {
-		render(func(c *ui.Context) { PromptBox(c, &draft, "m", nil, PromptBoxOptions{}) })
-	})
+	uitest.Cues(t, again, sound.Tap)
+	draft.Set("from the app")
+	tt.Frame()
+	if changed != edits+1 {
+		t.Error("the app's own Set reported a change")
+	}
+	click(t, tt, "Send")
+	if len(sent) != 2 || sent[1] != "from the app" || draft.Peek() != "" || changed != edits+2 {
+		t.Errorf("sent %q draft %q changed %d after %d", sent, draft.Peek(), changed, edits)
+	}
+	const bad = "agent: PromptBox needs a draft, a model and a send func"
+	panics(t, bad, func() { PromptBox(draft, "", func(string) {}, PromptBoxOptions{}) })
+	panics(t, bad, func() { PromptBox(draft, "m", nil, PromptBoxOptions{}) })
 }
 
 func TestStreamText(t *testing.T) {
-	text := "one two three four five six seven eight nine ten"
-	done := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { StreamText(c, text, done) }), 500, 200)
-	tt.Frame()
+	text, done := "one two three four five six seven eight nine ten", ui.NewSignal(false)
+	tt := first(t, func() { StreamText(text, done) }, 500, 200)
 	joined := func() string { return strings.Join(tt.Texts(), " ") }
-	first := joined()
+	start := joined()
 	tt.Advance(700 * time.Millisecond)
 	second := joined()
-	if len(second) <= len(first) {
-		t.Errorf("text did not grow: %q then %q", first, second)
+	if len(second) <= len(start) {
+		t.Errorf("text did not grow: %q then %q", start, second)
 	}
 	if strings.Contains(second, "nine ten") {
 		t.Errorf("revealed everything: %q", second)
 	}
 	spaced := "one\n  two\tthree four"
-	st2 := ui.NewTester(padded(func(c *ui.Context) { StreamText(c, spaced, false) }), 500, 200)
-	st2.Frame()
-	st2.Advance(170 * time.Millisecond)
-	for _, x := range st2.Texts() {
-		if x == "StreamText" {
-			continue
-		}
+	other := first(t, func() { StreamText(spaced, false) }, 500, 200)
+	other.Advance(170 * time.Millisecond)
+	if len(other.Texts()) == 0 {
+		t.Error("spaced text shows nothing")
+	}
+	for _, x := range other.Texts() {
 		if !strings.HasPrefix(spaced, x) {
 			t.Errorf("%q is not a prefix of %q", x, spaced)
 		}
 	}
 	tt.Advance(2 * time.Second)
-	if !strings.Contains(joined(), "nine ten") || !tt.FramePending() {
-		t.Errorf("stream %q pending %v", joined(), tt.FramePending())
+	if !strings.Contains(joined(), "nine ten") || !tt.Animating() {
+		t.Errorf("stream %q animating %v", joined(), tt.Animating())
 	}
-	done = true
+	done.Set(true)
 	tt.Frame()
-	settles(t, tt, "stream")
+	uitest.Rests(t, tt, "stream")
 	if !strings.Contains(joined(), "nine ten") {
 		t.Errorf("final %q", joined())
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	done = false
+	done.Set(false)
 	tt.Frame()
 	if !strings.Contains(joined(), "nine ten") {
 		t.Errorf("reduced motion %q", joined())
 	}
 }
 
+func TestStreamTextFollowsGrowingText(t *testing.T) {
+	text := ui.NewSignal("one two")
+	tt := first(t, func() { StreamText(text, false) }, 500, 200)
+	tt.Advance(time.Second)
+	shows(t, tt, "one two")
+	text.Set("one two three")
+	tt.Advance(time.Second)
+	shows(t, tt, "one two three")
+}
+
 func TestThinking(t *testing.T) {
-	var base time.Time
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if base.IsZero() {
-			base = c.Now()
-		}
-		Thinking(c, base, ThinkingOptions{})
-	}), 400, 200)
-	tt.Frame()
-	if !tt.HasText("Thinking") || !tt.HasText("0s") {
+	tt := first(t, func() { Thinking(ui.Current().Now(), ThinkingOptions{}) }, 400, 200)
+	if !tt.HasText("Thinking") || !tt.HasExactText("0s") {
 		t.Errorf("texts %q", tt.Texts())
 	}
 	if !moves(tt, 300*time.Millisecond) {
 		t.Error("label does not shimmer")
 	}
 	tt.Advance(2100 * time.Millisecond)
-	if !tt.HasText("2s") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "zero time", func() { render(func(c *ui.Context) { Thinking(c, time.Time{}, ThinkingOptions{}) }) })
+	shows(t, tt, "2s")
+	panics(t, "agent: Thinking needs a start time", func() { Thinking(time.Time{}, ThinkingOptions{}) })
 }
 
 func TestReasoning(t *testing.T) {
-	open, changed := false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Reasoning(c, "Noon suits all three calendars.", &open, ReasoningOptions{Took: 12 * time.Second}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "reasoning")
-	if !tt.HasText("Thought for 12s") || tt.HasText("Noon suits all three calendars.") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	const body = "Noon suits all three calendars."
+	unfolded, changed := ui.NewSignal(false), 0
+	tt := open(t, func() {
+		counted(Reasoning(body, unfolded, ReasoningOptions{Took: always(12 * time.Second)}), &changed)
+	}, 500, 300)
+	shows(t, tt, "Thought for 12s")
+	lacks(t, tt, body)
+	before := uitest.Baseline()
 	click(t, tt, "Thought for 12s")
-	settles(t, tt, "open reasoning")
-	if !open || changed != 1 || !tt.HasText("Noon suits all three calendars.") {
-		t.Errorf("open %v changed %d texts %q", open, changed, tt.Texts())
+	uitest.Rests(t, tt, "open reasoning")
+	if !unfolded.Peek() || changed != 1 {
+		t.Errorf("open %v changed %d", unfolded.Peek(), changed)
 	}
-	cues(t, before, sound.Toggle)
-	plain := ui.NewTester(padded(func(c *ui.Context) { Reasoning(c, "x", &open, ReasoningOptions{}) }), 300, 200)
-	plain.Frame()
-	if !plain.HasText("Reasoning") {
-		t.Errorf("plain %q", plain.Texts())
+	shows(t, tt, body)
+	uitest.Cues(t, before, sound.Toggle)
+	unfolded.Set(false)
+	uitest.Rests(t, tt, "closed reasoning")
+	lacks(t, tt, body)
+	if changed != 1 {
+		t.Error("the app's own Set reported a change")
 	}
-	panics(t, "negative time", func() {
-		render(func(c *ui.Context) { Reasoning(c, "x", &open, ReasoningOptions{Took: -time.Second}) })
+	plain := first(t, func() { Reasoning("x", unfolded, ReasoningOptions{}) }, 300, 200)
+	shows(t, plain, "Reasoning")
+	panics(t, "agent: Reasoning needs a body, open and a time not negative", func() {
+		Reasoning("x", unfolded, ReasoningOptions{Took: always(-time.Second)})
 	})
 }
 
 func TestToolCall(t *testing.T) {
-	open, state, changed := false, StepRunning, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if ToolCall(c, "web_search", `{"query":"launch deck"}`, state, &open, ToolCallOptions{}).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	tt.Frame()
-	if !tt.HasText("Running") || !tt.FramePending() {
-		t.Fatalf("running %q pending %v", tt.Texts(), tt.FramePending())
+	unfolded, state, changed := ui.NewSignal(false), ui.NewSignal(StepRunning), 0
+	tt := first(t, func() {
+		counted(ToolCall("web_search", `{"query":"launch deck"}`, state.Get, unfolded, ToolCallOptions{}), &changed)
+	}, 500, 300)
+	if !tt.HasExactText("Running") || !tt.Animating() {
+		t.Fatalf("running %q animating %v", tt.Texts(), tt.Animating())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "web_search")
 	tt.Advance(time.Second)
-	if !open || changed != 1 || !tt.HasText("Input") {
-		t.Fatalf("open %v changed %d texts %q", open, changed, tt.Texts())
+	if !unfolded.Peek() || changed != 1 {
+		t.Fatalf("open %v changed %d", unfolded.Peek(), changed)
 	}
-	cues(t, before, sound.Toggle)
-	state = StepDone
+	shows(t, tt, "Input")
+	uitest.Cues(t, before, sound.Toggle)
+	state.Set(StepDone)
 	tt.Frame()
-	settles(t, tt, "done call")
-	if !tt.HasText("Done") || tt.HasText("Running") {
-		t.Errorf("done %q", tt.Texts())
-	}
-	state = StepFailed
+	uitest.Rests(t, tt, "done call")
+	shows(t, tt, "Done")
+	lacks(t, tt, "Running")
+	state.Set(StepFailed)
 	tt.Frame()
-	if !tt.HasText("Failed") {
-		t.Errorf("failed %q", tt.Texts())
+	shows(t, tt, "Failed")
+	unfolded.Set(false)
+	uitest.Rests(t, tt, "closed call")
+	lacks(t, tt, "Input")
+	if changed != 1 {
+		t.Error("the app's own Set reported a change")
 	}
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), `ToolCall "web_search"`) {
-			t.Errorf("bad state panic %v", r)
-		}
-	}()
-	render(func(c *ui.Context) { ToolCall(c, "web_search", "", StepFailed+1, &open, ToolCallOptions{}) })
+	panics(t, `agent: ToolCall "web_search" needs a name, open and a known state, got 4`, func() {
+		ToolCall("web_search", "", always(StepFailed+1), unfolded, ToolCallOptions{})
+	})
 }
 
 func TestToolResult(t *testing.T) {
-	open, changed, copies := false, 0, 0
+	unfolded, changed, copies := ui.NewSignal(false), 0, 0
 	body := "deck-v3.html\ndeck-notes.md\nlaunch-plan.pdf\n"
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, cp := ToolResult(c, "list_files", body, &open, ToolResultOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if cp.Clicked() {
-			copies++
-		}
-	}), 500, 400)
-	settles(t, tt, "result")
-	if !tt.HasText("3 lines") || tt.HasText("deck-v3.html\ndeck-notes.md\nlaunch-plan.pdf\n") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	tt := open(t, func() {
+		counted(ToolResult("list_files", body, unfolded, ToolResultOptions{OnCopy: func() { copies++ }}), &changed)
+	}, 500, 400)
+	shows(t, tt, "3 lines")
+	lacks(t, tt, body)
+	before := uitest.Baseline()
 	click(t, tt, "list_files")
-	settles(t, tt, "open result")
-	if !open || changed != 1 || !tt.HasText(body) {
-		t.Errorf("open %v changed %d texts %q", open, changed, tt.Texts())
+	uitest.Rests(t, tt, "open result")
+	if !unfolded.Peek() || changed != 1 {
+		t.Errorf("open %v changed %d", unfolded.Peek(), changed)
 	}
+	shows(t, tt, body)
 	click(t, tt, "Copy")
 	if tt.Clipboard() != body || copies != 1 {
 		t.Errorf("clipboard %q copies %d", tt.Clipboard(), copies)
 	}
-	cues(t, before, sound.Toggle, sound.Pop)
+	uitest.Cues(t, before, sound.Toggle, sound.Pop)
+	tt.Advance(2 * time.Second) // the copy mark goes back
+	unfolded.Set(false)
+	uitest.Rests(t, tt, "closed result")
+	lacks(t, tt, body)
+	if changed != 1 {
+		t.Error("the app's own Set reported a change")
+	}
 }
 
 func TestPlan(t *testing.T) {
-	steps := []PlanStep{
-		{Title: "Read the brief", State: StepDone},
-		{Title: "Draft the deck", Detail: "12 slides", State: StepRunning},
-		{Title: "Review together", State: StepPending},
+	steps := items(PlanStep{ID: "r", Title: "Read the brief", State: StepDone}, PlanStep{"d", "Draft the deck", "12 slides", StepRunning},
+		PlanStep{ID: "t", Title: "Review together"})
+	tt := first(t, func() { Plan("Launch plan", steps, PlanOptions{}) }, 500, 400)
+	shows(t, tt, "1 of 3 done", "12 slides")
+	tt.Advance(2 * time.Second)
+	if !tt.Animating() {
+		t.Error("the running step does not spin")
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Plan(c, "Launch plan", steps, PlanOptions{}) }), 500, 400)
+	steps.Set([]PlanStep{{ID: "r", Title: "Read the brief", State: StepDone}, {"d", "Draft the deck", "12 slides", StepDone},
+		{ID: "t", Title: "Review together", State: StepDone}})
 	tt.Frame()
-	if !tt.HasText("1 of 3 done") || !tt.HasText("12 slides") || !tt.FramePending() {
-		t.Fatalf("texts %q pending %v", tt.Texts(), tt.FramePending())
-	}
-	steps[1].State, steps[2].State = StepDone, StepDone
-	tt.Frame()
-	settles(t, tt, "finished plan")
-	if !tt.HasText("3 of 3 done") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "no title", func() {
-		render(func(c *ui.Context) { Plan(c, "P", []PlanStep{{}}, PlanOptions{}) })
-	})
+	uitest.Rests(t, tt, "finished plan")
+	shows(t, tt, "3 of 3 done")
+	panics(t, `agent: Plan "P" step "" needs a title and a known state, got 0`, func() { Plan("P", []PlanStep{{ID: "x"}}, PlanOptions{}) })
 }
 
 func TestTaskProgress(t *testing.T) {
-	steps := []string{"Gather notes", "Outline", "Draft slides", "Polish"}
-	current := 2
-	tt := ui.NewTester(padded(func(c *ui.Context) { TaskProgress(c, "Launch deck", steps, current, TaskProgressOptions{}) }), 500, 250)
+	steps, current := []string{"Gather notes", "Outline", "Draft slides", "Polish"}, ui.NewSignal(2)
+	tt := first(t, func() { TaskProgress("Launch deck", steps, current.Get, TaskProgressOptions{}) }, 500, 250)
+	shows(t, tt, "50%", "Draft slides", "Step 3 of 4")
+	current.Set(4)
 	tt.Frame()
-	for _, s := range []string{"50%", "Draft slides", "Step 3 of 4"} {
-		if !tt.HasText(s) {
-			t.Errorf("missing %q in %q", s, tt.Texts())
-		}
-	}
-	current = 4
-	tt.Frame()
-	settles(t, tt, "finished task")
-	if !tt.HasText("100%") || !tt.HasText("Finished") || !tt.HasText("Step 4 of 4") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "past the end", func() {
-		render(func(c *ui.Context) { TaskProgress(c, "T", steps, 5, TaskProgressOptions{}) })
-	})
+	uitest.Rests(t, tt, "finished task")
+	shows(t, tt, "100%", "Finished", "Step 4 of 4")
+	panics(t, `agent: TaskProgress "T" needs a label, steps and a current step`, func() { TaskProgress("T", steps, always(5), TaskProgressOptions{}) })
 }

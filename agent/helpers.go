@@ -3,14 +3,11 @@ package agent
 
 import (
 	"fmt"
+	"math"
+	"reflect"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,119 +25,204 @@ func unit(b bool) float32 {
 	return 0
 }
 
-// StepState is the state of a step or tool call.
-type StepState uint8
-
-// Step states.
-const (
-	StepPending StepState = iota
-	StepRunning
-	StepDone
-	StepFailed
-)
-
-// Source is a web page an answer cites.
-type Source struct {
-	Title, Host, URL, Snippet string
-}
-
-func validSource(component string, s Source) {
-	if s.Title == "" || s.Host == "" || s.URL == "" {
-		panic(fmt.Sprintf("agent: %s source needs a title, a host and a URL", component))
+// need panics when a component's required value is nil.
+func need(component, what string, v any) {
+	if kit.IsNil(v) {
+		panic(fmt.Sprintf("agent: %s requires non-nil %s", component, what))
 	}
 }
 
-// mark draws a state: dashed, spinning, checked or crossed.
-func mark(c *ui.Context, s StepState) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).Size(t.Space(5), t.Space(5)).Shrink(0).Center()
-	return box.Children(func() {
-		c.Key(s)
-		switch s {
-		case StepRunning:
-			ic := ui.Icon(c, icon.Must("loader-circle")).Size(16, 16).TextColor(t.Accent)
-			ic.Rotate(360 * float32(ic.Loop("spin", time.Second, ui.Linear)))
-		case StepDone:
-			kit.Arrive(ui.Icon(c, icon.Must("circle-check")).Size(16, 16).TextColor(t.Success), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-		case StepFailed:
-			kit.Arrive(ui.Icon(c, icon.Must("circle-x")).Size(16, 16).TextColor(t.Danger), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-		default:
-			ui.Icon(c, icon.Must("circle-dashed")).Size(16, 16).TextColor(t.TextMuted)
+func always[T any](v T) func() T { return func() T { return v } }
+
+// pick follows on with one of two values.
+func pick[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
 		}
-	})
-}
-
-// stateBadge is a colored pill naming s.
-func stateBadge(c *ui.Context, s StepState, pending, running, done, failed string) ui.Element {
-	text, v := pending, display.BadgeNeutral
-	switch s {
-	case StepRunning:
-		text, v = running, display.BadgeAccent
-	case StepDone:
-		text, v = done, display.BadgeSuccess
-	case StepFailed:
-		text, v = failed, display.BadgeDanger
+		return no
 	}
-	c.Key(s)
-	return display.Badge(c, text, display.BadgeOptions{Variant: v})
 }
 
-// tile is a tinted rounded square holding an icon.
-func tile(c *ui.Context, glyph string, ink ui.Color, side float32) ui.Element {
-	t := c.Theme()
-	return ui.Box(c).Size(side, side).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink).
-		Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16) })
+// str reads any string value.
+func str[V ui.StringValue](v V) func() string {
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
+	}
+	return always(reflect.ValueOf(v).String())
 }
 
-// hostTile is a site's first letter in a tinted square.
-func hostTile(c *ui.Context, host string) ui.Element {
-	t := c.Theme()
-	r, _ := utf8.DecodeRuneInString(host)
-	return ui.Box(c).Size(t.Space(5), t.Space(5)).Shrink(0).Center().Radius(t.Space(1)).Background(t.Accent.Alpha(0.14)).
-		Children(func() {
-			ui.Text(c, string(unicode.ToUpper(r))).FontSize(t.Rem(0.7)).Bold().TextColor(t.Accent)
+// flag follows any bool value.
+func flag[V ui.BoolValue](v V) *ui.Memo[bool] {
+	switch x := any(v).(type) {
+	case func() bool:
+		return ui.NewMemo(x)
+	case ui.Reader[bool]:
+		return ui.NewMemo(x.Get)
+	}
+	return ui.NewMemo(always(reflect.ValueOf(v).Bool()))
+}
+
+// num reads v; nil is NaN, outside every range.
+func num[V ui.FloatValue](v V) func() float64 {
+	if kit.IsNil(v) {
+		return math.NaN
+	}
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
+	}
+	r := reflect.ValueOf(v)
+	if r.CanInt() {
+		return always(float64(r.Int()))
+	}
+	return always(r.Float())
+}
+
+// valid follows read; a bad value panics with bad's text.
+func valid[T comparable](read func() T, ok func(T) bool, bad func(T) string) *ui.Memo[T] {
+	m := ui.NewMemo(func() T {
+		v := read()
+		if !ok(v) {
+			panic(bad(v))
+		}
+		return v
+	})
+	m.Peek()
+	return m
+}
+
+// filledText follows read; an empty text panics with bad.
+func filledText(read func() string, bad string) *ui.Memo[string] {
+	return valid(read, func(v string) bool { return v != "" }, func(string) string { return bad })
+}
+
+// list is a checked list whose rows go by ID.
+type list[T comparable] struct {
+	all *ui.Memo[[]T]
+	id  func(T) string
+}
+
+// listed checks read's list as it changes; name labels twins.
+func listed[T comparable](read func() []T, id func(T) string, name string, check func([]T)) list[T] {
+	all := ui.NewMemoFunc(func() []T {
+		now := read()
+		check(now)
+		kit.Unique(now, id, name)
+		return now
+	}, nil)
+	all.Peek()
+	return list[T]{all, id}
+}
+
+// where keeps only some items.
+func (l list[T]) where(keep func(T) bool) list[T] {
+	return list[T]{ui.NewMemoFunc(func() []T {
+		var some []T
+		for _, it := range l.all.Get() {
+			if keep(it) {
+				some = append(some, it)
+			}
+		}
+		return some
+	}, nil), l.id}
+}
+
+func (l list[T]) empty() bool { return len(l.all.Get()) == 0 }
+
+// index is where id stands, -1 for nowhere.
+func (l list[T]) index(id string) int {
+	for i, it := range l.all.Get() {
+		if l.id(it) == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// each keeps a row per ID; item follows the list.
+func (l list[T]) each(row func(id string, item func() T)) {
+	same := func(id string) string { return id }
+	ui.For(func() []string {
+		var ids []string
+		for _, it := range l.all.Get() {
+			ids = append(ids, l.id(it))
+		}
+		return ids
+	}, same, func(id string) {
+		var last T // for a row on its way out
+		item := ui.NewMemo(func() T {
+			if i := l.index(id); i >= 0 {
+				last = l.all.Get()[i]
+			}
+			return last
 		})
-}
-
-// meterInk turns accent, warning, then danger as share fills.
-func meterInk(c *ui.Context, share float64) ui.Color {
-	t := c.Theme()
-	switch {
-	case share >= 0.95:
-		return t.Danger
-	case share >= 0.8:
-		return t.Warning
-	}
-	return t.Accent
-}
-
-// bar is a thin track filled to share in ink.
-func bar(c *ui.Context, key string, share float64, ink ui.Color) ui.Element {
-	t := c.Theme()
-	track := ui.Box(c).FillWidth().Height(t.Space(1.5)).Radius(999).Background(t.SurfaceHover)
-	w := track.AnimateTo(key, float32(min(max(share, 0), 1)), ui.Smooth)
-	ink = track.AnimateColor(key+".ink", ink, ui.Snappy)
-	return track.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-		if w > 0 {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*w), H: r.H}, ink, 999)
-		}
-	}))
-}
-
-// round is an icon button; the caller plays its cue.
-func round(c *ui.Context, name, glyph string) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999))
-	b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy))
-	return b.Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{})
+		row(id, item.Get)
 	})
 }
 
-// tag is a small muted pill of text.
-func tag(c *ui.Context, text string) ui.Element {
-	t := c.Theme()
-	return kit.Muted(c, text).FontSize(t.Rem(0.75)).Padding(t.Space(0.5), t.Space(1.5)).Radius(999).Background(t.Surface)
+// offers reports whether pick is an item's ID or empty.
+func offers[T any](all []T, id func(T) string, pick string) bool {
+	found := pick == ""
+	for _, it := range all {
+		if id(it) == "" {
+			return false
+		}
+		found = found || id(it) == pick
+	}
+	return found
+}
+
+// staggered lets rows made together arrive one after another.
+func staggered(from kit.From, first, step time.Duration) func(row ui.Element) ui.Element {
+	c, made := ui.Current(), 0
+	return func(row ui.Element) ui.Element {
+		if made == 0 {
+			// It runs once this build is done.
+			c.Post(func() { made = 0 })
+		}
+		delay := first + time.Duration(made)*step
+		made++
+		return kit.Arrive(row, from, delay)
+	}
+}
+
+// looping runs 0 to 1 each period while on.
+func looping(on func() bool, period time.Duration) *ui.Animated {
+	x := ui.NewAnimated(0, ui.Animation{})
+	ui.Watch(on, func(on, _ bool) {
+		x.Jump(0)
+		if on {
+			x.Play([]ui.Keyframe{{}, {At: period, Value: 1}}, ui.KeyframeOptions{Repeat: ui.RepeatForever})
+		}
+	})
+	return x
+}
+
+// growing goes from 0 to 1 once.
+func growing(d time.Duration) *ui.Animated {
+	return ui.Keyframes([]ui.Keyframe{{}, {At: d, Value: 1, Ease: ui.EaseOut}})
+}
+
+// repaint paints e again as what reads reads changes.
+func repaint(e ui.Element, reads func()) {
+	ui.Effect(func() {
+		reads()
+		e.Repaint()
+	})
+}
+
+// vote sets or clears a rating.
+func vote(rating *ui.Signal[int], v int) {
+	if rating.Peek() == v {
+		v = 0
+	}
+	rating.Set(v)
 }
 
 // clock writes d as m:ss, or h:mm:ss past an hour.
@@ -150,26 +232,6 @@ func clock(d time.Duration) string {
 		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 	}
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
-}
-
-// ends gives back and forth glyphs and keys.
-func ends(c *ui.Context) (back, forth string) {
-	back, forth = "chevron-left", "chevron-right"
-	if c.Direction() == ui.RightToLeft {
-		back, forth = forth, back
-	}
-	return back, forth
-}
-
-// released plays Tick after a drag or key move.
-func released(s ui.Element, component string, value float64) {
-	moved := ui.Local(s, "moved", func() bool { return false })
-	*moved = *moved || s.Changed()
-	if _, _, held := s.Dragged(); *moved && !held {
-		*moved = false
-		sound.Play(sound.Tick)
-		kit.Log(component, "changed", "value", value)
-	}
 }
 
 // prefixLines returns s through the end of its nth line.

@@ -4,9 +4,9 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,46 +14,50 @@ import (
 type PaymentRequestOptions struct{ Pay, Paid, Requests, Note string }
 
 // PaymentRequest shows who asks for how much; cue Success.
-func PaymentRequest(c *ui.Context, amount float64, payer, currency string, paid *bool, o PaymentRequestOptions) (root, pay ui.Element) {
-	if amount <= 0 || !finite(amount) || payer == "" || currency == "" || paid == nil {
-		panic(fmt.Sprintf("finance: PaymentRequest from %q needs a positive amount, a currency and bound state", payer))
-	}
+func PaymentRequest[V ui.FloatValue](amount V, payer, currency string, paid *ui.Signal[bool], o PaymentRequestOptions) ui.Element {
+	read := num(amount)
+	owed := checked(func() float64 {
+		v := read()
+		if v <= 0 || !finite(v) || payer == "" || currency == "" || paid == nil {
+			panic(fmt.Sprintf("finance: PaymentRequest from %q needs a positive amount, a currency and bound state", payer))
+		}
+		return v
+	})
 	def(&o.Pay, "Pay")
 	def(&o.Paid, "Paid")
 	def(&o.Requests, "%s requests")
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			display.Avatar(c, payer, nil).Size(t.Space(10), t.Space(10)).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, fmt.Sprintf(o.Requests, payer)).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
+	root := card(8, stackBase)
+	return root.Children(func() {
+		row(10, func() {
+			display.Avatar(payer, nil).Style(kept)
+			stack(2, func() {
+				line(fmt.Sprintf(o.Requests, payer), 0.9).Style(bold, filled)
 				if o.Note != "" {
-					kit.Muted(c, o.Note).FontSize(t.Rem(0.8)).FillWidth().Wrap()
+					ui.Text(o.Note).Style(muted, rem(0.8), filled)
 				}
 			})
 		})
-		money(c, amount, currency).Bold().FontSize(t.Rem(2))
-		name, glyph := o.Pay, "send-horizontal"
-		if *paid {
-			name, glyph = o.Paid, "circle-check"
-		}
-		pay = kit.Press(ui.ButtonBase(c).Label(name).FillWidth().Padding(t.Space(2.5), t.Space(3)).Radius(t.Radius).
-			TextColor(t.AccentText).Disabled(*paid))
-		pay.Background(pay.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(pay.Hovered())).Mix(t.Success, unit(*paid)), ui.Snappy))
-		pay.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{})
-				ui.Text(c, name).Bold().Shrink(0).ContentTransition(ui.ContentTransition{})
-			})
+		money(owed.Get, currency, 2).Style(bold)
+		settleButton(pick(paid.Get, o.Paid, o.Pay), 6, paid.Get, paid.Get).OnClick(func() {
+			if paid.Peek() {
+				return
+			}
+			paid.Set(true)
+			root.SetChanged()
+			sound.Play(sound.Success)
+			kit.Log("PaymentRequest", "paid")
+		}).Children(func() {
+			glyph(pick(paid.Get, "circle-check", "send-horizontal"), 16).ContentTransition(fading)
+			ui.Text(pick(paid.Get, o.Paid, o.Pay)).Style(bold, kept).ContentTransition(fading)
 		})
 	})
-	if pay.Clicked() && !*paid {
-		*paid = true
-		root.SetChanged()
-		sound.Play(sound.Success)
-		kit.Log("PaymentRequest", "paid")
-	}
-	return root, pay
+}
+
+// settleButton is a wide accent button, green once done.
+func settleButton(name func() string, gap float32, done, off func() bool) ui.Element {
+	return kit.Press(ui.ButtonBase().BaseStyle(across, centered, s.Gap(gap), s.Padding(10, 12)).
+		Style(filled, corners(), s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Accent),
+			s.Hover(s.Background(s.Palette.AccentHover)),
+			s.When(done, s.Background(s.Palette.Success)))).
+		Label(name).Disabled(off)
 }

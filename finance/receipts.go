@@ -4,82 +4,82 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Receipt is one scanned receipt; Items counts its lines.
 type Receipt struct {
-	Merchant, Date string
-	Items          int
-	Amount         float64
+	ID, Merchant, Date string
+	Items              int
+	Amount             float64
 }
 
 // ReceiptsOptions word the card; Item and Items take counts.
 type ReceiptsOptions struct{ Title, Total, Item, Items, Empty string }
 
 // Receipts lists scanned receipts and their total.
-func Receipts(c *ui.Context, receipts []Receipt, currency string, o ReceiptsOptions) ui.Element {
+func Receipts[V ui.ListValue[Receipt]](receipts V, currency string, o ReceiptsOptions) ui.Element {
 	if currency == "" {
 		panic("finance: Receipts needs a currency")
 	}
-	total := 0.0
-	for _, r := range receipts {
-		if r.Merchant == "" || r.Date == "" || r.Items < 0 || r.Amount < 0 || !finite(r.Amount) {
-			panic(fmt.Sprintf("finance: Receipts receipt %q needs a date and amounts of zero or more", r.Merchant))
-		}
-		total += r.Amount
-	}
-	if !finite(total) {
-		panic("finance: Receipts total overflow")
+	if kit.IsNil(receipts) {
+		panic("finance: Receipts requires non-nil receipts")
 	}
 	def(&o.Title, "Receipts")
+	list := listed(receipts, func(r Receipt) string { return r.ID }, fmt.Sprintf("finance: Receipts %q", o.Title), func(all []Receipt) {
+		for _, r := range all {
+			if r.Merchant == "" || r.Date == "" || r.Items < 0 || r.Amount < 0 || !finite(r.Amount) {
+				panic(fmt.Sprintf("finance: Receipts receipt %q needs a date and amounts of zero or more", r.Merchant))
+			}
+		}
+	})
+	sum := checked(func() float64 {
+		v := list.sum(func(r Receipt) float64 { return r.Amount })
+		if !finite(v) {
+			panic("finance: Receipts total overflow")
+		}
+		return v
+	})
 	def(&o.Total, "Total")
 	def(&o.Item, "%d item")
 	def(&o.Items, "%d items")
 	def(&o.Empty, "No receipts scanned")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "scan-line", o.Title, func() { kit.Chip(c, strconv.Itoa(len(receipts)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3))
-		list.Children(func() {
-			if len(receipts) == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(5)).Transition(kit.Enter).
-					Children(func() {
-						ui.Icon(c, icon.Must("receipt")).Size(22, 22).TextColor(t.TextMuted)
-						kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-					})
-			}
-			for i, r := range receipts {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(receipts)-1)))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Box(c).Size(t.Space(8), t.Space(10)).Shrink(0).Center().Radius(t.Space(1)).Background(t.Surface).
-						Border(1, t.Border).TextColor(palette(t, i)).Children(func() {
-						ui.Icon(c, icon.Must("receipt-text")).Size(16, 16)
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, r.Merchant).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						meta := r.Date
-						if r.Items == 1 {
-							meta += " · " + fmt.Sprintf(o.Item, r.Items)
-						} else if r.Items > 1 {
-							meta += " · " + fmt.Sprintf(o.Items, r.Items)
-						}
-						kit.Muted(c, meta).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-					})
-					money(c, r.Amount, currency).Bold().FontSize(t.Rem(0.85)).Shrink(0)
+	return card(8).Children(func() {
+		kit.CardHead("scan-line", o.Title, func() {
+			kit.Chip(func() string { return strconv.Itoa(list.count()) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(s.Padding(4, 12)).Style(filled).Children(func() {
+			ui.Show(func() bool { return list.count() == 0 }, func() {
+				ui.Column().BaseStyle(s.Align(s.Center), s.Gap(6), s.Padding(20)).Style(filled, kit.Enter).Children(func() {
+					glyph("receipt", 22).Style(muted)
+					ui.Text(o.Empty).Style(muted, rem(0.85))
 				})
-			}
+			})
+			arrive := kit.Stagger()
+			list.each(func(_ string, receipt func() Receipt, at func() int) {
+				arrive(entry(list.notLast(at))).Children(func() {
+					ui.Box().BaseStyle(centered, s.Size(32, 40)).
+						Style(kept, s.Radius(kit.Space(1)), surface, outlined, s.TextColor(hue(at))).
+						Children(func() { glyph("receipt-text", 16) })
+					stack(2, func() {
+						line(func() string { return receipt().Merchant }, 0.85).Style(bold, filled)
+						line(func() string {
+							r := receipt()
+							switch {
+							case r.Items == 1:
+								return r.Date + " · " + fmt.Sprintf(o.Item, r.Items)
+							case r.Items > 1:
+								return r.Date + " · " + fmt.Sprintf(o.Items, r.Items)
+							}
+							return r.Date
+						}, 0.75).Style(muted, filled)
+					})
+					money(func() float64 { return receipt().Amount }, currency, 0.85).Style(bold, kept)
+				})
+			})
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(t.Space(3)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Text(c, o.Total).Bold().Grow(1).MinWidth(0).SingleLine()
-			money(c, total, currency).Bold().FontSize(t.Rem(1.1)).Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
-		})
+		total(o.Total, sum.Get, currency)
 	})
-	return root
 }

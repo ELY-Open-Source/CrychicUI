@@ -1,13 +1,25 @@
-//go:build demos_datetime
-
 package gallery
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// demoAt shows a demo on the day its dates use.
+func demoAt(t *testing.T, view func()) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTesterWith(view, 900, 600, ui.TesterOptions{Now: time.Date(2026, 3, 12, 10, 0, 0, 0, time.Local)})
+	t.Cleanup(func() {
+		if at := slices.Concat(tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(), tt.StoreWrites()); len(at) > 0 {
+			t.Errorf("reports %q", at)
+		}
+		tt.Close()
+	})
+	return tt
+}
 
 func TestDatetimeDemosLog(t *testing.T) {
 	click := func(labels ...string) func(*ui.Tester) error {
@@ -70,11 +82,14 @@ func TestDatetimeDemosLog(t *testing.T) {
 	}
 	for _, e := range Entries() {
 		act, ok := acts[e.Name]
-		if !ok {
+		if !ok || e.Category != "datetime" {
+			if e.Category == "datetime" {
+				demoAt(t, func() { e.Demo(func(string) {}) }).Advance(time.Second)
+			}
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 600)
+		tt := demoAt(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) })
 		tt.Advance(time.Second)
 		if err := act(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -92,7 +107,7 @@ func TestTimeAgoDemoAdvances(t *testing.T) {
 		if e.Name != "TimeAgo" {
 			continue
 		}
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(string) {}) }, 400, 300)
+		tt := demoAt(t, func() { e.Demo(func(string) {}) })
 		if !tt.HasText("just now") {
 			t.Fatalf("texts %q", tt.Texts())
 		}

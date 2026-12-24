@@ -2,10 +2,10 @@ package learn
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,53 +13,57 @@ import (
 type HintRevealOptions struct{ Title, Ask, Note string }
 
 // HintReveal keeps a hint hidden until asked; cue Open.
-func HintReveal(c *ui.Context, hint string, shown *bool, o HintRevealOptions) ui.Element {
-	if shown == nil || strings.TrimSpace(hint) == "" {
-		panic(fmt.Sprintf("learn: HintReveal %q needs a hint and a state", hint))
-	}
+func HintReveal[H ui.StringValue](hint H, shown *ui.Signal[bool], o HintRevealOptions) ui.Element {
+	read := str(hint)
+	now := ui.NewMemo(func() string {
+		text := read()
+		if shown == nil || blank(text) {
+			panic(fmt.Sprintf("learn: HintReveal %q needs a hint and a state", text))
+		}
+		return text
+	})
+	ui.Effect(func() { now.Get() })
 	def(&o.Title, "Hint")
 	def(&o.Ask, "Show hint")
 	def(&o.Note, "Try once more before you look.")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			bulb := tile(c, "lightbulb", t.Warning, t.Space(9))
-			bulb.Background(bulb.AnimateColor("bg", t.Warning.Alpha(0.12).Mix(t.Warning.Alpha(0.28), unit(*shown)), ui.Snappy))
-			ui.Text(c, o.Title).FontSize(t.Rem(0.9)).Bold().Grow(1).MinWidth(0).SingleLine()
+	root := card(stackBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(10)).Style(filled).Children(func() {
+			tile("lightbulb", s.Palette.Warning, 9).Style(eased, s.When(shown, s.Background(s.Palette.Warning.Alpha(0.28))))
+			ui.Text(o.Title).Style(rem(0.9), bold, restLine)
 		})
-		c.Key(*shown)
-		if *shown {
-			body := ui.Text(c, hint).FontSize(t.Rem(0.88)).FillWidth().Wrap()
-			kit.Arrive(body, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-			return
-		}
-		// Hidden lines stand in for the hint.
-		lines := ui.Column(c).FillWidth().Gap(t.Space(2))
-		lines.Children(func() {
-			for i, w := range []float32{1, 0.82, 0.55} {
-				row := ui.Row(c).FillWidth()
-				kit.Stagger(c, lines, row, i).Children(func() {
-					ui.Box(c).Grow(w).Basis(0).Height(t.Space(2.5)).Radius(999).Background(t.SurfaceHover.Mix(t.Border, 0.3))
-					ui.Box(c).Grow(1 - w).Basis(0)
-				})
-			}
-		})
-		kit.Muted(c, o.Note).FontSize(t.Rem(0.76)).FillWidth().Wrap()
-		b := kit.Press(ui.ButtonBase(c).Label(o.Ask).Padding(t.Space(2), t.Space(4)).Radius(999).Border(1, t.Border).Shrink(0))
-		b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-		b.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "eye", 14)
-				ui.Text(c, o.Ask).FontSize(t.Rem(0.82)).Bold().Shrink(0)
+		ui.Show(shown, func() {
+			kit.Arrive(ui.Text(now).Style(rem(0.88), filled), kit.From{Y: 8, Fade: 1}, 0)
+		}, func() {
+			hiddenLines()
+			kit.Muted(o.Note).Style(rem(0.76), filled)
+			b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Justify(s.Center), s.Gap(6), s.Padding(8, 16)).Style(quietLook)).Label(o.Ask)
+			b.Children(func() {
+				glyph("eye", 14)
+				ui.Text(o.Ask).Style(rem(0.82), bold, kept)
+			})
+			b.OnClick(func() {
+				if shown.Peek() {
+					return
+				}
+				shown.Set(true)
+				root.SetChanged()
+				sound.Play(sound.Open)
+				kit.Log("HintReveal", "revealed")
 			})
 		})
-		if b.Clicked() && !*shown {
-			*shown = true
-			root.SetChanged()
-			sound.Play(sound.Open)
-			kit.Log("HintReveal", "revealed")
+	})
+}
+
+// hiddenLines stand in for the hint.
+func hiddenLines() {
+	line := blend(s.Palette.SurfaceHover, s.Palette.Border, 0.3)
+	ui.Column().BaseStyle(s.Gap(8)).Style(filled).Children(func() {
+		arrive := kit.Stagger()
+		for _, share := range []float32{1, 0.82, 0.55} {
+			arrive(ui.Row().Style(filled)).Children(func() {
+				ui.Box().BaseStyle(s.Height(10)).Style(s.Width(s.Percent(100*share)), round, s.Background(line))
+			})
 		}
 	})
-	return root
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,53 +22,48 @@ type CommunityData struct {
 type CommunityOptions struct{ Join, Joined, Members string }
 
 // Community joins a community card; cue Toggle.
-func Community(c *ui.Context, community CommunityData, joined *bool, o CommunityOptions) ui.Element {
-	if community.ID == "" || community.Name == "" || community.Description == "" || community.Members < 0 || joined == nil {
-		panic(fmt.Sprintf("social: Community %q needs id, description, members and state", community.Name))
-	}
+func Community(community func() CommunityData, joined *ui.Signal[bool], o CommunityOptions) ui.Element {
+	now := datum(community, func(d CommunityData) {
+		if d.ID == "" || d.Name == "" || d.Description == "" || d.Members < 0 || joined == nil {
+			panic(fmt.Sprintf("social: Community %q needs id, description, members and state", d.Name))
+		}
+	})
 	def(&o.Join, "Join")
 	def(&o.Joined, "Joined")
 	def(&o.Members, "%s members")
-	def(&community.Icon, "users")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		band := ui.Box(c).FillWidth().Height(t.Space(16)).Clip().Background(t.Accent.Alpha(0.18))
-		band.Children(func() {
-			if community.Cover != nil {
-				ui.Image(c, community.Cover).Fill().Fit(ui.Cover)
-			}
+	number := numbers()
+	root := card()
+	return root.Children(func() {
+		ui.Box().BaseStyle(s.Height(64)).Style(filled, clipped, s.Background(s.Palette.Accent.Alpha(0.18))).Children(func() {
+			ui.Show(func() bool { return now.Get().Cover != nil }, func() { cover(func() ui.ImageSource { return now.Get().Cover }) })
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(0, t.Space(3.5), t.Space(3.5), t.Space(3.5)).Children(func() {
-			tile := ui.Box(c).Size(t.Space(12), t.Space(12)).Margin(-t.Space(6), 0, 0, 0).Center().Radius(t.Radius*1.5).
-				Background(t.Background).Border(t.Space(0.75), t.Background).Shadow(0, 1, 3, 0, t.Text.Alpha(0.12))
-			kit.Arrive(tile, ui.Pose{Scale: 0.6, Fade: 1}, 0).Children(func() {
-				ui.Box(c).Fill().Center().Radius(t.Radius).Background(t.Accent.Alpha(0.14)).TextColor(t.Accent).Children(func() {
-					glyph(c, community.Icon, 22)
-				})
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(0, 14, 14, 14)).Style(filled).Children(func() {
+			tile := ui.Box().BaseStyle(s.Size(48), s.Margin(-24, 0, 0, 0)).Style(s.Radius(kit.Radius(1.5)), s.Background(s.Palette.Background),
+				s.BorderWidth(kit.Space(0.75)), s.BorderColor(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.Palette.Text.Alpha(0.12)}))
+			kit.Arrive(tile, kit.From{Scale: 0.6, Fade: 1}, 0).Children(func() {
+				ui.Box().BaseStyle(centered).Style(s.Size(s.Fill), s.Radius(kit.Radius(1)), s.Background(s.Palette.Accent.Alpha(0.14)), accented).
+					Children(func() {
+						glyph(func() string {
+							mark := now.Get().Icon
+							def(&mark, "users")
+							return mark
+						}, 22)
+					})
 			})
-			ui.Text(c, community.Name).FontSize(t.Rem(1.05)).Bold().Wrap().FillWidth()
-			kit.Muted(c, community.Description).FontSize(t.Rem(0.82)).Wrap().FillWidth()
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), 0, 0, 0).Children(func() {
-				if len(community.Faces) > 0 {
-					display.AvatarGroup(c, community.Faces, display.AvatarGroupOptions{})
-				}
-				kit.Numeric(c, fmt.Sprintf(o.Members, number(c, community.Members))).FontSize(t.Rem(0.78)).TextColor(t.TextMuted).
-					Grow(1).MinWidth(0).SingleLine()
-				text := o.Join
-				if *joined {
-					text = o.Joined
-				}
-				c.Key("join")
-				b := follow(c, text, text, "plus", *joined)
-				if b.Clicked() {
-					*joined = !*joined
+			ui.Text(func() string { return now.Get().Name }).Style(size(1.05), bold, filled)
+			kit.Muted(func() string { return now.Get().Description }).Style(size(0.82), filled)
+			ui.Box().BaseStyle(across, s.Gap(8), s.Padding(4, 0, 0, 0)).Style(filled).Children(func() {
+				ui.Show(func() bool { return len(now.Get().Faces) > 0 }, func() {
+					display.AvatarGroup(func() []display.AvatarGroupItem { return faces(now.Get().Faces) }, display.AvatarGroupOptions{})
+				})
+				kit.Numeric(func() string { return fmt.Sprintf(o.Members, number(now.Get().Members)) }).Style(size(0.78), muted, restLine)
+				text := pick(joined.Get, o.Joined, o.Join)
+				kit.OnClick(follow(text, text, "plus", joined.Get), sound.Toggle, func() {
+					joined.Set(!joined.Peek())
+					kit.Log("Community", "joined", "on", joined.Peek())
 					root.SetChanged()
-					sound.Play(sound.Toggle)
-					kit.Log("Community", "joined", *joined)
-				}
+				})
 			})
 		})
 	})
-	return root
 }

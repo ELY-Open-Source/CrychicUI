@@ -4,63 +4,74 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // QueueOptions word the card.
 type QueueOptions struct{ Title, Waiting, Running string }
 
+var (
+	jobsBase = s.Of(across, s.Gap(8))
+	jobBase  = s.Of(across, s.Gap(10), s.Padding(10))
+)
+
 // Queue shows jobs waiting and running over one split bar.
-func Queue(c *ui.Context, waiting, running int, o QueueOptions) ui.Element {
-	if waiting < 0 || running < 0 || waiting > math.MaxInt-running {
-		panic("dashboard: Queue needs counts of zero or more that sum without overflow")
-	}
+func Queue[W, R ui.FloatValue](waiting W, running R, o QueueOptions) ui.Element {
 	def(&o.Title, "Job queue")
 	def(&o.Waiting, "Waiting")
 	def(&o.Running, "Running")
-	total := waiting + running
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "list-ordered", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Children(func() {
-			row := ui.Row(c).FillWidth().Gap(t.Space(2))
-			row.Children(func() {
-				for i, stat := range []struct {
-					name, glyph string
-					value       int
-					ink         ui.Color
-				}{{o.Waiting, "hourglass", waiting, t.Warning}, {o.Running, "play", running, t.Accent}} {
-					c.Key(i)
-					box := ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2.5)).
-						Radius(t.Radius).Background(t.Surface)
-					kit.Stagger(c, row, box, i).Children(func() {
-						tile(c, stat.glyph, stat.ink)
-						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-							kit.Muted(c, stat.name).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-							kit.Numeric(c, number(c, stat.value)).Bold().FontSize(t.Rem(1.3)).FillWidth().SingleLine().
-								ContentTransition(ui.ContentTransition{Numeric: true})
+	readWaiting, readRunning := whole(waiting), whole(running)
+	jobs := ui.NewMemo(func() [2]int {
+		v := [2]int{readWaiting(), readRunning()}
+		if v[0] < 0 || v[1] < 0 || v[0] > math.MaxInt-v[1] {
+			panic("dashboard: Queue needs counts of zero or more that sum without overflow")
+		}
+		return v
+	})
+	number := numbers()
+	return card().Children(func() {
+		kit.CardHead("list-ordered", o.Title, nil)
+		stack(bodyBase).Children(func() {
+			ui.Box().BaseStyle(jobsBase).Style(filled).Children(func() {
+				arrive := kit.Stagger()
+				for i, stat := range [...]struct {
+					name, mark string
+					ink        s.Color
+				}{{o.Waiting, "hourglass", s.Palette.Warning}, {o.Running, "play", s.Palette.Accent}} {
+					box := ui.Box().BaseStyle(jobBase).Style(share, s.Radius(kit.Radius(1)), s.Background(s.Palette.Surface))
+					arrive(box).Children(func() {
+						tile(always(stat.mark), always(stat.ink))
+						ui.Column().Style(flexible).Children(func() {
+							kit.Muted(stat.name).Style(rem(0.75), fullLine)
+							kit.Numeric(func() string { return number(jobs.Get()[i]) }).Style(rem(1.3), bold, fullLine)
 						})
 					})
 				}
 			})
-			bar := ui.Box(c).FillWidth().Height(t.Space(2))
-			share := float32(0)
-			if total > 0 {
-				share = float32(float64(running) / float64(total))
-			}
-			w := bar.AnimateTo("running", share, ui.Smooth)
-			rest := t.SurfaceHover
-			if total > 0 {
-				rest = t.Warning.Alpha(0.35)
-			}
-			bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, rest, 999)
-				if w > 0 {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*w), H: r.H}, t.Accent, 999)
-				}
-			}))
+			jobBar(o.Title, jobs)
 		})
 	})
-	return root
+}
+
+// jobBar is the running share of all jobs.
+func jobBar(name string, jobs *ui.Memo[[2]int]) {
+	bar := plot(always(name), 2)
+	w := ui.AnimateTo(func() float32 {
+		v := jobs.Get()
+		if v[0]+v[1] == 0 {
+			return 0
+		}
+		return float32(float64(v[1]) / float64(v[0]+v[1]))
+	}, ui.Smooth)
+	bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
+		rest := s.Palette.Warning.Alpha(0.35)
+		if jobs.Peek() == [2]int{} {
+			rest = s.Palette.SurfaceHover
+		}
+		p.Fill(r, rest, 999)
+		fillTo(p, r, w.Peek(), s.Palette.Accent)
+	}))
+	repaint(bar, w.Get)
+	repaint(bar, jobs.Get)
 }

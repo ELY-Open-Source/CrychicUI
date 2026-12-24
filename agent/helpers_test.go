@@ -3,53 +3,65 @@ package agent
 import (
 	"bytes"
 	"image/color"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// open shows view padded, once it rests.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	uitest.Rests(t, tt, "arrival")
+	return tt
 }
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
+// first shows view padded, one frame in.
+func first(t *testing.T, view func(), width, height float32) *ui.Tester {
 	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	tt.Frame()
+	return tt
 }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
+// items is a caller's list; every Set wakes its readers.
+func items[T any](all ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(all, nil) }
+
+// counted adds one to n for each change e reports.
+func counted(e ui.Element, n *int) { e.OnChange(func() { *n++ }) }
+
+func shows(t *testing.T, tt *ui.Tester, texts ...string) {
 	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
+	for _, x := range texts {
+		if !tt.HasExactText(x) {
+			t.Errorf("missing %q: %q", x, tt.Texts())
+		}
 	}
+}
+
+func lacks(t *testing.T, tt *ui.Tester, texts ...string) {
+	t.Helper()
+	for _, x := range texts {
+		if tt.HasExactText(x) {
+			t.Errorf("still shows %q: %q", x, tt.Texts())
+		}
+	}
+}
+
+// click clicks name and lets a frame pass.
+func click(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	uitest.Click(t, tt, name)
 	tt.Frame()
 }
 
-func panics(t *testing.T, what string, fn func()) {
+// panics checks the whole message as view is first built.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
-}
-
-func render(view func(c *ui.Context)) { ui.Render(view, 500, 400, 1) }
-
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
+	uitest.Panics(t, want, func() { ui.Render(view, 500, 400, 1) })
 }
 
 // moves reports whether the frame changes over d.
@@ -59,36 +71,33 @@ func moves(tt *ui.Tester, d time.Duration) bool {
 	return !bytes.Equal(a, tt.Image().Pix)
 }
 
-// baseline fills Recent with Warning, which agent never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
+// swapUnderPress presses name, reorders, then releases on it.
+func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
 	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
+	tt.PressButton(uitest.Find(t, tt, name).Center(), 0, 1)
+	tt.Frame()
+	reorder()
+	tt.Frame()
+	tt.ReleaseButton(uitest.Find(t, tt, name).Center(), 0)
+	tt.Frame()
+}
+
+func near(a, b uint8) bool { return max(a, b)-min(a, b) < 24 }
+
+// inked counts pixels near ink.
+func inked(tt *ui.Tester, ink s.Color) int {
+	img, n := tt.Image(), 0
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if p := img.RGBAAt(x, y); like(p, ink) {
+				n++
+			}
 		}
-		got = after[i:]
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+	return n
 }
 
-func near(a, b uint8) bool { return a-b < 24 || b-a < 24 }
-
-// at reports whether the pixel there is near c.
-func at(tt *ui.Tester, x, y float32, c color.RGBA) bool {
-	p := tt.Image().RGBAAt(int(x), int(y))
-	return near(p.R, c.R) && near(p.G, c.G) && near(p.B, c.B)
+func like(p color.RGBA, ink s.Color) bool {
+	return near(p.R, ink.R) && near(p.G, ink.G) && near(p.B, ink.B)
 }
-
-func rgba(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }

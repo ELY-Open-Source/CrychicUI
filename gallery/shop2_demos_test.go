@@ -1,5 +1,3 @@
-//go:build demos_shop
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,7 +53,7 @@ func TestShop2DemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -72,7 +71,7 @@ func TestShop2DemosLog(t *testing.T) {
 
 func TestQandADemoLogsDraftEdits(t *testing.T) {
 	var logs []string
-	tt := ui.NewTester(func(c *ui.Context) { demoQandA(c, func(s string) { logs = append(logs, s) }) }, 600, 600)
+	tt := uitest.Open(t, func() { demoQandA(func(s string) { logs = append(logs, s) }) }, 600, 600)
 	tt.Advance(time.Second)
 	if err := tt.Click("Ask a question"); err != nil {
 		t.Fatal(err)

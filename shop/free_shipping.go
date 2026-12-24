@@ -3,8 +3,8 @@ package shop
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,45 +12,45 @@ import (
 type FreeShippingOptions struct{ Remaining, Free string }
 
 // FreeShipping fills a bar toward free shipping, green when reached.
-func FreeShipping(c *ui.Context, amount, threshold float64, currency string, o FreeShippingOptions) ui.Element {
-	if amount < 0 || threshold <= 0 || !finite(amount) || !finite(threshold) || currency == "" {
-		panic(fmt.Sprintf("shop: FreeShipping needs amounts and a positive threshold, got %v of %v", amount, threshold))
+func FreeShipping[A, T ui.FloatValue](amount A, threshold T, currency string, o FreeShippingOptions) ui.Element {
+	const text = "shop: FreeShipping needs amounts and a positive threshold, got %v of %v"
+	have, need := num(amount), num(threshold)
+	if have == nil || need == nil || currency == "" {
+		panic(fmt.Sprintf(text, any(amount), any(threshold)))
 	}
 	def(&o.Remaining, "%s away from free shipping")
 	def(&o.Free, "Free shipping unlocked")
-	t := c.Theme()
-	done := amount >= threshold
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3)).Radius(t.Radius).Border(1, t.Border).
-		Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	ink := root.AnimateColor("ink", t.Accent.Mix(t.Success, unit(done)), ui.Snappy)
-	root.Children(func() {
-		tile := ui.Box(c).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink)
-		glyph := "truck"
-		if done {
-			glyph = "package-check"
+	type goal struct{ have, need float64 }
+	now := valid(func() goal { return goal{have(), need()} }, func(g goal) {
+		if g.have < 0 || g.need <= 0 || !finite(g.have) || !finite(g.need) || currency == "" {
+			panic(fmt.Sprintf(text, g.have, g.need))
 		}
-		tile.Children(func() { ui.Icon(c, icon.Must(glyph)).Size(18, 18).ContentTransition(ui.ContentTransition{}) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(2)).Children(func() {
-			text := o.Free
-			if !done {
-				text = fmt.Sprintf(o.Remaining, moneyText(c, threshold-amount, currency))
-			}
-			label := ui.Text(c, text).FontSize(t.Rem(0.85)).FillWidth().Wrap().ContentTransition(ui.ContentTransition{})
-			if done {
-				label.Bold().TextColor(ink)
-			}
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				bar := ui.Box(c).Grow(1).Height(t.Space(1.5)).Radius(999).Background(t.Surface)
-				share := bar.AnimateTo("share", float32(min(1, amount/threshold)), ui.Smooth)
-				bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-					if share > 0 {
-						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*share), H: r.H}, ink, 999)
-					}
-				}))
-				kit.Muted(c, moneyText(c, threshold, currency)).FontSize(t.Rem(0.7)).Shrink(0)
+	})
+	reached := func() bool { return now().have >= now().need }
+	ink := pick(reached, s.Palette.Success, s.Palette.Accent)
+	root := ui.Row().BaseStyle(row, s.Gap(12), s.Padding(12)).Style(filled, round(), edge).Role(ui.RoleGroup)
+	price := moneyText(currency)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		tile(10, round(), eased, s.TextColor(ink), s.Background(func() s.Color { return ink().Alpha(0.12) })).Children(func() {
+			swap(pick(reached, "package-check", "truck"), 18)
+		})
+		ui.Column().BaseStyle(s.Gap(8)).Style(rest).Children(func() {
+			ui.Text(func() string {
+				if reached() {
+					return o.Free
+				}
+				return fmt.Sprintf(o.Remaining, price(now().need-now().have))
+			}).ContentTransition(ui.ContentTransition{}).Style(size(0.85), filled, eased, s.When(reached, bold, s.TextColor(s.Palette.Success)))
+			ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+				at := ui.AnimateTo(func() float32 { return float32(min(1, now().have/now().need)) }, ui.Smooth)
+				green := ui.AnimateTo(func() float32 { return unit(reached()) }, ui.Snappy)
+				bar := ui.Box().BaseStyle(s.Height(6)).Style(s.Grow(1), pill, s.Background(s.Palette.Surface))
+				fills(bar, at, true, func(t *ui.Theme) s.Color {
+					return t.Resolve(t.Accent).Mix(t.Resolve(t.Success), green.Peek())
+				})
+				repaint(bar, green.Get)
+				kit.Muted(func() string { return price(now().need) }).Style(size(0.7), kept)
 			})
 		})
 	})
-	return root
 }

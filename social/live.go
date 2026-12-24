@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,41 +19,43 @@ type LiveData struct {
 // LiveOptions word the badge; Viewers formats the grouped count.
 type LiveOptions struct{ Live, Viewers string }
 
+var badgeBase = s.Of(across, s.Padding(2, 8))
+
 // Live shows a live stream card with viewers.
-func Live(c *ui.Context, live LiveData, o LiveOptions) ui.Element {
-	if live.ID == "" || live.Title == "" || live.Streamer == "" || live.Viewers < 0 || live.Cover == nil {
-		panic(fmt.Sprintf("social: Live %q needs id, streamer, viewers and cover", live.Title))
-	}
+func Live(live func() LiveData, o LiveOptions) ui.Element {
+	now := datum(live, func(d LiveData) {
+		if d.ID == "" || d.Title == "" || d.Streamer == "" || d.Viewers < 0 || d.Cover == nil {
+			panic(fmt.Sprintf("social: Live %q needs id, streamer, viewers and cover", d.Title))
+		}
+	})
 	def(&o.Live, "LIVE")
 	def(&o.Viewers, "%s watching")
-	t := c.Theme()
-	root := card(c)
-	kit.Lift(root)
-	root.Children(func() {
-		ui.Box(c).FillWidth().AspectRatio(16.0 / 9).Clip().Background(t.SurfaceHover).Children(func() {
-			ui.Image(c, live.Cover).Fill().Fit(ui.Cover)
-			ui.Row(c).Absolute().Left(t.Space(2.5)).Top(t.Space(2.5)).Gap(t.Space(1.5)).AlignItems(ui.Center).
-				Padding(t.Space(0.5), t.Space(2)).Radius(t.Radius).Background(t.Danger).TextColor(t.AccentText).Children(func() {
-				dot := ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Shrink(0).Radius(999).Background(t.AccentText)
-				beat := dot.Loop("beat", 1200*time.Millisecond, ui.EaseInOut)
-				dot.Opacity(0.35 + 0.65*(1-beat))
-				ui.Text(c, o.Live).FontSize(t.Rem(0.7)).Bold().Shrink(0)
+	number := numbers()
+	streamer := func() string { return now.Get().Streamer }
+	return kit.Lift(card()).Children(func() {
+		ui.Box().Style(filled, s.AspectRatio(16.0/9), clipped, s.Background(s.Palette.SurfaceHover)).Children(func() {
+			cover(func() ui.ImageSource { return now.Get().Cover })
+			badge := s.Of(s.Position(s.Absolute), s.Top(kit.Space(2.5)), s.Radius(kit.Radius(1)))
+			ui.Box().BaseStyle(badgeBase, s.Gap(6)).Style(badge, s.Left(kit.Space(2.5)), s.Background(s.Palette.Danger),
+				s.TextColor(s.Palette.AccentText)).Children(func() {
+				beat := ui.Keyframes([]ui.Keyframe{{Value: 1}, {At: 1200 * time.Millisecond, Value: 0.35, Ease: ui.EaseInOut}},
+					ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
+				ui.Box().BaseStyle(s.Size(6)).Style(kept, round, s.Background(s.Palette.AccentText), ui.LiveOpacity(beat))
+				ui.Text(o.Live).Style(size(0.7), bold, kept)
 			})
-			ui.Row(c).Absolute().Right(t.Space(2.5)).Top(t.Space(2.5)).Gap(t.Space(1)).AlignItems(ui.Center).
-				Padding(t.Space(0.5), t.Space(2)).Radius(t.Radius).Background(t.Text.Alpha(0.55)).TextColor(t.Background).Children(func() {
-				glyph(c, "eye", 12)
-				kit.Numeric(c, fmt.Sprintf(o.Viewers, number(c, live.Viewers))).FontSize(t.Rem(0.7)).Bold().Shrink(0)
+			ui.Box().BaseStyle(badgeBase, s.Gap(4)).Style(badge, s.Right(kit.Space(2.5)), s.Background(s.Palette.Text.Alpha(0.55)),
+				s.TextColor(s.Palette.Background)).Children(func() {
+				glyph("eye", 12)
+				kit.Numeric(func() string { return fmt.Sprintf(o.Viewers, number(now.Get().Viewers)) }).Style(size(0.7), bold, kept)
 			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(3)).Children(func() {
-			ui.Box(c).Shrink(0).Padding(t.Space(0.5)).Radius(999).Border(t.Space(0.5), t.Danger).Children(func() {
-				avatar(c, User{ID: live.Streamer, Name: live.Streamer}, t.Space(9))
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-				ui.Text(c, live.Title).FontSize(t.Rem(0.9)).Bold().FillWidth().MinWidth(0).SingleLine()
-				kit.Muted(c, live.Streamer).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
+		ui.Box().BaseStyle(across, s.Gap(10), s.Padding(12)).Style(filled).Children(func() {
+			ui.Box().BaseStyle(s.Padding(2)).Style(kept, round, s.BorderWidth(kit.Space(0.5)), s.BorderColor(s.Palette.Danger)).
+				Children(func() { avatar(func() User { return User{ID: streamer(), Name: streamer()} }, 9) })
+			ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+				ui.Text(func() string { return now.Get().Title }).Style(size(0.9), bold, fullLine)
+				kit.Muted(streamer).Style(size(0.75), fullLine)
 			})
 		})
 	})
-	return root
 }

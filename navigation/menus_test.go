@@ -1,19 +1,20 @@
 package navigation
 
 import (
-	"fmt"
+	"slices"
 	"testing"
-	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 var heads = []string{"Intro", "Setup", "Usage", "Notes"}
 
 // body is a tall section with a unique marker text.
-func body(c *ui.Context) func(i int) {
-	return func(i int) { ui.Box(c).Height(260).Children(func() { ui.Text(c, fmt.Sprintf("Body %d", i)) }) }
+func body(title string) {
+	ui.Box().Style(s.Height(260), s.NoShrink(true)).Children(func() { ui.Text("Body of " + title) })
 }
 
 func TestReading(t *testing.T) {
@@ -22,33 +23,33 @@ func TestReading(t *testing.T) {
 		y, max float32
 		want   int
 	}{{0, 1000, 0}, {295, 1000, 1}, {650, 1000, 2}, {1000, 1000, 3}} {
-		if got := reading(tops, &ui.ScrollState{Y: c.y, MaxY: c.max}); got != c.want {
+		if got := reading(tops, c.y, c.max); got != c.want {
 			t.Errorf("reading at %v = %d, want %d", c.y, got, c.want)
 		}
 	}
-	if got := reading([]float32{0, 0, 0}, &ui.ScrollState{}); got != 0 {
+	if got := reading([]float32{0, 0, 0}, 0, 0); got != 0 {
 		t.Errorf("unmeasured reads %d", got)
 	}
 }
 
 func TestTOC(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { TOC(c, "Guide", heads, body(c), TOCOptions{}).Height(300) }, 700, 320)
-	settles(t, tt, "TOC")
-	top := find(t, tt, "Body 0").Y
-	before := baseline()
+	jumps := 0
+	tt := open(t, func() { TOC("Guide", heads, body, TOCOptions{}).Style(s.Height(300)).OnChange(tally(&jumps)) }, 700, 320)
+	uitest.Rests(t, tt, "TOC")
+	top := uitest.Find(t, tt, "Body of Intro").Y
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	settles(t, tt, "jump")
-	if y := find(t, tt, "Body 2").Y; y < top-1 || y > top+40 {
-		t.Errorf("Usage's body at %v, the top at %v", y, top)
+	scrolls(t, tt, "jump")
+	if y := uitest.Find(t, tt, "Body of Usage").Y; y < top-1 || y > top+40 || jumps != 1 {
+		t.Errorf("Usage's body at %v, the top at %v, jumps %d", y, top, jumps)
 	}
-	cues(t, before, sound.Tap)
-	title := find(t, tt, "On this page")
-	r := find(t, tt, "Body 0")
-	tt.Scroll(r.X+20, 150, 0, 5000)
-	settles(t, tt, "to the end")
+	uitest.Cues(t, before, sound.Tap)
+	title := uitest.Find(t, tt, "On this page")
+	tt.Scroll(ui.Point{X: 40, Y: 150}, 0, 5000)
+	uitest.Rests(t, tt, "to the end")
 	img, accent := tt.Image(), ui.LightTheme().Accent
 	lit := -1
 	for y := int(title.Y + title.H); y < 320; y++ {
@@ -57,140 +58,153 @@ func TestTOC(t *testing.T) {
 			break
 		}
 	}
-	last, ok := tt.AccessByRole(ui.RoleButton, heads[len(heads)-1])
-	if b := last.Bounds; !ok || lit < int(b.Y) || lit >= int(b.Y+b.H) {
+	if b := box(t, tt, "Notes"); lit < int(b.Y) || lit >= int(b.Y+b.H) {
 		t.Errorf("at the end the marker is at %d, the last heading at %v to %v", lit, b.Y, b.Y+b.H)
 	}
 }
 
 func TestAnchorNav(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { AnchorNav(c, "Guide", heads, body(c)).Height(300) }, 600, 320)
-	settles(t, tt, "AnchorNav")
-	top := find(t, tt, "Body 0").Y
-	before := baseline()
-	click(t, tt, "Notes")
-	settles(t, tt, "jump")
-	if y := find(t, tt, "Body 3").Y; y > top+120 {
-		t.Errorf("Notes' body at %v, the top at %v", y, top)
+	jumps := 0
+	tt := open(t, func() { AnchorNav("Guide", heads, body).Style(s.Height(300)).OnChange(tally(&jumps)) }, 600, 320)
+	uitest.Rests(t, tt, "AnchorNav")
+	top := uitest.Find(t, tt, "Body of Intro").Y
+	before := uitest.Baseline()
+	tt.ClickAt(middle(box(t, tt, "Notes")))
+	scrolls(t, tt, "jump")
+	if y := uitest.Find(t, tt, "Body of Notes").Y; y > top+120 || jumps != 1 {
+		t.Errorf("Notes' body at %v, the top at %v, jumps %d", y, top, jumps)
 	}
-	cues(t, before, sound.Tap)
+	uitest.Cues(t, before, sound.Tap)
 }
 
-func TestMenus(t *testing.T) {
-	gs := []LinkGroup{{"Product", []string{"Pricing", "Changelog"}}, {"Company", []string{"About", "Careers"}}}
-	picked, open, changed := [2]int{-1, -1}, false, 0
-	tm := ui.NewTester(func(c *ui.Context) {
-		if MegaMenu(c, "Explore", gs, &picked, &open).Changed() {
-			changed++
-		}
-	}, 700, 400)
-	before := baseline()
-	click(t, tm, "Explore")
-	if !open || changed != 1 || !tm.HasText("Company") {
-		t.Fatalf("open %v, changed %d, %q", open, changed, tm.Texts())
-	}
-	tm.Key(0, ui.KeyEscape)
-	tm.Advance(time.Second)
-	if open || changed != 2 {
-		t.Errorf("Escape: open %v, changed %d", open, changed)
-	}
-	click(t, tm, "Explore")
-	click(t, tm, "Careers")
-	tm.Advance(time.Second)
-	if picked != [2]int{1, 1} || open || tm.HasText("Careers") || changed != 4 {
-		t.Errorf("picked %v, open %v, changed %d", picked, open, changed)
-	}
-	cues(t, before, sound.Open, sound.Open, sound.Tap)
+var menuGroups = []LinkGroup{{"product", "Product", []string{"Pricing", "Changelog"}}, {"company", "Company", []string{"About", "Careers"}}}
 
-	picked, changed = [2]int{-1, -1}, 0
-	opened := -1
-	ts := ui.NewTester(func(c *ui.Context) {
-		if MenuStrip(c, "Menu", gs, &picked, &opened).Changed() {
-			changed++
-		}
+func TestMegaMenu(t *testing.T) {
+	var picked, heard [2]string
+	shown, changed := ui.NewSignal(false), 0
+	tt := open(t, func() {
+		MegaMenu("Explore", menuGroups, func(g, l string) { picked = [2]string{g, l} }, shown).OnChange(func() { changed++; heard = picked })
 	}, 700, 400)
-	before = baseline()
-	click(t, ts, "Company")
-	if opened != 1 || changed != 1 {
-		t.Errorf("strip open %d, changed %d", opened, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Explore")
+	if !shown.Peek() || changed != 1 || !tt.HasText("Company") {
+		t.Fatalf("open %v, changed %d, %q", shown.Peek(), changed, tt.Texts())
 	}
-	click(t, ts, "About")
-	ts.Advance(time.Second)
-	if picked != [2]int{1, 0} || opened != -1 || ts.HasText("About") || changed != 2 {
-		t.Errorf("strip picked %v, open %d, changed %d", picked, opened, changed)
+	tt.Key(0, ui.KeyEscape)
+	uitest.Rests(t, tt, "Escape")
+	if shown.Peek() || changed != 2 {
+		t.Errorf("Escape: open %v, changed %d", shown.Peek(), changed)
 	}
-	cues(t, before, sound.Open, sound.Tap)
+	uitest.Click(t, tt, "Explore")
+	uitest.Click(t, tt, "Careers")
+	uitest.Rests(t, tt, "picked")
+	want := [2]string{"company", "Careers"}
+	if picked != want || heard != want || shown.Peek() || tt.HasText("Careers") || changed != 4 {
+		t.Errorf("picked %v, heard %v, open %v, changed %d", picked, heard, shown.Peek(), changed)
+	}
+	uitest.Cues(t, before, sound.Open, sound.Open, sound.Tap)
+	shown.Set(true)
+	tt.Frame()
+	if !tt.HasText("Careers") || changed != 4 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
+	}
+	uitest.Cues(t, before, sound.Open, sound.Open, sound.Tap)
+	panics(t, "navigation: MegaMenu needs a label, groups and a pick", func() { MegaMenu("x", menuGroups, nil, shown) })
+	panics(t, `navigation: MegaMenu "x" needs open`, func() { MegaMenu("x", menuGroups, func(string, string) {}, nil) })
+}
 
-	link, shown, changed := -1, false, 0
-	td := ui.NewTester(func(c *ui.Context) {
-		if NavDropdown(c, "Docs", []string{"Guides", "API"}, &link, &shown).Changed() {
-			changed++
-		}
+func TestMenuStrip(t *testing.T) {
+	var picked [2]string
+	opened, changed := ui.NewSignal(""), 0
+	tt := open(t, func() {
+		MenuStrip("Menu", menuGroups, func(g, l string) { picked = [2]string{g, l} }, opened).OnChange(tally(&changed))
+	}, 700, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Company")
+	if opened.Peek() != "company" || changed != 1 {
+		t.Errorf("open %q, changed %d", opened.Peek(), changed)
+	}
+	uitest.Click(t, tt, "About")
+	uitest.Rests(t, tt, "picked")
+	if picked != [2]string{"company", "About"} || opened.Peek() != "" || tt.HasText("About") || changed != 2 {
+		t.Errorf("picked %v, open %q, changed %d", picked, opened.Peek(), changed)
+	}
+	uitest.Cues(t, before, sound.Open, sound.Tap)
+	opened.Set("product")
+	tt.Frame()
+	if !tt.HasText("Pricing") || changed != 2 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
+	}
+	uitest.Click(t, tt, "Company")
+	if opened.Peek() != "company" || !tt.HasText("About") {
+		t.Errorf("from menu to menu: open %q, %q", opened.Peek(), tt.Texts())
+	}
+	panics(t, `navigation: MenuStrip "x" needs an open menu or -1`, func() { MenuStrip("x", menuGroups, func(string, string) {}, ui.NewSignal("none")) })
+}
+
+func TestNavDropdown(t *testing.T) {
+	link, shown, changed := "", ui.NewSignal(false), 0
+	tt := open(t, func() {
+		NavDropdown("Docs", []string{"Guides", "API"}, func(l string) { link = l }, shown).OnChange(tally(&changed))
 	}, 500, 300)
-	before = baseline()
-	click(t, td, "Docs")
-	click(t, td, "API")
-	if link != 1 || shown || changed != 2 {
-		t.Errorf("dropdown picked %d, open %v, changed %d", link, shown, changed)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Docs")
+	uitest.Click(t, tt, "API")
+	if link != "API" || shown.Peek() || changed != 2 {
+		t.Errorf("picked %q, open %v, changed %d", link, shown.Peek(), changed)
 	}
-	cues(t, before, sound.Open, sound.Tap)
-	panics(t, "bad pick", func() { render(func(c *ui.Context) { p, o := [2]int{0, 5}, false; MegaMenu(c, "x", gs, &p, &o) }) })
-	panics(t, "bad open menu", func() { render(func(c *ui.Context) { p, o := [2]int{-1, -1}, 2; MenuStrip(c, "x", gs, &p, &o) }) })
+	uitest.Cues(t, before, sound.Open, sound.Tap)
 }
+
 func TestCommander(t *testing.T) {
+	var chosen []string
 	commands := []string{"Open file", "Save file", "Save all", "Close tab"}
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) { Commander(c, "Commands", commands, &chosen, CommanderOptions{}) }, 500, 400)
-	before := baseline()
+	tt := open(t, func() {
+		Commander("Commands", commands, func(c string) { chosen = append(chosen, c) }, CommanderOptions{})
+	}, 500, 400)
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Type("save")
-	tt.Frame()
 	if tt.HasText("Open file") || !tt.HasText("Save all") {
 		t.Fatalf("filter %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if chosen != 2 {
-		t.Errorf("chose %d", chosen)
+	tt.Key(0, ui.KeyEnter)
+	if !slices.Equal(chosen, []string{"Save all", "Save all"}) {
+		t.Errorf("chose %q", chosen)
 	}
-	cues(t, before, sound.Select)
+	uitest.Cues(t, before, sound.Select, sound.Select)
 	tt.Command("selectAll")
 	tt.Type("zzz")
-	tt.Frame()
 	if !tt.HasText("No matches") {
 		t.Errorf("empty %q", tt.Texts())
 	}
 }
 
 func TestCommanderParkedPointer(t *testing.T) {
+	chosen := ""
 	commands := []string{"Open file", "Save file", "Save all"}
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) { Commander(c, "Commands", commands, &chosen, CommanderOptions{}) }, 500, 400)
-	r := find(t, tt, "Open file")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
+	tt := open(t, func() { Commander("Commands", commands, func(c string) { chosen = c }, CommanderOptions{}) }, 500, 400)
+	tt.MoveTo(middle(uitest.Find(t, tt, "Open file")))
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if chosen != 1 {
-		t.Errorf("a parked pointer kept the highlight: chose %d", chosen)
+	if chosen != "Save file" {
+		t.Errorf("a parked pointer kept the highlight: chose %q", chosen)
 	}
 }
 
 func TestCommanderOneHighlight(t *testing.T) {
 	commands := []string{"Open file", "Save file", "Save all"}
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) { Commander(c, "Commands", commands, &chosen, CommanderOptions{}) }, 500, 400)
-	settles(t, tt, "Commander")
-	r := find(t, tt, "Save all")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
-	settles(t, tt, "hover")
+	tt := open(t, func() { Commander("Commands", commands, func(string) {}, CommanderOptions{}) }, 500, 400)
+	uitest.Rests(t, tt, "Commander")
+	tt.MoveTo(middle(uitest.Find(t, tt, "Save all")))
+	uitest.Settles(t, tt, "hover")
 	img, bg := tt.Image(), ui.LightTheme().Background
 	var lit []string
 	for _, cmd := range commands {
-		r := find(t, tt, cmd)
+		r := box(t, tt, cmd)
 		if p := img.RGBAAt(int(r.X)+3, int(r.Y+r.H/2)); p.R != bg.R || p.G != bg.G || p.B != bg.B {
 			lit = append(lit, cmd)
 		}

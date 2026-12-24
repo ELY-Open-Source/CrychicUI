@@ -4,12 +4,13 @@ package dashboard
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strings"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,147 +26,69 @@ func def(s *string, d string) {
 	}
 }
 
-func unit(v bool) float32 {
-	if v {
-		return 1
-	}
-	return 0
-}
-
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-func progress(c *ui.Context, value float64, color ui.Color) ui.Element {
-	if value < 0 || value > 1 || !finite(value) {
-		panic("dashboard: progress must be in [0,1]")
+// always is a value that never changes.
+func always[T any](v T) func() T { return func() T { return v } }
+
+// optional reads an option; nil is the zero value.
+func optional[T any](read func() T) func() T {
+	if read == nil {
+		var zero T
+		return always(zero)
 	}
-	t := c.Theme()
-	bar := ui.Box(c).FillWidth().Height(t.Space(1.5)).Radius(999).Clip().Background(t.SurfaceHover)
-	w := bar.AnimateTo("progress", float32(value), ui.Smooth)
-	tint := bar.AnimateColor("ink", color, ui.Snappy)
-	bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-		if w > 0 {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*w), H: r.H}, tint, 999)
-		}
-	}))
-	return bar
+	return read
 }
 
-// series draws an animated line over a soft area.
-func series(c *ui.Context, who string, points []Point, ink ui.Color) ui.Element {
-	if len(points) < 2 {
-		panic(fmt.Sprintf("dashboard: %s needs two points", who))
+// text reads any text value; nil is empty.
+func text[V ui.StringValue](v V) func() string {
+	if kit.IsNil(v) {
+		return always("")
 	}
-	lo, hi := points[0].Value, points[0].Value
-	for _, point := range points {
-		if !finite(point.Value) {
-			panic(fmt.Sprintf("dashboard: %s value at %q must be finite", who, point.Label))
-		}
-		lo, hi = min(lo, point.Value), max(hi, point.Value)
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
 	}
-	span := hi - lo
-	if !finite(span) {
-		panic(fmt.Sprintf("dashboard: %s range overflows", who))
+	return always(reflect.ValueOf(v).String())
+}
+
+// num reads any number; nil is NaN, outside every range.
+func num[V ui.FloatValue](v V) func() float64 {
+	if kit.IsNil(v) {
+		return math.NaN
 	}
-	t := c.Theme()
-	box := ui.Box(c).FillWidth().Height(t.Space(16))
-	draw := box.Keyframes("crychic.draw", []ui.Keyframe{{Value: 0}, {At: 800 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-	ys := make([]float32, len(points))
-	for i, point := range points {
-		y := float32(0.5)
-		if span > 0 {
-			y = float32((point.Value - lo) / span)
-		}
-		ys[i] = box.AnimateTo(fmt.Sprint("y", i), y, ui.Smooth)
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
 	}
-	tint := box.AnimateColor("ink", ink, ui.Snappy)
-	box.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-		pad := t.Space(1)
-		at := func(i int) (float32, float32) {
-			return r.X + pad + (r.W-2*pad)*float32(i)/float32(len(ys)-1), r.Y + pad + (r.H-2*pad)*(1-ys[i])
-		}
-		var line, area ui.Path
-		x0, _ := at(0)
-		xn, yn := at(len(ys) - 1)
-		area.MoveTo(x0, r.Y+r.H)
-		for i := range ys {
-			x, y := at(i)
-			if i == 0 {
-				line.MoveTo(x, y)
-			} else {
-				line.LineTo(x, y)
-			}
-			area.LineTo(x, y)
-		}
-		area.LineTo(xn, r.Y+r.H).Close()
-		p.FillPath(&area, tint.Alpha(0.12*draw))
-		p.StrokePath(line.Trim(0, draw), t.Space(0.5), tint)
-		if draw >= 1 {
-			d := t.Space(2)
-			p.Fill(ui.Rect{X: xn - d/2, Y: yn - d/2, W: d, H: d}, tint, 999)
-		}
-	}))
-	return box
-}
-
-// statusInk colors a health state.
-func statusInk(t *ui.Theme, s Status) ui.Color {
-	return [...]ui.Color{t.Success, t.Warning, t.Danger}[s]
-}
-
-// statusGlyph is a health state's icon.
-func statusGlyph(s Status) string {
-	return [...]string{"circle-check", "triangle-alert", "circle-x"}[s]
-}
-
-// deltaChip tints a signed change by its leading sign.
-func deltaChip(c *ui.Context, text string) ui.Element {
-	t := c.Theme()
-	ink, glyph := t.TextMuted, "minus"
-	switch {
-	case strings.HasPrefix(text, "+"):
-		ink, glyph = t.Success, "trending-up"
-	case falling(text):
-		ink, glyph = t.Danger, "trending-down"
+	r := reflect.ValueOf(v)
+	if r.CanInt() {
+		return always(float64(r.Int()))
 	}
-	return tone(c, text, ink, glyph)
+	return always(r.Float())
 }
 
-// tone is a tinted pill with an icon and number.
-func tone(c *ui.Context, text string, ink ui.Color, glyph string) ui.Element {
-	t := c.Theme()
-	pill := ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(2)).Radius(999)
-	pill.Background(pill.AnimateColor("bg", ink.Alpha(0.12), ui.Snappy)).TextColor(pill.AnimateColor("ink", ink, ui.Snappy))
-	return pill.Children(func() {
-		ui.Icon(c, icon.Must(glyph)).Size(12, 12).ContentTransition(ui.ContentTransition{})
-		kit.Numeric(c, text).FontSize(t.Rem(0.75)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
-	})
+// whole reads a count, exact for ints; none is -1.
+func whole[V ui.FloatValue](v V) func() int {
+	if r := reflect.ValueOf(v); r.CanInt() {
+		return always(int(r.Int()))
+	}
+	read := num(v)
+	return func() int {
+		n := math.Floor(read())
+		if !(n >= 0 && n < math.MaxInt) {
+			return -1
+		}
+		return int(n)
+	}
 }
 
-// falling reports a change written with a minus sign.
-func falling(text string) bool { return strings.HasPrefix(text, "-") || strings.HasPrefix(text, "−") }
-
-// palette is the i-th category color from the theme.
-func palette(t *ui.Theme, i int) ui.Color {
-	inks := [...]ui.Color{t.Accent, t.Success, t.Warning, t.Danger, t.Accent.Mix(t.Success, 0.5), t.Warning.Mix(t.Danger, 0.5)}
-	return inks[(i%len(inks)+len(inks))%len(inks)]
-}
-
-// number formats an int or float with the locale's grouping.
-func number(c *ui.Context, v any) string {
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), v, i18n.NumberOptions{Integer: true})
-}
-
-// moneyText writes an amount as typography.Money shows it.
-func moneyText(c *ui.Context, v float64, currency string) string {
-	return currency + " " + i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), v, i18n.NumberOptions{MinFractionDigits: 2, MaxFractionDigits: 2})
-}
-
-// tile is a rounded square holding a tinted icon.
-func tile(c *ui.Context, glyph string, ink ui.Color) ui.Element {
-	t := c.Theme()
-	return ui.Box(c).Size(t.Space(9), t.Space(9)).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).
-		TextColor(ink).Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16) })
-}
+// items reads any list value; nil is an empty list.
+func items[T any, V ui.ListValue[T]](list V) func() []T { return optional(kit.List[T](list)) }
 
 // unique panics unless names are set and distinct.
 func unique(component string, names []string) {
@@ -178,8 +101,131 @@ func unique(component string, names []string) {
 	}
 }
 
-// card is the shared widget surface that arrives once.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return kit.Arrive(kit.Card(c).FillWidth().Role(ui.RoleGroup), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+func column[T any](list []T, of func(T) string) []string {
+	out := make([]string, len(list))
+	for i, it := range list {
+		out[i] = of(it)
+	}
+	return out
+}
+
+// rows is a checked list whose rows go by ID.
+type rows[T any] struct {
+	all *ui.Memo[[]T]
+	id  func(T) string
+}
+
+// listed checks read's list whenever it changes; name labels twins.
+func listed[T any](read func() []T, id func(T) string, name string, check func([]T)) rows[T] {
+	return rows[T]{ui.NewMemoFunc(func() []T {
+		list := read()
+		check(list)
+		kit.Unique(list, id, name)
+		return list
+	}, nil), id}
+}
+
+// at is the place of an ID, or -1.
+func (r rows[T]) at(id string) int {
+	return slices.IndexFunc(r.all.Get(), func(it T) bool { return r.id(it) == id })
+}
+
+func (r rows[T]) empty() bool { return len(r.all.Get()) == 0 }
+
+func (r rows[T]) last() int { return len(r.all.Get()) - 1 }
+
+// each keeps a row per ID; both funcs follow it.
+func (r rows[T]) each(row func(id string, item func() T, place func() int)) {
+	ui.For(func() []string { return column(r.all.Get(), r.id) }, func(id string) string { return id }, func(id string) {
+		// A row on its way out keeps what it showed.
+		type spot struct {
+			item  T
+			place int
+		}
+		var last spot
+		now := ui.NewMemoFunc(func() spot {
+			if i := r.at(id); i >= 0 {
+				last = spot{r.all.Get()[i], i}
+			}
+			return last
+		}, nil)
+		row(id, func() T { return now.Get().item }, func() int { return now.Get().place })
+	})
+}
+
+// places makes a row for each place below n.
+func places(n func() int, row func(i int)) {
+	ui.For(func() []int {
+		all := make([]int, n())
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	}, func(i int) int { return i }, row)
+}
+
+// numbers returns what groups a number for the locale.
+func numbers() func(v any) string {
+	c := ui.Current()
+	return func(v any) string {
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), v, i18n.NumberOptions{Integer: true})
+	}
+}
+
+// moneyText returns what writes an amount as typography.Money does.
+func moneyText(currency string) func(v float64) string {
+	c := ui.Current()
+	return func(v float64) string {
+		return currency + " " + i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), v,
+			i18n.NumberOptions{MinFractionDigits: 2, MaxFractionDigits: 2})
+	}
+}
+
+// percent writes a share of one, without decimals.
+func percent(share float64) string { return fmt.Sprintf("%.0f%%", 100*share) }
+
+// falling reports a change written with a minus sign.
+func falling(text string) bool { return strings.HasPrefix(text, "-") || strings.HasPrefix(text, "−") }
+
+// mixed resolves the theme's from and to, k toward to.
+func mixed(t *ui.Theme, from, to s.Color, k float32) s.Color {
+	return t.Resolve(from).Mix(t.Resolve(to), k)
+}
+
+// palette is the i-th category color of the theme.
+func palette(t *ui.Theme, i int) s.Color {
+	inks := [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+	switch i %= len(inks) + 2; i {
+	case 4:
+		return mixed(t, s.Palette.Accent, s.Palette.Success, 0.5)
+	case 5:
+		return mixed(t, s.Palette.Warning, s.Palette.Danger, 0.5)
+	}
+	return inks[i]
+}
+
+// paletteOf follows the category color of a place.
+func paletteOf(place func() int) func() s.Color {
+	c := ui.Current()
+	return func() s.Color { return palette(c.Theme(), place()) }
+}
+
+// either follows on with one of two values.
+func either[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
+		}
+		return no
+	}
+}
+
+// statusInk colors a health state.
+func statusInk(state Status) s.Color {
+	return [...]s.Color{s.Palette.Success, s.Palette.Warning, s.Palette.Danger}[state]
+}
+
+// statusGlyph is a health state's icon.
+func statusGlyph(state Status) string {
+	return [...]string{"circle-check", "triangle-alert", "circle-x"}[state]
 }

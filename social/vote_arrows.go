@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,47 +13,55 @@ import (
 type VoteArrowsOptions struct{ Up, Down string }
 
 // VoteArrows changes scores; cue Tick.
-func VoteArrows(c *ui.Context, score, vote *int, o VoteArrowsOptions) ui.Element {
-	if score == nil || vote == nil || *vote < -1 || *vote > 1 {
-		panic("social: VoteArrows needs score and valid vote")
+func VoteArrows(score, vote *ui.Signal[int], o VoteArrowsOptions) ui.Element {
+	const bad = "social: VoteArrows needs score and valid vote"
+	if score == nil {
+		panic(bad)
 	}
+	ballot(vote, bad)
+	return arrows(score.Get, score.Set, vote, o)
+}
+
+// arrows votes on a score held anywhere.
+func arrows(score func() int, set func(int), vote *ui.Signal[int], o VoteArrowsOptions) ui.Element {
 	def(&o.Up, "Upvote")
 	def(&o.Down, "Downvote")
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(0.5)).AlignItems(ui.Center).AlignSelf(ui.Start).Padding(t.Space(1)).Radius(999).Shrink(0).Role(ui.RoleGroup)
-	root.Background(root.AnimateColor("bg", t.Surface.Mix(t.Accent.Alpha(0.1), unit(*vote == 1)).Mix(t.Danger.Alpha(0.1), unit(*vote == -1)), ui.Snappy))
-	arrow := func(delta int, label, mark string, ink ui.Color) {
-		next := delta
-		if *vote == delta {
-			next = 0
-		}
-		value, ok := votedScore(*score, *vote, next)
-		on := *vote == delta
-		c.Key(delta)
-		b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(8), t.Space(8)).Radius(999).Checked(on).Disabled(!ok))
-		b.Background(b.AnimateColor("bg", ink.Alpha(0).Mix(ink.Alpha(0.14), unit(b.Hovered())), ui.Snappy))
-		b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(ink, max(unit(on), unit(b.Hovered())*0.7)), ui.Snappy))
-		b.Children(func() {
-			c.Key(on)
-			icon := glyph(c, mark, 20)
-			if on {
-				kit.Arrive(icon, ui.Pose{Y: float32(delta) * t.Space(2), Scale: 1.3}, 0)
+	number, up, down := numbers(), is(vote, 1), is(vote, -1)
+	root := ui.Column().BaseStyle(s.Gap(2), s.Align(s.Center), s.Padding(4)).Style(kept, round, s.AlignSelf(s.Start), recolor).Role(ui.RoleGroup)
+	root.Style(s.Background(s.Palette.Surface), s.When(up, s.Background(s.Palette.Accent.Alpha(0.1))), s.When(down, s.Background(s.Palette.Danger.Alpha(0.1))))
+	arrow := func(delta int, label, mark string, ink s.Color) {
+		on := is(vote, delta)
+		// cast is the score and vote a press leads to.
+		cast := func() (value, next int, ok bool) {
+			if next = delta; on() {
+				next = 0
 			}
-		})
-		if b.Clicked() && ok {
-			*score, *vote = value, next
-			root.SetChanged()
-			sound.Play(sound.Tick)
-			kit.Log("VoteArrows", "voted", "vote", next, "score", value)
+			value, ok = votedScore(score(), vote.Get(), next)
+			return value, next, ok
 		}
+		near := warm(on, ink)
+		b := ui.ButtonBase().BaseStyle(centered, s.Size(32)).Label(label).Checked(on).Disabled(func() bool {
+			_, _, ok := cast()
+			return !ok
+		})
+		kit.Press(b.Style(kept, round, s.Background(ink.Alpha(0)), s.TextColor(hue(on, ink, s.Palette.TextMuted)),
+			over(func() s.Attr { return s.Of(s.Background(ink.Alpha(0.14)), s.TextColor(near())) }))).Children(func() {
+			ui.Show(on, func() { kit.Arrive(glyph(mark, 20), kit.From{Y: float32(delta) * spaces(2), Scale: 1.3}, 0) }, func() { glyph(mark, 20) })
+		})
+		kit.OnClick(b, sound.Tick, func() {
+			value, next, _ := cast()
+			set(value)
+			vote.Set(next)
+			kit.Log("VoteArrows", "voted", "vote", next, "score", value)
+			root.SetChanged()
+		})
 	}
-	root.Children(func() {
-		arrow(1, o.Up, "arrow-big-up", t.Accent)
-		count := kit.Numeric(c, number(c, *score)).FontSize(t.Rem(0.9)).Bold().Shrink(0)
-		count.TextColor(count.AnimateColor("ink", t.Text.Mix(t.Accent, unit(*vote == 1)).Mix(t.Danger, unit(*vote == -1)), ui.Snappy))
-		arrow(-1, o.Down, "arrow-big-down", t.Danger)
+	return root.Children(func() {
+		arrow(1, o.Up, "arrow-big-up", s.Palette.Accent)
+		kit.Numeric(func() string { return number(score()) }).Style(size(0.9), bold, kept, recolor, s.TextColor(s.Palette.Text),
+			s.When(up, accented), s.When(down, s.TextColor(s.Palette.Danger)))
+		arrow(-1, o.Down, "arrow-big-down", s.Palette.Danger)
 	})
-	return root
 }
 
 func votedScore(score, current, next int) (int, bool) {

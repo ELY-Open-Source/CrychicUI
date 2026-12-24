@@ -3,10 +3,11 @@ package mail
 
 import (
 	"fmt"
+	"slices"
+	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,6 +41,25 @@ func unit(v bool) float32 {
 	return 0
 }
 
+// pick follows on with one of two values.
+func pick[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
+		}
+		return no
+	}
+}
+
+func always[T any](v T) func() T { return func() T { return v } }
+
+// need panics for a nil func, signal or memo.
+func need(v any, component, what string) {
+	if kit.IsNil(v) {
+		panic("mail: " + component + " requires non-nil " + what)
+	}
+}
+
 func validMail(component string, m Mail) {
 	if m.ID == "" || m.Sender == "" || m.Subject == "" || m.Time == "" {
 		panic(fmt.Sprintf("mail: %s message %q needs id, sender, subject, and time", component, m.ID))
@@ -63,93 +83,135 @@ func unique(component string, names []string) {
 	}
 }
 
-// card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return kit.Arrive(kit.Card(c).FillWidth().Role(ui.RoleGroup), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+func column[T any](list []T, of func(T) string) []string {
+	out := make([]string, len(list))
+	for i, it := range list {
+		out[i] = of(it)
+	}
+	return out
 }
 
-// glyph is a small icon in the current text color.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+func mailID(m Mail) string               { return m.ID }
+func participantID(p Participant) string { return p.ID }
+func same(id string) string              { return id }
+
+// rows is a checked list whose rows go by ID.
+type rows[T comparable] struct {
+	all *ui.Memo[[]T]
+	id  func(T) string
 }
 
-// tile is a tinted rounded icon square.
-func tile(c *ui.Context, name string, ink ui.Color) ui.Element {
-	t := c.Theme()
-	return ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).
-		TextColor(ink).Children(func() { glyph(c, name, 16) })
+// listed checks read's list whenever it changes.
+func listed[T comparable](read func() []T, id func(T) string, check func([]T)) rows[T] {
+	return rows[T]{ui.NewMemoFunc(func() []T {
+		list := read()
+		check(list)
+		return list
+	}, nil), id}
 }
 
-// avatar is a person's circle, units theme spaces wide.
-func avatar(c *ui.Context, name string, units float32) ui.Element {
-	t := c.Theme()
-	return display.Avatar(c, name, nil).Size(t.Space(units), t.Space(units)).FontSize(t.Rem(units * 0.08)).Shrink(0).AlignSelf(ui.Center)
+func (r rows[T]) empty() bool { return len(r.all.Get()) == 0 }
+
+func (r rows[T]) count() string { return fmt.Sprint(len(r.all.Get())) }
+
+// last reports whether id ends the list.
+func (r rows[T]) last(id string) bool {
+	all := r.all.Get()
+	return len(all) > 0 && r.id(all[len(all)-1]) == id
 }
 
-// rowInk is a row's animated hover and selected tint.
-func rowInk(t *ui.Theme, e ui.Element, on bool) ui.Element {
-	return e.Background(e.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(e.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
+// index is where id is now, for handlers.
+func (r rows[T]) index(id string) int {
+	return slices.IndexFunc(r.all.Peek(), func(it T) bool { return r.id(it) == id })
 }
 
-// row is a full-width pressable list row.
-func row(c *ui.Context, label string, on bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(2), t.Space(2.5)).
-		Radius(t.Radius).Checked(on))
-	return rowInk(t, b, on)
-}
-
-// toggle is a labeled switch with a sliding knob.
-func toggle(c *ui.Context, label string, on bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(9), t.Space(5)).Shrink(0).Radius(999).Checked(on))
-	return track(c, b, on, b.Hovered())
-}
-
-// track paints e as a switch with a sliding knob.
-func track(c *ui.Context, e ui.Element, on, hover bool) ui.Element {
-	t := c.Theme()
-	e.Background(e.AnimateColor("track", t.SurfaceHover.Mix(t.Border, 0.6*unit(hover)).Mix(t.Accent, unit(on)), ui.Snappy))
-	x := e.AnimateTo("knob", unit(on), ui.Snappy)
-	pad := t.Space(0.5)
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		d := r.H - 2*pad
-		p.Fill(ui.Rect{X: r.X + pad + x*(r.W-r.H), Y: r.Y + pad, W: d, H: d}, t.Background, d/2)
-	})
-}
-
-// roundAction is a round icon button captioned below.
-func roundAction(c *ui.Context, label, mark string, bg, ink ui.Color) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Column().AlignItems(ui.Center).Gap(t.Space(1.5)).Shrink(0))
-	hover := unit(b.Hovered())
-	return b.Children(func() {
-		circle := ui.Box(c).Size(t.Space(12), t.Space(12)).Center().Radius(999).TextColor(ink)
-		circle.Background(circle.AnimateColor("bg", bg.Mix(t.Text, 0.1*hover), ui.Snappy)).Children(func() {
-			c.Key(mark)
-			kit.Arrive(glyph(c, mark, 18), ui.Pose{Scale: 0.6, Fade: 1}, 0)
-		})
-		ui.Text(c, label).FontSize(t.Rem(0.72)).Shrink(0)
-	})
-}
-
-// timeChoice is a row offering one time.
-func timeChoice(c *ui.Context, label, mark, when string, on, off bool) ui.Element {
-	t := c.Theme()
-	b := row(c, label, on).Disabled(off)
-	b.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			glyph(c, mark, 16).TextColor(t.Accent)
-			ui.Text(c, label).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-			kit.Muted(c, when).FontSize(t.Rem(0.75)).Shrink(0)
-			c.Key(on)
-			if on {
-				kit.Arrive(glyph(c, "check", 14).TextColor(t.Accent), ui.Pose{Scale: 0.5, Fade: 1}, 0)
+// follow reads the item with an ID, even once gone.
+func (r rows[T]) follow(id string) func() T {
+	var last T
+	return ui.NewMemo(func() T {
+		for _, it := range r.all.Get() {
+			if r.id(it) == id {
+				last = it
 			}
-		})
+		}
+		return last
+	}).Get
+}
+
+// each keeps a row per ID; item follows the list.
+func (r rows[T]) each(row func(id string, item func() T)) {
+	ui.For(func() []string { return column(r.all.Get(), r.id) }, same, func(id string) { row(id, r.follow(id)) })
+}
+
+// part edits one field of whole; save writes it back.
+func part[T, V comparable](whole *ui.Signal[T], at func(*T) *V) (own *ui.Signal[V], save func(tell func())) {
+	read := func(v T) V { return *at(&v) }
+	own = ui.NewSignal(read(whole.Peek()))
+	ui.Watch(func() V { return read(whole.Get()) }, func(v, _ V) { own.Set(v) })
+	return own, func(tell func()) {
+		v := whole.Peek()
+		*at(&v) = own.Peek()
+		whole.Set(v)
+		tell()
+		// The caller may have refused the edit.
+		own.Set(read(whole.Peek()))
+	}
+}
+
+// choose selects id as root's user edit; cue Select.
+func choose(root ui.Element, selected *ui.Signal[string], id string, log func()) func() {
+	return func() {
+		if selected.Peek() == id {
+			return
+		}
+		selected.Set(id)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		log()
+	}
+}
+
+// spin runs 0 to 1 each period; zero rests.
+func spin(period func() time.Duration, ease ui.Easing) *ui.Animated {
+	turn := ui.NewAnimated(0, ui.Animation{})
+	ui.Watch(period, func(d, _ time.Duration) {
+		if d == 0 {
+			turn.Jump(0)
+			return
+		}
+		turn.Play([]ui.Keyframe{{}, {At: d, Value: 1, Ease: ease}}, ui.KeyframeOptions{Repeat: ui.RepeatForever})
 	})
-	return b
+	return turn
+}
+
+// repaint paints e again as what get reads changes.
+func repaint[T any](e ui.Element, get func() T) {
+	ui.Effect(func() {
+		get()
+		e.Repaint()
+	})
+}
+
+// hourly is the time, read again each local hour.
+func hourly() *ui.Signal[time.Time] {
+	c := ui.Current()
+	now, stop := ui.NewSignal(c.Now()), func() {}
+	var arm func()
+	arm = func() {
+		at := now.Peek()
+		stop = c.After(time.Hour-intoHour(at), func() {
+			now.Set(c.Now())
+			arm()
+		})
+	}
+	arm()
+	ui.OnCleanup(func() { stop() })
+	return now
+}
+
+// intoHour is how far t is past its local hour.
+func intoHour(t time.Time) time.Duration {
+	return time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second + time.Duration(t.Nanosecond())
 }
 
 func bytes(n int64) string {

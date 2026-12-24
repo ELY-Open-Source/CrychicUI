@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,63 +18,70 @@ type PaginationOptions struct {
 	Prev, Next, Page string
 }
 
-// Pagination lists pages with gaps; the current pops.
-func Pagination(c *ui.Context, label string, page *int, pages int, o PaginationOptions) ui.Element {
-	if label == "" || page == nil || pages < 1 || *page < 1 || *page > pages {
-		panic(fmt.Sprintf("navigation: Pagination %q needs a page from 1 to %d", label, pages))
+var (
+	pageBase = s.Of(center, s.Size(36, 36))
+	pageLook = s.Of(clear, s.TextColor(s.Palette.Text), s.Hover(lit),
+		s.Checked(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+	gapBase = s.Of(s.Width(24), s.TextAlign(s.Center), s.NoShrink(true))
+)
+
+// paged checks a label and a page within pages.
+func paged(component, label string, page *ui.Signal[int], pages int) {
+	bad := fmt.Sprintf("navigation: %s %q needs a page from 1 to %d", component, label, pages)
+	if label == "" || page == nil || pages < 1 {
+		panic(bad)
 	}
+	needs(func() bool { return page.Get() >= 1 && page.Get() <= pages }, bad)
+}
+
+// Pagination lists pages with gaps; the current pops.
+func Pagination(label string, page *ui.Signal[int], pages int, o PaginationOptions) ui.Element {
+	paged("Pagination", label, page, pages)
 	def(&o.Prev, "Previous")
 	def(&o.Next, "Next")
 	def(&o.Page, "Page %d")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(1)).FocusGroup(ui.Horizontal).Label(label)
-	shown := *page
+	root := ui.Row().BaseStyle(across, s.Gap(4)).Style(start).FocusGroup(ui.Horizontal).Label(label)
 	to := func(p int) {
-		*page = p
+		if p == page.Peek() {
+			return
+		}
+		page.Set(p)
 		root.SetChanged()
 		sound.Play(sound.Tick)
 		kit.Log("Pagination", "paged", "page", p)
 	}
 	return root.Children(func() {
-		if pageButton(c, o.Prev, "chevron-left", false, shown == 1).Clicked() {
-			to(shown - 1)
-		}
-		for n, p := range slots(shown, pages) {
-			if p == 0 {
-				c.Key(-n)
-				ui.Text(c, "…").TextColor(t.TextMuted).Width(t.Space(6)).TextAlign(ui.Center)
-				continue
+		pageArrow(o.Prev, "chevron-left", func() bool { return page.Get() == 1 }, func() { to(page.Peek() - 1) })
+		// A gap's key is its place, below zero.
+		ui.For(func() []int {
+			out := slots(page.Get(), pages)
+			for n, p := range out {
+				if p == 0 {
+					out[n] = -n
+				}
 			}
-			c.Key(p)
-			b := pageButton(c, fmt.Sprintf(o.Page, p), "", p == shown, false).Checked(p == shown)
-			pop(b, p == shown)
-			b.Children(func() { kit.Numeric(c, strconv.Itoa(p)) })
-			if b.Clicked() && p != shown {
-				to(p)
+			return out
+		}, func(p int) int { return p }, func(p int) {
+			if p < 0 {
+				ui.Text("…").BaseStyle(gapBase).Style(muted)
+				return
 			}
-		}
-		if pageButton(c, o.Next, "chevron-right", false, shown == pages).Clicked() {
-			to(shown + 1)
-		}
+			on := func() bool { return page.Get() == p }
+			pageButton(fmt.Sprintf(o.Page, p)).Checked(on).Style(popping(on)).OnClick(func() { to(p) }).
+				Children(func() { kit.Numeric(strconv.Itoa(p)) })
+		})
+		pageArrow(o.Next, "chevron-right", func() bool { return page.Get() == pages }, func() { to(page.Peek() + 1) })
 	})
 }
 
 // pageButton is a square page or arrow button.
-func pageButton(c *ui.Context, name, glyph string, on, off bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(name).Size(t.Space(9), t.Space(9)).Shrink(0).Center().Radius(t.Radius)).Disabled(off)
-	bg, fg := t.SurfaceHover.Alpha(0), t.Text
-	switch {
-	case on:
-		bg, fg = t.Accent, t.AccentText
-	case b.Hovered():
-		bg = t.SurfaceHover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(b.AnimateColor("fg", fg, ui.Snappy))
-	if glyph != "" {
-		b.Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16) })
-	}
-	return b
+func pageButton(name string) ui.Element {
+	return kit.Press(ui.ButtonBase().Label(name).BaseStyle(pageBase).Style(pageLook, s.Radius(kit.Radius(1))))
+}
+
+// pageArrow is a pageButton stepping one page.
+func pageArrow(name, face string, off func() bool, onClick func()) {
+	pageButton(name).Disabled(off).OnClick(onClick).Children(func() { glyph(face) })
 }
 
 // slots lists pages around page; 0 is a gap.
@@ -106,18 +113,15 @@ func slots(page, pages int) []int {
 	return out
 }
 
-// pop springs e from small whenever on turns true.
-func pop(e ui.Element, on bool) {
-	run := ui.Local(e, "run", func() uint64 { return 0 })
-	was := ui.Local(e, "was", func() bool { return on })
-	if on && !*was {
-		*run++
-	}
-	*was = on
-	if *run == 0 {
-		return
-	}
-	k := e.Keyframes("crychic.pop", []ui.Keyframe{{Value: 1}, {At: time.Millisecond, Value: 0.8},
-		{At: 260 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}, ui.KeyframeOptions{Run: *run})
-	e.Scale(k, k)
+// popping springs from small whenever on turns true.
+func popping(on func() bool) s.Attr {
+	k, born := ui.NewAnimated(1, ui.Animation{}), true
+	ui.Watch(on, func(now, _ bool) {
+		if now && !born {
+			k.Jump(0.8)
+			k.Play([]ui.Keyframe{{Value: 0.8}, {At: 260 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+		}
+		born = false
+	})
+	return ui.LivePose(ui.AnimatedPose{Scale: k})
 }

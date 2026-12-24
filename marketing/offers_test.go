@@ -2,260 +2,230 @@ package marketing
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/display"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func testPlans() []Plan {
-	return []Plan{{Name: "Starter", Features: []string{"1 kiln"}}, {Name: "Studio", Monthly: 24, Yearly: 19, Highlight: true, Badge: "Popular"},
-		{Name: "Collective", Monthly: 59, Yearly: 47}}
+	return []Plan{{ID: "starter", Name: "Starter", Features: []string{"1 kiln"}},
+		{ID: "studio", Name: "Studio", Monthly: 24, Yearly: 19, Highlight: true, Badge: "Popular"},
+		{ID: "coll", Name: "Collective", Monthly: 59, Yearly: 47}}
 }
 
 func TestPricingTablePick(t *testing.T) {
-	plans, picked := testPlans(), "Starter"
-	yearly := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { PricingTable(c, plans, &picked, PricingTableOptions{Yearly: yearly}) }), 620, 600)
-	settles(t, tt)
-	if !exact(tt, "Free") || !exact(tt, "$24") || !exact(tt, "Current plan") {
-		t.Errorf("prices: %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "Choose Studio")
-	cues(t, before, sound.Tap)
-	if picked != "Studio" {
-		t.Errorf("picked %q", picked)
-	}
-	yearly = true
-	tt.Frame()
-	settles(t, tt)
-	if !exact(tt, "$19") {
-		t.Errorf("yearly: %q", tt.Texts())
-	}
-	swapUnderPress(t, tt, "Choose Collective", func() { plans[0], plans[2] = plans[2], plans[0] })
-	if picked != "Studio" {
-		t.Errorf("a reorder under the press picked %q", picked)
-	}
-	panics(t, "picked name among them", func(c *ui.Context) { p := "Gold"; PricingTable(c, testPlans(), &p, PricingTableOptions{}) })
-	panics(t, "prices of 0 to 1e9", func(c *ui.Context) {
-		p := ""
-		PricingTable(c, []Plan{{Name: "A", Monthly: -1}}, &p, PricingTableOptions{})
+	plans, picked, yearly := lists(testPlans()...), sig("starter"), sig(false)
+	tt := open(t, func() { PricingTable(plans, picked, PricingTableOptions{Yearly: yearly.Get}) }, 620, 600)
+	shows(t, tt, "Free", "$24", "Current plan")
+	clicked(t, tt, "Choose Studio", sound.Tap)
+	holds(t, "picked", picked, "studio")
+	yearly.Set(true)
+	settled(tt)
+	shows(t, tt, "$19")
+	swapUnderPress(t, tt, "Choose Collective", func() {
+		all := testPlans()
+		all[0], all[2] = all[2], all[0]
+		plans.Set(all)
 	})
+	holds(t, "picked by a reorder under the press", picked, "studio")
+	refuses(t, "marketing: PricingTable needs plans and a picked name among them",
+		func() { PricingTable(testPlans(), sig("gold"), PricingTableOptions{}) })
+	refuses(t, `marketing: PricingTable plan "A" needs a name and prices of 0 to 1e9`,
+		func() { PricingTable([]Plan{{ID: "a", Name: "A", Monthly: -1}}, sig(""), PricingTableOptions{}) })
 }
 
 func TestPricingCardCurrent(t *testing.T) {
-	current := true
-	tt := ui.NewTester(padded(func(c *ui.Context) { PricingCard(c, testPlans()[1], PricingCardOptions{Current: current}) }), 360, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Current plan")
-	cues(t, before)
-	current = false
+	current, chosen := sig(true), 0
+	tt := open(t, func() { PricingCard(testPlans()[1], func() { chosen++ }, PricingCardOptions{Current: current.Get}) }, 360, 500)
+	clicked(t, tt, "Current plan")
+	current.Set(false)
 	tt.Frame()
-	before = baseline()
-	click(t, tt, "Choose Studio")
-	cues(t, before, sound.Tap)
-	if !exact(tt, "Popular") || !exact(tt, "Get started") {
-		t.Errorf("card: %q", tt.Texts())
+	clicked(t, tt, "Choose Studio", sound.Tap)
+	if chosen != 1 {
+		t.Errorf("chosen %d times", chosen)
 	}
+	shows(t, tt, "Popular", "Get started")
 }
 
 func TestBillingSwitchRolls(t *testing.T) {
-	yearly := false
-	monthly, perYear := 24.0, 228.0
-	tt := ui.NewTester(padded(func(c *ui.Context) { BillingSwitch(c, monthly, perYear, &yearly, BillingSwitchOptions{}) }), 420, 300)
-	settles(t, tt)
-	if !exact(tt, "Save 20%") || !exact(tt, "$24") {
-		t.Errorf("monthly: %q", tt.Texts())
-	}
-	before := baseline()
-	click(t, tt, "Yearly")
-	cues(t, before, sound.Toggle)
-	settles(t, tt)
-	if !yearly || !exact(tt, "$19") || !exact(tt, "$228 billed yearly") {
-		t.Errorf("yearly: %v %q", yearly, tt.Texts())
-	}
-	before = baseline()
-	click(t, tt, "Yearly")
-	cues(t, before)
-	perYear = 300
+	yearly, perYear := sig(false), sig(228.0)
+	tt := open(t, func() { BillingSwitch(24.0, perYear, yearly, BillingSwitchOptions{}) }, 420, 300)
+	shows(t, tt, "Save 20%", "$24")
+	clicked(t, tt, "Yearly", sound.Toggle)
+	settled(tt)
+	holds(t, "yearly", yearly, true)
+	shows(t, tt, "$19", "$228 billed yearly")
+	clicked(t, tt, "Yearly")
+	perYear.Set(300)
 	tt.Frame()
-	if exact(tt, "Save 20%") || slices.ContainsFunc(tt.Texts(), func(s string) bool { return len(s) > 4 && s[:4] == "Save" }) {
+	if slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "Save") }) {
 		t.Errorf("a dearer year shows a saving: %q", tt.Texts())
 	}
-	panics(t, "at least 0.01", func(c *ui.Context) { y := false; BillingSwitch(c, 0, 10, &y, BillingSwitchOptions{}) })
+	refuses(t, "marketing: BillingSwitch needs a yearly state and prices of at least 0.01, got 0 and 10",
+		func() { BillingSwitch(0, 10, sig(false), BillingSwitchOptions{}) })
+}
+
+func TestBillingThumbSlides(t *testing.T) {
+	yearly := sig(false)
+	tt := open(t, func() { BillingSwitch(24, 228, yearly, BillingSwitchOptions{}) }, 420, 300)
+	lit := func(name string) bool {
+		a, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("no %s button", name)
+		}
+		// A side's lower middle, clear of its text.
+		return tt.Image().RGBAAt(int(a.Bounds.X+a.Bounds.W/2), int(a.Bounds.Y+a.Bounds.H-3)) == tt.Image().RGBAAt(2, 2)
+	}
+	if !lit("Monthly") || lit("Yearly") {
+		t.Errorf("monthly: thumb under Monthly %v, Yearly %v", lit("Monthly"), lit("Yearly"))
+	}
+	yearly.Set(true)
+	settled(tt)
+	if lit("Monthly") || !lit("Yearly") {
+		t.Errorf("yearly: thumb under Monthly %v, Yearly %v", lit("Monthly"), lit("Yearly"))
+	}
 }
 
 func TestPlanCompareMatrix(t *testing.T) {
-	plans := []string{"Starter", "Studio", "Collective", "Guild", "Campus", "Network"}
-	row := CompareRow{Feature: "Kilns", Cells: []Cell{{Text: "1"}, {Text: "3"}, {Included: true}, {}, {Text: "9"}, {Text: "Unlimited"}}}
-	view := padded(func(c *ui.Context) { PlanCompare(c, plans, []CompareRow{row}, PlanCompareOptions{Highlight: "Studio"}) })
-	tt := ui.NewTester(view, 320, 400)
-	settles(t, tt)
+	var plans []ComparePlan
+	for _, n := range []string{"Starter", "Studio", "Collective", "Guild", "Campus", "Network"} {
+		plans = append(plans, ComparePlan{n, n})
+	}
+	row := CompareRow{ID: "k", Feature: "Kilns", Cells: []Cell{{Text: "1"}, {Text: "3"}, {Included: true}, {}, {Text: "9"}, {Text: "Unlimited"}}}
+	tt := open(t, func() { PlanCompare(plans, []CompareRow{row}, PlanCompareOptions{Highlight: "Studio"}) }, 320, 400)
 	// Each plan column keeps its minimum; the matrix scrolls instead.
-	if got := rectOf(t, tt, "Starter").W; got < 79.5 {
+	if got := uitest.Find(t, tt, "Starter").W; got < 79.5 {
 		t.Errorf("a narrow matrix squeezed Starter's column to %.1f", got)
 	}
-	if _, ok := tt.Find("Included"); !ok {
-		t.Errorf("no included mark: %q", tt.Texts())
-	}
-	panics(t, "has 1 cells for 2 plans", func(c *ui.Context) {
-		PlanCompare(c, []string{"A", "B"}, []CompareRow{{Feature: "X", Cells: []Cell{{}}}}, PlanCompareOptions{})
+	uitest.Find(t, tt, "Included")
+	refuses(t, `marketing: PlanCompare row "X" has 1 cells for 2 plans`, func() {
+		PlanCompare([]ComparePlan{{"a", "A"}, {"b", "B"}}, []CompareRow{{ID: "x", Feature: "X", Cells: []Cell{{}}}}, PlanCompareOptions{})
 	})
-	panics(t, "highlight among the plans", func(c *ui.Context) {
-		PlanCompare(c, []string{"A"}, []CompareRow{{Feature: "X", Cells: []Cell{{}}}}, PlanCompareOptions{Highlight: "Z"})
+	refuses(t, `marketing: PlanCompare "Compare plans" needs 1 to 6 plans, rows and a highlight among the plans`, func() {
+		PlanCompare([]ComparePlan{{"a", "A"}}, []CompareRow{{ID: "x", Feature: "X", Cells: []Cell{{}}}}, PlanCompareOptions{Highlight: "z"})
 	})
 }
 
 func TestFAQOneOpen(t *testing.T) {
-	items := []QA{{"Can members book?", "Yes, they can."}, {"Any fees?", "None at all."}}
-	open := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { FAQ(c, items, &open, FAQOptions{}) }), 480, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Can members book?")
-	cues(t, before, sound.Toggle)
-	settles(t, tt)
-	if open != "Can members book?" || !exact(tt, "Yes, they can.") {
-		t.Errorf("open: %q %q", open, tt.Texts())
-	}
-	click(t, tt, "Any fees?")
-	settles(t, tt)
-	if open != "Any fees?" || exact(tt, "Yes, they can.") {
-		t.Errorf("one open: %q %q", open, tt.Texts())
-	}
-	click(t, tt, "Any fees?")
-	if open != "" {
-		t.Errorf("close: %q", open)
-	}
-	panics(t, "needs an answer", func(c *ui.Context) { o := ""; FAQ(c, []QA{{"Q", ""}}, &o, FAQOptions{}) })
+	items := []QA{{"book", "Can members book?", "Yes, they can."}, {"fees", "Any fees?", "None at all."}}
+	at := sig("")
+	tt := open(t, func() { FAQ(items, at, FAQOptions{}) }, 480, 500)
+	clicked(t, tt, "Can members book?", sound.Toggle)
+	settled(tt)
+	holds(t, "open", at, "book")
+	shows(t, tt, "Yes, they can.")
+	uitest.Click(t, tt, "Any fees?")
+	settled(tt)
+	holds(t, "one open", at, "fees")
+	hides(t, tt, "Yes, they can.")
+	uitest.Click(t, tt, "Any fees?")
+	holds(t, "closed", at, "")
+	refuses(t, `marketing: FAQ question "Q" needs an answer`, func() { FAQ([]QA{{"q", "Q", ""}}, sig(""), FAQOptions{}) })
 }
 
 func TestCTAAction(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { CTA(c, "Fire up your studio", "Today.", "Start trial", CTAOptions{}) }), 520, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Start trial")
-	cues(t, before, sound.Tap)
-	panics(t, "a title and an action", func(c *ui.Context) { CTA(c, "", "", "Go", CTAOptions{}) })
+	acts := 0
+	tt := open(t, func() { CTA("Fire up your studio", "Today.", "Start trial", func() { acts++ }, CTAOptions{}) }, 520, 400)
+	clicked(t, tt, "Start trial", sound.Tap)
+	if acts != 1 {
+		t.Errorf("%d actions", acts)
+	}
+	refuses(t, `marketing: CTA "" needs a title and an action`, func() { CTA("", "", "Go", nothing, CTAOptions{}) })
 }
 
 func TestNewsletterSend(t *testing.T) {
-	email, sent := "", false
-	tt := ui.NewTester(padded(func(c *ui.Context) { Newsletter(c, &email, &sent, NewsletterOptions{}) }), 480, 400)
-	settles(t, tt)
-	click(t, tt, "Email address")
-	tt.Type("maya")
-	tt.Frame()
-	before := baseline()
-	click(t, tt, "Subscribe")
-	cues(t, before)
-	click(t, tt, "Email address")
-	tt.Type("@kiln.co")
-	tt.Frame()
-	before = baseline()
-	click(t, tt, "Subscribe")
-	cues(t, before, sound.Success)
-	if !exact(tt, "You're on the list") {
-		t.Errorf("sent: %q", tt.Texts())
+	sends := 0
+	tt := open(t, func() { Newsletter(sig(""), sig(false), func() { sends++ }, NewsletterOptions{}) }, 480, 400)
+	typed(t, tt, "Email address", "maya")
+	clicked(t, tt, "Subscribe")
+	typed(t, tt, "Email address", "@kiln.co")
+	clicked(t, tt, "Subscribe", sound.Success)
+	shows(t, tt, "You're on the list")
+	clicked(t, tt, "Subscribe")
+	if sends != 1 {
+		t.Errorf("sent %d times", sends)
 	}
-	before = baseline()
-	click(t, tt, "Subscribe")
-	cues(t, before)
-	click(t, tt, "Email address")
-	tt.Type("x")
-	tt.Frame()
-	if exact(tt, "You're on the list") {
-		t.Errorf("an edit kept the sent note: %q", tt.Texts())
-	}
+	typed(t, tt, "Email address", "x")
+	hides(t, tt, "You're on the list")
 }
 
 func TestSiteFooterOpens(t *testing.T) {
-	opened := ""
-	cols := []FooterColumn{{Title: "Product", Links: []Link{{"Features", "https://a.example/f"}, {"Pricing", "https://a.example/p"}}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SiteFooter(c, "Glaze", cols, SiteFooterOptions{Opened: &opened, Socials: []Social{{"Blog feed", "rss", "https://a.example/rss"}}})
-	}), 520, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Pricing")
-	click(t, tt, "Blog feed")
-	cues(t, before, sound.Tap, sound.Tap)
-	if opened != "https://a.example/rss" || !slices.Equal(tt.OpenedURLs(), []string{"https://a.example/p", "https://a.example/rss"}) {
-		t.Errorf("opened %q %q", opened, tt.OpenedURLs())
+	opened, changes := sig(""), 0
+	cols := []FooterColumn{{ID: "p", Title: "Product", Links: []Link{{"f", "Features", "https://a.example/f"}, {"p", "Pricing", "https://a.example/p"}}}}
+	tt := open(t, func() {
+		SiteFooter("Glaze", cols, SiteFooterOptions{Opened: opened,
+			Socials: []Social{{"b", "Blog feed", "rss", "https://a.example/rss"}}}).OnChange(func() { changes++ })
+	}, 520, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Pricing")
+	uitest.Click(t, tt, "Blog feed")
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	holds(t, "last opened", opened, "https://a.example/rss")
+	if want := []string{"https://a.example/p", "https://a.example/rss"}; changes != 2 || !slices.Equal(tt.OpenedURLs(), want) {
+		t.Errorf("%d changes, opened %q", changes, tt.OpenedURLs())
 	}
-	panics(t, "needs a URL", func(c *ui.Context) {
-		SiteFooter(c, "G", []FooterColumn{{Title: "P", Links: []Link{{"F", ""}}}}, SiteFooterOptions{})
+	refuses(t, `marketing: SiteFooter link "F" needs a URL`, func() {
+		SiteFooter("G", []FooterColumn{{ID: "p", Title: "P", Links: []Link{{"f", "F", ""}}}}, SiteFooterOptions{})
 	})
 }
 
 func TestSiteNavFolds(t *testing.T) {
-	links := []string{"Features", "Pricing", "Customers", "Blog"}
-	active := "Features"
-	view := padded(func(c *ui.Context) { SiteNav(c, "Glaze", links, &active, "Sign in", SiteNavOptions{}) })
-	wide := ui.NewTester(view, 560, 300)
-	settles(t, wide)
+	links, active := navLinks("Features", "Pricing", "Customers", "Blog"), sig("Features")
+	view := func() { SiteNav("Glaze", links, active, "Sign in", nothing, SiteNavOptions{}) }
+	wide := open(t, view, 560, 300)
 	if _, ok := wide.Find("Menu"); ok {
 		t.Error("a wide bar shows the menu")
 	}
-	before := baseline()
-	click(t, wide, "Pricing")
-	cues(t, before, sound.Tap)
-	narrow := ui.NewTester(view, 320, 400)
-	settles(t, narrow)
+	clicked(t, wide, "Pricing", sound.Tap)
+	narrow := open(t, view, 320, 400)
 	if _, ok := narrow.Find("Customers"); ok {
 		t.Errorf("a narrow bar shows its links: %q", narrow.Texts())
 	}
-	before = baseline()
-	click(t, narrow, "Menu")
-	cues(t, before, sound.Open)
-	settles(t, narrow)
-	click(t, narrow, "Blog")
-	if active != "Blog" {
-		t.Errorf("active %q", active)
-	}
-	panics(t, "active link among them", func(c *ui.Context) { a := "X"; SiteNav(c, "G", links, &a, "Go", SiteNavOptions{}) })
+	clicked(t, narrow, "Menu", sound.Open)
+	settled(narrow)
+	uitest.Click(t, narrow, "Blog")
+	holds(t, "active", active, "Blog")
+	refuses(t, `marketing: SiteNav "G" needs links, an action and an active link among them`,
+		func() { SiteNav("G", links, sig("X"), "Go", nothing, SiteNavOptions{}) })
 }
 
 func TestAnnouncePillTap(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { AnnouncePill(c, "New", "Kiln scheduling is here") }), 420, 200)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Kiln scheduling is here")
-	cues(t, before, sound.Tap)
-	panics(t, "a tag and text", func(c *ui.Context) { AnnouncePill(c, "", "x") })
+	opens := 0
+	tt := open(t, func() { AnnouncePill("New", "Kiln scheduling is here", func() { opens++ }) }, 420, 200)
+	clicked(t, tt, "Kiln scheduling is here", sound.Tap)
+	if opens != 1 {
+		t.Errorf("opened %d times", opens)
+	}
+	refuses(t, `marketing: AnnouncePill "x" needs a tag and text`, func() { AnnouncePill("", "x", nothing) })
 }
 
 func TestWaitlistJoins(t *testing.T) {
-	email, place := "", 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Waitlist(c, &email, &place, WaitlistOptions{Count: 1204, Recent: []string{"Maya Chen"}})
-	}), 460, 500)
-	settles(t, tt)
-	if !exact(tt, "1,204 people waiting") {
-		t.Errorf("count: %q", tt.Texts())
+	place, joins := sig(0), 0
+	tt := open(t, func() {
+		Waitlist(sig(""), place, func() { joins++ }, WaitlistOptions{Count: always(1204), Recent: []display.AvatarGroupItem{{ID: "m", Name: "Maya Chen"}}})
+	}, 460, 500)
+	shows(t, tt, "1,204 people waiting")
+	typed(t, tt, "Email address", "maya@kiln.co")
+	clicked(t, tt, "Join", sound.Success)
+	settled(tt)
+	holds(t, "place", place, 1205)
+	if joins != 1 {
+		t.Errorf("joined %d times", joins)
 	}
-	click(t, tt, "Email address")
-	tt.Type("maya@kiln.co")
-	tt.Frame()
-	before := baseline()
-	click(t, tt, "Join")
-	cues(t, before, sound.Success)
-	settles(t, tt)
-	if place != 1205 || !exact(tt, "#1,205") || !exact(tt, "1,205 people waiting") {
-		t.Errorf("joined: %d %q", place, tt.Texts())
-	}
-	panics(t, "place of 0 to count+1", func(c *ui.Context) { e, p := "", 9; Waitlist(c, &e, &p, WaitlistOptions{Count: 2}) })
+	shows(t, tt, "#1,205", "1,205 people waiting")
+	refuses(t, `marketing: Waitlist "Join the waitlist" needs state, a count of 0 to 1e12 and a place of 0 to count+1`,
+		func() { Waitlist(sig(""), sig(9), nothing, WaitlistOptions{Count: always(2)}) })
 }
 
 func TestTeamGrid(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Team(c, []Member{{Name: "Maya Chen", Role: "Founder"}, {Name: "Jonas Berg"}}, TeamOptions{Title: "Team"})
-	}), 520, 400)
-	settles(t, tt)
-	if !exact(tt, "Maya Chen") || !exact(tt, "Founder") {
-		t.Errorf("team: %q", tt.Texts())
-	}
-	panics(t, "blank or repeated", func(c *ui.Context) { Team(c, []Member{{Name: "A"}, {Name: "A"}}, TeamOptions{}) })
+	tt := open(t, func() {
+		Team([]Member{{ID: "m", Name: "Maya Chen", Role: "Founder"}, {ID: "j", Name: "Jonas Berg"}}, TeamOptions{Title: "Team"})
+	}, 520, 400)
+	shows(t, tt, "Maya Chen", "Founder")
+	refuses(t, `marketing: Team item "A" is blank or repeated`,
+		func() { Team([]Member{{ID: "a", Name: "A"}, {ID: "b", Name: "A"}}, TeamOptions{}) })
 }

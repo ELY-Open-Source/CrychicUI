@@ -2,55 +2,95 @@ package files
 
 import (
 	"fmt"
+	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// FileTags toggles colored file tags, checked when on; cue Toggle.
-func FileTags(c *ui.Context, label string, tags []string, selected *[]bool) ui.Element {
-	if label == "" || len(tags) == 0 || selected == nil || len(*selected) != len(tags) {
-		panic(fmt.Sprintf("files: FileTags %q needs tags and one flag each", label))
-	}
-	seen := map[string]bool{}
-	for _, tag := range tags {
-		if tag == "" || seen[tag] {
-			panic(fmt.Sprintf("files: FileTags %q needs unique tags", label))
+var tagLook = s.Of(round, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	s.Hover(s.Background(s.Palette.SurfaceHover)))
+
+// chosenInk tints a pill in ink while on.
+func chosenInk(on func() bool, ink func() s.Color, fill float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if !on() {
+			return s.Of()
 		}
-		seen[tag] = true
+		faint := s.Background(ink().Alpha(fill))
+		return s.Of(faint, s.Hover(faint), s.BorderColor(ink()))
+	})
+}
+
+// subset panics with text unless picked holds distinct listed IDs.
+func subset[T any](all *ui.Memo[table[T]], picked *ui.Signal[[]string], text string) {
+	if picked == nil {
+		panic(text)
 	}
-	t := c.Theme()
-	inks := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger, t.TextMuted}
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		for i, tag := range tags {
-			c.Key(tag)
-			ink := inks[i%len(inks)]
-			on := (*selected)[i]
-			b := kit.Press(ui.ButtonBase(c).Label(tag).Tooltip(tag).Padding(t.Space(1), t.Space(2.5), t.Space(1), t.Space(2)).Radius(999).Checked(on))
-			kit.Stagger(c, root, b, i)
-			b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(ink.Alpha(0.14), unit(on)), ui.Snappy))
-			b.Border(1, b.AnimateColor("line", t.Border.Mix(ink, unit(on)), ui.Snappy))
-			k := b.AnimateTo("on", unit(on), ui.Bouncy)
-			b.Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Grid(c).Columns(1).Size(t.Space(3.5), t.Space(3.5)).Center().Children(func() {
-						dot := ui.Box(c).ColumnStart(1).RowStart(1).Size(t.Space(2.5), t.Space(2.5)).Radius(999).Background(ink)
-						dot.Scale(1-k, 1-k)
-						ui.Icon(c, icon.Must("check")).ColumnStart(1).RowStart(1).Size(14, 14).TextColor(ink).Scale(k, k).Opacity(min(1, k))
-					})
-					ui.Text(c, tag).FontSize(t.Rem(0.8)).Bold().Shrink(0).MaxWidth(t.Space(40)).SingleLine()
-				})
-			})
-			if b.Clicked() {
-				(*selected)[i] = !on
-				root.SetChanged()
-				sound.Play(sound.Toggle)
-				kit.Log("FileTags", "toggled", "index", i, "selected", !on)
+	needs(func() bool {
+		now := picked.Get()
+		for i, id := range now {
+			if all.Get().place(id) < 0 || slices.Contains(now[:i], id) {
+				return false
 			}
 		}
+		return true
+	}, text)
+}
+
+// flip has clicks on e add or remove id.
+func flip(root, e ui.Element, picked *ui.Signal[[]string], id string, log func(on bool)) ui.Element {
+	return e.OnClick(func() {
+		next := slices.Clone(picked.Peek())
+		i := slices.Index(next, id)
+		if i >= 0 {
+			next = slices.Delete(next, i, i+1)
+		} else {
+			next = append(next, id)
+		}
+		picked.Set(next)
+		root.SetChanged()
+		sound.Play(sound.Toggle)
+		log(i < 0)
 	})
-	return root
+}
+
+// FileTags toggles colored file tags, checked when on; cue Toggle.
+func FileTags[V ui.ListValue[string]](label string, tags V, selected *ui.Signal[[]string]) ui.Element {
+	bad := fmt.Sprintf("files: FileTags %q needs tags and one flag each", label)
+	read := kit.List[string](tags)
+	if read == nil {
+		panic(bad)
+	}
+	all := follow("FileTags", label, bad, func() []string {
+		now := read()
+		for i, tag := range now {
+			if tag == "" || slices.Contains(now[:i], tag) {
+				panic(fmt.Sprintf("files: FileTags %q needs unique tags", label))
+			}
+		}
+		return now
+	}, same, func([]string) {})
+	subset(all, selected, bad)
+	root, stagger := ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(6)).Style(filled).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(label), kit.Stagger()
+	return root.Children(func() {
+		ui.For(func() []string { return all.Get().ids }, same, func(tag string) {
+			ink := partInk(all, tag)
+			on := func() bool { return slices.Contains(selected.Get(), tag) }
+			b := ui.ButtonBase().Label(tag).Tooltip(tag).Checked(on).BaseStyle(line, s.Gap(6), s.Padding(4, 10, 4, 8)).Style(tagLook, chosenInk(on, ink, 0.14))
+			flip(root, b, selected, tag, func(on bool) {
+				kit.Log("FileTags", "toggled", "index", all.Peek().place(tag), "selected", on)
+			})
+			stagger(kit.Press(b)).Children(func() {
+				k := ui.AnimateTo(func() float32 { return unit(on()) }, ui.Bouncy)
+				ui.Box().BaseStyle(s.Direction(s.Stacked), s.Align(s.Center), s.Justify(s.Center), s.Size(14, 14)).Style(whole).Children(func() {
+					ui.Box().BaseStyle(s.Size(10, 10)).Style(round, s.Background(ink), s.Scale(func() float32 { return 1 - k.Get() }))
+					mark("check", 14, s.TextColor(ink), s.Scale(k.Get), s.Opacity(func() float32 { return min(1, k.Get()) }))
+				})
+				text(tag, 0.8, bold, whole, single).BaseStyle(s.MaxWidth(160))
+			})
+		})
+	})
 }

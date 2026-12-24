@@ -1,30 +1,23 @@
 package navigation
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var backBase = s.Of(line, s.Gap(6), s.Padding(4, 6))
+
 // BackLink is an arrow and label; hover nudges it.
-func BackLink(c *ui.Context, label string) ui.Element {
+func BackLink(label string, onClick func()) ui.Element {
 	if label == "" {
 		panic("navigation: BackLink needs a label")
 	}
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).AlignSelf(ui.Start).Gap(t.Space(1.5)).Padding(t.Space(1), t.Space(1.5)).
-		Radius(t.Radius).TextColor(t.Accent))
-	back := float32(-1)
-	if c.Direction() == ui.RightToLeft {
-		back = 1
-	}
-	hot := b.Hovered() || b.Focused()
-	b.Children(func() {
-		arrow := ui.Icon(c, icon.Must("arrow-left")).Size(16, 16)
-		arrow.Translate(back*t.Space(1)*arrow.AnimateTo("nudge", unit(hot), ui.Bouncy), 0)
-		ui.Text(c, label)
+	hover := ui.NewSignal(false)
+	b := kit.Press(ui.ButtonBase().Label(label).BaseStyle(backBase).Style(start, accent, s.Radius(kit.Radius(1)))).OnHover(hover.Set)
+	return kit.OnClick(b, sound.Tap, onClick).Children(func() {
+		glyph("arrow-left").Style(nudged(func() bool { return hover.Get() || b.Focused() }, -1, ui.Bouncy))
+		ui.Text(label)
 	})
-	kit.Clicked(b, sound.Tap)
-	return b
 }

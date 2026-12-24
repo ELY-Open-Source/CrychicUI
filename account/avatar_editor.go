@@ -3,6 +3,7 @@ package account
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,55 +11,54 @@ import (
 type AvatarEditorOptions struct{ Title, Hint, Change, Remove string }
 
 // AvatarEditor changes or removes an avatar; cue Pop.
-func AvatarEditor(c *ui.Context, image *ui.ImageSource, change *bool, o AvatarEditorOptions) ui.Element {
-	if image == nil || change == nil {
+func AvatarEditor(image *ui.Signal[ui.ImageSource], onChange func(), o AvatarEditorOptions) ui.Element {
+	if image == nil || onChange == nil {
 		panic("account: AvatarEditor needs image and change state")
 	}
 	def(&o.Title, "Profile photo")
 	def(&o.Hint, "PNG or JPG, at least 400 × 400 px.")
 	def(&o.Change, "Change")
 	def(&o.Remove, "Remove")
-	t := c.Theme()
-	root := card(c).Row().Wrap().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		frame := ui.Box(c).Size(t.Space(18), t.Space(18)).Shrink(0)
-		frame.Children(func() {
-			c.Key(*image != nil)
-			face := ui.Box(c).Fill().Radius(999).Clip().Center().Background(t.Accent.Alpha(0.12)).TextColor(t.Accent).
-				Border(t.Space(0.75), t.Background)
-			kit.Arrive(face, ui.Pose{Scale: 0.8, Fade: 1}, 0).Children(func() {
-				if *image != nil {
-					ui.Image(c, *image).Fill().Fit(ui.Cover)
-				} else {
-					glyph(c, "user-round", 32)
-				}
+	has := func() bool { return image.Get() != nil }
+	root := card(row, s.Wrap(true), s.Gap(16), s.Padding(16)).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(s.Size(72, 72)).Style(kept).Children(func() {
+			ui.DynamicOn(has, func(has bool) {
+				face := ui.Box().BaseStyle(middle).Style(whole, pill, s.Overflow(s.Clip), s.TextColor(s.Palette.Accent),
+					s.Background(s.Palette.Accent.Alpha(0.12)), s.BorderWidth(kit.Space(0.75)), s.BorderColor(s.Palette.Background))
+				kit.Arrive(face, kit.From{Scale: 0.8, Fade: 1}, 0).Children(func() {
+					if has {
+						ui.Image(image).Fit(ui.Cover).Style(whole)
+					} else {
+						glyph("user-round", 32)
+					}
+				})
 			})
-			ui.Box(c).Absolute().Right(0).Bottom(0).Size(t.Space(7), t.Space(7)).Center().Radius(999).
-				Background(t.Accent).TextColor(t.AccentText).Border(t.Space(0.5), t.Background).
-				Children(func() { glyph(c, "camera", 14) })
+			ui.Box().BaseStyle(middle, s.Size(28, 28)).Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), pill,
+				s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.BorderWidth(kit.Space(0.5)),
+				s.BorderColor(s.Palette.Background)).Children(func() { glyph("camera", 14) })
 		})
-		ui.Column(c).Grow(1).MinWidth(t.Space(40)).Gap(t.Space(2.5)).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, o.Title).FontSize(t.Rem(0.95)).Bold().Wrap().FillWidth()
-				kit.Muted(c, o.Hint).FontSize(t.Rem(0.78)).Wrap().FillWidth()
+		ui.Column().BaseStyle(s.Gap(10), s.MinWidth(160)).Style(s.Grow(1)).Children(func() {
+			ui.Column().BaseStyle(s.Gap(2)).Style(filled).Children(func() {
+				ui.Text(o.Title).Style(size(0.95), bold, filled)
+				kit.Muted(o.Hint).Style(size(0.78), filled)
 			})
-			ui.Row(c).Wrap().Gap(t.Space(2)).Children(func() {
-				changeButton := outline(c, o.Change, o.Change, "upload", t.Text)
-				if changeButton.Clicked() {
-					*change = true
-					root.SetChanged()
-					sound.Play(sound.Pop)
+			ui.Row().BaseStyle(row, s.Wrap(true), s.Gap(8)).Children(func() {
+				upload := outline(o.Change, o.Change, "upload", s.Palette.Text)
+				kit.OnClick(upload, sound.Pop, func() {
 					kit.Log("AvatarEditor", "change")
-				}
-				remove := outline(c, o.Remove, o.Remove, "trash-2", t.Danger).Disabled(*image == nil)
-				if remove.Clicked() && *image != nil {
-					*image = nil
+					onChange()
+				})
+				b := outline(o.Remove, o.Remove, "trash-2", s.Palette.Danger).Disabled(func() bool { return !has() })
+				kit.OnClick(b, sound.Pop, func() {
+					image.Set(nil)
+					if b.Focused() {
+						upload.Focus() // Remove turns off under the focus
+					}
 					root.SetChanged()
-					sound.Play(sound.Pop)
 					kit.Log("AvatarEditor", "removed")
-				}
+				})
 			})
 		})
 	})
-	return root
 }

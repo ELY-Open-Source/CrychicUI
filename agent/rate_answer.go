@@ -1,113 +1,133 @@
 package agent
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// RateReason is one reason a RateAnswer offers.
+type RateReason struct {
+	ID, Text string
+}
 
 // RateAnswerOptions name the question, actions and thanks.
 type RateAnswerOptions struct {
 	Question, Like, Dislike, Send, Thanks string
 }
 
+var (
+	reasonBase = s.Of(across, s.Justify(s.Center), s.Padding(4, 10))
+	reasonLook = s.Of(pill, bordered, s.Background(s.Palette.Background))
+	reasonOn   = s.Checked(tinted, s.BorderColor(s.Palette.Accent))
+	sendBase   = s.Of(across, s.Justify(s.Center), s.NoShrink(true), s.Gap(6), s.Padding(6, 12))
+)
+
 // RateAnswer takes a thumb, then a reason, then sends.
-func RateAnswer(c *ui.Context, rating *int, reasons []string, reason *int, sent *bool, o RateAnswerOptions) (root, send ui.Element) {
-	if rating == nil || *rating < -1 || *rating > 1 || reason == nil || *reason < -1 || *reason >= len(reasons) || sent == nil {
-		panic("agent: RateAnswer needs a rating from -1 to 1, a reason or -1 and sent")
+func RateAnswer(rating *ui.Signal[int], reasons []RateReason, reason *ui.Signal[string], sent *ui.Signal[bool], o RateAnswerOptions) ui.Element {
+	const bad = "agent: RateAnswer needs a rating from -1 to 1, a reason or -1 and sent"
+	if rating == nil || reason == nil || sent == nil {
+		panic(bad)
 	}
+	id := func(r RateReason) string { return r.ID }
+	ui.Effect(func() {
+		if v, why := rating.Get(), reason.Get(); v < -1 || v > 1 || !offers(reasons, id, why) {
+			panic(bad)
+		}
+	})
 	seen := map[string]bool{}
 	for _, r := range reasons {
-		if r == "" || seen[r] {
+		if r.Text == "" || seen[r.Text] {
 			panic("agent: RateAnswer reasons must be unique and not empty")
 		}
-		seen[r] = true
+		seen[r.Text] = true
 	}
+	kit.Unique(reasons, id, "agent: RateAnswer")
 	def(&o.Question, "Was this answer helpful?")
 	def(&o.Like, "Helpful")
 	def(&o.Dislike, "Not helpful")
 	def(&o.Send, "Send feedback")
 	def(&o.Thanks, "Thanks for the feedback")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Radius(t.Radius).Background(t.Background).
-		Border(1, t.Border).Role(ui.RoleGroup).Label(o.Question)
-	root.Children(func() {
-		if *sent {
-			done := ui.Row(c).Key("sent").Gap(t.Space(2)).AlignItems(ui.Center).TextColor(t.Success)
-			kit.Arrive(done, ui.Pose{Scale: 0.9, Fade: 1}, 0).Children(func() {
-				ui.Icon(c, icon.Must("circle-check")).Size(16, 16)
-				ui.Text(c, o.Thanks).Bold()
+	root := ui.Column().BaseStyle(stackBase).Style(panel, rounded()).Role(ui.RoleGroup).Label(o.Question)
+	return root.Children(func() {
+		ui.Show(sent, func() {
+			done := ui.Row().BaseStyle(across, s.Gap(8)).Style(s.TextColor(s.Palette.Success))
+			kit.Arrive(done, kit.From{Scale: 0.9, Fade: 1}, 0).Children(func() {
+				glyph("circle-check")
+				ui.Text(o.Thanks).Style(bold)
 			})
-			return
-		}
-		ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, o.Question).FontSize(t.Rem(0.9)).Grow(1).MinWidth(0).Wrap()
-			up := round(c, o.Like, "thumbs-up").Checked(*rating == 1)
-			down := round(c, o.Dislike, "thumbs-down").Checked(*rating == -1)
-			up.TextColor(up.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(*rating == 1)), ui.Snappy))
-			down.TextColor(down.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(*rating == -1)), ui.Snappy))
-			v := 0
-			switch {
-			case up.Clicked():
-				v = 1
-			case down.Clicked():
-				v = -1
-			}
-			if v != 0 {
-				vote(rating, v)
-				*reason = -1
-				root.SetChanged()
-				sound.Play(sound.Toggle)
-				kit.Log("RateAnswer", "rating", *rating)
-			}
-		})
-		if *rating == 0 {
-			return
-		}
-		if len(reasons) > 0 {
-			chips := ui.Row(c).Key(*rating).FillWidth().Wrap().Gap(t.Space(1.5)).FocusGroup(ui.Horizontal)
-			kit.Arrive(chips, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() {
-				for i, r := range reasons {
-					c.Key(r)
-					on := i == *reason
-					b := kit.Press(ui.ButtonBase(c).Label(r).Padding(t.Space(1), t.Space(2.5)).Radius(999).Checked(on))
-					b.Border(1, b.AnimateColor("ring", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.Accent.Alpha(0.12), unit(on)).Mix(t.SurfaceHover, 0.5*unit(b.Hovered() && !on)), ui.Snappy))
-					b.Children(func() { ui.Text(c, r).FontSize(t.Rem(0.85)).Shrink(0).MaxWidth(t.Space(60)).Wrap() })
-					if b.Clicked() && !on {
-						*reason = i
-						root.SetChanged()
-						sound.Play(sound.Select)
-						kit.Log("RateAnswer", "reason", "index", i)
+		}, func() {
+			rateThumbs(root, rating, reason, o)
+			if len(reasons) > 0 {
+				ui.DynamicOn(rating.Get, func(v int) {
+					if v != 0 {
+						rateReasons(root, reasons, reason)
 					}
-				}
+				})
+			}
+			ui.Show(func() bool { return rating.Get() != 0 }, func() {
+				rateSend(o.Send, func() bool { return len(reasons) == 0 || reason.Get() != "" }, func() {
+					sent.Set(true)
+					root.SetChanged()
+					sound.Play(sound.Send)
+					kit.Log("RateAnswer", "sent", "rating", rating.Peek())
+				})
 			})
-		}
-		ready := len(reasons) == 0 || *reason >= 0
-		send = kit.Press(ui.ButtonBase(c).Label(o.Send).AlignSelf(ui.End).Row().Gap(t.Space(1.5)).AlignItems(ui.Center).
-			Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius)).Disabled(!ready)
-		send.Background(send.AnimateColor("bg", t.SurfaceHover.Mix(t.Accent.Mix(t.AccentHover, unit(send.Hovered())), unit(ready)), ui.Snappy)).
-			TextColor(send.AnimateColor("ink", t.TextMuted.Mix(t.AccentText, unit(ready)), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("send")).Size(16, 16)
-			ui.Text(c, o.Send).Bold().Shrink(0)
 		})
-		kit.Arrive(send, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
 	})
-	if !*sent && *rating != 0 && send.Clicked() && (len(reasons) == 0 || *reason >= 0) {
-		*sent = true
-		root.SetChanged()
-		sound.Play(sound.Send)
-		kit.Log("RateAnswer", "sent", "rating", *rating)
-	}
-	return root, send
 }
 
-// vote sets or clears a rating.
-func vote(rating *int, v int) {
-	if *rating == v {
-		*rating = 0
-	} else {
-		*rating = v
+// rateThumbs is the question and both thumbs.
+func rateThumbs(root ui.Element, rating *ui.Signal[int], reason *ui.Signal[string], o RateAnswerOptions) {
+	thumb := func(name, mark string, v int) {
+		round(name, mark).Style(voting).Checked(func() bool { return rating.Get() == v }).OnClick(func() {
+			vote(rating, v)
+			reason.Set("")
+			root.SetChanged()
+			sound.Play(sound.Toggle)
+			kit.Log("RateAnswer", "rating", rating.Peek())
+		})
 	}
+	ui.Row().BaseStyle(across, s.Gap(4)).Style(filled).Children(func() {
+		ui.Text(o.Question).Style(rem(0.9), flexible)
+		thumb(o.Like, "thumbs-up", 1)
+		thumb(o.Dislike, "thumbs-down", -1)
+	})
+}
+
+// rateReasons are the chips of one rating.
+func rateReasons(root ui.Element, reasons []RateReason, reason *ui.Signal[string]) {
+	over := blend(s.Palette.Background, s.Palette.SurfaceHover, 0.5)
+	chips := ui.Row().BaseStyle(across, s.Wrap(true), s.Gap(6)).Style(filled).FocusGroup(ui.Horizontal)
+	kit.Arrive(chips, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		for i, r := range reasons {
+			b := kit.Press(ui.ButtonBase().BaseStyle(reasonBase).Style(reasonLook, s.MaxWidth(s.Percent(100)),
+				s.Dynamic(func() s.Attr { return s.Hover(s.Background(over())) }), reasonOn).
+				Label(r.Text).Checked(func() bool { return reason.Get() == r.ID }))
+			b.OnClick(func() {
+				if reason.Peek() == r.ID {
+					return
+				}
+				reason.Set(r.ID)
+				root.SetChanged()
+				sound.Play(sound.Select)
+				kit.Log("RateAnswer", "reason", "index", i)
+			}).Children(func() { ui.Text(r.Text).BaseStyle(s.MaxWidth(240)).Style(rem(0.85), kept) })
+		}
+	})
+}
+
+// rateSend is the send button, off until ready.
+func rateSend(label string, ready func() bool, send func()) {
+	b := kit.Press(ui.ButtonBase().BaseStyle(sendBase).Style(s.AlignSelf(s.End), rounded(), solid,
+		s.When(func() bool { return !ready() }, unsent)).Label(label)).Disabled(func() bool { return !ready() })
+	kit.Arrive(b, kit.From{Y: 4, Fade: 1}, 0).OnClick(func() {
+		if ready() {
+			send()
+		}
+	}).Children(func() {
+		glyph("send")
+		ui.Text(label).Style(bold, kept)
+	})
 }

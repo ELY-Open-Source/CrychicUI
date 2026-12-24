@@ -4,70 +4,70 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Insight is one generated insight; Metric is a signed figure.
 type Insight struct {
-	Title, Body, Icon, Metric string
+	ID, Title, Body, Icon, Metric string
 }
 
 // InsightsOptions word the card.
 type InsightsOptions struct{ Title, Empty string }
 
+var (
+	insightBase = s.Of(across, s.Gap(12), s.Padding(12))
+	insightLook = s.Of(filled, s.Background(s.Palette.Surface), s.Hover(s.Background(s.Palette.SurfaceHover)), eased)
+)
+
 // Insights lists generated insight cards, staggered in.
-func Insights(c *ui.Context, cards []Insight, o InsightsOptions) ui.Element {
-	names := make([]string, len(cards))
-	for i, card := range cards {
-		if card.Body == "" {
-			panic(fmt.Sprintf("dashboard: Insights card %q needs a body", card.Title))
-		}
-		names[i] = card.Title
-	}
-	unique("Insights", names)
+func Insights[V ui.ListValue[Insight]](cards V, o InsightsOptions) ui.Element {
 	def(&o.Title, "Insights")
 	def(&o.Empty, "No insights yet")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "sparkles", o.Title, nil)
-		list := ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3))
-		list.Children(func() {
-			if len(cards) == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(4)).Transition(kit.Enter).
-					Children(func() {
-						ui.Icon(c, icon.Must("lightbulb")).Size(20, 20).TextColor(t.TextMuted)
-						kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-					})
+	if kit.IsNil(cards) {
+		panic(fmt.Sprintf("dashboard: Insights %q requires non-nil cards", o.Title))
+	}
+	list := listed(items[Insight](cards), func(v Insight) string { return v.ID }, fmt.Sprintf("dashboard: Insights %q", o.Title), func(all []Insight) {
+		for _, v := range all {
+			if v.Body == "" {
+				panic(fmt.Sprintf("dashboard: Insights card %q needs a body", v.Title))
 			}
-			for i, card := range cards {
-				c.Key(card.Title)
-				glyph := card.Icon
-				if glyph == "" {
-					glyph = "lightbulb"
-				}
-				panel := ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Radius(t.Radius)
-				panel.Background(panel.AnimateColor("bg", t.Surface.Mix(t.SurfaceHover, unit(panel.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, panel, i).Children(func() {
-					tile(c, glyph, palette(t, i))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, card.Title).Bold().FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
-							switch {
-							case card.Metric == "":
-							case strings.HasPrefix(card.Metric, "+") || falling(card.Metric):
-								deltaChip(c, card.Metric)
-							default:
-								kit.Chip(c, card.Metric, t.Accent)
-							}
+		}
+		unique("Insights", column(all, func(v Insight) string { return v.Title }))
+	})
+	return card().Children(func() {
+		kit.CardHead("sparkles", o.Title, nil)
+		stack(tightBox).Children(func() {
+			ui.Show(list.empty, func() { empty("lightbulb", o.Empty, 16) })
+			arrive := kit.Stagger()
+			list.each(func(_ string, insight func() Insight, place func() int) {
+				panel := ui.Box().BaseStyle(insightBase).Style(insightLook, s.Radius(kit.Radius(1)))
+				arrive(panel).Children(func() {
+					tile(func() string {
+						if mark := insight().Icon; mark != "" {
+							return mark
+						}
+						return "lightbulb"
+					}, paletteOf(place))
+					ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+						line().Children(func() {
+							ui.Text(func() string { return insight().Title }).Style(rem(0.85), bold, flexible)
+							insightMetric(func() string { return insight().Metric })
 						})
-						ui.Text(c, card.Body).FontSize(t.Rem(0.8)).TextColor(t.TextMuted).FillWidth().Wrap()
+						ui.Text(func() string { return insight().Body }).Style(rem(0.8), muted, filled)
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// insightMetric is a signed change, a plain figure or nothing.
+func insightMetric(metric func() string) {
+	signed := func() bool { return strings.HasPrefix(metric(), "+") || falling(metric()) }
+	ui.Show(signed, func() { deltaChip(metric) }, func() {
+		ui.Show(func() bool { return metric() != "" }, func() { kit.Chip(metric, s.Palette.Accent) })
+	})
 }

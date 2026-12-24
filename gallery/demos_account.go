@@ -1,11 +1,12 @@
-//go:build demos_account
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
+	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/account"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,284 +35,219 @@ var accountEntries = []Entry{
 
 func init() { register(accountEntries...) }
 
-func demoAccountSignIn(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	value := ui.Local(root, "credentials", func() account.Credentials {
-		return account.Credentials{Email: "maya.chen@kiln.co", Password: "glaze-firing-24"}
-	})
-	action := textState(root, "action", "")
-	root.Children(func() {
-		form, submit := account.SignIn(c, value, []string{"Google", "Apple"}, action, account.SignInOptions{
-			Subtitle: "Sign in to Kiln & Co."})
-		if submit.Changed() {
-			log("signin")
-		} else if form.Changed() {
-			if *action != "" {
-				log("action " + *action)
+func demoAccountSignIn(log func(string)) {
+	value := ui.NewSignal(account.Credentials{Email: "maya.chen@kiln.co", Password: "glaze-firing-24"})
+	action := ui.NewSignal("")
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.SignIn(value, []string{"Google", "Apple"}, action, func(name string) {
+			if name == "signin" {
+				log("signin")
 			} else {
+				log("action " + name)
+			}
+		}, account.SignInOptions{Subtitle: "Sign in to Kiln & Co."}).OnChange(func() {
+			if action.Peek() == "" {
 				log("edit")
 			}
-		}
+		})
 	})
 }
 
-func demoAccountSignUp(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	value := ui.Local(root, "signup", func() account.SignUpValue {
-		return account.SignUpValue{Name: "Maya Chen", Email: "maya.chen@kiln.co", Password: "spring-glaze-24", Terms: true}
-	})
-	root.Children(func() {
-		terms := value.Terms
-		form, submit := account.SignUp(c, value, account.SignUpOptions{})
-		switch {
-		case submit.Changed():
-			log("created")
-		case form.Changed() && terms != value.Terms:
-			log("terms " + fmt.Sprint(value.Terms))
-		case form.Changed():
-			log(fmt.Sprintf("nameRunes %d emailRunes %d passwordRunes %d",
-				len([]rune(value.Name)), len([]rune(value.Email)), len([]rune(value.Password))))
-		}
-	})
-}
-
-func demoAccountForgotPassword(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	email := textState(root, "email", "maya.chen@kiln.co")
-	root.Children(func() {
-		form, send := account.ForgotPassword(c, email, account.ForgotPasswordOptions{})
-		if send.Changed() {
-			log("sent")
-		} else if form.Changed() {
-			log("emailRunes " + fmt.Sprint(len([]rune(*email))))
-		}
-	})
-}
-
-func demoAccountResetPassword(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	value := ui.Local(root, "reset", func() account.ResetValue {
-		return account.ResetValue{Password: "Cone6&Oxide", Confirm: "Cone6&Oxide"}
-	})
-	root.Children(func() {
-		form, submit := account.ResetPassword(c, value, account.ResetPasswordOptions{})
-		if submit.Changed() {
-			log("reset")
-		} else if form.Changed() {
-			log(fmt.Sprintf("passwordRunes %d confirmRunes %d", len([]rune(value.Password)), len([]rune(value.Confirm))))
-		}
-	})
-}
-
-func demoAccountProviders(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	chosen := textState(root, "provider", "")
-	root.Children(func() {
-		providers := []string{"Google", "GitHub", "Apple", "Microsoft"}
-		if account.Providers(c, providers, chosen, account.ProvidersOptions{}).Changed() {
-			log("provider " + *chosen)
-		}
-	})
-}
-
-func demoAccountMagicLink(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	resent := intState(root, "resent", 0)
-	root.Children(func() {
-		if account.MagicLink(c, "maya.chen@kiln.co", resent, account.MagicLinkOptions{}).Changed() {
-			log("resent " + fmt.Sprint(*resent))
-		}
-	})
-}
-
-func demoAccountTwoFactor(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	code := textState(root, "code", "482915")
-	resent, verified := intState(root, "resent", 0), boolState(root, "verified", false)
-	root.Children(func() {
-		sent := *resent
-		form, verify := account.TwoFactor(c, code, resent, verified, account.TwoFactorOptions{})
-		switch {
-		case verify.Changed():
-			log("verified")
-		case form.Changed() && sent != *resent:
-			log("resent " + fmt.Sprint(*resent))
-		case form.Changed():
-			log("codeRunes " + fmt.Sprint(len([]rune(*code))))
-		}
-	})
-}
-
-func demoAccountBackupCodes(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	copied := intState(root, "copied", -1)
-	codes := []string{"7KQ2-M9XD", "P4WT-8LNC", "B6HR-2ZQF", "XN3V-K7MJ", "T9FD-4CWE", "H2LY-6RPA"}
-	root.Children(func() {
-		if account.BackupCodes(c, codes, copied, account.BackupCodesOptions{}).Changed() {
-			log("copied " + fmt.Sprint(*copied))
-		}
-	})
-}
-
-func demoAccountPasskey(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	added := boolState(root, "added", false)
-	root.Children(func() {
-		if account.Passkey(c, added, account.PasskeyOptions{}).Changed() {
-			log("added " + fmt.Sprint(*added))
-		}
-	})
-}
-
-func demoAccountSessions(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	sessions := ui.Local(root, "sessions", func() []account.Session {
-		return []account.Session{
-			{ID: "mac", Device: "MacBook Pro", Location: "Portland, OR", Last: "Active now", Icon: "laptop", Current: true},
-			{ID: "iphone", Device: "iPhone 15", Location: "Portland, OR", Last: "2 hours ago", Icon: "smartphone"},
-			{ID: "ipad", Device: "iPad Air", Location: "Seattle, WA", Last: "Yesterday", Icon: "tablet"},
-			{ID: "pc", Device: "Windows PC", Location: "Chicago, IL", Last: "3 days ago", Icon: "monitor"},
-		}
-	})
-	root.Children(func() {
-		if account.Sessions(c, sessions, account.SessionsOptions{}).Changed() {
-			log("sessions " + fmt.Sprint(len(*sessions)))
-		}
-	})
-}
-
-func demoAccountDevicesList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	devices := ui.Local(root, "devices", func() []account.Device {
-		return []account.Device{
-			{ID: "imac", Name: "Studio iMac", Last: "today, 09:12", Icon: "monitor"},
-			{ID: "air", Name: "MacBook Air", Last: "yesterday", Icon: "laptop"},
-			{ID: "pixel", Name: "Pixel 8", Last: "Oct 19", Icon: "smartphone"},
-			{ID: "ipad", Name: "Kiln room iPad", Last: "Sep 30", Icon: "tablet"},
-		}
-	})
-	root.Children(func() {
-		if account.DevicesList(c, devices, account.DevicesListOptions{}).Changed() {
-			log("devices " + fmt.Sprint(len(*devices)))
-		}
-	})
-}
-
-func demoAccountProfileSettings(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	profile := ui.Local(root, "profile", func() account.Profile {
-		return account.Profile{Name: "Maya Chen", Handle: "@mayachen", Bio: "Product designer at Kiln & Co. Lamps, mugs and slow mornings."}
-	})
-	root.Children(func() {
-		form, save := account.ProfileSettings(c, profile, account.ProfileSettingsOptions{})
-		if save.Changed() {
-			log("saved")
-		} else if form.Changed() {
-			log("bioRunes " + fmt.Sprint(len([]rune(profile.Bio))))
-		}
-	})
-}
-
-func demoAccountAvatarEditor(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	image := ui.Local(root, "image", func() ui.ImageSource { return photos()[0] })
-	change := boolState(root, "change", false)
-	root.Children(func() {
-		if account.AvatarEditor(c, image, change, account.AvatarEditorOptions{}).Changed() {
-			log(fmt.Sprintf("image %v change %v", *image != nil, *change))
-		}
-	})
-}
-
-func demoAccountChangeEmail(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	email := textState(root, "email", "maya@kiln.studio")
-	root.Children(func() {
-		form, verify := account.ChangeEmail(c, email, account.ChangeEmailOptions{Current: "Now maya.chen@kiln.co"})
-		if verify.Changed() {
-			log("verify")
-		} else if form.Changed() {
-			log("emailRunes " + fmt.Sprint(len([]rune(*email))))
-		}
-	})
-}
-
-func demoAccountChangePassword(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	value := ui.Local(root, "change", func() account.PasswordChange {
-		return account.PasswordChange{Current: "glaze-firing-24", New: "cone6-oxidation"}
-	})
-	root.Children(func() {
-		form, submit := account.ChangePassword(c, value, account.ChangePasswordOptions{})
-		if submit.Changed() {
-			log("changed")
-		} else if form.Changed() {
-			log(fmt.Sprintf("currentRunes %d newRunes %d", len([]rune(value.Current)), len([]rune(value.New))))
-		}
-	})
-}
-
-func demoAccountSecurityScore(c *ui.Context, log func(string)) {
-	steps := []account.SecurityStep{{Title: "Use a strong password", Done: true}, {Title: "Verify your email", Done: true},
-		{Title: "Turn on two-step verification", Done: true}, {Title: "Add a passkey"}, {Title: "Review signed-in devices"}}
-	ui.Column(c).Width(420).Children(func() { account.SecurityScore(c, 72, steps, account.SecurityScoreOptions{}) })
-}
-
-func demoAccountAPIKeys(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	keys := ui.Local(root, "keys", func() []account.APIKey {
-		return []account.APIKey{
-			{ID: "prod", Name: "Production", Prefix: "ck_live_", Secret: "ck_live_9fQ2xLm7", Created: "Created Mar 4"},
-			{ID: "stage", Name: "Staging", Prefix: "ck_test_", Secret: "ck_test_4hN8pRw1", Created: "Created Jun 18"},
-			{ID: "ci", Name: "CI pipeline", Prefix: "ck_live_", Secret: "ck_live_2bV6tKs3", Created: "Created Jan 9", Revoked: true},
-		}
-	})
-	revoked := func() int {
-		n := 0
-		for _, k := range *keys {
-			if k.Revoked {
-				n++
+func demoAccountSignUp(log func(string)) {
+	value := ui.NewSignal(account.SignUpValue{Name: "Maya Chen", Email: "maya.chen@kiln.co", Password: "spring-glaze-24", Terms: true})
+	terms := true
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.SignUp(value, func(account.SignUpValue) { log("created") }, account.SignUpOptions{}).OnChange(func() {
+			v := value.Peek()
+			if v.Terms != terms {
+				terms = v.Terms
+				log("terms " + fmt.Sprint(terms))
+				return
 			}
-		}
-		return n
-	}
-	root.Children(func() {
-		before := revoked()
-		if account.APIKeys(c, keys, account.APIKeysOptions{}).Changed() {
-			if after := revoked(); after != before {
-				log("revoked " + fmt.Sprint(after))
-			} else {
-				log("copied")
-			}
-		}
+			log(fmt.Sprintf("nameRunes %d emailRunes %d passwordRunes %d", utf8.RuneCountInString(v.Name),
+				utf8.RuneCountInString(v.Email), utf8.RuneCountInString(v.Password)))
+		})
 	})
 }
 
-func demoAccountPlanCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	change := boolState(root, "change", false)
+func demoAccountForgotPassword(log func(string)) {
+	email := ui.NewSignal("maya.chen@kiln.co")
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.ForgotPassword(email, func(string) { log("sent") }, account.ForgotPasswordOptions{}).OnChange(func() {
+			log("emailRunes " + fmt.Sprint(utf8.RuneCountInString(email.Peek())))
+		})
+	})
+}
+
+func demoAccountResetPassword(log func(string)) {
+	value := ui.NewSignal(account.ResetValue{Password: "Cone6&Oxide", Confirm: "Cone6&Oxide"})
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.ResetPassword(value, func(string) { log("reset") }, account.ResetPasswordOptions{}).OnChange(func() {
+			v := value.Peek()
+			log(fmt.Sprintf("passwordRunes %d confirmRunes %d", utf8.RuneCountInString(v.Password), utf8.RuneCountInString(v.Confirm)))
+		})
+	})
+}
+
+func demoAccountProviders(log func(string)) {
+	providers := []string{"Google", "GitHub", "Apple", "Microsoft"}
+	ui.Column().Style(s.Width(360)).Children(func() {
+		account.Providers(providers, ui.NewSignal(""), func(name string) { log("provider " + name) }, account.ProvidersOptions{})
+	})
+}
+
+func demoAccountMagicLink(log func(string)) {
+	resent := ui.NewSignal(0)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		account.MagicLink("maya.chen@kiln.co", resent, account.MagicLinkOptions{}).OnChange(func() {
+			log("resent " + fmt.Sprint(resent.Peek()))
+		})
+	})
+}
+
+func demoAccountTwoFactor(log func(string)) {
+	code, resent, verified := ui.NewSignal("482915"), ui.NewSignal(0), ui.NewSignal(false)
+	typed, sent := code.Peek(), 0
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.TwoFactor(code, resent, verified, func(string) { log("verified") }, account.TwoFactorOptions{}).OnChange(func() {
+			switch {
+			case sent != resent.Peek():
+				sent = resent.Peek()
+				log("resent " + fmt.Sprint(sent))
+			case typed != code.Peek():
+				typed = code.Peek()
+				log("codeRunes " + fmt.Sprint(utf8.RuneCountInString(typed)))
+			}
+		})
+	})
+}
+
+func demoAccountBackupCodes(log func(string)) {
+	copied := ui.NewSignal("")
+	codes := []account.BackupCode{{ID: "c1", Code: "7KQ2-M9XD"}, {ID: "c2", Code: "P4WT-8LNC"}, {ID: "c3", Code: "B6HR-2ZQF"},
+		{ID: "c4", Code: "XN3V-K7MJ"}, {ID: "c5", Code: "T9FD-4CWE"}, {ID: "c6", Code: "H2LY-6RPA"}}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.BackupCodes(codes, copied, account.BackupCodesOptions{}).OnChange(func() { log("copied " + copied.Peek()) })
+	})
+}
+
+func demoAccountPasskey(log func(string)) {
+	added := ui.NewSignal(false)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		account.Passkey(added, account.PasskeyOptions{}).OnChange(func() { log("added " + fmt.Sprint(added.Peek())) })
+	})
+}
+
+func demoAccountSessions(log func(string)) {
+	sessions := ui.NewSignalFunc([]account.Session{
+		{ID: "mac", Device: "MacBook Pro", Location: "Portland, OR", Last: "Active now", Icon: "laptop", Current: true},
+		{ID: "iphone", Device: "iPhone 15", Location: "Portland, OR", Last: "2 hours ago", Icon: "smartphone"},
+		{ID: "ipad", Device: "iPad Air", Location: "Seattle, WA", Last: "Yesterday", Icon: "tablet"},
+		{ID: "pc", Device: "Windows PC", Location: "Chicago, IL", Last: "3 days ago", Icon: "monitor"},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		account.Sessions(sessions, account.SessionsOptions{}).OnChange(func() { log("sessions " + fmt.Sprint(len(sessions.Peek()))) })
+	})
+}
+
+func demoAccountDevicesList(log func(string)) {
+	devices := ui.NewSignalFunc([]account.Device{
+		{ID: "imac", Name: "Studio iMac", Last: "today, 09:12", Icon: "monitor"},
+		{ID: "air", Name: "MacBook Air", Last: "yesterday", Icon: "laptop"},
+		{ID: "pixel", Name: "Pixel 8", Last: "Oct 19", Icon: "smartphone"},
+		{ID: "ipad", Name: "Kiln room iPad", Last: "Sep 30", Icon: "tablet"},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.DevicesList(devices, account.DevicesListOptions{}).OnChange(func() { log("devices " + fmt.Sprint(len(devices.Peek()))) })
+	})
+}
+
+func demoAccountProfileSettings(log func(string)) {
+	profile := ui.NewSignal(account.Profile{Name: "Maya Chen", Handle: "@mayachen",
+		Bio: "Product designer at Kiln & Co. Lamps, mugs and slow mornings."})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.ProfileSettings(profile, func(account.Profile) { log("saved") }, account.ProfileSettingsOptions{}).OnChange(func() {
+			log("bioRunes " + fmt.Sprint(utf8.RuneCountInString(profile.Peek().Bio)))
+		})
+	})
+}
+
+func demoAccountAvatarEditor(log func(string)) {
+	image := ui.NewSignal[ui.ImageSource](photos()[0])
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.AvatarEditor(image, func() { log("change") }, account.AvatarEditorOptions{}).OnChange(func() {
+			log(fmt.Sprintf("image %v", image.Peek() != nil))
+		})
+	})
+}
+
+func demoAccountChangeEmail(log func(string)) {
+	email := ui.NewSignal("maya@kiln.studio")
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.ChangeEmail(email, func(string) { log("verify") }, account.ChangeEmailOptions{
+			Current: func() string { return "Now maya.chen@kiln.co" }}).
+			OnChange(func() { log("emailRunes " + fmt.Sprint(utf8.RuneCountInString(email.Peek()))) })
+	})
+}
+
+func demoAccountChangePassword(log func(string)) {
+	value := ui.NewSignal(account.PasswordChange{Current: "glaze-firing-24", New: "cone6-oxidation"})
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.ChangePassword(value, func(account.PasswordChange) { log("changed") }, account.ChangePasswordOptions{}).OnChange(func() {
+			v := value.Peek()
+			log(fmt.Sprintf("currentRunes %d newRunes %d", utf8.RuneCountInString(v.Current), utf8.RuneCountInString(v.New)))
+		})
+	})
+}
+
+func demoAccountSecurityScore(log func(string)) {
+	steps := []account.SecurityStep{{ID: "password", Title: "Use a strong password", Done: true}, {ID: "email", Title: "Verify your email", Done: true},
+		{ID: "twostep", Title: "Turn on two-step verification", Done: true}, {ID: "passkey", Title: "Add a passkey"},
+		{ID: "devices", Title: "Review signed-in devices"}}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.SecurityScore(func() int { return 72 }, steps, account.SecurityScoreOptions{})
+	})
+}
+
+func demoAccountAPIKeys(log func(string)) {
+	keys := ui.NewSignalFunc([]account.APIKey{
+		{ID: "prod", Name: "Production", Prefix: "ck_live_", Secret: "ck_live_9fQ2xLm7", Created: "Created Mar 4"},
+		{ID: "stage", Name: "Staging", Prefix: "ck_test_", Secret: "ck_test_4hN8pRw1", Created: "Created Jun 18"},
+		{ID: "ci", Name: "CI pipeline", Prefix: "ck_live_", Secret: "ck_live_2bV6tKs3", Created: "Created Jan 9", Revoked: true},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		account.APIKeys(keys, account.APIKeysOptions{OnCopy: func(string) { log("copied") }}).OnChange(func() {
+			n := 0
+			for _, k := range keys.Peek() {
+				if k.Revoked {
+					n++
+				}
+			}
+			log("revoked " + fmt.Sprint(n))
+		})
+	})
+}
+
+func demoAccountPlanCard(log func(string)) {
 	plan := account.Plan{Name: "Studio", Price: "$24", Period: "/ month", Note: "Renews Nov 12, 2026",
 		Features: []string{"5 team seats", "50 GB of storage", "Custom domain for your shop", "Priority support"}}
-	root.Children(func() {
-		if account.PlanCard(c, plan, true, change, account.PlanCardOptions{}).Changed() {
-			log("change " + fmt.Sprint(*change))
-		}
+	ui.Column().Style(s.Width(380)).Children(func() {
+		account.PlanCard(func() account.Plan { return plan }, true, func() { log("change") }, account.PlanCardOptions{})
 	})
 }
 
-func demoAccountUsage(c *ui.Context, log func(string)) {
+func demoAccountUsage(log func(string)) {
 	resources := []account.Resource{
-		{Name: "Storage", Unit: "GB", Icon: "hard-drive", Used: 42.6, Limit: 50},
-		{Name: "Bandwidth", Unit: "GB", Icon: "cloud", Used: 312, Limit: 500},
-		{Name: "Team seats", Unit: "seats", Icon: "users", Used: 5, Limit: 5},
-		{Name: "Product listings", Unit: "items", Icon: "package", Used: 86, Limit: 250},
+		{ID: "storage", Name: "Storage", Unit: "GB", Icon: "hard-drive", Used: 42.6, Limit: 50},
+		{ID: "bandwidth", Name: "Bandwidth", Unit: "GB", Icon: "cloud", Used: 312, Limit: 500},
+		{ID: "seats", Name: "Team seats", Unit: "seats", Icon: "users", Used: 5, Limit: 5},
+		{ID: "listings", Name: "Product listings", Unit: "items", Icon: "package", Used: 86, Limit: 250},
 	}
-	ui.Column(c).Width(420).Children(func() { account.Usage(c, resources, account.UsageOptions{}) })
+	ui.Column().Style(s.Width(420)).Children(func() { account.Usage(resources, account.UsageOptions{}) })
 }
 
-func demoAccountInvoiceList(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	downloaded := textState(root, "downloaded", "")
+func demoAccountInvoiceList(log func(string)) {
+	downloaded := ui.NewSignal("")
 	invoice := func(n int, date string, paid bool) account.Invoice {
 		number := fmt.Sprintf("INV-2026-%03d", n)
 		return account.Invoice{ID: number, Number: number, Date: date, Amount: "$24.00", Paid: paid,
@@ -319,9 +255,7 @@ func demoAccountInvoiceList(c *ui.Context, log func(string)) {
 	}
 	invoices := []account.Invoice{invoice(10, "Oct 1, 2026", false), invoice(9, "Sep 1, 2026", true),
 		invoice(8, "Aug 1, 2026", true), invoice(7, "Jul 1, 2026", true)}
-	root.Children(func() {
-		if account.InvoiceList(c, invoices, downloaded, account.InvoiceListOptions{}).Changed() {
-			log("downloaded " + *downloaded)
-		}
+	ui.Column().Style(s.Width(440)).Children(func() {
+		account.InvoiceList(invoices, downloaded, account.InvoiceListOptions{}).OnChange(func() { log("downloaded " + downloaded.Peek()) })
 	})
 }

@@ -5,139 +5,95 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/ui"
 )
 
 func TestReviews(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Reviews(c, testReviews(), ReviewsOptions{}) }), 500, 450)
-	settles(t, tt)
-	if !tt.HasText("4.0") || !tt.HasText("2 reviews") || !tt.HasText("Great") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	tt := open(t, func() { Reviews(testReviews(), ReviewsOptions{}) }, 500, 450)
+	shows(t, tt, "4.0", "2 reviews", "Great")
 }
 
 func TestReviewCard(t *testing.T) {
-	helpful := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ReviewCard(c, testReviews()[0], &helpful, ReviewCardOptions{})
-	}), 500, 250)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Helpful (2)")
-	if !helpful || !tt.HasText("Helpful (3)") {
-		t.Errorf("helpful %v texts %q", helpful, tt.Texts())
-	}
-	cues(t, before, sound.Pop)
+	helpful := sig(false)
+	tt := open(t, func() { ReviewCard(always(testReviews()[0]), helpful, ReviewCardOptions{}) }, 500, 250)
+	clicked(t, tt, "Helpful (2)", sound.Pop)
+	holds(t, "helpful", helpful, true)
+	shows(t, tt, "Helpful (3)")
 }
 
 func TestReviewCardOverflow(t *testing.T) {
-	helpful := false
-	review := testReviews()[0]
+	helpful, review := sig(false), testReviews()[0]
 	review.Helpful = math.MaxInt
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ReviewCard(c, review, &helpful, ReviewCardOptions{})
-	}), 500, 250)
-	settles(t, tt)
-	click(t, tt, fmt.Sprintf("Helpful (%d)", math.MaxInt))
-	if helpful || !tt.HasText(fmt.Sprintf("Helpful (%d)", math.MaxInt)) {
-		t.Errorf("helpful overflow %v texts %q", helpful, tt.Texts())
-	}
+	tt := open(t, func() { ReviewCard(always(review), helpful, ReviewCardOptions{}) }, 500, 250)
+	label := fmt.Sprintf("Helpful (%d)", math.MaxInt)
+	clicked(t, tt, label)
+	holds(t, "helpful", helpful, false)
+	shows(t, tt, label)
 }
 
 func TestWishlist(t *testing.T) {
-	saved := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { Wishlist(c, testProduct(), "USD", &saved, WishlistOptions{}) }), 500, 180)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Save")
-	if !saved {
-		t.Error("product was not saved")
-	}
-	cues(t, before, sound.Toggle)
+	saved := sig(false)
+	tt := open(t, func() { Wishlist(always(testProduct()), "USD", saved, WishlistOptions{}) }, 500, 180)
+	clicked(t, tt, "Save", sound.Toggle)
+	holds(t, "saved", saved, true)
 }
 
 func TestCompare(t *testing.T) {
-	products := []Product{testProduct(), testProduct()}
-	products[1].Name = "Floor lamp"
-	specs := []CompareSpec{{Name: "Material", Values: []string{"Wood", "Metal"}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Compare(c, products, specs, "USD") }), 500, 300)
-	settles(t, tt)
-	if !tt.HasText("Floor lamp") || !tt.HasText("Metal") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	products := []Product{testProduct(), named("Floor lamp", 80)}
+	specs := []CompareSpec{{"m", "Material", []string{"Wood", "Metal"}}}
+	tt := open(t, func() { Compare(products, specs, "USD") }, 500, 300)
+	shows(t, tt, "Floor lamp", "Metal")
 }
 
 func TestCategories(t *testing.T) {
-	selected := -1
-	p := testProduct()
-	categories := []Category{{Name: "Lighting", Image: p.Image}, {Name: "Desks", Image: p.Image}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Categories(c, categories, &selected, CategoriesOptions{}) }), 500, 350)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Desks")
-	if selected != 1 {
-		t.Errorf("selected %d", selected)
-	}
-	cues(t, before, sound.Tap)
+	selected := sig("")
+	categories := []Category{{ID: "l", Name: "Lighting", Image: bitmap()}, {ID: "d", Name: "Desks", Image: bitmap()}}
+	tt := open(t, func() { Categories(categories, selected, CategoriesOptions{}) }, 500, 350)
+	clicked(t, tt, "Desks", sound.Tap)
+	holds(t, "selected", selected, "d")
 }
 
 func TestShopFilters(t *testing.T) {
-	low, high, rating := 0.0, 1000.0, 0
-	chosen := []bool{false, false}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ShopFilters(c, &low, &high, []string{"A", "B"}, &chosen, &rating, ShopFiltersOptions{})
-	}), 500, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "B")
-	click(t, tt, "4 stars")
-	if !chosen[1] || rating != 4 {
-		t.Errorf("chosen %v rating %d", chosen, rating)
-	}
-	cues(t, before, sound.Toggle, sound.Toggle)
+	chosen, rating := lists[string](), sig(0)
+	tt := open(t, func() {
+		ShopFilters(sig(0.0), sig(1000.0), []string{"A", "B"}, chosen, rating, ShopFiltersOptions{})
+	}, 500, 600)
+	clicked(t, tt, "B", sound.Toggle)
+	clicked(t, tt, "4 stars", sound.Toggle)
+	chose(t, "chosen", chosen, "B")
+	holds(t, "rating", rating, 4)
 }
 
 func TestShopFiltersRatingVisible(t *testing.T) {
-	low, high, rating := 0.0, 1000.0, 1
-	chosen := []bool{false}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ShopFilters(c, &low, &high, []string{"A"}, &chosen, &rating, ShopFiltersOptions{})
-	}), 500, 400)
-	settles(t, tt)
+	rating := sig(1)
+	tt := open(t, func() {
+		ShopFilters(sig(0.0), sig(1000.0), []string{"A"}, lists[string](), rating, ShopFiltersOptions{})
+	}, 500, 600)
 	before := bytes.Clone(tt.Image().Pix)
-	rating = 4
-	tt.Frame()
-	settles(t, tt)
+	rating.Set(4)
+	tt.Advance(2 * time.Second)
 	if bytes.Equal(before, tt.Image().Pix) {
 		t.Error("rating selection is not visible")
 	}
 }
 
 func TestShopFiltersCopy(t *testing.T) {
-	low, high, rating := 0.0, 1000.0, 0
-	chosen := []bool{false}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ShopFilters(c, &low, &high, []string{"A"}, &chosen, &rating, ShopFiltersOptions{Stars: "%d stars minimum"})
-	}), 500, 400)
-	if !tt.HasText("4 stars minimum") {
-		t.Errorf("custom rating label %q", tt.Texts())
+	tt := open(t, func() {
+		ShopFilters(sig(0.0), sig(1000.0), []string{"A"}, lists[string](), sig(0), ShopFiltersOptions{Stars: "%d stars minimum"})
+	}, 500, 600)
+	if _, ok := tt.Find("4 stars minimum"); !ok {
+		t.Errorf("custom rating label missing in %q", tt.Texts())
 	}
 }
 
 func TestSortBar(t *testing.T) {
-	sort := "Featured"
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SortBar(c, 2, &sort, []string{"Featured", "Price"}, SortBarOptions{})
-	}), 500, 180)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Sort by")
-	settles(t, tt)
-	click(t, tt, "Price")
-	if sort != "Price" || !tt.HasText("2 products") {
-		t.Errorf("sort %q texts %q", sort, tt.Texts())
-	}
-	cues(t, before, sound.Select)
+	sort := sig("Featured")
+	tt := open(t, func() { SortBar(always(2), sort, []string{"Featured", "Price"}, SortBarOptions{}) }, 500, 240)
+	clicked(t, tt, "Sort by")
+	tt.Advance(time.Second)
+	clicked(t, tt, "Price", sound.Select)
+	holds(t, "sort", sort, "Price")
+	shows(t, tt, "2 products")
 }

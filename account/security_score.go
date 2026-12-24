@@ -6,22 +6,25 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SecurityStep is one account security recommendation.
 type SecurityStep struct {
-	Title string
-	Done  bool
+	ID, Title string
+	Done      bool
 }
 
 // SecurityScoreOptions word the card; Done takes done and total.
 type SecurityScoreOptions struct{ Label, Out, Strong, Fair, Weak, Done string }
 
 // SecurityScore shows a score ring with steps.
-func SecurityScore(c *ui.Context, score int, steps []SecurityStep, o SecurityScoreOptions) ui.Element {
-	if score < 0 || score > 100 || len(steps) == 0 {
-		panic(fmt.Sprintf("account: SecurityScore %q needs a 0-100 score and steps", o.Label))
+func SecurityScore[V ui.ListValue[SecurityStep]](score func() int, steps V, o SecurityScoreOptions) ui.Element {
+	bad := fmt.Sprintf("account: SecurityScore %q needs a 0-100 score and steps", o.Label)
+	read := kit.List[SecurityStep](steps)
+	if score == nil || read == nil {
+		panic(bad)
 	}
 	def(&o.Label, "Security score")
 	def(&o.Out, "/ 100")
@@ -29,72 +32,92 @@ func SecurityScore(c *ui.Context, score int, steps []SecurityStep, o SecuritySco
 	def(&o.Fair, "Fair")
 	def(&o.Weak, "At risk")
 	def(&o.Done, "%d of %d done")
-	t := c.Theme()
-	band, ink := o.Weak, t.Danger
-	switch {
-	case score >= 80:
-		band, ink = o.Strong, t.Success
-	case score >= 50:
-		band, ink = o.Fair, t.Warning
-	}
-	done := 0
-	for _, s := range steps {
-		if s.Title == "" {
-			panic(fmt.Sprintf("account: SecurityScore %q step needs a title", o.Label))
+	all := listed("SecurityScore", read, func(it SecurityStep) string { return it.ID }, func(list []SecurityStep) {
+		if len(list) == 0 {
+			panic(bad)
 		}
-		if s.Done {
-			done++
+		for _, it := range list {
+			if it.Title == "" {
+				panic(fmt.Sprintf("account: SecurityScore %q step needs a title", o.Label))
+			}
 		}
-	}
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(4)).Children(func() {
-			dial := ui.Box(c).Size(t.Space(22), t.Space(22)).Shrink(0).Center()
-			grow := dial.Keyframes("grow", []ui.Keyframe{{Value: 0}, {At: 800 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			fill := grow * dial.AnimateTo("score", float32(score)/100, ui.Smooth)
-			col := dial.AnimateColor("ink", ink, ui.Snappy)
-			dial.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/2-t.Space(1)
-				p.StrokePath(arc(cx, cy, rad, 1), t.Space(1.75), t.SurfaceHover)
-				if fill > 0 {
-					p.StrokePath(arc(cx, cy, rad, fill), t.Space(1.75), col)
-				}
-			}))
-			dial.Children(func() {
-				ui.Column(c).AlignItems(ui.Center).Children(func() {
-					kit.Numeric(c, fmt.Sprint(score)).FontSize(t.Rem(1.5)).Bold().Shrink(0)
-					kit.Muted(c, o.Out).FontSize(t.Rem(0.7)).Shrink(0)
+	})
+	points := ui.NewMemo(func() int {
+		v := score()
+		if v < 0 || v > 100 {
+			panic(bad)
+		}
+		return v
+	})
+	return card().Role(ui.RoleGroup).Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(16), s.Padding(16)).Style(filled).Children(func() {
+			scoreDial(points, o)
+			ui.Column().BaseStyle(s.Gap(4)).Style(rest).Children(func() {
+				ui.Text(o.Label).Style(size(0.95), bold, filled)
+				ui.DynamicOn(func() int { return band(points.Get()) }, func(at int) {
+					chip := kit.Chip([]string{o.Weak, o.Fair, o.Strong}[at], bandInks[at]).Style(s.AlignSelf(s.Start))
+					kit.Arrive(chip, kit.From{Scale: 0.7, Fade: 1}, 0)
 				})
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-				ui.Text(c, o.Label).FontSize(t.Rem(0.95)).Bold().Wrap().FillWidth()
-				c.Key(band)
-				kit.Arrive(kit.Chip(c, band, ink).AlignSelf(ui.Start), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-				kit.Muted(c, fmt.Sprintf(o.Done, done, len(steps))).FontSize(t.Rem(0.78))
+				kit.Muted(func() string {
+					return fmt.Sprintf(o.Done, all.count(func(it SecurityStep) bool { return it.Done }), len(all.all.Get()))
+				}).Style(size(0.78))
 			})
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(0, t.Space(2), t.Space(2), t.Space(2)).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
-		list.Children(func() {
-			for i, step := range steps {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius)
-				kit.Stagger(c, list, row, i).Children(func() {
-					c.Key(step.Done)
-					mark, tint := "circle", t.TextMuted
-					if step.Done {
-						mark, tint = "circle-check", t.Success
-					}
-					kit.Arrive(glyph(c, mark, 18).TextColor(tint), ui.Pose{Scale: 0.5, Fade: 1}, 0)
-					title := ui.Text(c, step.Title).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
-					if step.Done {
-						title.TextColor(t.TextMuted)
-					}
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(0, 8, 8, 8)).
+			Style(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			stagger := kit.Stagger()
+			all.each(func(_ string, item func() SecurityStep) {
+				done := func() bool { return item().Done }
+				stagger(ui.Row().BaseStyle(rowBase).Style(filled, rounded(1))).Children(func() {
+					ui.DynamicOn(done, func(done bool) {
+						mark, tint := "circle", s.Palette.TextMuted
+						if done {
+							mark, tint = "circle-check", s.Palette.Success
+						}
+						kit.Arrive(glyph(mark, 18).Style(s.TextColor(tint)), kit.From{Scale: 0.5, Fade: 1}, 0)
+					})
+					ui.Text(func() string { return item().Title }).Style(size(0.85), rest, s.When(done, muted))
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+var bandInks = []s.Color{s.Palette.Danger, s.Palette.Warning, s.Palette.Success}
+
+// band is 0 at risk, 1 fair, 2 strong.
+func band(score int) int {
+	switch {
+	case score >= 80:
+		return 2
+	case score >= 50:
+		return 1
+	}
+	return 0
+}
+
+// scoreDial is a ring that fills to the score.
+func scoreDial(points *ui.Memo[int], o SecurityScoreOptions) {
+	rise := ui.Keyframes([]ui.Keyframe{{}, {At: 800 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+	at := ui.AnimateTo(func() float32 { return float32(points.Get()) / 100 }, ui.Smooth)
+	col := ui.AnimateColorTo(func() s.Color { return bandInks[band(points.Get())] }, ui.Snappy)
+	dial := ui.Box().BaseStyle(middle, s.Size(88, 88)).Style(kept).Role(ui.RoleMeter).Label(o.Label).
+		Range(0, 100, func() float64 { return float64(points.Get()) })
+	dial.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		t := p.Theme()
+		cx, cy, rad, fill := r.X+r.W/2, r.Y+r.H/2, r.W/2-t.Space(1), rise.Peek()*at.Peek()
+		p.StrokePath(arc(cx, cy, rad, 1), t.Space(1.75), s.Palette.SurfaceHover)
+		if fill > 0 {
+			p.StrokePath(arc(cx, cy, rad, fill), t.Space(1.75), col.Peek())
+		}
+	}))
+	repaint(dial, func() { rise.Get(); at.Get(); col.Get() })
+	dial.Children(func() {
+		ui.Column().BaseStyle(s.Align(s.Center)).Children(func() {
+			kit.Numeric(func() string { return fmt.Sprint(points.Get()) }).Style(size(1.5), bold, kept)
+			kit.Muted(o.Out).Style(size(0.7), kept)
+		})
+	})
 }
 
 // arc runs clockwise from the top for share.

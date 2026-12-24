@@ -5,7 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,53 +16,53 @@ type RangeCalendarOptions struct {
 }
 
 // RangeCalendar picks start then end, previewing the range.
-func RangeCalendar(c *ui.Context, start, end *time.Time, o RangeCalendarOptions) ui.Element {
-	if start == nil || end == nil || dayBefore(*end, *start) {
-		panic("datetime: RangeCalendar needs a start on or before its end")
+func RangeCalendar(from, to *ui.Signal[time.Time], o RangeCalendarOptions) ui.Element {
+	const bad = "datetime: RangeCalendar needs a start on or before its end"
+	if from == nil || to == nil {
+		panic(bad)
 	}
-	def(&o.Previous, "Previous month")
-	def(&o.Next, "Next month")
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2)).AlignSelf(ui.Start)
-	cursor := ui.Local(root, "cursor", func() time.Time { return *start })
-	picking := ui.Local(root, "picking", func() bool { return false })
-	hover := ui.Local(root, "hover", func() time.Time { return time.Time{} })
-	return root.Children(func() {
-		m := monthOf(*cursor)
-		back, ahead := head(c, i18n.FormatDate(locale(c), m, i18n.DateOptions{Skeleton: "yMMMM"}), o.Previous, o.Next)
-		if back.Clicked() {
-			*cursor = addMonths(m, -1)
-		}
-		if ahead.Clicked() {
-			*cursor = addMonths(m, 1)
-		}
-		lo, hi := *start, *end
-		if *picking && !hover.IsZero() {
-			lo, hi = *start, *hover
-			if hi.Before(lo) {
-				lo, hi = hi, lo
+	always(func() bool { return !dayBefore(to.Get(), from.Get()) }, says(bad))
+	picking, hover := ui.NewSignal(false), ui.NewSignal(time.Time{})
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(start)
+	take := func(day time.Time) {
+		lo, hi := onDay(day, from.Peek()), onDay(day, to.Peek())
+		if picking.Peek() {
+			if dayBefore(day, from.Peek()) {
+				hi = to.Peek()
+			} else {
+				lo = from.Peek()
 			}
 		}
-		day, over := grid(c, monthOf(*cursor), cursor, false, func(d time.Time) look {
-			edge := sameDay(d, lo) || sameDay(d, hi)
-			return look{chosen: edge, band: !edge && d.After(lo) && d.Before(hi)}
-		})
-		if !sameDay(over, *hover) || over.IsZero() != hover.IsZero() {
-			*hover = over
-			c.AnimationFrame()
-		}
-		if day.IsZero() {
-			return
-		}
-		if !*picking {
-			*start, *end, *picking = onDay(day, *start), onDay(day, *end), true
-		} else if dayBefore(day, *start) {
-			*start, *picking = onDay(day, *start), false
-		} else {
-			*end, *picking = onDay(day, *end), false
-		}
-		root.SetChanged()
+		picking.Set(!picking.Peek())
+		setRange(root, from, to, lo, hi)
 		sound.Play(sound.Select)
-		kit.Log("RangeCalendar", "picked", "picking", *picking)
+		kit.Log("RangeCalendar", "picked", "picking", picking.Peek())
+	}
+	return root.Children(func() {
+		paged(from.Peek(), "yMMMM", o.Previous, o.Next, sheet{
+			hover: hover,
+			look: func(day, _ time.Time) look {
+				lo, hi := from.Get(), to.Get()
+				if over := hover.Get(); picking.Get() && !over.IsZero() {
+					if hi = over; hi.Before(lo) {
+						lo, hi = hi, lo
+					}
+				}
+				edge := sameDay(day, lo) || sameDay(day, hi)
+				return look{chosen: edge, band: !edge && day.After(lo) && day.Before(hi)}
+			},
+			pick: take,
+		})
 	})
+}
+
+// setRange edits both ends as one, false if both stay.
+func setRange(root ui.Element, from, to *ui.Signal[time.Time], lo, hi time.Time) bool {
+	if lo.Equal(from.Peek()) && hi.Equal(to.Peek()) {
+		return false
+	}
+	from.Set(lo)
+	to.Set(hi)
+	root.SetChanged()
+	return true
 }

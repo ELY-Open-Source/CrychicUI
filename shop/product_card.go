@@ -5,9 +5,9 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,71 +19,81 @@ type ProductCardOptions struct {
 }
 
 // ProductCard shows image, price, rating and add; cue Pop.
-func ProductCard(c *ui.Context, p Product, currency string, added *bool, o ProductCardOptions) (root, add ui.Element) {
-	validProduct("ProductCard", p)
-	if p.Image == nil || added == nil {
-		panic(fmt.Sprintf("shop: ProductCard %q needs an image and bound state", p.Name))
-	}
+func ProductCard(p func() Product, currency string, added *ui.Signal[bool], o ProductCardOptions) ui.Element {
+	now := product("ProductCard", p, func(p Product) {
+		if p.Image == nil || added == nil {
+			panic(fmt.Sprintf("shop: ProductCard %q needs an image and bound state", p.Name))
+		}
+	})
+	ui.Untrack(now) // a nil added panics before its use
 	def(&o.Add, "Add to cart")
 	def(&o.Added, "Added")
 	def(&o.SoldOut, "Sold out")
 	def(&o.Sale, "-%d%%")
-	t := c.Theme()
-	root = kit.Lift(kit.Card(c).FillWidth().Clip().Role(ui.RoleGroup).Label(p.Name))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	zoom := root.AnimateTo("zoom", unit(root.Hovered()), ui.Smooth)
-	root.Children(func() {
-		ui.Grid(c).Columns(1).FillWidth().Clip().Children(func() {
-			ui.Image(c, p.Image).ColumnStart(1).RowStart(1).FillWidth().AspectRatio(4.0/3).Fit(ui.Cover).Scale(1+0.06*zoom, 1+0.06*zoom)
-			if off := percentOff(p.Price, p.OldPrice); p.OldPrice > p.Price && off > 0 {
-				ui.Box(c).ColumnStart(1).RowStart(1).AlignSelf(ui.Start).JustifySelf(ui.Start).Margin(t.Space(2)).Children(func() {
-					SaleBadge(c, off, SaleBadgeOptions{Format: o.Sale})
-				})
-			}
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(3)).Children(func() {
-			if p.Brand != "" {
-				kit.Muted(c, p.Brand).FontSize(t.Rem(0.7)).Bold()
-			}
-			ui.Text(c, p.Name).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-			if p.Reviews > 0 {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					stars(c, p.Rating, t.Space(3))
-					kit.Muted(c, "("+strconv.Itoa(p.Reviews)+")").FontSize(t.Rem(0.7))
-				})
-			}
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.End).Children(func() {
-				money(c, p.Price, currency).Bold()
-				if p.OldPrice > p.Price {
-					money(c, p.OldPrice, currency).FontSize(t.Rem(0.75)).TextColor(t.TextMuted).Strikethrough()
+	name := func() string { return now().Name }
+	root := kit.Lift(kit.Card().Style(filled, clipped).Role(ui.RoleGroup).Label(name).Group())
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Box().Style(single, filled, clipped).Children(func() {
+			picture(func() *ui.Bitmap { return now().Image }).Style(cell, framed(4.0/3), zooms)
+			ui.DynamicOn(func() int { return percentOff(now().Price, now().OldPrice) }, func(off int) {
+				if off > 0 {
+					ui.Box().BaseStyle(s.Margin(8)).Style(cell, hug, s.JustifySelf(s.Start)).Children(func() {
+						SaleBadge(off, SaleBadgeOptions{Format: o.Sale})
+					})
 				}
 			})
-			name, glyph := o.Add, "shopping-bag"
-			switch {
-			case p.Stock == 0:
-				name, glyph = o.SoldOut, "ban"
-			case *added:
-				name, glyph = o.Added, "check"
-			}
-			// Keyed: optional rows above must not move its focus.
-			c.Key("add")
-			add = kit.Press(ui.ButtonBase(c).Label(name).FillWidth().Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius)).Disabled(p.Stock == 0)
-			ink := t.Accent.Mix(t.AccentHover, unit(add.Hovered())).Mix(t.Success, unit(*added))
-			add.Background(add.AnimateColor("bg", ink, ui.Snappy)).TextColor(t.AccentText).Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(14, 14).ContentTransition(ui.ContentTransition{})
-					ui.Text(c, name).Bold().Shrink(0).ContentTransition(ui.ContentTransition{})
+		})
+		ui.Column().BaseStyle(s.Gap(6), s.Padding(12)).Style(filled).Children(func() {
+			brand := func() string { return now().Brand }
+			when(brand, func() { kit.Muted(brand).Style(size(0.7), bold) })
+			ui.Text(name).Style(bold, size(0.9), line)
+			ui.Show(func() bool { return now().Reviews > 0 }, func() {
+				ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+					stars(func() float64 { return now().Rating }, 3)
+					kit.Muted(func() string { return "(" + strconv.Itoa(now().Reviews) + ")" }).Style(size(0.7))
 				})
 			})
+			ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(6)).Children(func() {
+				money(func() float64 { return now().Price }, currency).Style(bold)
+				ui.Show(func() bool { return now().OldPrice > now().Price }, func() {
+					money(func() float64 { return now().OldPrice }, currency).Style(size(0.75), struck)
+				})
+			})
+			productAdd(root, now, added, o)
 		})
 	})
-	if add.Clicked() && p.Stock > 0 && !*added {
-		*added = true
+}
+
+// productAdd is the card's button: add, added or sold out.
+func productAdd(root ui.Element, now func() Product, added *ui.Signal[bool], o ProductCardOptions) {
+	say := func(out, in, add string) func() string {
+		return func() string {
+			switch {
+			case now().Stock == 0:
+				return out
+			case added.Get():
+				return in
+			}
+			return add
+		}
+	}
+	name := say(o.SoldOut, o.Added, o.Add)
+	b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(6, 12)).Label(name).Disabled(func() bool { return now().Stock == 0 }).
+		Style(filled, round(), solid, s.When(added, done)))
+	b.OnClick(func() {
+		if added.Peek() {
+			return
+		}
+		added.Set(true)
 		root.SetChanged()
 		sound.Play(sound.Pop)
 		kit.Log("ProductCard", "added")
-	}
-	return root, add
+	}).Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+			swap(say("ban", "check", "shopping-bag"), 14)
+			ui.Text(name).ContentTransition(ui.ContentTransition{}).Style(bold, kept)
+		})
+	})
 }
 
 // percentOff is the whole percent saved, rounded down.

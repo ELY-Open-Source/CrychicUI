@@ -1,9 +1,9 @@
 package files
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,55 +24,41 @@ type UploadButtonRowOptions struct {
 }
 
 // UploadButtonRow is Upload and a New menu; cue Open.
-func UploadButtonRow(c *ui.Context, action *UploadAction, o UploadButtonRowOptions) (root, upload, newMenu ui.Element) {
-	if action == nil || *action > UploadNewFile {
-		panic("files: UploadButtonRow needs a known bound action")
+func UploadButtonRow(onAction func(UploadAction), o UploadButtonRowOptions) ui.Element {
+	if onAction == nil {
+		panic("files: UploadButtonRow requires non-nil onAction")
 	}
 	def(&o.Upload, "Upload")
 	def(&o.New, "New")
 	def(&o.Folder, "New folder")
 	def(&o.File, "New file")
-	t := c.Theme()
-	root = ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(2)).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(o.Upload + " · " + o.New)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	root.Children(func() {
-		upload = kit.Press(ui.ButtonBase(c).Label(o.Upload).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius))
-		upload.Background(upload.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(upload.Hovered())), ui.Snappy)).TextColor(t.AccentText)
-		upload.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				lift := upload.AnimateTo("lift", unit(upload.Hovered()), ui.Snappy)
-				ui.Icon(c, icon.Must("upload")).Size(16, 16).Translate(0, -t.Space(0.5)*lift)
-				ui.Text(c, o.Upload).Bold().Shrink(0)
-			})
-		})
-		if upload.Clicked() {
-			*action = UploadFiles
-			root.SetChanged()
+	root := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.AlignSelf(s.Start), s.Gap(8)).
+		FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(o.Upload + " · " + o.New)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		press(o.Upload, s.Of(s.Gap(6), s.Padding(6, 12)), solidLook, func() {
 			sound.Play(sound.Open)
 			kit.Log("UploadButtonRow", "upload")
-		}
-		newMenu = kit.Press(ui.ButtonBase(c).Label(o.New).Padding(t.Space(1.5), t.Space(2.5), t.Space(1.5), t.Space(3)).Radius(t.Radius).Border(1, t.Border))
-		newMenu.Background(newMenu.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(newMenu.Hovered())), ui.Snappy))
-		newMenu.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icon.Must("plus")).Size(16, 16)
-				ui.Text(c, o.New).Bold().Shrink(0)
-				ui.Icon(c, icon.Must("chevron-down")).Size(14, 14).TextColor(t.TextMuted)
-			})
+			onAction(UploadFiles)
+		}).Group().Children(func() {
+			mark("upload", 16, snappy, s.GroupHover(s.Y(-2)))
+			ui.Text(o.Upload).Style(bold, whole)
 		})
-		newMenu.Menu(func(m *ui.Menu) {
+		menu := ui.ButtonBase().Label(o.New).BaseStyle(center, s.Gap(6), s.Padding(6, 10, 6, 12)).Style(plainLook, s.Radius(kit.Radius(1)))
+		kit.Press(menu).Children(func() {
+			mark("plus", 16)
+			ui.Text(o.New).Style(bold, whole)
+			mark("chevron-down", 14, s.TextColor(s.Palette.TextMuted))
+		}).Menu(func(m *ui.Menu) {
 			for _, it := range []struct {
 				name   string
 				action UploadAction
 			}{{o.Folder, UploadNewFolder}, {o.File, UploadNewFile}} {
-				if m.Item(it.name).Chosen() {
-					*action = it.action
-					root.SetChanged()
+				m.Item(it.name).OnClick(func() {
 					sound.Play(sound.Open)
 					kit.Log("UploadButtonRow", "new", "action", int(it.action))
-				}
+					onAction(it.action)
+				})
 			}
 		})
 	})
-	return root, upload, newMenu
 }

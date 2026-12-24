@@ -5,12 +5,13 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Attendee is one attendee and response.
 type Attendee struct {
-	Name     string
+	ID, Name string
 	Response RSVPResponse
 }
 
@@ -18,8 +19,9 @@ type Attendee struct {
 type AttendeesOptions struct{ Title, Going, Yes, Maybe, No, Waiting string }
 
 // Attendees shows avatars with responses.
-func Attendees(c *ui.Context, people []Attendee, o AttendeesOptions) ui.Element {
-	if len(people) == 0 {
+func Attendees[V ui.ListValue[Attendee]](people V, o AttendeesOptions) ui.Element {
+	read := kit.List[Attendee](people)
+	if read == nil {
 		panic("schedule: Attendees needs people")
 	}
 	def(&o.Title, "Attendees")
@@ -28,45 +30,53 @@ func Attendees(c *ui.Context, people []Attendee, o AttendeesOptions) ui.Element 
 	def(&o.Maybe, "Maybe")
 	def(&o.No, "Declined")
 	def(&o.Waiting, "Awaiting")
-	t := c.Theme()
-	going := 0
-	for _, person := range people {
-		if person.Name == "" || person.Response > No {
-			panic(fmt.Sprintf("schedule: Attendees has an invalid person %q", person.Name))
+	id := func(a Attendee) string { return a.ID }
+	all := ui.NewMemoFunc(func() []Attendee {
+		list := read()
+		if len(list) == 0 {
+			panic("schedule: Attendees needs people")
 		}
-		if person.Response == Yes {
-			going++
+		for _, person := range list {
+			if person.Name == "" || person.Response > No {
+				panic(fmt.Sprintf("schedule: Attendees has an invalid person %q", person.Name))
+			}
 		}
+		kit.Unique(list, id, fmt.Sprintf("schedule: Attendees %q", o.Title))
+		return list
+	}, nil)
+	going := func() (n int) {
+		for _, person := range all.Get() {
+			if person.Response == Yes {
+				n++
+			}
+		}
+		return n
 	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "users", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Going, going), t.Success) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), 0)
-		list.Children(func() {
-			for i, person := range people {
-				name, text, ink := "clock", o.Waiting, t.TextMuted
-				switch person.Response {
-				case Yes:
-					name, text, ink = "circle-check", o.Yes, t.Success
-				case Maybe:
-					name, text, ink = "circle-help", o.Maybe, t.Warning
-				case No:
-					name, text, ink = "circle-x", o.No, t.Danger
-				}
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(3))
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(0.6*unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					display.Avatar(c, person.Name, nil).Size(t.Space(8), t.Space(8))
-					ui.Text(c, person.Name).FontSize(t.Rem(0.85)).Bold().Grow(1).MinWidth(0).SingleLine()
-					ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(2)).Radius(999).
-						Background(ink.Alpha(0.12)).TextColor(ink).Children(func() {
-						glyph(c, name, 12)
-						ui.Text(c, text).FontSize(t.Rem(0.7)).Bold().Shrink(0)
+	marks := [...]string{RSVPNone: "clock", Yes: "circle-check", Maybe: "circle-help", No: "circle-x"}
+	texts := [...]string{RSVPNone: o.Waiting, Yes: o.Yes, Maybe: o.Maybe, No: o.No}
+	colors := [...]s.Color{RSVPNone: s.Palette.TextMuted, Yes: s.Palette.Success, Maybe: s.Palette.Warning, No: s.Palette.Danger}
+	return card().Children(func() {
+		kit.CardHead("users", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Going, going()) }, s.Palette.Success)
+		})
+		ui.Column().BaseStyle(s.Padding(4, 0)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(all.Get, id, func(_ string, person func() Attendee) {
+				name := func() string { return person().Name }
+				arrive(ui.Box().BaseStyle(rowBase).Style(filled, hovering)).Children(func() {
+					face(name)
+					ui.Text(name).Style(rem(0.85), bold, restLine)
+					badge(func() s.Color { return colors[person().Response] }, func() {
+						glyph(func() string { return marks[person().Response] }, 12)
+						ui.Text(func() string { return texts[person().Response] }).Style(rem(0.7), bold, kept)
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// face is a row's avatar.
+func face(name func() string) {
+	display.Avatar(name, nil).Style(s.Size(kit.Space(8)), kept, s.AlignSelf(s.Center))
 }

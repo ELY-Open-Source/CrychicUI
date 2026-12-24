@@ -3,76 +3,69 @@ package dashboard
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Share is one named fraction; Icon is a Lucide name.
 type Share struct {
-	Name, Icon string
-	Share      float64
+	ID, Name, Icon string
+	Share          float64
 }
 
 // TrafficOptions word the card.
 type TrafficOptions struct{ Title string }
 
+var sourceBase = s.Of(across, s.Gap(10), s.Padding(6, 8))
+
 // Traffic shows sources as one split bar and ranked rows.
-func Traffic(c *ui.Context, sources []Share, o TrafficOptions) ui.Element {
-	if len(sources) == 0 {
-		panic("dashboard: Traffic needs sources")
-	}
-	names, total := make([]string, len(sources)), 0.0
-	for i, source := range sources {
-		if source.Share < 0 || source.Share > 1 || !finite(source.Share) {
-			panic(fmt.Sprintf("dashboard: Traffic source %q needs a share in [0,1]", source.Name))
-		}
-		names[i] = source.Name
-		total += source.Share
-	}
-	unique("Traffic", names)
-	if total > 1.0001 {
-		panic("dashboard: Traffic shares exceed one")
-	}
+func Traffic[V ui.ListValue[Share]](sources V, o TrafficOptions) ui.Element {
 	def(&o.Title, "Traffic sources")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "globe", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Children(func() {
-			bar := ui.Box(c).FillWidth().Height(t.Space(2.5))
-			shares := make([]float32, len(sources))
-			for i, source := range sources {
-				shares[i] = bar.AnimateTo(fmt.Sprint("s", i), float32(source.Share), ui.Smooth)
+	list := listed(items[Share](sources), func(v Share) string { return v.ID }, fmt.Sprintf("dashboard: Traffic %q", o.Title), func(all []Share) {
+		if len(all) == 0 {
+			panic("dashboard: Traffic needs sources")
+		}
+		total := 0.0
+		for _, v := range all {
+			if v.Share < 0 || v.Share > 1 || !finite(v.Share) {
+				panic(fmt.Sprintf("dashboard: Traffic source %q needs a share in [0,1]", v.Name))
 			}
-			bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-				p.Fill(r, t.SurfaceHover, 999)
-				x := r.X
-				for i, s := range shares {
-					if w := r.W * s; w > 0 {
-						p.Fill(ui.Rect{X: x, Y: r.Y, W: max(0, w-t.Space(0.5)), H: r.H}, palette(t, i), 999)
-						x += w
-					}
+			total += v.Share
+		}
+		unique("Traffic", column(all, func(v Share) string { return v.Name }))
+		if total > 1.0001 {
+			panic("dashboard: Traffic shares exceed one")
+		}
+	})
+	return card().Children(func() {
+		kit.CardHead("globe", o.Title, nil)
+		stack(bodyBase).Children(func() {
+			splitBar(o.Title, func() []float32 {
+				shares := make([]float32, len(list.all.Get()))
+				for i, v := range list.all.Get() {
+					shares[i] = float32(v.Share)
 				}
-			}))
-			list := ui.Column(c).FillWidth().Gap(t.Space(1))
-			list.Children(func() {
-				for i, source := range sources {
-					c.Key(source.Name)
-					row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius)
-					row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())), ui.Snappy))
-					kit.Stagger(c, list, row, i).Children(func() {
-						if source.Icon != "" {
-							ui.Icon(c, icon.Must(source.Icon)).Size(16, 16).Shrink(0).TextColor(palette(t, i))
-						} else {
-							ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Shrink(0).Radius(999).Background(palette(t, i))
-						}
-						ui.Text(c, source.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-						kit.Numeric(c, fmt.Sprintf("%.0f%%", 100*source.Share)).Bold().FontSize(t.Rem(0.85)).Shrink(0)
+				return shares
+			})
+			stack(s.Gap(4)).Children(func() {
+				arrive := kit.Stagger()
+				list.each(func(_ string, source func() Share, place func() int) {
+					ink := paletteOf(place)
+					row := ui.Box().BaseStyle(sourceBase).Style(filled, s.Radius(kit.Radius(1)), lit)
+					arrive(row).Children(func() {
+						ui.DynamicOn(func() string { return source().Icon }, func(name string) {
+							if name != "" {
+								glyph(name, 16).Style(s.TextColor(ink))
+							} else {
+								ui.Box().BaseStyle(s.Size(10)).Style(kept, pill, s.Background(ink))
+							}
+						})
+						ui.Text(func() string { return source().Name }).Style(rem(0.85), restLine)
+						kit.Numeric(func() string { return percent(source().Share) }).Style(rem(0.85), bold, kept)
 					})
-				}
+				})
 			})
 		})
 	})
-	return root
 }

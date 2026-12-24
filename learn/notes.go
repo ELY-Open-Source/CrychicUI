@@ -2,75 +2,82 @@ package learn
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Highlight is a quoted passage and note; Tint is 0–3.
 type Highlight struct {
-	Quote, Note, Where string
-	Tint               int
+	ID, Quote, Note, Where string
+	Tint                   int
 }
 
 // NotesOptions word the list; Count takes a number.
 type NotesOptions struct{ Title, Count, One, Empty string }
 
+var noteInks = [...]s.Color{s.Palette.Warning, s.Palette.Success, s.Palette.Accent, s.Palette.Danger}
+
 // Notes lists highlights, each with its note.
-func Notes(c *ui.Context, items []Highlight, o NotesOptions) ui.Element {
+func Notes[V ui.ListValue[Highlight]](items V, o NotesOptions) ui.Element {
 	def(&o.Title, "Highlights")
-	quotes := make([]string, len(items))
-	for i, h := range items {
-		if strings.TrimSpace(h.Quote) == "" || h.Tint < 0 || h.Tint > 3 {
-			panic(fmt.Sprintf("learn: Notes %q highlight %d needs a quote and a tint of 0 to 3", o.Title, i))
-		}
-		quotes[i] = h.Quote
+	read := kit.List[Highlight](items)
+	if read == nil {
+		read = func() []Highlight { return nil }
 	}
-	unique("Notes", quotes)
+	notes := listed(fmt.Sprintf("learn: Notes %q", o.Title), read, func(h Highlight) string { return h.ID }, func(all []Highlight) {
+		for i, h := range all {
+			if blank(h.Quote) || h.Tint < 0 || h.Tint > 3 {
+				panic(fmt.Sprintf("learn: Notes %q highlight %d needs a quote and a tint of 0 to 3", o.Title, i))
+			}
+		}
+		unique("Notes", column(all, func(h Highlight) string { return h.Quote }))
+	})
 	def(&o.Count, "%d highlights")
 	def(&o.One, "1 highlight")
 	def(&o.Empty, "No highlights yet")
-	t := c.Theme()
-	inks := [...]ui.Color{t.Warning, t.Success, t.Accent, t.Danger}
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		count := fmt.Sprintf(o.Count, len(items))
-		if len(items) == 1 {
-			count = o.One
-		}
-		kit.CardHead(c, "highlighter", o.Title, func() { kit.Chip(c, count, t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3))
-		list.Children(func() {
-			if len(items) == 0 {
-				ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(5)).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "highlighter", 24)
-					ui.Text(c, o.Empty).FontSize(t.Rem(0.82)).FillWidth().TextAlign(ui.Center).Wrap()
+	return card().Role(ui.RoleList).Label(o.Title).Children(func() {
+		kit.CardHead("highlighter", o.Title, func() {
+			kit.Chip(func() string {
+				if n := len(notes.all.Get()); n != 1 {
+					return fmt.Sprintf(o.Count, n)
+				}
+				return o.One
+			}, s.Palette.Accent)
+		})
+		ui.Column().BaseStyle(s.Gap(12), s.Padding(12)).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(notes.all.Get()) == 0 }, func() {
+				ui.Column().BaseStyle(s.Gap(8), s.Align(s.Center), s.Padding(20)).Style(filled, muted).Children(func() {
+					glyph("highlighter", 24)
+					ui.Text(o.Empty).Style(rem(0.82), filled, middle)
 				})
-			}
-			for i, h := range items {
-				ink := inks[h.Tint]
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Box(c).Width(t.Space(0.75)).FillHeight().Radius(999).Background(ink)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1.5)).Children(func() {
-						ui.Box(c).FillWidth().Padding(t.Space(1), t.Space(2)).Radius(t.Radius * 0.6).Background(ink.Alpha(0.16)).Children(func() {
-							ui.Text(c, h.Quote).Font("serif").FontSize(t.Rem(0.86)).FillWidth().Wrap()
-						})
-						if h.Note != "" {
-							ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Start).Children(func() {
-								glyph(c, "sticky-note", 14).TextColor(t.TextMuted)
-								ui.Text(c, h.Note).FontSize(t.Rem(0.78)).Grow(1).MinWidth(0).Wrap()
-							})
-						}
-						if h.Where != "" {
-							kit.Muted(c, h.Where).FontSize(t.Rem(0.66)).FillWidth().MinWidth(0).SingleLine()
-						}
-					})
-				})
-			}
+			})
+			arrive := kit.Stagger()
+			notes.each(func(_ string, note func() Highlight, _ func() int) {
+				arrive(ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(12)).Style(filled)).
+					Children(func() { noteRow(note) })
+			})
 		})
 	})
-	return root
+}
+
+// noteRow is a tinted bar, the quote, note and place.
+func noteRow(note func() Highlight) {
+	ink := func() s.Color { return noteInks[note().Tint] }
+	ui.Box().BaseStyle(s.Width(3)).Style(kept, round, s.Background(ink))
+	ui.Column().BaseStyle(s.Gap(6)).Style(flexible).Children(func() {
+		ui.Box().BaseStyle(s.Padding(4, 8)).Style(filled, s.Radius(kit.Radius(0.6)), s.Background(faint(ink, 0.16))).Children(func() {
+			ui.Text(func() string { return note().Quote }).Style(s.Font("serif"), rem(0.86), filled)
+		})
+		ui.Show(func() bool { return note().Note != "" }, func() {
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(6)).Style(filled).Children(func() {
+				glyph("sticky-note", 14).Style(muted, s.AlignSelf(s.Start))
+				ui.Text(func() string { return note().Note }).Style(rem(0.78), flexible)
+			})
+		})
+		ui.Show(func() bool { return note().Where != "" }, func() {
+			kit.Muted(func() string { return note().Where }).Style(rem(0.66), fullLine)
+		})
+	})
 }

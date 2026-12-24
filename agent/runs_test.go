@@ -3,6 +3,7 @@ package agent
 import (
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -12,137 +13,100 @@ func testSource() Source {
 }
 
 func TestCitation(t *testing.T) {
-	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Citation(c, 2, testSource()).Changed() {
-			changed++
-		}
-	}), 400, 200)
-	settles(t, tt, "citation")
-	if !tt.HasText("2") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	opened := 0
+	tt := open(t, func() { Citation(2, testSource(), CitationOptions{OnOpen: func() { opened++ }}) }, 400, 200)
+	shows(t, tt, "2")
+	before := uitest.Baseline()
 	click(t, tt, "2 Layout in MyGo")
-	if changed != 1 || len(tt.OpenedURLs()) != 1 || tt.OpenedURLs()[0] != testSource().URL {
-		t.Errorf("changed %d opened %q", changed, tt.OpenedURLs())
+	if opened != 1 || len(tt.OpenedURLs()) != 1 || tt.OpenedURLs()[0] != testSource().URL {
+		t.Errorf("ran %d opened %q", opened, tt.OpenedURLs())
 	}
-	cues(t, before, sound.Open)
-	panics(t, "zero number", func() { render(func(c *ui.Context) { Citation(c, 0, testSource()) }) })
-	panics(t, "no URL", func() { render(func(c *ui.Context) { Citation(c, 1, Source{Title: "x", Host: "y"}) }) })
+	uitest.Cues(t, before, sound.Open)
+	panics(t, "agent: Citation 0 needs a number from 1", func() { Citation(0, testSource(), CitationOptions{}) })
+	panics(t, "agent: Citation source needs a title, a host and a URL", func() { Citation(1, Source{Title: "x", Host: "y"}, CitationOptions{}) })
 }
 
 func TestSourceCard(t *testing.T) {
-	changed := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if SourceCard(c, 1, testSource()).Changed() {
-			changed++
-		}
-	}), 400, 300)
-	settles(t, tt, "source")
-	for _, s := range []string{"mygo.egoist.dev", "M", "Rows, columns and grids."} {
-		if !tt.HasText(s) {
-			t.Errorf("missing %q in %q", s, tt.Texts())
-		}
-	}
-	before := baseline()
+	opened := 0
+	tt := open(t, func() { SourceCard(1, testSource(), SourceCardOptions{OnOpen: func() { opened++ }}) }, 400, 300)
+	shows(t, tt, "mygo.egoist.dev", "M", "Rows, columns and grids.")
+	before := uitest.Baseline()
 	click(t, tt, "Layout in MyGo")
-	if changed != 1 || len(tt.OpenedURLs()) != 1 || tt.OpenedURLs()[0] != testSource().URL {
-		t.Errorf("changed %d opened %q", changed, tt.OpenedURLs())
+	if opened != 1 || len(tt.OpenedURLs()) != 1 || tt.OpenedURLs()[0] != testSource().URL {
+		t.Errorf("ran %d opened %q", opened, tt.OpenedURLs())
 	}
-	cues(t, before, sound.Tap)
+	uitest.Cues(t, before, sound.Tap)
 }
 
 func TestModelPicker(t *testing.T) {
-	selected, changed := 0, 0
-	models := []Model{{Name: "Opus", Description: "Deep reasoning", Speed: "Slow", Cost: "$$$"}, {Name: "Haiku", Speed: "Fast", Cost: "$"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if ModelPicker(c, "Models", models, &selected).Changed() {
-			changed++
-		}
-	}), 500, 300)
-	settles(t, tt, "picker")
-	if !tt.HasText("Deep reasoning") || !tt.HasText("$$$") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	selected, changed := ui.NewSignal("o"), 0
+	models := []Model{{"o", "Opus", "Deep reasoning", "Slow", "$$$"}, {ID: "h", Name: "Haiku", Speed: "Fast", Cost: "$"}}
+	tt := open(t, func() { counted(ModelPicker("Models", models, selected), &changed) }, 500, 300)
+	shows(t, tt, "Deep reasoning", "$$$")
+	before := uitest.Baseline()
 	click(t, tt, "Haiku")
 	click(t, tt, "Haiku")
-	if selected != 1 || changed != 1 {
-		t.Errorf("selected %d changed %d", selected, changed)
+	if selected.Peek() != "h" || changed != 1 {
+		t.Errorf("selected %q changed %d", selected.Peek(), changed)
 	}
-	cues(t, before, sound.Select)
-	panics(t, "out of range", func() {
-		n := 2
-		render(func(c *ui.Context) { ModelPicker(c, "M", models, &n) })
-	})
-	panics(t, "duplicate names", func() {
-		n := 0
-		render(func(c *ui.Context) { ModelPicker(c, "M", []Model{{Name: "A"}, {Name: "A"}}, &n) })
+	uitest.Cues(t, before, sound.Select)
+	selected.Set("o")
+	tt.Frame()
+	if !tt.Checked("Opus") || tt.Checked("Haiku") || changed != 1 {
+		t.Errorf("the app's choice shows wrong, changed %d", changed)
+	}
+	panics(t, `agent: ModelPicker "M" needs a label, models and a choice or -1`, func() { ModelPicker("M", models, ui.NewSignal("z")) })
+	panics(t, `agent: ModelPicker "M" models need unique names`, func() {
+		ModelPicker("M", []Model{{ID: "a", Name: "A"}, {ID: "b", Name: "A"}}, ui.NewSignal("a"))
 	})
 }
 
 func TestModelPickerKeepsIdentityOnReorder(t *testing.T) {
-	selected := -1
-	models := []Model{{Name: "Opus"}, {Name: "Haiku"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { ModelPicker(c, "Models", models, &selected) }), 500, 300)
-	settles(t, tt, "picker")
-	r := find(t, tt, "Opus")
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
-	models[0], models[1] = models[1], models[0]
-	tt.Frame()
-	r = find(t, tt, "Opus")
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
-	if selected != 1 {
-		t.Errorf("selected %d, want Opus at 1", selected)
+	selected := ui.NewSignal("")
+	opus, haiku := Model{ID: "o", Name: "Opus"}, Model{ID: "h", Name: "Haiku"}
+	models := items(opus, haiku)
+	tt := open(t, func() { ModelPicker("Models", models, selected) }, 500, 300)
+	swapUnderPress(t, tt, "Opus", func() { models.Set([]Model{haiku, opus}) })
+	if selected.Peek() != "o" {
+		t.Errorf("selected %q, want Opus", selected.Peek())
 	}
 }
 
 func TestTokenCount(t *testing.T) {
-	used := 1200
-	tt := ui.NewTester(padded(func(c *ui.Context) { TokenCount(c, used, 4000, TokenCountOptions{}) }), 400, 200)
-	settles(t, tt, "tokens")
-	if !tt.HasText("2800 left") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	used = 4500
+	used := ui.NewSignal(1200)
+	tt := open(t, func() { TokenCount(used.Get, 4000, TokenCountOptions{}) }, 400, 200)
+	shows(t, tt, "2800 left")
+	used.Set(4500)
 	tt.Frame()
-	settles(t, tt, "over")
-	if !tt.HasText("500 over") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	panics(t, "zero limit", func() { render(func(c *ui.Context) { TokenCount(c, 1, 0, TokenCountOptions{}) }) })
-	panics(t, "inexact count", func() { render(func(c *ui.Context) { TokenCount(c, exact+1, exact, TokenCountOptions{}) }) })
+	uitest.Rests(t, tt, "over")
+	shows(t, tt, "500 over")
+	panics(t, "agent: TokenCount needs counts from 0 to 2^53, got 1 of 0", func() { TokenCount(always(1), 0, TokenCountOptions{}) })
+	panics(t, "agent: TokenCount needs counts from 0 to 2^53, got 9007199254740993 of 9007199254740992", func() {
+		TokenCount(always(exact+1), exact, TokenCountOptions{})
+	})
 }
 
 func TestContextMeter(t *testing.T) {
-	used := 90_000
-	tt := ui.NewTester(padded(func(c *ui.Context) { ContextMeter(c, used, 200_000, ContextMeterOptions{}) }), 400, 200)
-	settles(t, tt, "meter")
-	if !tt.HasText("45%") || !tt.HasText("90k of 200k tokens") || tt.HasText("Older messages will be summarized") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	used = 170_000
+	used := ui.NewSignal(90_000)
+	tt := open(t, func() { ContextMeter(used.Get, 200_000, ContextMeterOptions{}) }, 400, 200)
+	shows(t, tt, "45%", "90k of 200k tokens")
+	lacks(t, tt, "Older messages will be summarized")
+	used.Set(170_000)
 	tt.Frame()
-	settles(t, tt, "near full")
-	if !tt.HasText("85%") || !tt.HasText("Older messages will be summarized") {
-		t.Errorf("texts %q", tt.Texts())
-	}
+	uitest.Rests(t, tt, "near full")
+	shows(t, tt, "85%", "Older messages will be summarized")
 	if short(950) != "950" || short(12_400) != "12.4k" || short(1_000_000) != "1M" {
 		t.Errorf("short %q %q %q", short(950), short(12_400), short(1_000_000))
 	}
-	panics(t, "over limit", func() { render(func(c *ui.Context) { ContextMeter(c, 3, 2, ContextMeterOptions{}) }) })
+	panics(t, "agent: ContextMeter needs 0 ≤ used ≤ limit, got 3 of 2", func() { ContextMeter(always(3), 2, ContextMeterOptions{}) })
 }
 
 func TestCostMeter(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { CostMeter(c, 20.5, 50, "USD", CostMeterOptions{}) }), 400, 250)
-	settles(t, tt, "cost")
-	for _, s := range []string{"USD 20.50", "USD 50.00", "41% used", "Budget"} {
-		if !tt.HasText(s) {
-			t.Errorf("missing %q in %q", s, tt.Texts())
-		}
-	}
-	panics(t, "zero budget", func() { render(func(c *ui.Context) { CostMeter(c, 1, 0, "USD", CostMeterOptions{}) }) })
+	amount := ui.NewSignal(20.5)
+	tt := open(t, func() { CostMeter(amount, 50, "USD", CostMeterOptions{}) }, 400, 250)
+	shows(t, tt, "USD 20.50", "USD 50.00", "41% used", "Budget")
+	amount.Set(45)
+	uitest.Rests(t, tt, "more spent")
+	shows(t, tt, "USD 45.00", "90% used")
+	panics(t, "agent: CostMeter needs a finite amount, a budget and a currency, got 1 of 0", func() { CostMeter(1, 0, "USD", CostMeterOptions{}) })
 }

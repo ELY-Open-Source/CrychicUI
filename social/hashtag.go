@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,37 +13,37 @@ import (
 type HashtagOptions struct{ Posts string }
 
 // Hashtag opens a tag chip with count; cue Tap.
-func Hashtag(c *ui.Context, tag string, count int, opened *bool, o HashtagOptions) ui.Element {
-	if tag == "" || count < 0 || opened == nil {
-		panic(fmt.Sprintf("social: Hashtag %q needs a count and state", tag))
+func Hashtag(tag string, count func() int, opened *ui.Signal[bool], o HashtagOptions) ui.Element {
+	bad := fmt.Sprintf("social: Hashtag %q needs a count and state", tag)
+	if tag == "" || kit.IsNil(count) || opened == nil {
+		panic(bad)
 	}
+	n := counted(count, bad)
 	def(&o.Posts, "%s posts")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth()
-	room := root.LayoutBounds().W
-	kit.Settle(c, root, []float32{room}, func() []float32 { return []float32{root.LayoutBounds().W} })
-	// The count takes two fifths at most.
-	counted := room * 0.4
-	named := max(0, room-counted-t.Space(14))
-	root.Children(func() {
-		chip := kit.Press(ui.ButtonBase(c).Label(tag).Row().Gap(t.Space(2)).AlignItems(ui.Center).
-			Padding(t.Space(1), t.Space(3), t.Space(1), t.Space(1)).Radius(999).Checked(*opened))
-		hover := unit(chip.Hovered())
-		chip.Background(chip.AnimateColor("bg", t.Accent.Alpha(0.08).Mix(t.Accent.Alpha(0.16), max(hover, unit(*opened))), ui.Snappy))
-		kit.Arrive(chip, ui.Pose{Scale: 0.9, Fade: 1}, 0).Children(func() {
-			ui.Box(c).Size(t.Space(6), t.Space(6)).Shrink(0).Center().Radius(999).Background(t.Accent).TextColor(t.AccentText).Children(func() {
-				glyph(c, "hash", 14)
-			})
-			ui.Text(c, tag).FontSize(t.Rem(0.85)).Bold().TextColor(t.Accent).Shrink(0).MaxWidth(named).SingleLine()
-			kit.Numeric(c, fmt.Sprintf(o.Posts, number(c, count))).FontSize(t.Rem(0.78)).TextColor(t.TextMuted).Shrink(0).
-				MaxWidth(counted).SingleLine()
+	number := numbers()
+	root := ui.Row().Style(filled)
+	return root.Children(func() {
+		room, rest := root.Size(), kit.Space(14)
+		// The count takes two fifths at most.
+		countRoom := func() float32 { return room.Get().Width * 0.4 }
+		tagRoom := func() float32 { return max(0, room.Get().Width-countRoom()-rest()) }
+		glow := s.Background(s.Palette.Accent.Alpha(0.16))
+		chip := ui.ButtonBase().BaseStyle(buttonRow, s.Gap(8), s.Padding(4, 12, 4, 4)).Label(tag).Checked(opened)
+		kit.Press(chip.Style(round, s.Background(s.Palette.Accent.Alpha(0.08)), s.Hover(glow), s.When(opened, glow)))
+		kit.Arrive(chip, kit.From{Scale: 0.9, Fade: 1}, 0).Children(func() {
+			ui.Box().BaseStyle(centered, s.Size(24)).Style(kept, round, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).
+				Children(func() { glyph("hash", 14) })
+			ui.Text(tag).Style(size(0.85), bold, accented, kept, s.SingleLine(true), s.MaxWidth(tagRoom))
+			kit.Numeric(func() string { return fmt.Sprintf(o.Posts, number(n.Get())) }).
+				Style(size(0.78), muted, kept, s.SingleLine(true), s.MaxWidth(countRoom))
 		})
-		if chip.Clicked() {
-			*opened = true
-			root.SetChanged()
-			sound.Play(sound.Tap)
-			kit.Log("Hashtag", "opened", "count", count)
-		}
+		kit.OnClick(chip, sound.Tap, func() {
+			was := opened.Peek()
+			opened.Set(true)
+			kit.Log("Hashtag", "opened", "count", n.Peek())
+			if !was {
+				root.SetChanged()
+			}
+		})
 	})
-	return root
 }

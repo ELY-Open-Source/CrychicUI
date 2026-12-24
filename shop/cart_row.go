@@ -3,67 +3,61 @@ package shop
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CartRowOptions word the row's controls; Each takes the unit price.
 type CartRowOptions struct{ Decrease, Increase, Remove, Each string }
 
+var (
+	cartRowBase = s.Of(row, s.Gap(12), s.Padding(10))
+	collapses   = s.Of(ui.Animate(&ui.Transition{Animation: ui.Snappy, Position: true, Size: true}), s.Exit(s.Collapse(true)))
+	trashLook   = s.Of(kept, pill, muted, s.Background(s.Palette.Danger.Alpha(0)),
+		s.Hover(s.Background(s.Palette.Danger.Alpha(0.12)), s.TextColor(s.Palette.Danger)))
+)
+
 // CartRow edits a line's quantity or collapses out; cue Delete.
-func CartRow(c *ui.Context, item *CartItem, currency string, removed *bool, o CartRowOptions) ui.Element {
-	if item == nil || removed == nil {
+func CartRow(item *ui.Signal[CartItem], currency string, onRemove func(), o CartRowOptions) ui.Element {
+	if item == nil || onRemove == nil {
 		panic("shop: CartRow needs an item and state")
-	}
-	validProduct("CartRow", item.Product)
-	if item.Product.Image == nil || item.Quantity <= 0 || item.Quantity > item.Product.Stock {
-		panic(fmt.Sprintf("shop: CartRow %q needs an image and a quantity within stock", item.Product.Name))
 	}
 	def(&o.Decrease, "Decrease")
 	def(&o.Increase, "Increase")
 	def(&o.Remove, "Remove")
 	def(&o.Each, "%s each")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(2.5)).Role(ui.RoleGroup).Label(item.Product.Name).
-		Transition(ui.ElementTransition{Position: true, Exit: &ui.Motion{Collapse: true}})
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	root.Row().AlignItems(ui.Center).Children(func() {
-		ui.Image(c, item.Product.Image).Size(t.Space(14), t.Space(14)).Shrink(0).Fit(ui.Cover).Radius(t.Radius)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			if item.Product.Brand != "" {
-				kit.Muted(c, item.Product.Brand).FontSize(t.Rem(0.7)).Bold()
-			}
-			ui.Text(c, item.Product.Name).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-			kit.Muted(c, fmt.Sprintf(o.Each, moneyText(c, item.Product.Price, currency))).FontSize(t.Rem(0.75))
-		})
-		dec, inc := stepper(c, item.Quantity, item.Product.Stock, o.Decrease, o.Increase)
-		delta := 0
-		switch {
-		case dec.Clicked():
-			delta = -1
-		case inc.Clicked():
-			delta = 1
-		}
-		if delta != 0 {
-			item.Quantity += delta
-			root.SetChanged()
-			sound.Play(sound.Tick)
-			kit.Log("CartRow", "quantity", "value", item.Quantity)
-		}
-		money(c, item.Product.Price*float64(item.Quantity), currency).Bold().MinWidth(t.Space(20)).TextAlign(ui.End).
-			ContentTransition(ui.ContentTransition{Numeric: true})
-		remove := kit.Press(ui.ButtonBase(c).Label(o.Remove).Tooltip(o.Remove).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999))
-		remove.Background(remove.AnimateColor("bg", t.Danger.Alpha(0.12*unit(remove.Hovered())), ui.Snappy)).
-			TextColor(remove.AnimateColor("ink", t.TextMuted.Mix(t.Danger, unit(remove.Hovered())), ui.Snappy)).
-			Children(func() { ui.Icon(c, icon.Must("trash-2")).Size(16, 16) })
-		if remove.Clicked() {
-			*removed = true
-			root.SetChanged()
-			sound.Play(sound.Delete)
-			kit.Log("CartRow", "removed")
+	now := valid(item.Get, func(it CartItem) {
+		validProduct("CartRow", it.Product)
+		if it.Product.Image == nil || it.Quantity <= 0 || it.Quantity > it.Product.Stock {
+			panic(fmt.Sprintf("shop: CartRow %q needs an image and a quantity within stock", it.Product.Name))
 		}
 	})
-	return root
+	price := moneyText(currency)
+	name := func() string { return now().Product.Name }
+	root := kit.Card().BaseStyle(cartRowBase).Style(filled, collapses).Role(ui.RoleGroup).Label(name)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		square(func() *ui.Bitmap { return now().Product.Image }, 14)
+		ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+			brand := func() string { return now().Product.Brand }
+			when(brand, func() { kit.Muted(brand).Style(size(0.7), bold) })
+			ui.Text(name).Style(bold, size(0.9), line)
+			kit.Muted(func() string { return fmt.Sprintf(o.Each, price(now().Product.Price)) }).Style(size(0.75))
+		})
+		stepper(func() int { return now().Quantity }, func() int { return now().Product.Stock }, o.Decrease, o.Increase, func(by int) {
+			it := item.Peek()
+			it.Quantity += by
+			item.Set(it)
+			root.SetChanged()
+			sound.Play(sound.Tick)
+			kit.Log("CartRow", "quantity", "value", it.Quantity)
+		})
+		money(func() float64 { return now().sum() }, currency).BaseStyle(s.MinWidth(80)).Style(bold, s.TextAlign(s.End))
+		remove := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Size(32, 32)).Label(o.Remove).Tooltip(o.Remove).Style(trashLook))
+		kit.OnClick(remove, sound.Delete, func() {
+			kit.Log("CartRow", "removed")
+			onRemove()
+		}).Children(func() { glyph("trash-2", 16) })
+	})
 }

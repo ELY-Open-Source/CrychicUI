@@ -4,62 +4,57 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var tapeLook = s.Of(filled, s.Overflow(s.Clip), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText))
+
 // TickerTape scrolls a dark strip of quotes in a loop.
-func TickerTape(c *ui.Context, items []TickerItem, currency string) ui.Element {
-	if len(items) == 0 || currency == "" {
-		panic("finance: TickerTape needs items and a currency")
-	}
-	for _, item := range items {
-		if item.Symbol == "" || item.Price < 0 || !finite(item.Price) || !finite(item.Change) {
-			panic(fmt.Sprintf("finance: TickerTape item %q needs a finite price and change", item.Symbol))
+func TickerTape[V ui.ListValue[TickerItem]](items V, currency string) ui.Element {
+	list := listed(items, func(it TickerItem) string { return it.ID }, "finance: TickerTape", func(all []TickerItem) {
+		if len(all) == 0 || currency == "" {
+			panic("finance: TickerTape needs items and a currency")
 		}
-	}
-	t := c.Theme()
-	fill, text := inversePair(t)
-	root := ui.Box(c).FillWidth().Height(t.Space(10)).Radius(t.Radius).Clip().Background(fill).TextColor(text)
-	phase := root.Loop("tape", 12*time.Second, ui.Linear)
-	cycle := ui.Local(root, "cycle", func() float32 { return 0 })
-	root.Children(func() {
-		row := ui.Row(c).Gap(t.Space(6)).AlignItems(ui.Center).Padding(0, t.Space(3)).FillHeight().Translate(-float32(phase)*(*cycle), 0)
-		var first, second ui.Element
-		row.Children(func() {
-			for repeat := range 2 {
-				for i, item := range items {
-					c.Key(repeat*len(items) + i)
-					itemRow := ui.Row(c).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center)
-					if i == 0 {
-						if repeat == 0 {
-							first = itemRow
-						} else {
-							second = itemRow
-						}
-					}
-					ink := changeInk(t, item.Change)
-					glyph := "chevron-up"
-					if item.Change < 0 {
-						glyph = "chevron-down"
-					}
-					itemRow.Children(func() {
-						ui.Text(c, item.Symbol).Bold().FontSize(t.Rem(0.85)).Shrink(0)
-						money(c, item.Price, currency).FontSize(t.Rem(0.85)).TextColor(text.Alpha(0.8)).Shrink(0)
-						ui.Icon(c, icon.Must(glyph)).Size(12, 12).TextColor(ink)
-						kit.Numeric(c, fmt.Sprintf("%+.2f%%", item.Change)).FontSize(t.Rem(0.8)).Bold().TextColor(ink).Shrink(0)
-					})
-				}
+		for _, it := range all {
+			if it.Symbol == "" || it.Price < 0 || !finite(it.Price) || !finite(it.Change) {
+				panic(fmt.Sprintf("finance: TickerTape item %q needs a finite price and change", it.Symbol))
 			}
-		})
-		distance := second.LayoutBounds().X - first.LayoutBounds().X
-		kit.Settle(c, root, []float32{distance}, func() []float32 {
-			return []float32{second.LayoutBounds().X - first.LayoutBounds().X}
-		})
-		if distance > 0 {
-			*cycle = distance
 		}
 	})
-	return root
+	c, gap := ui.Current(), kit.Space(6)
+	phase := ui.Loop(12*time.Second, ui.Linear)
+	return ui.Box().BaseStyle(s.Height(40)).Style(tapeLook, corners()).Children(func() {
+		var first ui.Element
+		tape := ui.Row().BaseStyle(across, s.Gap(24), s.Padding(0, 12)).Style(s.Height(s.Fill))
+		tape.Children(func() {
+			first = tapeRun(list, currency)
+			tapeRun(list, currency)
+		})
+		size := first.Size()
+		tape.Style(ui.LivePose(func() s.Transform {
+			wide := size.Get().Width
+			// v0.8.3 stands still from right to left.
+			if wide == 0 || c.Direction() == ui.RightToLeft {
+				return s.Transform{}
+			}
+			return s.Transform{X: -phase.Get() * (wide + gap())}
+		}))
+	})
+}
+
+// tapeRun is one copy of the quotes.
+func tapeRun(list roster[TickerItem], currency string) ui.Element {
+	return ui.Row().BaseStyle(across, s.Gap(24)).Style(kept).Children(func() {
+		list.each(func(_ string, item func() TickerItem, _ func() int) {
+			ink := s.TextColor(func() s.Color { return changeInk(item().Change) })
+			ui.Row().BaseStyle(across, s.Gap(6)).Style(kept).Children(func() {
+				word(func() string { return item().Symbol }, 0.85).Style(bold)
+				money(func() float64 { return item().Price }, currency, 0.85).Style(kept, s.TextColor(s.Palette.InverseText.Alpha(0.8)))
+				glyph(pick(func() bool { return item().Change < 0 }, "chevron-down", "chevron-up"), 12).Style(ink)
+				figure(func() string { return fmt.Sprintf("%+.2f%%", item().Change) }, 0.8).Style(bold, ink)
+			})
+		})
+	})
 }

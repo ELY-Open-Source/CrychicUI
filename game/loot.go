@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,74 +14,73 @@ import (
 type LootOptions struct{ Open, Count string }
 
 // Loot is a chest that opens to items; cue Pop.
-func Loot(c *ui.Context, items []Item, opened *bool, o LootOptions) ui.Element {
+func Loot[L ui.ListValue[Item]](items L, opened *ui.Signal[bool], o LootOptions) ui.Element {
 	def(&o.Open, "Open chest")
-	if opened == nil || len(items) == 0 || len(items) > 8 {
-		panic(fmt.Sprintf("game: Loot %q needs a state and 1 to 8 items", o.Open))
+	bad := fmt.Sprintf("game: Loot %q needs a state and 1 to 8 items", o.Open)
+	read, id := kit.List[Item](items), func(it Item) string { return it.ID }
+	if opened == nil || read == nil {
+		panic(bad)
 	}
-	names := make([]string, len(items))
-	for i, it := range items {
-		validRarity("Loot", it.Name, it.Rarity)
-		if it.Icon == "" || it.Count < 1 {
-			panic(fmt.Sprintf("game: Loot %q needs an icon and a count of at least 1", it.Name))
+	now := checked(read, id, fmt.Sprintf("game: Loot %q", o.Open), func(all []Item) {
+		if len(all) == 0 || len(all) > 8 {
+			panic(bad)
 		}
-		names[i] = it.Name
-	}
-	unique("Loot", names)
+		for _, it := range all {
+			validRarity("Loot", it.Name, it.Rarity)
+			if it.Icon == "" || it.Count < 1 {
+				panic(fmt.Sprintf("game: Loot %q needs an icon and a count of at least 1", it.Name))
+			}
+		}
+		unique("Loot", names(all, func(it Item) string { return it.Name }))
+	})
 	def(&o.Count, "× %d")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(5), t.Space(4)).AlignItems(ui.Center).Role(ui.RoleGroup)
-	root.Children(func() {
+	of := rarityInks()
+	ink := func() s.Color {
 		best := Common
-		for _, it := range items {
+		for _, it := range now.Get() {
 			best = max(best, it.Rarity)
 		}
-		ink := rarityInk(t, best)
-		c.Key(*opened)
-		chest := ui.Box(c).Size(t.Space(20), t.Space(20)).Shrink(0).Center().Radius(t.Radius * 1.5).Background(ink.Alpha(0.12)).TextColor(ink)
-		if *opened {
-			kit.Arrive(chest, ui.Pose{Scale: 1.25, Rotate: -8, Fade: 0.3}, 0)
-		}
-		chest.Children(func() {
+		return of(best)
+	}
+	root := card(stageBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.DynamicOn(opened.Get, func(open bool) {
+			chest := ui.Box().BaseStyle(centered, s.Size(80)).Style(kept, s.Radius(kit.Radius(1.5)), s.TextColor(ink),
+				s.Background(func() s.Color { return ink().Alpha(0.12) }))
 			mark := "package"
-			if *opened {
+			if open {
 				mark = "package-open"
+				turnIn(chest, 1.25, -8, 0.7)
 			}
-			glyph(c, mark, 40)
+			chest.Children(func() { glyph(mark, 40) })
 		})
-		if !*opened {
-			b := kit.Press(ui.ButtonBase(c).Label(o.Open).Padding(t.Space(2), t.Space(5)).Radius(999).Shrink(0))
-			b.Background(b.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(b.Hovered())), ui.Snappy)).TextColor(t.AccentText)
-			b.Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					glyph(c, "key-round", 16)
-					ui.Text(c, o.Open).FontSize(t.Rem(0.85)).Bold().Shrink(0)
+		ui.Show(opened, func() {
+			ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(8), s.Justify(s.Center)).Children(func() {
+				rows(now.Get, id, func(_ string, at func() int, item func() Item) {
+					kit.Arrive(lootCell(item, func() s.Color { return of(item().Rarity) }, o.Count), kit.From{Y: -40, Scale: 0.4, Fade: 1},
+						150*time.Millisecond+time.Duration(ui.Untrack(at))*110*time.Millisecond)
 				})
 			})
-			if b.Clicked() {
-				*opened = true
+		}, func() {
+			action(o.Open, "key-round", func() {
+				opened.Set(true)
 				root.SetChanged()
 				sound.Play(sound.Pop)
-				kit.Log("Loot", "opened", "items", len(items))
-			}
-			return
-		}
-		ui.Row(c).Wrap().Gap(t.Space(2)).Justify(ui.Center).Children(func() {
-			for i, it := range items {
-				tone := rarityInk(t, it.Rarity)
-				c.Key(it.Name)
-				cell := ui.Column(c).Width(t.Space(20)).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius).
-					Border(1, tone.Alpha(0.6)).Background(tone.Alpha(0.08))
-				kit.Arrive(cell, ui.Pose{Y: -t.Space(10), Scale: 0.4, Fade: 1}, 150*time.Millisecond+time.Duration(i)*110*time.Millisecond).
-					Children(func() {
-						glyph(c, it.Icon, 22).TextColor(tone)
-						ui.Text(c, it.Name).FontSize(t.Rem(0.68)).Bold().FillWidth().TextAlign(ui.Center).SingleLine()
-						if it.Count > 1 {
-							kit.Muted(c, fmt.Sprintf(o.Count, it.Count)).Font("monospace").FontSize(t.Rem(0.62)).Shrink(0)
-						}
-					})
-			}
+				kit.Log("Loot", "opened", "items", len(now.Peek()))
+			})
 		})
 	})
-	return root
+}
+
+// lootCell is an item framed in its grade's ink.
+func lootCell(item func() Item, ink func() s.Color, count string) ui.Element {
+	cell := ui.Column().BaseStyle(s.Gap(4), s.Align(s.Center), s.Padding(8), s.Width(80)).Style(s.Radius(kit.Radius(1)), s.BorderWidth(1),
+		s.BorderColor(func() s.Color { return ink().Alpha(0.6) }), s.Background(func() s.Color { return ink().Alpha(0.08) }))
+	return cell.Children(func() {
+		glyph(func() string { return item().Icon }, 22).Style(s.TextColor(ink))
+		ui.Text(func() string { return item().Name }).Style(rem(0.68), bold, fullLine, s.TextAlign(s.Center))
+		ui.Show(func() bool { return item().Count > 1 }, func() {
+			kit.Muted(func() string { return fmt.Sprintf(count, item().Count) }).Style(mono, rem(0.62), kept)
+		})
+	})
 }

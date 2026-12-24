@@ -5,68 +5,82 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // DragCreateOptions are the drag-create labels.
 type DragCreateOptions struct{ Label string }
 
+var (
+	createBase = s.Of(across, s.Height(96), s.Gap(8))
+	ghostBase  = s.Padding(4, 8)
+	ghostLook  = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent))
+)
+
 // DragCreate drags over hours to create an event; cue Pop.
-func DragCreate(c *ui.Context, start, end *time.Time, created *bool, o DragCreateOptions) ui.Element {
-	if start == nil || start.IsZero() || end == nil || created == nil {
+func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o DragCreateOptions) ui.Element {
+	if start == nil || end == nil || created == nil {
 		panic("schedule: DragCreate needs start and state")
 	}
-	def(&o.Label, "Drag to create")
-	t := c.Theme()
-	hourH := t.Space(12)
-	root := ui.Row(c).FillWidth().Height(2 * hourH).Gap(t.Space(2)).Cursor(ui.CursorGrab).Role(ui.RoleGroup).Label(o.Label)
-	visualY := ui.Local(root, "visualY", func() float32 { return 0 })
-	moved := ui.Local(root, "moved", func() bool { return false })
-	_, dy, held := root.Dragged()
-	if held {
-		*visualY += dy
-		if dy != 0 {
-			*moved = true
-			*end = start.Add(time.Duration(float32(*visualY)/hourH) * time.Hour)
+	from := ui.NewMemo(func() time.Time {
+		if start.Get().IsZero() {
+			panic("schedule: DragCreate needs start and state")
 		}
-	}
-	span := float32(end.Sub(*start).Hours())
-	root.Children(func() {
-		ui.Column(c).Width(t.Space(11)).Shrink(0).Children(func() {
+		return start.Get()
+	})
+	def(&o.Label, "Drag to create")
+	hourH, held := kit.Space(12), ui.NewSignal(false)
+	root := ui.Box().BaseStyle(createBase).Style(filled, s.Cursor(s.CursorGrab)).Role(ui.RoleGroup).Label(o.Label)
+	visualY, moved := float32(0), false
+	dragged(root, func(dy float32) {
+		held.Set(true)
+		if dy == 0 {
+			return
+		}
+		visualY += dy
+		moved = true
+		end.Set(start.Peek().Add(time.Duration(visualY/hourH()) * time.Hour))
+	}, func() {
+		held.Set(false)
+		visualY = 0
+		if !moved {
+			return
+		}
+		moved = false
+		if end.Peek().After(start.Peek()) {
+			created.Set(true)
+			root.SetChanged()
+			sound.Play(sound.Pop)
+			kit.Log("DragCreate", "created", "minutes", int(end.Peek().Sub(start.Peek()).Minutes()))
+		}
+	})
+	return root.Children(func() {
+		ui.Column().BaseStyle(s.Width(44)).Style(kept).Children(func() {
 			for h := range 2 {
-				ui.Box(c).Height(hourH).Children(func() {
-					kit.Muted(c, start.Add(time.Duration(h)*time.Hour).Format("15:04")).FontSize(t.Rem(0.65))
+				ui.Box().BaseStyle(s.Height(48)).Children(func() {
+					kit.Muted(func() string { return from.Get().Add(time.Duration(h) * time.Hour).Format("15:04") }).Style(rem(0.65))
 				})
 			}
 		})
-		area := ui.Box(c).Grow(1).MinWidth(0).FillHeight().Radius(t.Radius).Clip()
-		area.Background(area.AnimateColor("bg", t.SurfaceHover.Alpha(0.4).Mix(t.Accent.Alpha(0.08), unit(held)), ui.Snappy))
-		area.Draw(func(p *ui.Painter, r ui.Rect) { p.Line(r.X, r.Y+hourH, r.X+r.W, r.Y+hourH, 1, t.Border) })
+		grow := ui.AnimateTo(func() float32 {
+			return max(0, min(float32(end.Get().Sub(from.Get()).Hours()), 2)) * hourH()
+		}, ui.Snappy)
+		area := ui.Box().Style(flexible, eased, s.Height(s.Fill), s.Radius(kit.Radius(1)), s.Overflow(s.Clip),
+			s.Background(pick(held.Get, s.Palette.Accent.Alpha(0.08), s.Palette.SurfaceHover.Alpha(0.4))))
+		area.Draw(func(p *ui.Painter, r ui.Rect) { p.Line(r.X, r.Y+r.H/2, r.X+r.W, r.Y+r.H/2, 1, s.Palette.Border) })
 		area.Children(func() {
-			grow := area.AnimateTo("ghost", max(0, min(span, 2))*hourH, ui.Snappy)
-			if grow < 1 {
-				ui.Row(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Center().Gap(t.Space(1.5)).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "mouse-pointer-2", 14)
-					ui.Text(c, o.Label).FontSize(t.Rem(0.75))
+			ui.Show(func() bool { return grow.Get() < 1 }, func() {
+				ui.Box().BaseStyle(across, s.Justify(s.Center), s.Gap(6)).Style(overlaid, s.Insets(0), s.TextColor(s.Palette.TextMuted)).Children(func() {
+					glyph("mouse-pointer-2", 14)
+					ui.Text(o.Label).Style(rem(0.75))
 				})
-				return
-			}
-			ghost := ui.Column(c).Absolute().Left(t.Space(1)).Right(t.Space(1)).Top(0).Height(grow).Padding(t.Space(1), t.Space(2)).
-				Radius(t.Space(1)).Border(1, t.Accent).Background(t.Accent.Alpha(0.16)).TextColor(t.Accent)
-			ghost.Children(func() {
-				kit.Numeric(c, start.Format("15:04")+"–"+end.Format("15:04")).FontSize(t.Rem(0.7)).Bold()
+			}, func() {
+				ui.Column().BaseStyle(ghostBase).Style(ghostLook, overlaid, s.Left(kit.Space(1)), s.Right(kit.Space(1)), s.Top(0),
+					s.Height(grow.Get), s.Radius(kit.Space(1))).Children(func() {
+					kit.Numeric(func() string { return from.Get().Format("15:04") + "–" + end.Get().Format("15:04") }).Style(rem(0.7), bold)
+				})
 			})
 		})
 	})
-	if !held && *moved {
-		*moved = false
-		*visualY = 0
-		if end.After(*start) {
-			*created = true
-			root.SetChanged()
-			sound.Play(sound.Pop)
-			kit.Log("DragCreate", "created", "minutes", int(end.Sub(*start).Minutes()))
-		}
-	}
-	return root
 }

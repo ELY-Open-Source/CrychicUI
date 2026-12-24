@@ -6,7 +6,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,36 +16,35 @@ type DateRangePickerOptions struct {
 	Calendar RangeCalendarOptions
 }
 
+var rangeField = s.Of(line, s.Justify(s.Center), s.Gap(8), s.Padding(8, 12))
+
 // DateRangePicker is a field opening a range calendar popover.
-func DateRangePicker(c *ui.Context, label string, start, end *time.Time, o DateRangePickerOptions) ui.Element {
-	if label == "" || start == nil || end == nil {
+func DateRangePicker(label string, from, to *ui.Signal[time.Time], o DateRangePickerOptions) ui.Element {
+	if label == "" || from == nil || to == nil {
 		panic("datetime: DateRangePicker needs a label and dates")
 	}
-	t := c.Theme()
-	loc := locale(c)
-	shown := i18n.FormatDate(loc, *start, i18n.DateOptions{Skeleton: "yMMMd"}) + " – " +
-		i18n.FormatDate(loc, *end, i18n.DateOptions{Skeleton: "yMMMd"})
-	field := kit.Press(ui.ButtonBase(c).Label(label).Gap(t.Space(2)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius))
-	open := ui.Local(field, "open", func() bool { return false })
-	border := t.Border
-	if *open || field.Hovered() {
-		border = t.Accent
+	where, open := regional(), ui.NewSignal(false)
+	shown := func() string {
+		r := where()
+		return r.write(from.Get(), "yMMMd") + " – " + r.write(to.Get(), "yMMMd")
 	}
-	field.Background(t.Background).Border(1, field.AnimateColor("border", border, ui.Snappy)).Expanded(*open).
-		Children(func() {
-			ui.Icon(c, icon.Must("calendar")).Size(16, 16).TextColor(t.TextMuted)
-			ui.Text(c, shown).ContentTransition(ui.ContentTransition{})
-		})
-	if field.Clicked() {
-		if *open = !*open; *open {
+	accent := s.BorderColor(s.Palette.Accent)
+	field := kit.Press(ui.ButtonBase().Label(label).Value(shown).BaseStyle(rangeField)).
+		Style(rigid, s.Radius(kit.Radius(1)), s.Background(s.Palette.Background), s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border), s.Hover(accent), s.When(open, accent))
+	field.Children(func() {
+		ui.Icon(icon.Must("calendar")).Style(small, s.TextColor(s.Palette.TextMuted))
+		fades(ui.Text(shown))
+	})
+	field.OnClick(func() {
+		open.Set(!open.Peek())
+		if open.Peek() {
 			sound.Play(sound.Open)
 			kit.Log("DateRangePicker", "open")
 		}
-	}
-	ui.Popover(c, field, open, func() {
-		if RangeCalendar(c, start, end, o.Calendar).Changed() {
-			field.SetChanged()
-		}
+	})
+	ui.Popover(field, open, func(ui.Element) {
+		RangeCalendar(from, to, o.Calendar).OnChange(func() { field.SetChanged() })
 	})
 	return field
 }

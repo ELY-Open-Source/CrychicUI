@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,13 +17,18 @@ type FPSOptions struct {
 }
 
 // FPS shows the frame rate with its recent history.
-func FPS(c *ui.Context, history []float64, o FPSOptions) ui.Element {
-	_, hi := bounds("FPS", history)
-	for _, v := range history {
-		if v < 0 {
-			panic(fmt.Sprintf("devtools: FPS rate %v is negative", v))
+func FPS[V ui.ListValue[float64]](history V, o FPSOptions) ui.Element {
+	read := listed[float64](history)
+	now := checked(func() []float64 {
+		all := read()
+		bounds("FPS", all)
+		for _, v := range all {
+			if v < 0 {
+				panic(fmt.Sprintf("devtools: FPS rate %v is negative", v))
+			}
 		}
-	}
+		return all
+	})
 	if !finite(o.Target) || o.Target < 0 {
 		panic(fmt.Sprintf("devtools: FPS target %v is not a positive rate", o.Target))
 	}
@@ -31,48 +37,53 @@ func FPS(c *ui.Context, history []float64, o FPSOptions) ui.Element {
 	}
 	def(&o.Unit, "fps")
 	def(&o.Low, "%d dropped")
-	t := c.Theme()
-	ink := func(v float64) ui.Color {
+	ink := func(v float64) s.Color {
 		switch {
 		case v >= o.Target*0.9:
-			return t.Success
+			return s.Palette.Success
 		case v >= o.Target*0.5:
-			return t.Warning
+			return s.Palette.Warning
 		}
-		return t.Danger
+		return s.Palette.Danger
 	}
-	now := history[len(history)-1]
-	dropped := 0
-	for _, v := range history {
-		if v < o.Target*0.9 {
-			dropped++
-		}
-	}
-	// Divide before the headroom factor so it cannot overflow.
-	frac := func(v float64) float32 { return float32(v / max(hi, o.Target) / 1.15) }
-	root := card(c).Row().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(4)).Role(ui.RoleStatus)
-	root.Children(func() {
-		ui.Column(c).Shrink(0).Children(func() {
-			n := kit.Numeric(c, strconv.FormatFloat(math.Round(now), 'g', 4, 64)).FontSize(t.Rem(2)).Bold().Shrink(0).
-				ContentTransition(ui.ContentTransition{Numeric: true})
-			n.TextColor(n.AnimateColor("ink", ink(now), ui.Snappy))
-			kit.Muted(c, o.Unit).FontSize(t.Rem(0.75)).Bold()
-			if dropped > 0 {
-				kit.Chip(c, fmt.Sprintf(o.Low, dropped), t.Warning).Margin(t.Space(1), 0, 0, 0)
+	last := func() float64 { return now.Get()[len(now.Get())-1] }
+	dropped := func() (n int) {
+		for _, v := range now.Get() {
+			if v < o.Target*0.9 {
+				n++
 			}
+		}
+		return n
+	}
+	return card(ui.RoleStatus, across, s.Gap(16), s.Padding(16)).Children(func() {
+		ui.Column().Style(kept).Children(func() {
+			tone := ui.AnimateColorTo(func() s.Color { return ink(last()) }, ui.Snappy)
+			kit.Numeric(func() string { return strconv.FormatFloat(math.Round(last()), 'g', 4, 64) }).
+				Style(rem(2), bold, kept, s.TextColor(tone.Get))
+			kit.Muted(o.Unit).Style(rem(0.75), bold)
+			ui.Show(func() bool { return dropped() > 0 }, func() {
+				ui.Box().BaseStyle(s.Padding(4, 0, 0, 0)).Children(func() {
+					kit.Chip(func() string { return fmt.Sprintf(o.Low, dropped()) }, s.Palette.Warning)
+				})
+			})
 		})
-		chart := ui.Box(c).Grow(1).MinWidth(0).Height(t.Space(18))
-		chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			n := len(history)
-			w := r.W / float32(n)
-			for i, v := range history {
+		chart := ui.Box().BaseStyle(s.Height(72)).Style(flexible).Role(ui.RoleImage).Label(o.Unit)
+		paints(chart, 0, func() { now.Get() }, func(p *ui.Painter, r ui.Rect) {
+			all, half := now.Peek(), r.H/36
+			top := o.Target
+			for _, v := range all {
+				top = max(top, v)
+			}
+			// Divide before the headroom factor so it cannot overflow.
+			frac := func(v float64) float32 { return float32(v / top / 1.15) }
+			w := r.W / float32(len(all))
+			gap := min(half, w/4)
+			for i, v := range all {
 				h := r.H * frac(v)
-				gap := min(t.Space(0.5), w/4)
-				p.Fill(ui.Rect{X: r.X + float32(i)*w + gap/2, Y: r.Y + r.H - h, W: w - gap, H: h}, ink(v).Alpha(0.75), t.Space(0.5))
+				p.Fill(ui.Rect{X: r.X + float32(i)*w + gap/2, Y: r.Y + r.H - h, W: w - gap, H: h}, ink(v).Alpha(0.75), half)
 			}
 			ty := r.Y + r.H - r.H*frac(o.Target)
-			p.Line(r.X, ty, r.X+r.W, ty, 1, t.TextMuted.Alpha(0.5))
-		}))
+			p.Line(r.X, ty, r.X+r.W, ty, 1, s.Palette.TextMuted.Alpha(0.5))
+		})
 	})
-	return root
 }

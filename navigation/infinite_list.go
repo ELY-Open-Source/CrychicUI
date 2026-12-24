@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,49 +15,62 @@ type InfiniteListOptions struct {
 	Loading string
 }
 
+var (
+	feedBase = s.Of(upward, s.Gap(4), s.Padding(8))
+	waitBase = s.Of(across, s.Gap(8), s.Padding(8))
+)
+
 // InfiniteList asks for more near its end.
-func InfiniteList(c *ui.Context, label string, count int, loading bool, item func(i int), more func(), o InfiniteListOptions) ui.Element {
-	if label == "" || count < 0 || item == nil || more == nil {
+func InfiniteList[T any, K comparable, V ui.ListValue[T]](label string, items V, key func(T) K, loading func() bool, item func(T), more func(), o InfiniteListOptions) ui.Element {
+	read := kit.List[T](items)
+	if label == "" || read == nil || item == nil || more == nil {
 		panic(fmt.Sprintf("navigation: InfiniteList %q needs a count, an item builder and more", label))
 	}
 	def(&o.Loading, "Loading")
-	t := c.Theme()
-	root := ui.Scroll(c).Label(label)
-	st := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	asked := ui.Local(root, "asked", func() int { return -1 })
-	laid := ui.Local(root, "laid", func() int { return -1 })
-	root.TrackScroll(st)
-	var body ui.Element
-	root.Children(func() {
-		body = ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2))
+	busy := func() bool { return loading != nil && loading() }
+	all := func() []T {
+		now := read()
+		kit.Unique(now, key, who("InfiniteList", label))
+		return now
+	}
+	c, st, near := ui.Current(), ui.NewScrollState(), kit.Space(30)
+	asked, laid := -1, ui.NewSignal(-1)
+	root := ui.ScrollView().Label(label).TrackScroll(st)
+	return root.Children(func() {
+		body := ui.Column().BaseStyle(feedBase).Style(fill)
 		body.Children(func() {
-			for i := range count {
-				c.Key(i)
-				ui.Column(c).FillWidth().Transition(kit.Enter).Children(func() { item(i) })
-			}
-			if loading {
-				c.Key("loading")
-				ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(2)).AlignItems(ui.Center).Transition(kit.Enter).Children(func() {
-					feedback.Spin(c, o.Loading, feedback.SpinOptions{})
-					kit.Muted(c, o.Loading)
+			ui.For(all, key, func(it T) { ui.Column().Style(fill, kit.Enter).Children(func() { item(it) }) })
+			ui.Show(busy, func() {
+				ui.Row().BaseStyle(waitBase).Style(fill, kit.Enter).Children(func() {
+					feedback.Spin(o.Loading, feedback.SpinOptions{})
+					kit.Muted(o.Loading)
 				})
+			})
+		})
+		// Paint follows the layout of the rows it counts.
+		body.DrawOver(func(*ui.Painter, ui.Rect) {
+			if n := len(ui.Untrack(read)); n != laid.Peek() {
+				c.Post(func() { laid.Set(n) })
 			}
 		})
+		ui.Effect(func() {
+			read()
+			laid.Get()
+			body.Repaint()
+		})
+		ui.Watch(func() int {
+			n, tall := len(read()), body.Size().Get().Height
+			if tall > 0 && laid.Get() == n && !busy() && st.MaxY()-st.Y() < near() {
+				return n
+			}
+			return -1
+		}, func(n, _ int) {
+			if n < 0 || n == asked {
+				return
+			}
+			asked = n
+			kit.Log("InfiniteList", "more", "count", n)
+			more()
+		})
 	})
-	// Paint follows the layout of the final build.
-	body.DrawOver(func(*ui.Painter, ui.Rect) {
-		if *laid != count {
-			*laid = count
-			c.Invalidate()
-		}
-	})
-	measured := body.LayoutBounds().H
-	if measured > 0 && *laid == count && !loading && count != *asked && st.MaxY-st.Y < t.Space(30) {
-		*asked = count
-		kit.Log("InfiniteList", "more", "count", count)
-		more()
-		c.Invalidate()
-	}
-	kit.Settle(c, root, []float32{st.Y, st.MaxY, measured}, func() []float32 { return []float32{st.Y, st.MaxY, body.LayoutBounds().H} })
-	return root
 }

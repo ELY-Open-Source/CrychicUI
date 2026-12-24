@@ -8,6 +8,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,10 +44,15 @@ type RecurrenceOptions struct {
 }
 
 // Recurrence edits a repeat rule and summarizes it.
-func Recurrence(c *ui.Context, label string, rule *Rule, o RecurrenceOptions) ui.Element {
-	if label == "" || rule == nil || rule.Every < 1 || rule.Every > 99 || rule.Unit < UnitDay || rule.Unit > UnitYear {
-		panic("datetime: Recurrence needs a label and a rule of 1 to 99 known units")
+func Recurrence(label string, rule *ui.Signal[Rule], o RecurrenceOptions) ui.Element {
+	const bad = "datetime: Recurrence needs a label and a rule of 1 to 99 known units"
+	if label == "" || rule == nil {
+		panic(bad)
 	}
+	always(func() bool {
+		r := rule.Get()
+		return r.Every >= 1 && r.Every <= 99 && r.Unit >= UnitDay && r.Unit <= UnitYear
+	}, says(bad))
 	if o.Units == ([4]string{}) {
 		o.Units = [4]string{"Days", "Weeks", "Months", "Years"}
 	}
@@ -60,53 +66,56 @@ func Recurrence(c *ui.Context, label string, rule *Rule, o RecurrenceOptions) ui
 	def(&o.Interval, "Interval")
 	def(&o.Unit, "Unit")
 	def(&o.Days, "Days")
-	t := c.Theme()
-	loc := locale(c)
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(3)).Label(label)
-	return kit.Arrive(root, ui.Pose{Y: 4, Fade: 1}, 0).Children(func() {
-		every, unit, changed := float64(rule.Every), o.Units[rule.Unit], false
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			if choice.NumberStepper(c, o.Interval, &every, 1, 99, 1, choice.NumberStepperOptions{}).Changed() {
-				rule.Every, changed = int(every), true
-			}
-			if choice.Dropdown(c, o.Unit, o.Units[:], &unit).Changed() {
-				rule.Unit, changed = Unit(slices.Index(o.Units[:], unit)), true
-			}
+	where := regional()
+	every, syncEvery := mirror(func() float64 { return float64(rule.Get().Every) })
+	unit, syncUnit := mirror(func() string { return o.Units[rule.Get().Unit] })
+	on, syncDays := mirror(func() [7]bool { return rule.Get().Days })
+	root := ui.Column().BaseStyle(s.Gap(12)).Style(start).Label(label)
+	edit := func() {
+		next := Rule{int(every.Peek()), Unit(slices.Index(o.Units[:], unit.Peek())), on.Peek()}
+		rule.Set(next)
+		root.SetChanged()
+		syncEvery()
+		syncUnit()
+		syncDays()
+		kit.Log("Recurrence", "changed", "every", next.Every, "unit", int(next.Unit))
+	}
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		ui.Row().BaseStyle(line, s.Gap(8)).Children(func() {
+			choice.NumberStepper(o.Interval, every, 1, 99, 1, choice.NumberStepperOptions{}).OnChange(edit)
+			choice.Dropdown(o.Unit, o.Units[:], unit).OnChange(edit)
 		})
-		if rule.Unit == UnitWeek {
-			c.Key("days")
-			ui.Box(c).Transition(kit.Enter).Children(func() {
-				changed = choice.DayToggles(c, o.Days, &rule.Days, choice.DayTogglesOptions{
-					Letters: i18n.Weekdays(loc, i18n.Narrow, true), Names: i18n.Weekdays(loc, i18n.Wide, true),
-				}).Changed() || changed
+		ui.Show(func() bool { return rule.Get().Unit == UnitWeek }, func() {
+			ui.Box().Style(kit.Enter).Children(func() {
+				ui.DynamicOn(where, func(r region) {
+					choice.DayToggles(o.Days, on, choice.DayTogglesOptions{
+						Letters: i18n.Weekdays(r.locale, i18n.Narrow, true), Names: i18n.Weekdays(r.locale, i18n.Wide, true),
+					}).OnChange(edit)
+				})
 			})
-		}
-		kit.Muted(c, summary(c, *rule, o)).ContentTransition(ui.ContentTransition{})
-		if changed {
-			root.SetChanged()
-			kit.Log("Recurrence", "changed", "every", rule.Every, "unit", int(rule.Unit))
-		}
+		})
+		fades(kit.Muted(func() string { return summary(where(), rule.Get(), o) }))
 	})
 }
 
 // summary writes a rule in words.
-func summary(c *ui.Context, r Rule, o RecurrenceOptions) string {
-	s := o.One[r.Unit]
+func summary(where region, r Rule, o RecurrenceOptions) string {
+	text := o.One[r.Unit]
 	if r.Every > 1 {
-		s = fmt.Sprintf(o.Many[r.Unit], r.Every)
+		text = fmt.Sprintf(o.Many[r.Unit], r.Every)
 	}
 	if r.Unit != UnitWeek {
-		return s
+		return text
 	}
-	names, first := i18n.Weekdays(locale(c), i18n.Abbreviated, true), int(c.Region().FirstWeekday)
+	names := i18n.Weekdays(where.locale, i18n.Abbreviated, true)
 	var on []string
 	for i := range 7 {
-		if d := (first + i) % 7; r.Days[d] {
+		if d := (where.first + i) % 7; r.Days[d] {
 			on = append(on, names[d])
 		}
 	}
 	if len(on) == 0 {
-		return s
+		return text
 	}
-	return fmt.Sprintf(o.On, s, strings.Join(on, ", "))
+	return fmt.Sprintf(o.On, text, strings.Join(on, ", "))
 }

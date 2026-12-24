@@ -1,5 +1,3 @@
-//go:build demos_files
-
 package gallery
 
 import (
@@ -8,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -42,8 +41,10 @@ func TestFilesDemosLog(t *testing.T) {
 			if !ok {
 				return fmt.Errorf("draft missing")
 			}
-			tt.ClickAt(r.X+5, r.Y+5)
-			tt.ClickAt(r.X+5, r.Y+5)
+			p := ui.Point{X: r.X + 5, Y: r.Y + 5}
+			tt.ClickAt(p)
+			tt.PressButton(p, 0, 2)
+			tt.ReleaseButton(p, 0)
 			tt.Type("final")
 			tt.Key(0, ui.KeyTab)
 			return nil
@@ -77,7 +78,7 @@ func TestFilesDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

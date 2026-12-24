@@ -4,68 +4,84 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // LatencyOptions word the card.
 type LatencyOptions struct{ Title, P50, P95, P99 string }
 
+var (
+	stagesBase = s.Of(across, s.Gap(8))
+	stageBase  = s.Of(s.Gap(2), s.Padding(10))
+	// latencyInks color p50, p95 and p99.
+	latencyInks = [3]s.Color{s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+)
+
 // Latency shows three percentiles on tiles and a scale.
-func Latency(c *ui.Context, p50, p95, p99 float64, o LatencyOptions) ui.Element {
-	if p50 < 0 || p95 < p50 || p99 < p95 || !finite(p50) || !finite(p95) || !finite(p99) {
-		panic("dashboard: Latency needs finite p50 ≤ p95 ≤ p99 of zero or more")
-	}
+func Latency[A, B, C ui.FloatValue](p50 A, p95 B, p99 C, o LatencyOptions) ui.Element {
 	def(&o.Title, "Latency")
 	def(&o.P50, "p50")
 	def(&o.P95, "p95")
 	def(&o.P99, "p99")
-	t := c.Theme()
-	scale := p99
-	if scale == 0 {
-		scale = 1
-	}
-	rows := []struct {
-		name  string
-		value float64
-		ink   ui.Color
-	}{{o.P50, p50, t.Success}, {o.P95, p95, t.Warning}, {o.P99, p99, t.Danger}}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "timer", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Children(func() {
-			tiles := ui.Row(c).FillWidth().Gap(t.Space(2))
-			tiles.Children(func() {
-				for i, row := range rows {
-					c.Key(i)
-					box := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(0.5)).Padding(t.Space(2.5)).Radius(t.Radius).Background(t.Surface)
-					kit.Stagger(c, tiles, box, i).Children(func() {
-						ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Size(t.Space(2), t.Space(2)).Shrink(0).Radius(999).Background(row.ink)
-							kit.Muted(c, row.name).FontSize(t.Rem(0.75)).Bold().Shrink(0)
+	reads := [3]func() float64{num(p50), num(p95), num(p99)}
+	now := ui.NewMemo(func() [3]float64 {
+		v := [3]float64{reads[0](), reads[1](), reads[2]()}
+		if v[0] < 0 || v[1] < v[0] || v[2] < v[1] || !finite(v[0]) || !finite(v[1]) || !finite(v[2]) {
+			panic("dashboard: Latency needs finite p50 ≤ p95 ≤ p99 of zero or more")
+		}
+		return v
+	})
+	return card().Children(func() {
+		kit.CardHead("timer", o.Title, nil)
+		stack(bodyBase).Children(func() {
+			ui.Box().BaseStyle(stagesBase).Style(filled).Children(func() {
+				arrive := kit.Stagger()
+				for i, name := range [...]string{o.P50, o.P95, o.P99} {
+					box := ui.Column().BaseStyle(stageBase).Style(share, s.Radius(kit.Radius(1)), s.Background(s.Palette.Surface))
+					arrive(box).Children(func() {
+						ui.Box().BaseStyle(across, s.Gap(6)).Children(func() {
+							ui.Box().BaseStyle(s.Size(8)).Style(kept, pill, s.Background(latencyInks[i]))
+							kit.Muted(name).Style(rem(0.75), bold, kept)
 						})
-						kit.Numeric(c, duration(row.value)).Bold().FontSize(t.Rem(1.1)).FillWidth().SingleLine().
-							ContentTransition(ui.ContentTransition{Numeric: true})
+						kit.Numeric(func() string { return duration(now.Get()[i]) }).Style(rem(1.1), bold, fullLine)
 					})
 				}
 			})
-			track := ui.Box(c).FillWidth().Height(t.Space(5))
-			xs := make([]float32, len(rows))
-			for i, row := range rows {
-				xs[i] = track.AnimateTo(fmt.Sprint("x", i), float32(row.value/scale), ui.Smooth)
-			}
-			track.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				y := r.Y + r.H/2
-				p.Fill(ui.Rect{X: r.X, Y: y - t.Space(0.5), W: r.W, H: t.Space(1)}, t.SurfaceHover, 999)
-				p.Fill(ui.Rect{X: r.X, Y: y - t.Space(0.5), W: r.W * xs[0], H: t.Space(1)}, t.Success.Alpha(0.5), 999)
-				for i, row := range rows {
-					x, d := r.X+t.Space(1.5)+(r.W-t.Space(3))*xs[i], t.Space(3)
-					p.Fill(ui.Rect{X: x - d/2, Y: y - d/2, W: d, H: d}, t.Background, 999)
-					p.Fill(ui.Rect{X: x - d/3, Y: y - d/3, W: 2 * d / 3, H: 2 * d / 3}, row.ink, 999)
-				}
-			}))
+			latencyScale(o.Title, now)
 		})
 	})
-	return root
+}
+
+// latencyScale marks the percentiles along a track up to p99.
+func latencyScale(name string, now *ui.Memo[[3]float64]) {
+	track := plot(always(name), 5)
+	var xs [3]*ui.Animated
+	for i := range xs {
+		xs[i] = ui.AnimateTo(func() float32 {
+			v := now.Get()
+			if v[2] == 0 {
+				return 0
+			}
+			return float32(v[i] / v[2])
+		}, ui.Smooth)
+		repaint(track, xs[i].Get)
+	}
+	track.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		u, y := r.H/5, r.Y+r.H/2
+		p.Fill(ui.Rect{X: r.X, Y: y - u/2, W: r.W, H: u}, s.Palette.SurfaceHover, 999)
+		p.Fill(ui.Rect{X: r.X, Y: y - u/2, W: r.W * xs[0].Peek(), H: u}, s.Palette.Success.Alpha(0.5), 999)
+		for i, x := range xs {
+			knob(p, r, x.Peek(), 3*u, 1.5*u, latencyInks[i])
+		}
+	}))
+}
+
+// knob is a ringed dot at share x of r.
+func knob(p *ui.Painter, r ui.Rect, x, d, pad float32, ink s.Color) {
+	cx, cy := r.X+pad+(r.W-2*pad)*x, r.Y+r.H/2
+	disc(p, cx, cy, d, s.Palette.Background)
+	disc(p, cx, cy, 2*d/3, ink)
 }
 
 // duration writes milliseconds, switching to seconds from one second.

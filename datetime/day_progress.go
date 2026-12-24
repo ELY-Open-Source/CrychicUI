@@ -7,6 +7,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,24 +18,26 @@ type DayProgressOptions struct {
 }
 
 // DayProgress fills a bar with the day elapsed.
-func DayProgress(c *ui.Context, label string, o DayProgressOptions) ui.Element {
+func DayProgress(label string, o DayProgressOptions) ui.Element {
 	if label == "" {
 		panic("datetime: DayProgress needs a label")
 	}
 	def(&o.Format, "%s of the day")
-	t := c.Theme()
-	now := c.Now()
-	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	length := tomorrow(now).Sub(start)
-	pct := int64(now.Sub(start) * 100 / length)
-	c.After(start.Add((length*time.Duration(pct+1) + 99) / 100).Sub(now))
-	text := fmt.Sprintf(o.Format, i18n.FormatNumber(locale(c), float64(pct)/100, i18n.NumberOptions{Percent: true}))
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-	return root.Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-			ui.Text(c, label).Bold()
-			kit.Muted(c, text).ContentTransition(ui.ContentTransition{Numeric: true})
+	where := regional()
+	percent := timed(func(now time.Time) (int64, time.Time) {
+		from := midnight(now)
+		length := tomorrow(now).Sub(from)
+		n := int64(now.Sub(from) * 100 / length)
+		return n, from.Add((length*time.Duration(n+1) + 99) / 100)
+	})
+	part := func() float64 { return float64(percent()) / 100 }
+	return ui.Column().BaseStyle(s.Gap(6)).Style(wide).Children(func() {
+		ui.Row().BaseStyle(apart).Style(wide).Children(func() {
+			ui.Text(label).Style(bold)
+			kit.Muted(func() string {
+				return fmt.Sprintf(o.Format, i18n.FormatNumber(where().locale, part(), i18n.NumberOptions{Percent: true}))
+			}).ContentTransition(ui.ContentTransition{Numeric: true})
 		})
-		feedback.ProgressBar(c, label, float64(pct)/100)
+		feedback.ProgressBar(label, part)
 	})
 }

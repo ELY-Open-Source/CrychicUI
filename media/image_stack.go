@@ -3,8 +3,11 @@ package media
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+var paperShadow = s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: kit.Shade(0.12)})
 
 // ImageStackOptions tune an ImageStack.
 type ImageStackOptions struct {
@@ -13,34 +16,40 @@ type ImageStackOptions struct {
 }
 
 // ImageStack fans images; a click brings the next forward.
-func ImageStack(c *ui.Context, label string, images []*ui.Bitmap, top *int, o ImageStackOptions) ui.Element {
-	pictures("ImageStack", label, images)
-	chosen("ImageStack", label, top, 0, len(images))
-	t := c.Theme()
-	size("ImageStack", label, &o.Size, t.Space(40))
-	n, sz := len(images), o.Size
-	root := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(8), t.Space(14)).Center())
-	if root.Clicked() && n > 1 {
-		*top = (*top + 1) % n
+func ImageStack[V ui.ListValue[Photo]](label string, images V, top *ui.Signal[string], o ImageStackOptions) ui.Element {
+	all := pictures("ImageStack", label, images)
+	shown := chosen("ImageStack", label, all, photoID, top, false)
+	side, reach := size("ImageStack", label, o.Size, 40), kit.Space(5)
+	root := kit.Press(ui.ButtonBase().BaseStyle(center, s.Padding(32, 56)).Label(label))
+	root.OnClick(func() {
+		list := all()
+		if len(list) < 2 {
+			return
+		}
+		to := (place(list, photoID, top.Peek()) + 1) % len(list)
+		top.Set(list[to].ID)
 		root.SetChanged()
 		sound.Play(sound.Swipe)
-		kit.Log("ImageStack", "cycled", "index", *top)
-	}
-	shown := *top
+		kit.Log("ImageStack", "cycled", "index", to)
+	})
 	return root.Children(func() {
-		ui.Grid(c).Columns(1).Children(func() {
-			for k := n - 1; k >= 0; k-- {
-				i := (shown + k) % n
-				c.Key(i)
-				side, fan := float32(1), float32((k+1)/2)
-				if k%2 == 1 {
-					side = -1
+		ui.Box().Style(s.Columns(s.Tracks(s.Fr(1)))).Children(func() {
+			ui.For(all, photoID, func(p Photo) {
+				depth := func() int {
+					n := max(1, len(all()))
+					return (place(all(), photoID, p.ID) - shown() + n) % n
 				}
-				card := ui.Box(c).ColumnStart(1).RowStart(1).Size(sz, sz*0.75).Radius(t.Radius).Clip().Border(1, t.Border).
-					Background(t.Surface).Shadow(0, t.Space(1), t.Space(3), 0, kit.Shade(0.12))
-				card.AnimatePose(ui.Pose{Rotate: side * fan * 6, X: side * fan * t.Space(5), Scale: 1 - float32(k)*0.04}, ui.Snappy).
-					Children(func() { ui.Image(c, images[i]).Fill().Fit(ui.Cover) })
-			}
+				ui.Box().Style(cell, s.Width(side), s.Height(times(side, 0.75)), s.Radius(kit.Radius(1)), clip, edged, sunk, paperShadow, snappy,
+					s.ZIndex(func() int { return -depth() }),
+					s.Pose(func() s.Transform {
+						k := depth()
+						fan := float32((k + 1) / 2)
+						if k%2 == 1 {
+							fan = -fan
+						}
+						return s.Transform{Rotate: fan * 6, X: fan * reach(), Scale: 1 - float32(k)*0.04}
+					})).Children(func() { shot(p.Image) })
+			})
 		})
 	})
 }

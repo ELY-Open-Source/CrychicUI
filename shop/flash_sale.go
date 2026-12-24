@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,62 +15,95 @@ type FlashSaleOptions struct {
 	Hours, Minutes, Seconds string
 }
 
+var (
+	saleBase = s.Of(row, s.Gap(12), s.Padding(12))
+	saleLook = s.Of(filled, s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText))
+	saleTile = s.Background(s.Palette.AccentText.Alpha(0.18))
+	saleSoft = s.TextColor(s.Palette.AccentText.Alpha(0.85))
+	timeBase = s.Of(s.MinWidth(36), s.Padding(4, 6))
+)
+
 // FlashSale is a sale banner counting down in rolling tiles.
-func FlashSale(c *ui.Context, title string, ends time.Time, o FlashSaleOptions) ui.Element {
-	if title == "" || ends.IsZero() {
-		panic(fmt.Sprintf("shop: FlashSale %q needs a title and an end time", title))
+func FlashSale(title string, ends func() time.Time, o FlashSaleOptions) ui.Element {
+	text := fmt.Sprintf("shop: FlashSale %q needs a title and an end time", title)
+	if title == "" || ends == nil {
+		panic(text)
 	}
 	def(&o.Ended, "Sale ended")
 	def(&o.Hours, "hrs")
 	def(&o.Minutes, "min")
 	def(&o.Seconds, "sec")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3)).Radius(t.Radius).
-		Background(t.Danger).TextColor(t.AccentText).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: -t.Space(2), Fade: 1}, 0)
-	now := c.Now()
-	left := max(0, ends.Sub(now))
+	left := secondsLeft(valid(ends, func(at time.Time) {
+		if at.IsZero() {
+			panic(text)
+		}
+	}))
+	root := ui.Row().BaseStyle(saleBase).Style(saleLook, round()).Role(ui.RoleGroup)
+	return kit.Arrive(root, kit.From{Y: -8, Fade: 1}, 0).Children(func() {
+		tile(10, pill, saleTile).Children(func() { glyph("zap", 18) })
+		ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+			ui.Text(title).Style(bold, size(1.05), line)
+			if o.Subtitle != "" {
+				ui.Text(o.Subtitle).Style(size(0.8), saleSoft, filled)
+			}
+		})
+		ui.Show(func() bool { return left.Get() == 0 }, func() {
+			ui.Text(o.Ended).BaseStyle(s.Padding(4, 10)).Style(bold, kept, pill, saleTile)
+		}, func() {
+			ui.Row().BaseStyle(topRow, s.Gap(4)).Style(kept).Children(func() {
+				saleTime(o.Hours, func() int64 { return left.Get() / 3600 })
+				saleColon()
+				saleTime(o.Minutes, func() int64 { return left.Get() / 60 % 60 })
+				saleColon()
+				saleTime(o.Seconds, func() int64 { return left.Get() % 60 })
+			})
+		})
+	})
+}
+
+func saleColon() { ui.Text(":").BaseStyle(s.Padding(4, 0, 0, 0)).Style(bold) }
+
+func saleTime(name string, v func() int64) {
+	ui.Column().BaseStyle(s.Gap(2), s.Align(s.Center)).Children(func() {
+		kit.Numeric(func() string { return fmt.Sprintf("%02d", v()) }).BaseStyle(timeBase).
+			Style(bold, size(1.05), s.TextAlign(s.Center), s.Radius(kit.Space(1.5)), saleTile)
+		ui.Text(name).Style(size(0.65), saleSoft, kept)
+	})
+}
+
+// secondsLeft counts whole seconds down to ends, zero after.
+func secondsLeft(ends func() time.Time) *ui.Signal[int64] {
+	c, stop := ui.Current(), func() {}
 	// Whole seconds from Unix times: Sub saturates past 292 years.
-	secs := ends.Unix() - now.Unix()
-	frac := time.Duration((ends.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
-	if ends.Nanosecond() > now.Nanosecond() {
-		secs++
-	}
-	if left > 0 {
+	read := func(end time.Time) (int64, time.Duration) {
+		now := c.Now()
+		if !end.After(now) {
+			return 0, 0
+		}
+		secs := end.Unix() - now.Unix()
+		frac := time.Duration((end.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
+		if end.Nanosecond() > now.Nanosecond() {
+			secs++
+		}
 		if frac == 0 {
 			frac = time.Second
 		}
-		c.After(min(left, frac+time.Millisecond))
+		return secs, min(end.Sub(now), frac+time.Millisecond)
 	}
-	root.Children(func() {
-		ui.Box(c).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(999).Background(t.AccentText.Alpha(0.18)).
-			Children(func() { ui.Icon(c, icon.Must("zap")).Size(18, 18) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			ui.Text(c, title).Bold().FontSize(t.Rem(1.05)).FillWidth().SingleLine()
-			if o.Subtitle != "" {
-				ui.Text(c, o.Subtitle).FontSize(t.Rem(0.8)).TextColor(t.AccentText.Alpha(0.85)).FillWidth().Wrap()
+	first, _ := read(ui.Untrack(ends))
+	left := ui.NewSignal(first)
+	ui.OnCleanup(func() { stop() })
+	ui.Watch(ends, func(end, _ time.Time) {
+		var tick func()
+		tick = func() {
+			stop()
+			secs, wait := read(end)
+			left.Set(secs)
+			if wait > 0 {
+				stop = c.After(wait, tick)
 			}
-		})
-		if left == 0 {
-			ui.Text(c, o.Ended).Bold().Shrink(0).Padding(t.Space(1), t.Space(2.5)).Radius(999).Background(t.AccentText.Alpha(0.18))
-			return
 		}
-		parts := [3]int64{secs / 3600, secs / 60 % 60, secs % 60}
-		units := [3]string{o.Hours, o.Minutes, o.Seconds}
-		ui.Row(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Start).Children(func() {
-			for i, v := range parts {
-				c.Key(i)
-				if i > 0 {
-					ui.Text(c, ":").Bold().Padding(t.Space(1), 0, 0, 0)
-				}
-				ui.Column(c).Gap(t.Space(0.5)).AlignItems(ui.Center).Children(func() {
-					kit.Numeric(c, fmt.Sprintf("%02d", v)).Bold().FontSize(t.Rem(1.05)).MinWidth(t.Space(9)).TextAlign(ui.Center).
-						Padding(t.Space(1), t.Space(1.5)).Radius(t.Space(1.5)).Background(t.AccentText.Alpha(0.18)).
-						ContentTransition(ui.ContentTransition{Numeric: true})
-					ui.Text(c, units[i]).FontSize(t.Rem(0.65)).TextColor(t.AccentText.Alpha(0.85)).Shrink(0)
-				})
-			}
-		})
+		tick()
 	})
-	return root
+	return left
 }

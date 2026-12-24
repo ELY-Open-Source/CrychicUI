@@ -4,26 +4,36 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// NowLine shows a line at the current time.
-func NowLine(c *ui.Context, now time.Time) ui.Element {
-	if now.IsZero() {
+var (
+	nowBase = s.Padding(2, 8)
+	nowDot  = s.Of(s.Size(10), s.MarginStart(-2))
+	nowRule = s.Of(s.Height(2), s.MarginStart(-2))
+)
+
+// NowLine shows a line at now, read again each second.
+func NowLine(now func() time.Time) ui.Element {
+	if now == nil {
 		panic("schedule: NowLine needs current time")
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().AlignItems(ui.Center).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{X: -t.Space(4), Fade: 1}, 0)
-	c.After(time.Second - time.Duration(now.Nanosecond()))
-	root.Children(func() {
-		ui.Row(c).Shrink(0).Padding(t.Space(0.5), t.Space(2)).Radius(999).Background(t.Danger).Children(func() {
-			kit.Numeric(c, now.Format("15:04:05")).FontSize(t.Rem(0.7)).Bold().TextColor(t.AccentText)
+	at := follows(func() time.Time {
+		v := now()
+		if v.IsZero() {
+			panic("schedule: NowLine needs current time")
+		}
+		return v
+	}, func(v time.Time) time.Duration { return time.Second - time.Duration(v.Nanosecond()) })
+	root := ui.Row().Style(filled).Role(ui.RoleGroup)
+	return kit.Arrive(root, kit.From{X: -16, Fade: 1}, 0).Children(func() {
+		red := s.Background(s.Palette.Danger)
+		ui.Row().Style(kept, round, red).BaseStyle(across, nowBase).Children(func() {
+			kit.Numeric(func() string { return at.Get().Format("15:04:05") }).Style(rem(0.7), bold, s.TextColor(s.Palette.AccentText))
 		})
-		ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Shrink(0).Radius(999).Background(t.Danger).
-			Border(t.Space(0.5), t.Background).MarginStart(-t.Space(0.5))
-		line := ui.Box(c).Grow(1).Height(t.Space(0.5)).MarginStart(-t.Space(0.5)).Background(t.Danger)
-		kit.Arrive(line, ui.Pose{X: -t.Space(8), Fade: 1}, 120*time.Millisecond)
+		ui.Box().BaseStyle(nowDot).Style(kept, round, red, s.BorderWidth(kit.Space(0.5)), s.BorderColor(s.Palette.Background))
+		line := ui.Box().BaseStyle(nowRule).Style(s.Grow(1), red)
+		kit.Arrive(line, kit.From{X: -32, Fade: 1}, 120*time.Millisecond)
 	})
-	return root
 }

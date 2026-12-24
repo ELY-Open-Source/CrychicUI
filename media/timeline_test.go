@@ -3,305 +3,273 @@ package media
 import (
 	"fmt"
 	"image/color"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
-// inkNear finds c within 3 DIP of x.
-func inkNear(tt *ui.Tester, x, y float32, c color.RGBA) bool {
-	for dx := float32(-3); dx <= 3; dx++ {
-		if at(tt, x+dx, y, c) {
-			return true
-		}
-	}
-	return false
-}
-
 func TestCaptions(t *testing.T) {
-	lines := []Caption{{0, time.Second, "Hello"}, {2 * time.Second, 3 * time.Second, "World"}}
-	pos := 500 * time.Millisecond
-	tt := ui.NewTester(padded(func(c *ui.Context) { Captions(c, "Subs", lines, pos, CaptionsOptions{}) }), 400, 200)
+	lines := []Caption{{"h", 0, time.Second, "Hello"}, {"w", 2 * time.Second, 3 * time.Second, "World"}}
+	pos := ui.NewSignal(500 * time.Millisecond)
+	tt := uitest.Open(t, uitest.Padded(func() { Captions("Subs", lines, pos.Get, CaptionsOptions{}) }), 400, 200)
 	tt.Frame()
-	if !slices.Contains(tt.Texts(), "Hello") {
+	if !shows(tt, "Hello") {
 		t.Fatalf("texts %q, want Hello", tt.Texts())
 	}
-	pos = 1500 * time.Millisecond
+	pos.Set(1500 * time.Millisecond)
 	tt.Frame()
-	settles(t, tt, "gap")
-	if slices.Contains(tt.Texts(), "Hello") || slices.Contains(tt.Texts(), "World") {
+	uitest.Rests(t, tt, "gap")
+	if shows(tt, "Hello") || shows(tt, "World") {
 		t.Errorf("texts %q in the gap", tt.Texts())
 	}
-	pos = 2500 * time.Millisecond
+	pos.Set(2500 * time.Millisecond)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("caption does not fade in")
-	}
-	settles(t, tt, "caption")
-	if !slices.Contains(tt.Texts(), "World") {
+	uitest.Settles(t, tt, "caption")
+	if !shows(tt, "World") {
 		t.Errorf("texts %q, want World", tt.Texts())
 	}
-	for name, bad := range map[string][]Caption{
-		"overlap": {{0, 2 * time.Second, "a"}, {time.Second, 3 * time.Second, "b"}},
-		"empty":   {{0, time.Second, ""}},
-		"reverse": {{time.Second, time.Second, "a"}},
+	for _, bad := range [][]Caption{
+		{{"a", 0, 2 * time.Second, "a"}, {"b", time.Second, 3 * time.Second, "b"}},
+		{{"a", 0, time.Second, ""}},
+		{{"a", time.Second, time.Second, "a"}},
 	} {
-		panics(t, name, func() { render(func(c *ui.Context) { Captions(c, "x", bad, 0, CaptionsOptions{}) }) })
+		rejects(t, `media: Captions "x" lines need text and must run in order without overlap`, func() {
+			Captions("x", bad, still(0), CaptionsOptions{})
+		})
 	}
 }
 
 func TestChapters(t *testing.T) {
-	chs := []Chapter{{"Intro", 0}, {"Verse", 30 * time.Second}, {"Chorus", time.Minute}}
-	pos, changed := 45*time.Second, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Chapters(c, "Parts", chs, &pos, ChaptersOptions{}).Changed() {
-			changed++
-		}
+	chs := []Chapter{{"i", "Intro", 0}, {"v", "Verse", 30 * time.Second}, {"c", "Chorus", time.Minute}}
+	pos, changed := ui.NewSignal(45*time.Second), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Chapters("Parts", chs, pos, ChaptersOptions{}).OnChange(func() { changed++ })
 	}), 400, 300)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Chorus")
-	if pos != time.Minute || changed != 1 {
-		t.Errorf("pos %v changed %d after Chorus", pos, changed)
+	if pos.Peek() != time.Minute || changed != 1 {
+		t.Errorf("pos %v changed %d after Chorus", pos.Peek(), changed)
 	}
 	click(t, tt, "Chorus")
 	if changed != 1 {
 		t.Error("picking the current start reported a change")
 	}
-	cues(t, before, sound.Select)
-	panics(t, "falling starts", func() {
-		p := time.Duration(0)
-		render(func(c *ui.Context) { Chapters(c, "x", []Chapter{{"a", time.Second}, {"b", 0}}, &p, ChaptersOptions{}) })
+	uitest.Cues(t, before, sound.Select)
+	rejects(t, `media: Chapters "x" chapters need titles and rising starts`, func() {
+		Chapters("x", []Chapter{{"a", "a", time.Second}, {"b", "b", 0}}, ui.NewSignal(time.Duration(0)), ChaptersOptions{})
 	})
 }
 
 func TestStories(t *testing.T) {
-	idx, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Stories(c, "Story", 3, &idx, func(i int) { ui.Text(c, fmt.Sprintf("Slide %d", i+1)) }, StoriesOptions{Every: time.Second}).Changed() {
-			changed++
-		}
+	idx, changed := ui.NewSignal(0), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Stories("Story", []int{0, 1, 2}, self, idx, func(i int) { ui.Text(fmt.Sprintf("Slide %d", i+1)) }, StoriesOptions{Every: time.Second}).
+			OnChange(func() { changed++ })
 	}), 400, 420)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Advance(1100 * time.Millisecond)
-	if idx != 1 {
-		t.Fatalf("at %d after one slide's time, want 1", idx)
+	if idx.Peek() != 1 {
+		t.Fatalf("at %d after one slide's time, want 1", idx.Peek())
 	}
-	r := find(t, tt, "Story")
-	tt.ClickAt(r.X+r.W*0.8, r.Y+r.H/2)
-	tt.Frame()
-	tt.ClickAt(r.X+r.W*0.8, r.Y+r.H/2)
-	tt.Frame()
-	if idx != 2 {
-		t.Errorf("at %d after two taps on the right, want 2", idx)
+	r := uitest.Find(t, tt, "Story")
+	tap := func(part float32) {
+		tt.ClickAt(ui.Point{X: r.X + r.W*part, Y: r.Y + r.H/2})
+		tt.Frame()
 	}
-	tt.ClickAt(r.X+r.W*0.1, r.Y+r.H/2)
-	tt.Frame()
-	if idx != 1 {
-		t.Errorf("at %d after a tap on the left, want 1", idx)
+	tap(0.8)
+	tap(0.8)
+	if idx.Peek() != 2 {
+		t.Errorf("at %d after two taps on the right, want 2", idx.Peek())
+	}
+	tap(0.1)
+	if idx.Peek() != 1 {
+		t.Errorf("at %d after a tap on the left, want 1", idx.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
 	tt.Advance(3 * time.Second)
-	if idx != 2 {
-		t.Errorf("at %d, want it to stop on the last slide", idx)
+	if idx.Peek() != 2 {
+		t.Errorf("at %d, want it to stop on the last slide", idx.Peek())
 	}
 	if changed != 4 {
 		t.Errorf("changed %d times, want timer, tap, tap and key", changed)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick)
-	full := 0
-	tf := ui.NewTester(padded(func(c *ui.Context) {
-		Stories(c, "Photos", 2, &full, func(int) { ui.Image(c, red).Fill().Fit(ui.Cover) }, StoriesOptions{})
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick)
+	tf := uitest.Open(t, uitest.Padded(func() {
+		Stories("Photos", []int{0, 1}, self, ui.NewSignal(0), func(int) { ui.Image(red).Fit(ui.Cover).Style(fill) }, StoriesOptions{})
 	}), 400, 420)
 	tf.Advance(500 * time.Millisecond)
-	if f := find(t, tf, "Photos"); !at(tf, f.X+f.W/2, f.Y+f.H*0.9, redInk) {
+	if f := uitest.Find(t, tf, "Photos"); !at(tf, f.X+f.W/2, f.Y+f.H*0.9, redInk) {
 		t.Error("slide does not fill its frame")
 	}
-	panics(t, "no slides", func() {
-		a := 0
-		render(func(c *ui.Context) { Stories(c, "x", 0, &a, func(int) {}, StoriesOptions{}) })
+	rejects(t, `media: Stories "x" needs a label, slides, a builder and a time not negative`, func() {
+		Stories("x", nil, self, ui.NewSignal(0), func(int) {}, StoriesOptions{})
 	})
 }
 
 func TestFilmstrip(t *testing.T) {
-	var acc color.RGBA
-	pos := 5 * time.Second
-	frames := []*ui.Bitmap{red, red, red, red}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		acc = rgba(c.Theme().Accent)
-		Filmstrip(c, "Reel", frames, pos, 10*time.Second, FilmstripOptions{})
-	}), 500, 200)
+	pos, frames := ui.NewSignal(5*time.Second), shots(red, red, red, red)
+	tt := uitest.Open(t, uitest.Padded(func() { Filmstrip("Reel", frames, pos.Get, 10*time.Second, FilmstripOptions{}) }), 500, 200)
 	tt.Frame()
-	settles(t, tt, "film")
-	r := find(t, tt, "Reel")
+	uitest.Rests(t, tt, "film")
+	r := uitest.Find(t, tt, "Reel")
 	y := r.Y + r.H/2
-	if !inkNear(tt, r.X+r.W/2, y, acc) {
+	if !inkNear(tt, r.X+r.W/2, y, accent()) {
 		t.Error("no playhead at the middle")
 	}
-	pos = 8 * time.Second
+	pos.Set(8 * time.Second)
 	tt.Frame()
-	settles(t, tt, "playhead")
-	if !inkNear(tt, r.X+r.W*0.8, y, acc) || inkNear(tt, r.X+r.W/2, y, acc) {
+	uitest.Rests(t, tt, "playhead")
+	if !inkNear(tt, r.X+r.W*0.8, y, accent()) || inkNear(tt, r.X+r.W/2, y, accent()) {
 		t.Error("playhead did not move to 80%")
 	}
-	panics(t, "pos past total", func() {
-		render(func(c *ui.Context) { Filmstrip(c, "x", frames, 11*time.Second, 10*time.Second, FilmstripOptions{}) })
+	rejects(t, `media: Filmstrip "x" needs a total above 0 and pos within it`, func() {
+		Filmstrip("x", frames, still(11*time.Second), 10*time.Second, FilmstripOptions{})
 	})
 }
 
 func TestScrubber(t *testing.T) {
-	pos, changed := time.Duration(0), 0
-	frames := []*ui.Bitmap{red, green, blue}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Scrubber(c, "Scrub", frames, &pos, 30*time.Second, ScrubberOptions{}).Changed() {
-			changed++
-		}
+	pos, changed, frames := ui.NewSignal(time.Duration(0)), 0, shots(red, green, blue)
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Scrubber("Scrub", frames, pos, 30*time.Second, ScrubberOptions{}).OnChange(func() { changed++ })
 	}), 500, 300)
 	tt.Frame()
-	r := find(t, tt, "Scrub")
-	shows := func(c color.RGBA) bool {
+	r := uitest.Find(t, tt, "Scrub")
+	previews := func(c color.RGBA) bool {
+		img := tt.Image()
 		for y := r.Y - 100; y < r.Y; y += 2 {
 			for x := r.X; x < r.X+r.W; x += 2 {
-				if at(tt, x, y, c) {
+				if p := img.RGBAAt(int(x), int(y)); near(p.R, c.R) && near(p.G, c.G) && near(p.B, c.B) {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	tt.Move(r.X+r.W*0.85, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W*0.85, Y: r.Y + r.H/2})
 	tt.Frame()
-	settles(t, tt, "preview")
-	if !shows(blueInk) || shows(greenInk) {
+	uitest.Rests(t, tt, "preview")
+	if !previews(blueInk) || previews(greenInk) {
 		t.Error("hover at 85% should preview the last frame")
 	}
-	tt.Move(r.X+r.W*0.45, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W*0.45, Y: r.Y + r.H/2})
 	tt.Frame()
-	settles(t, tt, "preview")
-	if !shows(greenInk) {
+	uitest.Rests(t, tt, "preview")
+	if !previews(greenInk) {
 		t.Error("hover at 45% should preview the middle frame")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if pos != time.Second || changed != 1 {
-		t.Errorf("pos %v changed %d after Right", pos, changed)
+	if pos.Peek() != time.Second || changed != 1 {
+		t.Errorf("pos %v changed %d after Right", pos.Peek(), changed)
 	}
-	cues(t, before, sound.Tick)
-	panics(t, "pos past total", func() {
-		p := 31 * time.Second
-		render(func(c *ui.Context) { Scrubber(c, "x", frames, &p, 30*time.Second, ScrubberOptions{}) })
+	uitest.Cues(t, before, sound.Tick)
+	rejects(t, `media: Scrubber "x" needs a total above 0, a pos within it and a step not negative`, func() {
+		Scrubber("x", frames, ui.NewSignal(31*time.Second), 30*time.Second, ScrubberOptions{})
 	})
 }
 
 func TestSpeedMenu(t *testing.T) {
-	speed, open, changed := 1.0, false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if SpeedMenu(c, "Speed", []float64{0.5, 1, 1.5, 2}, &speed, &open, SpeedMenuOptions{}).Changed() {
-			changed++
-		}
+	speed, open, changed := ui.NewSignal(1.0), ui.NewSignal(false), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		SpeedMenu("Speed", []float64{0.5, 1, 1.5, 2}, speed, open, SpeedMenuOptions{}).OnChange(func() { changed++ })
 	}), 400, 400)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Speed: 1×")
-	if !open {
+	if !open.Peek() {
 		t.Fatal("menu did not open")
 	}
 	tt.Advance(300 * time.Millisecond)
 	click(t, tt, "1.5×")
-	if speed != 1.5 || open {
-		t.Errorf("speed %v open %v after 1.5×", speed, open)
+	if speed.Peek() != 1.5 || open.Peek() {
+		t.Errorf("speed %v open %v after 1.5×", speed.Peek(), open.Peek())
 	}
 	click(t, tt, "Speed: 1.5×")
 	tt.Advance(300 * time.Millisecond)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if speed != 2 {
-		t.Errorf("speed %v after Down, Enter from 1.5×; the checked row should take focus", speed)
+	if speed.Peek() != 2 {
+		t.Errorf("speed %v after Down, Enter from 1.5×; the checked row should take focus", speed.Peek())
 	}
 	if changed != 4 {
 		t.Errorf("changed %d, want 4", changed)
 	}
-	cues(t, before, sound.Open, sound.Select, sound.Open, sound.Select)
-	for name, s := range map[string][]float64{"zero": {0, 1}, "twice": {1, 1}} {
-		panics(t, name, func() {
-			v, o := 1.0, false
-			render(func(c *ui.Context) { SpeedMenu(c, "x", s, &v, &o, SpeedMenuOptions{}) })
+	uitest.Cues(t, before, sound.Open, sound.Select, sound.Open, sound.Select)
+	for _, speeds := range [][]float64{{0, 1}, {1, 1}} {
+		rejects(t, `media: SpeedMenu "x" speeds must be distinct, finite and above 0`, func() {
+			SpeedMenu("x", speeds, ui.NewSignal(1.0), ui.NewSignal(false), SpeedMenuOptions{})
 		})
 	}
-	panics(t, "speed not listed", func() {
-		v, o := 3.0, false
-		render(func(c *ui.Context) { SpeedMenu(c, "x", []float64{1, 2}, &v, &o, SpeedMenuOptions{}) })
+	rejects(t, `media: SpeedMenu "x" speed must be one of its speeds`, func() {
+		SpeedMenu("x", []float64{1, 2}, ui.NewSignal(3.0), ui.NewSignal(false), SpeedMenuOptions{})
 	})
 }
 
 func TestQualityMenu(t *testing.T) {
-	at, open := 0, false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		QualityMenu(c, "Quality", []string{"Auto", "1080p", "720p"}, &at, &open, QualityMenuOptions{})
+	picked, open := ui.NewSignal("Auto"), ui.NewSignal(false)
+	tt := uitest.Open(t, uitest.Padded(func() {
+		QualityMenu("Quality", []string{"Auto", "1080p", "720p"}, picked, open, QualityMenuOptions{})
 	}), 400, 400)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Quality: Auto")
 	tt.Advance(300 * time.Millisecond)
 	click(t, tt, "720p")
-	if at != 2 || open {
-		t.Errorf("at %d open %v after 720p", at, open)
+	if picked.Peek() != "720p" || open.Peek() {
+		t.Errorf("at %q open %v after 720p", picked.Peek(), open.Peek())
 	}
 	click(t, tt, "Quality: 720p")
 	click(t, tt, "Quality: 720p")
-	if open {
+	if open.Peek() {
 		t.Error("second trigger click did not close")
 	}
-	cues(t, before, sound.Open, sound.Select, sound.Open, sound.Close)
-	panics(t, "twice", func() {
-		a, o := 0, false
-		render(func(c *ui.Context) { QualityMenu(c, "x", []string{"a", "a"}, &a, &o, QualityMenuOptions{}) })
+	uitest.Cues(t, before, sound.Open, sound.Select, sound.Open, sound.Close)
+	rejects(t, `media: QualityMenu "x" names must be distinct and not empty`, func() {
+		QualityMenu("x", []string{"a", "a"}, ui.NewSignal("a"), ui.NewSignal(false), QualityMenuOptions{})
 	})
 }
 
 func TestVideoFrame(t *testing.T) {
-	pos, playing := time.Duration(0), false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		VideoFrame(c, "Clip", red, &pos, 10*time.Second, &playing, VideoFrameOptions{})
-	}), 500, 400)
+	pos, playing := ui.NewSignal(time.Duration(0)), ui.NewSignal(false)
+	tt := uitest.Open(t, uitest.Padded(func() { VideoFrame("Clip", red, pos, 10*time.Second, playing, VideoFrameOptions{}) }), 500, 400)
 	tt.Frame()
-	settles(t, tt, "frame")
-	r := find(t, tt, "Clip")
+	uitest.Rests(t, tt, "frame")
+	r := uitest.Find(t, tt, "Clip")
 	cx, cy := r.X+r.W/2, r.Y+r.W*9/32
 	if at(tt, cx, cy, redInk) {
 		t.Error("no play overlay over the poster")
 	}
-	before := baseline()
+	before, start := uitest.Baseline(), tt.Now()
 	click(t, tt, "Play")
-	if !playing {
+	if !playing.Peek() {
 		t.Fatal("overlay did not start play")
 	}
 	tt.Advance(time.Second)
-	if d := pos - time.Second; d < -40*time.Millisecond || d > 40*time.Millisecond {
-		t.Errorf("pos %v after a second", pos)
+	if d := pos.Peek() - tt.Now().Sub(start); d < -40*time.Millisecond || d > 40*time.Millisecond {
+		t.Errorf("pos %v after %v", pos.Peek(), tt.Now().Sub(start))
 	}
 	if !at(tt, cx, cy, redInk) {
 		t.Error("overlay still shown while playing")
 	}
-	playing = false
+	playing.Set(false)
 	tt.Frame()
-	held := pos
+	held := pos.Peek()
 	tt.Advance(time.Second)
-	if pos != held {
-		t.Errorf("pos moved from %v to %v while paused", held, pos)
+	if pos.Peek() != held {
+		t.Errorf("pos moved from %v to %v while paused", held, pos.Peek())
 	}
-	cues(t, before, sound.Toggle)
-	panics(t, "no poster", func() {
-		p, on := time.Duration(0), false
-		render(func(c *ui.Context) { VideoFrame(c, "x", nil, &p, time.Second, &on, VideoFrameOptions{}) })
+	uitest.Cues(t, before, sound.Toggle)
+	rejects(t, `media: VideoFrame "x" images must not be nil`, func() {
+		VideoFrame("x", nil, ui.NewSignal(time.Duration(0)), time.Second, ui.NewSignal(false), VideoFrameOptions{})
 	})
 }

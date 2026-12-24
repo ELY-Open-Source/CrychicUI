@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,10 +19,16 @@ type A11y struct {
 type AccessibilityOptions struct{ Title, Motion, MotionNote, Contrast, ContrastNote, Text, Size, Glyph, Sample string }
 
 // Accessibility sets motion, contrast, and text size; cue Toggle.
-func Accessibility(c *ui.Context, value *A11y, o AccessibilityOptions) ui.Element {
-	if value == nil || value.TextSize < 0 || value.TextSize > 3 {
-		panic(fmt.Sprintf("account: Accessibility %q needs a value with text size 0..3", o.Title))
+func Accessibility(value *ui.Signal[A11y], o AccessibilityOptions) ui.Element {
+	bad := fmt.Sprintf("account: Accessibility %q needs a value with text size 0..3", o.Title)
+	if value == nil {
+		panic(bad)
 	}
+	ui.Effect(func() {
+		if n := value.Get().TextSize; n < 0 || n > 3 {
+			panic(bad)
+		}
+	})
 	def(&o.Title, "Accessibility")
 	def(&o.Motion, "Reduce motion")
 	def(&o.MotionNote, "Fewer animations across the app.")
@@ -31,61 +38,53 @@ func Accessibility(c *ui.Context, value *A11y, o AccessibilityOptions) ui.Elemen
 	def(&o.Size, "Text size %d")
 	def(&o.Glyph, "Aa")
 	def(&o.Sample, "The quick brown fox jumps over the lazy dog.")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		head(c, "accessibility", o.Title, "")
-		for k, row := range []struct {
+	root := card(s.Gap(12), s.Padding(20)).Role(ui.RoleGroup)
+	edit := func(fn func(*A11y)) {
+		v := value.Peek()
+		fn(&v)
+		value.Set(v)
+		root.SetChanged()
+		sound.Play(sound.Toggle)
+	}
+	return root.Children(func() {
+		head("accessibility", o.Title, "")
+		for k, line := range []struct {
 			title, note, mark string
-			on                *bool
-		}{{o.Motion, o.MotionNote, "move", &value.ReduceMotion}, {o.Contrast, o.ContrastNote, "contrast", &value.HighContrast}} {
-			c.Key(k)
-			b := kit.Press(ui.ButtonBase(c).Label(row.title).FillWidth().Padding(t.Space(2), 0).Radius(t.Radius).
-				Role(ui.RoleSwitch).Checked(*row.on))
-			b.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-					ink := t.TextMuted
-					if *row.on {
-						ink = t.Accent
-					}
-					tile(c, row.mark, ink, t.Space(9))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, row.title).FontSize(t.Rem(0.85)).Bold().Wrap().FillWidth()
-						kit.Muted(c, row.note).FontSize(t.Rem(0.75)).Wrap().FillWidth()
-					})
-					track(c, *row.on, b.Hovered())
-				})
-			})
-			if b.Clicked() {
-				*row.on = !*row.on
-				root.SetChanged()
-				sound.Play(sound.Toggle)
-				kit.Log("Accessibility", "toggled", "row", k, "on", *row.on)
+			of                func(*A11y) *bool
+		}{
+			{o.Motion, o.MotionNote, "move", func(v *A11y) *bool { return &v.ReduceMotion }},
+			{o.Contrast, o.ContrastNote, "contrast", func(v *A11y) *bool { return &v.HighContrast }},
+		} {
+			on := func() bool {
+				v := value.Get()
+				return *line.of(&v)
 			}
+			switchRow(always(line.title), always(line.note), always(line.mark), on, s.Padding(8, 0)).OnClick(func() {
+				edit(func(v *A11y) { *line.of(v) = !*line.of(v) })
+				kit.Log("Accessibility", "toggled", "row", k, "on", ui.Untrack(on))
+			})
 		}
-		c.Key("size")
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3), 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Text(c, o.Text).FontSize(t.Rem(0.85)).Bold()
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Role(ui.RoleRadioGroup).Children(func() {
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(12, 0, 0, 0)).
+			Style(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Text(o.Text).Style(size(0.85), bold)
+			ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Role(ui.RoleRadioGroup).Label(o.Text).Children(func() {
 				for i := range 4 {
-					on := value.TextSize == i
-					b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Size, i+1)).Grow(1).Basis(0).Height(t.Space(11)).
-						Radius(t.Radius).Checked(on))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent.Alpha(0.08), unit(on)), ui.Snappy))
-					b.Border(1, b.AnimateColor("line", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-					b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(on)), ui.Snappy))
-					b.Children(func() { ui.Text(c, o.Glyph).FontSize(t.Rem(0.75 + 0.2*float32(i))).Bold().Shrink(0) })
-					if b.Clicked() && !on {
-						value.TextSize = i
-						root.SetChanged()
-						sound.Play(sound.Toggle)
+					on := func() bool { return value.Get().TextSize == i }
+					b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Height(44)).Role(ui.RoleRadio).Label(fmt.Sprintf(o.Size, i+1)).
+						Checked(on).Style(share, rounded(1), muted, plain, edged,
+						s.Checked(s.Background(s.Palette.Accent.Alpha(0.08)), s.TextColor(s.Palette.Accent))))
+					b.OnClick(func() {
+						if value.Peek().TextSize == i {
+							return
+						}
+						edit(func(v *A11y) { v.TextSize = i })
 						kit.Log("Accessibility", "size", "step", i)
-					}
+					}).Children(func() { ui.Text(o.Glyph).Style(size(0.75+0.2*float32(i)), bold, kept) })
 				}
 			})
-			sample := ui.Text(c, o.Sample).Wrap().FillWidth()
-			sample.FontSize(sample.AnimateTo("size", t.Rem(0.8+0.15*float32(value.TextSize)), ui.Smooth))
+			c := ui.Current()
+			grown := ui.AnimateTo(func() float32 { return c.Theme().Rem(0.8 + 0.15*float32(value.Get().TextSize)) }, ui.Smooth)
+			ui.Text(o.Sample).Style(filled, s.FontSize(grown.Get))
 		})
 	})
-	return root
 }

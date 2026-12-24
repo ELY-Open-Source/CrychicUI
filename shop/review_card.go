@@ -5,9 +5,9 @@ import (
 	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,54 +15,55 @@ import (
 type ReviewCardOptions struct{ Helpful string }
 
 // ReviewCard shows a review and a helpful vote; cue Pop.
-func ReviewCard(c *ui.Context, review Review, helpful *bool, o ReviewCardOptions) ui.Element {
-	validReview("ReviewCard", review)
-	if helpful == nil {
-		panic(fmt.Sprintf("shop: ReviewCard by %q needs bound state", review.Author))
+func ReviewCard(review func() Review, helpful *ui.Signal[bool], o ReviewCardOptions) ui.Element {
+	if review == nil {
+		validReview("ReviewCard", Review{})
 	}
+	now := valid(review, func(r Review) {
+		validReview("ReviewCard", r)
+		if helpful == nil {
+			panic(fmt.Sprintf("shop: ReviewCard by %q needs bound state", r.Author))
+		}
+	})
+	ui.Untrack(now) // a nil helpful panics before its use
 	def(&o.Helpful, "Helpful (%d)")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Role(ui.RoleGroup).Label(review.Author)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	count := review.Helpful
-	if *helpful && count < math.MaxInt {
-		count++
+	author := func() string { return now().Author }
+	full := func() bool { return now().Helpful == math.MaxInt }
+	label := func() string {
+		n := now().Helpful
+		if helpful.Get() && !full() {
+			n++
+		}
+		return fmt.Sprintf(o.Helpful, n)
 	}
-	var b ui.Element
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			display.Avatar(c, review.Author, nil).Size(t.Space(9), t.Space(9)).FontSize(t.Rem(0.75)).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, review.Author).Bold().FillWidth().SingleLine()
-				stars(c, float64(review.Rating), t.Space(3.5))
+	root := card(8, s.Gap(8), s.Padding(12)).Role(ui.RoleGroup).Label(author)
+	return root.Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(10)).Style(filled).Children(func() {
+			avatar(author, nil, 9).Style(size(0.75))
+			ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+				ui.Text(author).Style(bold, line)
+				stars(func() float64 { return float64(now().Rating) }, 3.5)
 			})
 		})
-		if review.Title != "" {
-			ui.Text(c, review.Title).Bold().Wrap()
-		}
-		ui.Text(c, review.Text).FontSize(t.Rem(0.9)).LineHeight(1.5).Wrap()
-		label := fmt.Sprintf(o.Helpful, count)
-		// Keyed: an optional title above must not move its focus.
-		c.Key("helpful")
-		b = kit.Press(ui.ButtonBase(c).Label(label).AlignSelf(ui.Start).Padding(t.Space(1), t.Space(2.5)).Radius(999).Checked(*helpful)).
-			Disabled(*helpful || review.Helpful == math.MaxInt)
-		b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent.Alpha(0.12), unit(*helpful)), ui.Snappy))
-		b.Border(1, b.AnimateColor("line", t.Border.Mix(t.Accent, unit(*helpful)), ui.Snappy))
-		b.TextColor(b.AnimateColor("ink", t.Text.Mix(t.Accent, unit(*helpful)), ui.Snappy))
-		b.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				thumb := ui.Icon(c, icon.Must("thumbs-up")).Size(14, 14)
-				lift := thumb.AnimateTo("lift", unit(*helpful), ui.Bouncy)
-				thumb.Rotate(-12*lift).Scale(1+0.15*lift*(1-lift)*4, 1+0.15*lift*(1-lift)*4)
-				ui.Text(c, label).FontSize(t.Rem(0.8)).Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+		title := func() string { return now().Title }
+		when(title, func() { ui.Text(title).Style(bold) })
+		ui.Text(func() string { return now().Text }).Style(size(0.9), s.LineHeight(1.5))
+		b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(4, 10)).Label(label).Checked(helpful).Style(hug, pill, chip).
+			Disabled(func() bool { return helpful.Get() || full() }))
+		kit.OnClick(b, sound.Pop, func() {
+			helpful.Set(true)
+			root.SetChanged()
+			kit.Log("ReviewCard", "helpful")
+		}).Children(func() {
+			ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+				glyph("thumbs-up", 14).Style(hop(helpful.Get, 0.6, -12))
+				kit.Numeric(label).Style(size(0.8), kept)
 			})
 		})
 	})
-	if b.Clicked() && !*helpful && review.Helpful < math.MaxInt {
-		*helpful = true
-		root.SetChanged()
-		sound.Play(sound.Pop)
-		kit.Log("ReviewCard", "helpful")
-	}
-	return root
+}
+
+// avatar is n units wide; nil image shows initials.
+func avatar(name func() string, image func() *ui.Bitmap, n float32) ui.Element {
+	return display.Avatar(name, image).Style(s.Size(kit.Space(n)), kept)
 }

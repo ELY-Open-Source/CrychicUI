@@ -2,6 +2,7 @@ package finance
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,48 +13,40 @@ type PnLOptions struct {
 }
 
 // PnL shows profit and loss in sign color; rolls.
-func PnL(c *ui.Context, value float64, currency string, o PnLOptions) ui.Element {
-	if !finite(value) || currency == "" || o.Basis < 0 || !finite(o.Basis) {
-		panic("finance: PnL needs a finite value, a currency and a basis of zero or more")
-	}
-	change := 0.0
-	if o.Basis > 0 {
-		change = 100 * (value / o.Basis)
-		if !finite(change) {
-			panic("finance: PnL change overflows")
+func PnL[V ui.FloatValue](value V, currency string, o PnLOptions) ui.Element {
+	read := num(value)
+	now := checked(func() (v struct{ value, percent float64 }) {
+		v.value = read()
+		if !finite(v.value) || currency == "" || o.Basis < 0 || !finite(o.Basis) {
+			panic("finance: PnL needs a finite value, a currency and a basis of zero or more")
 		}
-	}
+		if o.Basis > 0 {
+			v.percent = 100 * (v.value / o.Basis)
+			if !finite(v.percent) {
+				panic("finance: PnL change overflows")
+			}
+		}
+		return v
+	})
 	def(&o.Label, "Profit and loss")
-	t := c.Theme()
-	ink := changeInk(t, value)
-	glyph := "trending-up"
-	if value < 0 {
-		glyph = "trending-down"
-	}
-	root := kit.Card(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(4)).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			tile(c, glyph, ink)
-			kit.Muted(c, o.Label).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
+	amount := func() float64 { return now.Get().value }
+	ink := func() s.Color { return changeInk(amount()) }
+	return card(8, stackBase).Children(func() {
+		row(12, func() {
+			tile(pick(func() bool { return amount() < 0 }, "trending-down", "trending-up"), ink, 10)
+			line(o.Label, 0.85).Style(muted, rest)
 			if o.Period != "" {
-				kit.Chip(c, o.Period, t.TextMuted)
+				kit.Chip(o.Period, s.Palette.TextMuted)
 			}
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			amount := ui.Row(c).Grow(1).MinWidth(0)
-			amount.TextColor(amount.AnimateColor("ink", ink, ui.Snappy)).Children(func() {
-				sign := ""
-				if value > 0 {
-					sign = "+"
-				}
-				ui.Text(c, sign).Bold().FontSize(t.Rem(1.8)).Shrink(0)
-				money(c, value, currency).Bold().FontSize(t.Rem(1.8)).Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+		row(8, func() {
+			ui.Row().Style(rest, eased, s.TextColor(ink)).Children(func() {
+				word(pick(func() bool { return amount() > 0 }, "+", ""), 1.8).Style(bold)
+				money(amount, currency, 1.8).Style(bold, kept)
 			})
 			if o.Basis > 0 {
-				changePill(c, change)
+				changePill(func() float64 { return now.Get().percent })
 			}
 		})
 	})
-	return root
 }

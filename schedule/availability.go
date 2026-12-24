@@ -2,114 +2,156 @@ package schedule
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// AvailabilityCell is one cell, free or busy.
+type AvailabilityCell struct {
+	ID   string
+	Free bool
+}
 
 // AvailabilityOptions word the grid; cells run day by day.
 type AvailabilityOptions struct {
 	Free, Busy, Mine string
-	Days, Hours      []string
+	// Days and Hours follow; both nil leave the grid unheaded.
+	Days, Hours func() []string
 }
 
-// Availability picks free cells; busy ones stay shut; cue Toggle.
-func Availability(c *ui.Context, cells, selected *[]bool, o AvailabilityOptions) ui.Element {
-	if cells == nil || selected == nil || len(*cells) == 0 || len(*cells) != len(*selected) {
+var (
+	hoursBase = s.Of(s.Width(44), s.Gap(4), s.Padding(24, 0, 0, 0))
+	freeLook  = s.Of(s.Background(s.Palette.Success.Alpha(0.12)), s.Hover(s.Background(s.Palette.Success.Alpha(0.24))),
+		s.Checked(s.Background(s.Palette.Accent)))
+	busyLook = s.Background(s.Palette.SurfaceHover)
+)
+
+// namedCell is a cell and its label.
+type namedCell struct {
+	AvailabilityCell
+	label string
+}
+
+// availability is checked cells in the grid's order.
+type availability struct {
+	days, hours []string
+	cells       []namedCell
+}
+
+func (a availability) cols() int {
+	if len(a.days) > 0 {
+		return len(a.days)
+	}
+	return 7
+}
+
+// Availability picks free cells' IDs, not busy ones; cue Toggle.
+func Availability[V ui.ListValue[AvailabilityCell]](cells V, selected *ui.Signal[[]string], o AvailabilityOptions) ui.Element {
+	read := kit.List[AvailabilityCell](cells)
+	if read == nil || selected == nil {
 		panic("schedule: Availability needs cells and selection")
 	}
-	headed := len(o.Days) > 0
-	if headed && len(o.Days)*len(o.Hours) != len(*cells) {
-		panic(fmt.Sprintf("schedule: Availability has %d cells for %d days and %d hours", len(*cells), len(o.Days), len(o.Hours)))
+	def(&o.Free, "Free")
+	def(&o.Busy, "Busy")
+	def(&o.Mine, "Your pick")
+	if o.Days == nil {
+		o.Days = always[[]string](nil)
+	}
+	if o.Hours == nil {
+		o.Hours = always[[]string](nil)
+	}
+	now := ui.NewMemoFunc(func() availability { return available(read(), selected.Get(), o) }, nil)
+	id := func(v namedCell) string { return v.ID }
+	at := func(id string) int {
+		return slices.IndexFunc(now.Peek().cells, func(v namedCell) bool { return v.ID == id })
+	}
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4)).Style(filled).Children(func() {
+			headed := func() bool { return len(now.Get().days) > 0 }
+			ui.Show(headed, func() {
+				ui.Column().BaseStyle(hoursBase).Style(kept).Children(func() {
+					ui.For(func() []string { return now.Get().hours }, func(v string) string { return v }, func(hour string) {
+						ui.Box().BaseStyle(centered, s.Height(28)).Children(func() { kit.Muted(hour).Style(rem(0.65)) })
+					})
+				})
+			})
+			ui.Box().BaseStyle(s.Gap(4)).Style(flexible, s.Columns(func() s.TrackList { return s.Repeat(now.Get().cols(), s.Fr(1)) })).Children(func() {
+				ui.For(func() []string { return now.Get().days }, func(v string) string { return v }, func(day string) {
+					ui.Box().BaseStyle(centered, s.Height(20)).Children(func() { ui.Text(day).Style(rem(0.7), bold) })
+				})
+				arrive := wave()
+				rows(func() []namedCell { return now.Get().cells }, id, func(id string, cell func() namedCell) {
+					b := availCell(cell, func() bool { return slices.Contains(selected.Get(), id) }).OnClick(func() {
+						on := toggle(selected, id)
+						root.SetChanged()
+						sound.Play(sound.Toggle)
+						kit.Log("Availability", "toggled", "index", at(id), "selected", on)
+					})
+					arrive(b, at(id)/now.Peek().cols())
+				})
+			})
+		})
+		ui.Row().Style(s.Gap(kit.Space(3))).Children(func() {
+			for _, item := range []struct {
+				name string
+				ink  s.Color
+			}{{o.Free, s.Palette.Success.Alpha(0.35)}, {o.Busy, s.Palette.Border}, {o.Mine, s.Palette.Accent}} {
+				ui.Row().Style(s.Gap(kit.Space(1))).Children(func() {
+					ui.Box().BaseStyle(s.Size(10)).Style(s.Radius(kit.Space(0.5)), s.Background(item.ink))
+					kit.Muted(item.name).Style(rem(0.7), kept)
+				})
+			}
+		})
+	})
+}
+
+// available checks the cells and orders them by row.
+func available(cells []AvailabilityCell, chosen []string, o AvailabilityOptions) availability {
+	id := func(v AvailabilityCell) string { return v.ID }
+	if len(cells) == 0 {
+		panic("schedule: Availability needs cells and selection")
+	}
+	out := availability{days: o.Days(), hours: o.Hours()}
+	if len(out.days) > 0 && len(out.days)*len(out.hours) != len(cells) {
+		panic(fmt.Sprintf("schedule: Availability has %d cells for %d days and %d hours", len(cells), len(out.days), len(out.hours)))
 	}
 	seen := map[string]bool{}
-	for _, name := range append(append([]string(nil), o.Days...), o.Hours...) {
+	for _, name := range slices.Concat(out.days, out.hours) {
 		if name == "" || seen[name] {
 			panic(fmt.Sprintf("schedule: Availability heading %q is empty or repeated", name))
 		}
 		seen[name] = true
 	}
-	def(&o.Free, "Free")
-	def(&o.Busy, "Busy")
-	def(&o.Mine, "Your pick")
-	t := c.Theme()
-	cols := 7
-	if headed {
-		cols = len(o.Days)
+	kit.Unique(cells, id, "schedule: Availability")
+	subset("schedule: Availability needs cells and selection", cells, id, chosen)
+	for k, cell := range cells {
+		label := o.Busy
+		if cell.Free {
+			label = o.Free
+		}
+		if cols := len(out.days); cols > 0 {
+			day, hour := k%cols, k/cols
+			cell, label = cells[day*len(out.hours)+hour], out.days[day]+" "+out.hours[hour]
+		}
+		out.cells = append(out.cells, namedCell{cell, label})
 	}
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(1)).Children(func() {
-			if headed {
-				ui.Column(c).Width(t.Space(11)).Shrink(0).Gap(t.Space(1)).Padding(t.Space(6), 0, 0, 0).Children(func() {
-					for _, hour := range o.Hours {
-						ui.Box(c).Height(t.Space(7)).Center().Children(func() { kit.Muted(c, hour).FontSize(t.Rem(0.65)) })
-					}
-				})
-			}
-			grid := ui.Grid(c).Columns(cols).Grow(1).MinWidth(0).Gap(t.Space(1))
-			grid.Children(func() {
-				if headed {
-					for _, day := range o.Days {
-						ui.Box(c).Height(t.Space(5)).Center().Children(func() { ui.Text(c, day).FontSize(t.Rem(0.7)).Bold() })
-					}
-				}
-				for k := range *cells {
-					i := k
-					if headed {
-						i = (k%cols)*len(o.Hours) + k/cols
-					}
-					availCell(c, root, grid, cells, selected, i, k/cols, o)
-				}
-			})
-		})
-		ui.Row(c).Gap(t.Space(3)).Children(func() {
-			for _, item := range []struct {
-				name string
-				ink  ui.Color
-			}{{o.Free, t.Success.Alpha(0.35)}, {o.Busy, t.Border}, {o.Mine, t.Accent}} {
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Radius(t.Space(0.5)).Background(item.ink)
-					kit.Muted(c, item.name).FontSize(t.Rem(0.7)).Shrink(0)
-				})
-			}
-		})
-	})
-	return root
+	return out
 }
 
-// availCell is cell i, built in grid row row.
-func availCell(c *ui.Context, root, grid ui.Element, cells, selected *[]bool, i, row int, o AvailabilityOptions) {
-	t := c.Theme()
-	free, on := (*cells)[i], (*selected)[i]
-	label := o.Busy
-	if free {
-		label = o.Free
-	}
-	key := any(i)
-	if len(o.Days) > 0 {
-		day, hour := o.Days[i/len(o.Hours)], o.Hours[i%len(o.Hours)]
-		label, key = day+" "+hour, fmt.Sprintf("%q %q", day, hour)
-	}
-	c.Key(key)
-	b := kit.Press(ui.ButtonBase(c).Label(label).Height(t.Space(7)).Center().Radius(t.Space(1)).Checked(on).Disabled(!free))
-	bg := t.SurfaceHover
-	if free {
-		bg = t.Success.Alpha(0.12).Mix(t.Success.Alpha(0.24), unit(b.Hovered())).Mix(t.Accent, unit(on))
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Snappy)).TextColor(t.AccentText)
-	kit.Stagger(c, grid, b, row)
-	b.Children(func() {
-		if on {
-			c.Key("check")
-			kit.Arrive(glyph(c, "check", 14), ui.Pose{Scale: 0.4, Fade: 1}, 0)
+// availCell is a cell, checked while picked.
+func availCell(cell func() namedCell, on func() bool) ui.Element {
+	free := func() bool { return cell().Free }
+	b := ui.ButtonBase().BaseStyle(centered, s.Height(28)).Label(func() string { return cell().label }).Checked(on).
+		Disabled(func() bool { return !free() })
+	return kit.Press(b).Style(s.Radius(kit.Space(1)), s.TextColor(s.Palette.AccentText), s.Dynamic(func() s.Attr {
+		if free() {
+			return freeLook
 		}
-	})
-	if b.Clicked() && free {
-		(*selected)[i] = !on
-		root.SetChanged()
-		sound.Play(sound.Toggle)
-		kit.Log("Availability", "toggled", "index", i, "selected", !on)
-	}
+		return busyLook
+	})).Children(func() { check(on, "check", 14) })
 }

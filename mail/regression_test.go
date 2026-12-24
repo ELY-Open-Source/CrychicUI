@@ -4,118 +4,68 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/ui"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 )
 
 func TestRecipientIdentityDuringReorder(t *testing.T) {
-	to := []string{"ana@example.com", "ben@example.com"}
-	cc, bcc := []string{}, []string{}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Recipients(c, &to, &cc, &bcc, RecipientsOptions{}) }), 600, 250)
-	settles(t, tt)
-	r, _ := tt.Find("ana@example.com")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Frame()
-	to[0], to[1] = to[1], to[0]
-	tt.Frame()
-	r, _ = tt.Find("ana@example.com")
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
-	if len(to) != 1 || to[0] != "ben@example.com" {
-		t.Errorf("wrong recipient removed: %v", to)
+	to, none := lists("ana@example.com", "ben@example.com"), lists[string]()
+	tt := open(t, func() { Recipients(to, none, none, RecipientsOptions{}) }, 600, 250)
+	followPress(t, tt, "ana@example.com", func() { swap2(to) })
+	if got := to.Peek(); len(got) != 1 || got[0] != "ben@example.com" {
+		t.Errorf("wrong recipient removed: %v", got)
 	}
 }
 
 func TestNotificationSettingIdentityDuringReorder(t *testing.T) {
-	settings := []NotificationSetting{{Event: "Replies"}, {Event: "Mentions"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { NotificationSettings(c, &settings, NotificationSettingsOptions{}) }), 600, 250)
-	settles(t, tt)
-	r, _ := tt.Find("Replies Push")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Frame()
-	settings[0], settings[1] = settings[1], settings[0]
-	tt.Frame()
-	r, _ = tt.Find("Replies Push")
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
-	if !settings[1].Push || settings[0].Push {
-		t.Errorf("wrong setting toggled: %+v", settings)
+	settings := lists(NotificationSetting{ID: "r", Event: "Replies"}, NotificationSetting{ID: "m", Event: "Mentions"})
+	tt := open(t, func() { NotificationSettings(settings, NotificationSettingsOptions{}) }, 600, 250)
+	followPress(t, tt, "Replies Push", func() { swap2(settings) })
+	if got := settings.Peek(); !got[1].Push || got[0].Push {
+		t.Errorf("wrong setting toggled: %+v", got)
 	}
 }
 
 func TestUnsubscribeReasonIdentityDuringReorder(t *testing.T) {
-	reason := ""
-	confirmed := false
-	reasons := []string{"Too many", "Other"}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Unsubscribe(c, reasons, &reason, &confirmed, UnsubscribeOptions{})
-	}), 500, 300)
-	settles(t, tt)
-	r, _ := tt.Find("Too many")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Frame()
-	reasons[0], reasons[1] = reasons[1], reasons[0]
-	tt.Frame()
-	r, _ = tt.Find("Too many")
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
-	tt.Frame()
-	if reason != "Too many" {
-		t.Errorf("reason %q", reason)
-	}
+	reasons, reason := lists("Too many", "Other"), sig("")
+	tt := open(t, func() { Unsubscribe(reasons, reason, sig(false), UnsubscribeOptions{}) }, 500, 300)
+	followPress(t, tt, "Too many", func() { swap2(reasons) })
+	holds(t, "reason", reason, "Too many")
 }
 
 func TestMailRowArchiveConsumed(t *testing.T) {
-	archived := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailRow(c, testMail(), &archived) }), 500, 220)
-	settles(t, tt)
-	r, _ := tt.Find("Release")
-	tt.Press(r.X+5, r.Y+5)
-	tt.Move(r.X+500, r.Y+5)
-	tt.Release(r.X+500, r.Y+5)
+	archived := sig(false)
+	tt := open(t, func() { MailRow(testMail, archived) }, 500, 220)
+	swipe(t, tt, 495)
 	tt.Advance(3 * time.Second)
-	if !archived {
+	if !archived.Peek() {
 		t.Fatal("message not archived")
 	}
-	before := sound.Recent()
-	archived = false
+	before := uitest.Baseline()
+	archived.Set(false)
 	tt.Frame()
 	tt.Advance(3 * time.Second)
-	if archived || len(sound.Recent()) != len(before) {
-		t.Errorf("archive replayed: archived %v", archived)
-	}
+	holds(t, "archived again", archived, false)
+	uitest.Cues(t, before)
 }
 
 func TestEndedCallFreezesDuration(t *testing.T) {
-	ended := true
-	started := time.Now().Add(-65 * time.Second)
-	tt := ui.NewTester(padded(func(c *ui.Context) { CallScreen(c, "Ana", started, &ended, CallScreenOptions{}) }), 500, 250)
+	tt := open(t, func() { CallScreen("Ana", now().Add(-65*time.Second), sig(true), CallScreenOptions{}) }, 500, 400)
+	shows(t, tt, "01:05")
 	tt.Advance(2 * time.Second)
-	if !tt.HasText("01:05") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	tt.Advance(2 * time.Second)
-	if !tt.HasText("01:05") {
-		t.Errorf("ended duration advanced: %q", tt.Texts())
-	}
+	shows(t, tt, "01:05")
 }
 
 func TestCallerEndedCallFreezesCurrentDuration(t *testing.T) {
-	ended := false
-	started := time.Now().Add(-65 * time.Second)
-	tt := ui.NewTester(padded(func(c *ui.Context) { CallScreen(c, "Ana", started, &ended, CallScreenOptions{}) }), 500, 250)
-	tt.Advance(2 * time.Second)
-	ended = true
+	ended := sig(false)
+	tt := open(t, func() { CallScreen("Ana", now().Add(-65*time.Second), ended, CallScreenOptions{}) }, 500, 400)
+	ended.Set(true)
 	tt.Frame()
-	if !tt.HasText("01:07") {
-		t.Fatalf("wrong frozen duration: %q", tt.Texts())
-	}
+	shows(t, tt, "01:07", "Call ended")
 	tt.Advance(2 * time.Second)
-	if !tt.HasText("01:07") {
-		t.Errorf("external end duration advanced: %q", tt.Texts())
-	}
+	shows(t, tt, "01:07")
+	ended.Set(false)
+	tt.Advance(time.Second)
+	shows(t, tt, "01:10", "Connected")
 }
 
 func TestLaterTodayBoundary(t *testing.T) {
@@ -132,15 +82,14 @@ func TestLaterTodayBoundary(t *testing.T) {
 }
 
 func TestMailThreadLastDefault(t *testing.T) {
-	open := map[string]bool{}
-	messages := []ThreadMessage{{ID: "m1", Sender: "Ana", Body: "First", Time: "09:00"}, {ID: "m2", Sender: "Ben", Body: "Last", Time: "10:00"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { MailThread(c, messages, &open) }), 500, 300)
-	settles(t, tt)
-	if tt.HasText("First") || !tt.HasText("Last") {
-		t.Errorf("initial texts %q", tt.Texts())
-	}
-	click(t, tt, "Ben")
-	if open["m2"] || tt.HasText("Last") {
-		t.Errorf("last did not collapse: %v %q", open, tt.Texts())
+	shown := flags()
+	tt := open(t, func() { MailThread(twoMessages(), shown) }, 500, 300)
+	hides(t, tt, "First")
+	shows(t, tt, "Last")
+	uitest.Click(t, tt, "Ben")
+	settles(tt)
+	hides(t, tt, "Last")
+	if v, set := shown.Peek()["m2"]; v || !set {
+		t.Errorf("last did not collapse: %v", shown.Peek())
 	}
 }

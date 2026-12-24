@@ -5,43 +5,39 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AccordionNav opens one group of links at once.
-func AccordionNav(c *ui.Context, label string, gs []LinkGroup, picked *[2]int, opened *int) ui.Element {
-	groups("AccordionNav", label, gs, picked)
-	if opened == nil || *opened < -1 || *opened >= len(gs) {
-		panic(fmt.Sprintf("navigation: AccordionNav %q needs an open group or -1", label))
-	}
-	t := c.Theme()
-	root := ui.Column(c).Width(t.Space(64)).Label(label)
+func AccordionNav(label string, gs []LinkGroup, onPick func(group, link string), opened *ui.Signal[string]) ui.Element {
+	groups("AccordionNav", label, gs, onPick)
+	openGroup(fmt.Sprintf("navigation: AccordionNav %q needs an open group or -1", label), gs, opened)
+	root := ui.Column().BaseStyle(upward, s.Width(256)).Label(label)
 	return root.Children(func() {
-		ui.Accordion(c, func() {
+		ui.Accordion(func() {
 			for g, grp := range gs {
-				c.Key(g)
-				open := *opened == g
-				item := ui.AccordionItem(c, grp.Title, &open, func() {
-					ui.Column(c).FillWidth().Gap(t.Space(0.5)).Transition(kit.Enter).Children(func() {
+				open := ui.NewSignal(opened.Peek() == grp.ID)
+				ui.Watch(opened.Get, func(id, _ string) { open.Set(id == grp.ID) })
+				ui.AccordionItem(grp.Title, open, func() {
+					ui.Column().BaseStyle(bodyBase).Style(fill, kit.Enter).Children(func() {
 						for i, l := range grp.Links {
-							c.Key(i)
-							if kit.Clicked(row(c, l), sound.Tap) {
-								*picked = [2]int{g, i}
-								root.SetChanged()
+							row(l, func() {
+								onPick(grp.ID, l)
 								kit.Log("AccordionNav", "picked", "group", g, "index", i)
-							}
+							})
 						}
 					})
-				})
-				if item.Changed() {
-					*opened = -1
-					if open {
-						*opened = g
+				}).OnChange(func() {
+					id := ""
+					if open.Peek() {
+						id = grp.ID
 					}
+					opened.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Toggle)
-					kit.Log("AccordionNav", "toggled", "group", g, "open", open)
-				}
+					kit.Log("AccordionNav", "toggled", "group", g, "open", open.Peek())
+				})
 			}
 		})
 	})

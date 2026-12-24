@@ -2,12 +2,11 @@ package media
 
 import (
 	"bytes"
-	"image/color"
 	"math"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -20,150 +19,126 @@ func moves(tt *ui.Tester, d time.Duration) bool {
 }
 
 func TestMetronome(t *testing.T) {
-	bpm, playing := 120.0, false
-	tt := ui.NewTester(padded(func(c *ui.Context) { Metronome(c, "Click", &bpm, &playing, MetronomeOptions{}) }), 500, 300)
+	bpm, playing := ui.NewSignal(120.0), ui.NewSignal(false)
+	tt := uitest.Open(t, uitest.Padded(func() { Metronome("Click", bpm, playing, MetronomeOptions{}) }), 500, 300)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Play")
 	tt.Advance(1100 * time.Millisecond)
-	cues(t, before, sound.Toggle, sound.Tick, sound.Tick)
+	uitest.Cues(t, before, sound.Toggle, sound.Tick, sound.Tick)
 	if !moves(tt, 120*time.Millisecond) {
 		t.Error("arm does not swing")
 	}
-	playing = false
+	playing.Set(false)
 	tt.Frame()
-	settles(t, tt, "stopped metronome")
+	uitest.Rests(t, tt, "stopped metronome")
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	still := baseline()
-	playing = true
+	before = uitest.Baseline()
+	playing.Set(true)
 	tt.Frame()
-	tt.Advance(650 * time.Millisecond)
-	if tt.FramePending() {
+	// The play button's own fade ends first.
+	tt.Advance(900 * time.Millisecond)
+	if stirs(tt) || moves(tt, 50*time.Millisecond) {
 		t.Error("arm swings under reduced motion")
 	}
-	tt.Advance(450 * time.Millisecond)
-	cues(t, still, sound.Tick, sound.Tick)
-	panics(t, "tempo out of range", func() {
-		b, on := 10.0, false
-		render(func(c *ui.Context) { Metronome(c, "x", &b, &on, MetronomeOptions{}) })
-	})
-	panics(t, "min above max", func() {
-		b, on := 60.0, false
-		render(func(c *ui.Context) { Metronome(c, "x", &b, &on, MetronomeOptions{Min: 90, Max: 50}) })
-	})
+	tt.Advance(150 * time.Millisecond)
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	bad := `media: Metronome "x" needs a label, state and a tempo within 0 < Min < Max`
+	rejects(t, bad, func() { Metronome("x", ui.NewSignal(10.0), ui.NewSignal(false), MetronomeOptions{}) })
+	rejects(t, bad, func() { Metronome("x", ui.NewSignal(60.0), ui.NewSignal(false), MetronomeOptions{Min: 90, Max: 50}) })
 }
 
 func TestEqualizer(t *testing.T) {
-	var acc color.RGBA
-	var curve float32
-	gains, changed := []float64{0, 0, 0}, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		acc, curve = rgba(c.Theme().Accent), c.Theme().Space(16)
-		if Equalizer(c, "EQ", []string{"60 Hz", "1 kHz", "8 kHz"}, gains, EqualizerOptions{}).Changed() {
-			changed++
-		}
+	curve := ui.LightTheme().Space(16)
+	gain, changed := ui.NewSignal(0.0), 0
+	bands := []Band{{"60", "60 Hz", gain}, {"1k", "1 kHz", ui.NewSignal(0.0)}, {"8k", "8 kHz", ui.NewSignal(0.0)}}
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Equalizer("EQ", bands, EqualizerOptions{}).OnChange(func() { changed++ })
 	}), 420, 400)
 	tt.Frame()
-	settles(t, tt, "equalizer")
-	r := find(t, tt, "EQ")
+	uitest.Rests(t, tt, "equalizer")
+	r := uitest.Find(t, tt, "EQ")
 	x0, mid := r.X+r.W/6, r.Y+curve/2
-	if !inkNear(tt, x0, mid, acc) {
+	if !inkNear(tt, x0, mid, accent()) {
 		t.Error("flat curve not on the middle line")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	for range 6 {
 		tt.Key(0, ui.KeyUp)
 	}
 	tt.Frame()
-	if gains[0] != 6 || changed != 6 {
-		t.Fatalf("gain %v changed %d after six Ups", gains[0], changed)
+	if gain.Peek() != 6 || changed != 6 {
+		t.Fatalf("gain %v changed %d after six Ups", gain.Peek(), changed)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	if !tt.FramePending() {
-		t.Error("curve does not move")
-	}
-	settles(t, tt, "curve")
-	if lift := float32(6) / 12 * curve * 0.42; !inkNear(tt, x0, mid-lift, acc) {
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
+	uitest.Settles(t, tt, "curve")
+	if lift := float32(6) / 12 * curve * 0.42; !inkNear(tt, x0, mid-lift, accent()) {
 		t.Error("curve did not rise at the first band")
 	}
-	panics(t, "one gain short", func() {
-		render(func(c *ui.Context) { Equalizer(c, "x", []string{"a", "b"}, []float64{0}, EqualizerOptions{}) })
+	rejects(t, `media: Equalizer "x" needs a label and one gain per band`, func() {
+		Equalizer("x", []Band{{"a", "a", ui.NewSignal(0.0)}, {ID: "b", Name: "b"}}, EqualizerOptions{})
 	})
-	panics(t, "gain past range", func() {
-		render(func(c *ui.Context) { Equalizer(c, "x", []string{"a"}, []float64{20}, EqualizerOptions{}) })
-	})
+	rejects(t, `choice: VerticalSlider "a" needs a label, finite lo < hi, a value within and a finite step`, func() { Equalizer("x", []Band{{"a", "a", ui.NewSignal(20.0)}}, EqualizerOptions{}) })
 }
 
 func TestTuner(t *testing.T) {
-	f, changed := 98.0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Tuner(c, "Radio", &f, 87.5, 108, TunerOptions{}).Changed() {
-			changed++
-		}
+	f, changed := ui.NewSignal(98.0), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Tuner("Radio", f, 87.5, 108, TunerOptions{}).OnChange(func() { changed++ })
 	}), 500, 300)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if math.Abs(f-98.1) > 1e-9 || changed != 1 {
-		t.Fatalf("freq %v changed %d after Right", f, changed)
+	if math.Abs(f.Peek()-98.1) > 1e-9 || changed != 1 {
+		t.Fatalf("freq %v changed %d after Right", f.Peek(), changed)
 	}
-	cues(t, before, sound.Tick)
-	if !slices.Contains(tt.Texts(), "98.1 MHz") {
+	uitest.Cues(t, before, sound.Tick)
+	if !shows(tt, "98.1 MHz") {
 		t.Errorf("texts %q, want the readout", tt.Texts())
 	}
-	if !tt.FramePending() {
-		t.Error("band does not slide")
-	}
-	settles(t, tt, "band")
-	panics(t, "freq past band", func() {
-		v := 120.0
-		render(func(c *ui.Context) { Tuner(c, "x", &v, 87.5, 108, TunerOptions{}) })
-	})
+	uitest.Settles(t, tt, "band")
+	rejects(t, `choice: Knob "x" needs a label, finite lo < hi, a value within and a finite step`, func() { Tuner("x", ui.NewSignal(120.0), 87.5, 108, TunerOptions{}) })
 }
 
 // spins checks a deck turns, then rests.
-func spins(t *testing.T, name string, deck func(c *ui.Context, playing bool)) {
+func spins(t *testing.T, name string, deck func(playing *ui.Signal[bool])) {
 	t.Helper()
-	playing := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { deck(c, playing) }), 500, 420)
+	playing := ui.NewSignal(false)
+	tt := uitest.Open(t, uitest.Padded(func() { deck(playing) }), 500, 420)
 	tt.Frame()
-	settles(t, tt, name)
-	playing = true
+	uitest.Rests(t, tt, name)
+	playing.Set(true)
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	if !moves(tt, 200*time.Millisecond) {
 		t.Errorf("%s does not turn while playing", name)
 	}
-	playing = false
+	playing.Set(false)
 	tt.Frame()
-	settles(t, tt, name)
+	uitest.Rests(t, tt, name)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	playing = true
+	playing.Set(true)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
-	if tt.FramePending() {
+	if stirs(tt) {
 		t.Errorf("%s turns under reduced motion", name)
 	}
 }
 
 func TestTurntable(t *testing.T) {
-	spins(t, "turntable", func(c *ui.Context, on bool) { Turntable(c, "Deck", red, on, TurntableOptions{}) })
-	panics(t, "no label", func() { render(func(c *ui.Context) { Turntable(c, "", nil, false, TurntableOptions{}) }) })
+	spins(t, "turntable", func(on *ui.Signal[bool]) { Turntable("Deck", red, on, TurntableOptions{}) })
+	rejects(t, `media: Turntable "" needs a label`, func() { Turntable("", nil, false, TurntableOptions{}) })
 }
 
 func TestCassette(t *testing.T) {
-	spins(t, "cassette", func(c *ui.Context, on bool) { Cassette(c, "Tape", "Side A", on, CassetteOptions{}) })
-	panics(t, "negative width", func() {
-		render(func(c *ui.Context) { Cassette(c, "x", "", false, CassetteOptions{Width: -1}) })
-	})
+	spins(t, "cassette", func(on *ui.Signal[bool]) { Cassette("Tape", "Side A", on, CassetteOptions{}) })
+	rejects(t, `media: Cassette "x" sizes must be finite and not negative`, func() { Cassette("x", "", false, CassetteOptions{Width: -1}) })
 }
 
 func TestVisualizer(t *testing.T) {
-	spins(t, "visualizer", func(c *ui.Context, on bool) { Visualizer(c, "Bars", blue, on, VisualizerOptions{}) })
-	panics(t, "negative bars", func() {
-		render(func(c *ui.Context) { Visualizer(c, "x", nil, false, VisualizerOptions{Bars: -1}) })
-	})
+	spins(t, "visualizer", func(on *ui.Signal[bool]) { Visualizer("Bars", blue, on, VisualizerOptions{}) })
+	rejects(t, `media: Visualizer "x" needs a label and bars not negative`, func() { Visualizer("x", nil, false, VisualizerOptions{Bars: -1}) })
 }

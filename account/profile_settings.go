@@ -5,9 +5,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,10 +23,11 @@ type ProfileSettingsOptions struct {
 }
 
 // ProfileSettings saves name, handle, and bio; cue Success.
-func ProfileSettings(c *ui.Context, profile *Profile, o ProfileSettingsOptions) (root, save ui.Element) {
+func ProfileSettings(profile *ui.Signal[Profile], onSave func(profile Profile), o ProfileSettingsOptions) ui.Element {
 	if profile == nil || o.Limit < 0 {
 		panic("account: ProfileSettings needs a profile and a bio limit of at least 0")
 	}
+	needs("ProfileSettings", "onSave", onSave)
 	def(&o.Title, "Profile")
 	def(&o.Name, "Name")
 	def(&o.Handle, "Handle")
@@ -37,57 +38,54 @@ func ProfileSettings(c *ui.Context, profile *Profile, o ProfileSettingsOptions) 
 	if o.Limit == 0 {
 		o.Limit = 160
 	}
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	saved := ui.Local(root, "saved", func() bool { return false })
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			face := strings.TrimSpace(profile.Name)
-			def(&face, "?")
-			display.Avatar(c, face, nil).Size(t.Space(14), t.Space(14)).FontSize(t.Rem(1.1)).Shrink(0)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, o.Title).FontSize(t.Rem(1.05)).Bold().FillWidth().MinWidth(0).SingleLine()
-				kit.Muted(c, profile.Handle).FontSize(t.Rem(0.8)).FillWidth().MinWidth(0).SingleLine()
+	c := ui.Current()
+	saved := ui.NewSignal(false)
+	used := func() int { return utf8.RuneCountInString(profile.Get().Bio) }
+	root := card(formBase).Role(ui.RoleGroup)
+	edited := func() {
+		saved.Set(false)
+		root.SetChanged()
+	}
+	return root.Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(12)).Style(filled).Children(func() {
+			avatar(func() string {
+				face := strings.TrimSpace(profile.Get().Name)
+				def(&face, "?")
+				return face
+			}, 14, 1.1)
+			lines(func() {
+				ui.Text(o.Title).Style(size(1.05), bold, filled, single)
+				kit.Muted(func() string { return profile.Get().Handle }).Style(size(0.8), filled, single)
 			})
 		})
-		used := utf8.RuneCountInString(profile.Bio)
-		var bio ui.Element
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			name := field(c, o.Name, "user", &profile.Name, false)
-			handle := field(c, o.Handle, "at-sign", &profile.Handle, false)
-			ui.Grid(c).Columns(1).FillWidth().Gap(t.Space(1)).Children(func() {
-				frame := ui.Column(c).RowStart(2).ColumnStart(1).FillWidth().MinWidth(0).Gap(t.Space(1)).
-					Padding(t.Space(2), t.Space(3)).Radius(t.Radius)
-				frame.Border(1, frame.AnimateColor("ring", t.Border.Mix(t.Accent, unit(frame.FocusWithin())), ui.Snappy))
-				frame.Children(func() {
-					bio = ui.TextAreaBase(c, &profile.Bio).Label(o.Bio).Placeholder(o.Bio).FontSize(t.Rem(0.88)).FillWidth().Lines(3, 6)
-					count := kit.Numeric(c, fmt.Sprintf(o.Count, used, o.Limit)).FontSize(t.Rem(0.72)).AlignSelf(ui.End).Shrink(0)
-					count.TextColor(count.AnimateColor("ink", t.TextMuted.Mix(t.Danger, unit(used > o.Limit)), ui.Snappy))
+		var name ui.Element
+		ui.Column().BaseStyle(s.Gap(12)).Style(filled).Children(func() {
+			name = partField(o.Name, "user", profile, func(p *Profile) *string { return &p.Name }, false, edited)
+			partField(o.Handle, "at-sign", profile, func(p *Profile) *string { return &p.Handle }, false, edited)
+			captioned(o.Bio, func(caption ui.Element) {
+				ui.Column().BaseStyle(s.Gap(4), s.Padding(8, 12)).Style(frameLook, rounded(1)).Children(func() {
+					of := func(p *Profile) *string { return &p.Bio }
+					text := part(profile, of)
+					in := ui.TextAreaBase(text).Placeholder(o.Bio).Lines(3, 6).LabelledBy(caption).Style(size(0.88), filled)
+					store(in, text, profile, of, edited)
+					kit.Numeric(func() string { return fmt.Sprintf(o.Count, used(), o.Limit) }).Style(size(0.72), kept, muted, eased,
+						s.AlignSelf(s.End), s.When(func() bool { return used() > o.Limit }, s.TextColor(s.Palette.Danger)))
 				})
-				ui.Text(c, o.Bio).RowStart(1).ColumnStart(1).FontSize(t.Rem(0.78)).Bold().TextColor(t.TextMuted)
 			})
-			if name.Changed() || handle.Changed() || bio.Changed() {
-				*saved = false
-				root.SetChanged()
-			}
 		})
-		valid := strings.TrimSpace(profile.Name) != "" && strings.TrimSpace(profile.Handle) != "" && used <= o.Limit
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				if *saved {
-					c.Key("saved")
-					note(c, "circle-check", o.Saved, t.Success)
-				}
+		ui.Row().BaseStyle(row, s.Gap(12)).Style(filled).Children(func() {
+			ui.Column().Style(rest).Children(func() {
+				ui.Show(saved, func() { note("circle-check", o.Saved, s.Palette.Success) })
 			})
-			save = primary(c, o.Save, "check").Disabled(!valid)
+			submits(o.Save, "check", name, func() bool {
+				p := profile.Get()
+				return strings.TrimSpace(p.Name) != "" && strings.TrimSpace(p.Handle) != "" && used() <= o.Limit
+			}, sound.Success, func() {
+				saved.Set(true)
+				c.Announce(o.Saved)
+				kit.Log("ProfileSettings", "saved", "bioRunes", ui.Untrack(used))
+				onSave(profile.Peek())
+			})
 		})
-		if save.Clicked() && valid {
-			*saved = true
-			save.SetChanged()
-			root.SetChanged()
-			sound.Play(sound.Success)
-			kit.Log("ProfileSettings", "saved", "bioRunes", used)
-		}
 	})
-	return root, save
 }

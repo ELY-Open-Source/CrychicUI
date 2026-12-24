@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,96 +14,61 @@ import (
 type LanguagePrefsOptions struct{ Title, Language, Region, Note string }
 
 // LanguagePrefs picks language and region; cue Open, Select.
-func LanguagePrefs(c *ui.Context, languages []string, lang *string, regions []string, region *string, o LanguagePrefsOptions) ui.Element {
-	if lang == nil || region == nil || !slices.Contains(languages, *lang) || !slices.Contains(regions, *region) {
-		panic(fmt.Sprintf("account: LanguagePrefs %q needs choices holding the current language and region", o.Title))
+func LanguagePrefs[L, R ui.ListValue[string]](languages L, lang *ui.Signal[string], regions R, region *ui.Signal[string], o LanguagePrefsOptions) ui.Element {
+	bad := fmt.Sprintf("account: LanguagePrefs %q needs choices holding the current language and region", o.Title)
+	langs, places := kit.List[string](languages), kit.List[string](regions)
+	if langs == nil || places == nil || lang == nil || region == nil {
+		panic(bad)
 	}
-	unique("LanguagePrefs", languages)
-	unique("LanguagePrefs", regions)
+	ui.Effect(func() {
+		if !slices.Contains(langs(), lang.Get()) || !slices.Contains(places(), region.Get()) {
+			panic(bad)
+		}
+		unique("LanguagePrefs", langs())
+		unique("LanguagePrefs", places())
+	})
 	def(&o.Title, "Language and region")
 	def(&o.Language, "Language")
 	def(&o.Region, "Region")
 	def(&o.Note, "Dates, numbers and currency follow %s.")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		head(c, "languages", o.Title, "")
-		c.Key("language")
-		if picker(c, o.Language, "languages", languages, lang) {
-			root.SetChanged()
-		}
-		c.Key("region")
-		if picker(c, o.Region, "globe", regions, region) {
-			root.SetChanged()
-		}
-		c.Key("note")
-		ui.Column(c).FillWidth().Children(func() {
-			c.Key(*region)
-			kit.Arrive(kit.Muted(c, fmt.Sprintf(o.Note, *region)).FontSize(t.Rem(0.78)).Wrap().FillWidth(), ui.Pose{Fade: 1}, 0)
+	root := card(formBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		head("languages", o.Title, "")
+		picker(root, o.Language, "languages", langs, lang)
+		picker(root, o.Region, "globe", places, region)
+		ui.Column().Style(filled).Children(func() {
+			ui.DynamicOn(region.Get, func(at string) {
+				kit.Arrive(kit.Muted(fmt.Sprintf(o.Note, at)).Style(size(0.78), filled), kit.From{Fade: 1}, 0)
+			})
 		})
 	})
-	return root
 }
 
 // picker is a captioned trigger opening a choice list.
-func picker(c *ui.Context, caption, mark string, choices []string, value *string) bool {
-	t := c.Theme()
-	changed := false
-	col := ui.Column(c).FillWidth()
-	open := ui.Local(col, "open", func() bool { return false })
-	col.Children(func() {
-		var trigger ui.Element
-		ui.Grid(c).Columns(1).FillWidth().Gap(t.Space(1)).Children(func() {
-			trigger = kit.Press(ui.ButtonBase(c).Label(caption).RowStart(2).ColumnStart(1).FillWidth().
-				Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Expanded(*open))
-			trigger.Background(trigger.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(trigger.Hovered())), ui.Snappy))
-			trigger.Border(1, trigger.AnimateColor("line", t.Border.Mix(t.Accent, unit(*open)), ui.Snappy))
-			trigger.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					glyph(c, mark, 16).TextColor(t.TextMuted)
-					ui.Text(c, *value).FontSize(t.Rem(0.88)).Grow(1).MinWidth(0).SingleLine().ContentTransition(ui.ContentTransition{})
-					chev := glyph(c, "chevron-down", 16).TextColor(t.TextMuted)
-					chev.Rotate(180 * chev.AnimateTo("turn", unit(*open), ui.Snappy))
-				})
-			})
-			ui.Text(c, caption).RowStart(1).ColumnStart(1).FontSize(t.Rem(0.78)).Bold().TextColor(t.TextMuted)
+func picker(root ui.Element, caption, mark string, choices func() []string, value *ui.Signal[string]) {
+	captioned(caption, func(ui.Element) {
+		m, open := menu("LanguagePrefs")
+		kit.Press(m.Trigger.BaseStyle(row, s.Gap(8), s.Padding(8, 12)).Label(caption).Value(value).
+			Style(filled, rounded(1), openLook, s.When(open, s.BorderColor(s.Palette.Accent)))).Children(func() {
+			glyph(mark, 16).Style(muted)
+			ui.Text(value).Style(size(0.88), s.Grow(1), single).ContentTransition(ui.ContentTransition{})
+			chevron(16, open)
 		})
-		if trigger.Clicked() {
-			*open = !*open
-			if *open {
-				sound.Play(sound.Open)
-				kit.Log("LanguagePrefs", "opened")
-			}
-		}
-		ui.PopoverBase(c, trigger, open, func(panel ui.Element) {
-			panel.Margin(t.Space(1), 0, 0, 0).MinWidth(t.Space(60)).Padding(t.Space(1)).Gap(t.Space(0.5)).Radius(t.Radius).
-				Background(t.Background).Border(1, t.Border).Shadow(0, 8, 24, 0, kit.Shade(0.16)).TransformOrigin(0.5, 0)
-			kit.Arrive(panel, ui.Pose{Scale: 0.95, Fade: 1}, 0)
-			ui.Scroll(c).FillWidth().MaxHeight(t.Space(64)).Gap(t.Space(0.5)).Role(ui.RoleMenu).Children(func() {
-				for i, ch := range choices {
-					c.Key(ch)
-					on := ch == *value
-					item := kit.Press(ui.ButtonBase(c).Label(ch).FillWidth().Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-						Role(ui.RoleMenuItem).Checked(on))
-					item.Background(item.AnimateColor("bg", t.SurfaceHover.Alpha(unit(item.Hovered())), ui.Snappy))
-					item.Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, ch).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							glyph(c, "check", 14).TextColor(t.Accent).Opacity(unit(on))
-						})
-					})
-					if item.Clicked() {
-						*open = false
-						if !on {
-							*value = ch
-							changed = true
-							sound.Play(sound.Select)
-							kit.Log("LanguagePrefs", "selected", "index", i)
+		m.Popup(func(panel ui.Element) {
+			menuPanel(panel, s.MinWidth(240), 0.5)
+			menuRows(256, func() {
+				ui.For(choices, same, func(choice string) {
+					choiceItem(m, always(choice), func() bool { return value.Get() == choice }, func() {}, func() {
+						if value.Peek() == choice {
+							return
 						}
-					}
-				}
+						value.Set(choice)
+						root.SetChanged()
+						sound.Play(sound.Select)
+						kit.Log("LanguagePrefs", "selected", "index", slices.Index(ui.Untrack(choices), choice))
+					})
+				})
 			})
 		})
 	})
-	return changed
 }

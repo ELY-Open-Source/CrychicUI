@@ -6,34 +6,49 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+func crumbs(names ...string) []Crumb {
+	out := make([]Crumb, len(names))
+	for i, n := range names {
+		out[i] = Crumb{fmt.Sprint(i), n}
+	}
+	return out
+}
+
 func TestCrumbsFold(t *testing.T) {
-	path := []string{"Home", "Work", "Projects", "Crychic", "Docs", "Readme"}
-	chosen := -1
-	tt := ui.NewTester(func(c *ui.Context) { Crumbs(c, "Path", path, &chosen, CrumbsOptions{}) }, 700, 100)
+	chosen, path := "", ui.NewSignalFunc(crumbs("Home", "Work", "Projects", "Crychic", "Docs", "Readme"), slices.Equal)
+	pick := func(id string) { chosen = id }
+	tt := open(t, func() { Crumbs("Path", path, pick, CrumbsOptions{}) }, 700, 100)
 	if tt.HasText("Projects") || !tt.HasText("Docs") || !tt.HasText("Readme") {
 		t.Fatalf("shown %q", tt.Texts())
 	}
-	before := baseline()
-	click(t, tt, "Home")
-	if chosen != 0 {
-		t.Errorf("chosen %d", chosen)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Home")
+	if chosen != "0" {
+		t.Errorf("chosen %q", chosen)
 	}
-	click(t, tt, "More")
+	uitest.Click(t, tt, "More")
 	if !slices.Equal(tt.Menu(), []string{"Work", "Projects", "Crychic"}) {
 		t.Fatalf("menu %q", tt.Menu())
 	}
 	if err := tt.ChooseMenuItem("Projects"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if chosen != 2 {
-		t.Errorf("from the menu: chosen %d", chosen)
+	if chosen != "2" {
+		t.Errorf("from the menu: chosen %q", chosen)
 	}
-	cues(t, before, sound.Tap, sound.Tap)
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	path.Set(crumbs("Home", "Work", "Notes"))
+	uitest.Rests(t, tt, "shorter")
+	if !tt.HasText("Notes") || !tt.HasText("Work") || tt.HasText("…") {
+		t.Errorf("a shorter path shows %q", tt.Texts())
+	}
+	panics(t, `navigation: Crumbs "x" needs a path, a chosen index or -1, and Max >= 3`, func() { Crumbs("x", crumbs("A"), pick, CrumbsOptions{Max: 2}) })
 }
 
 func TestPaginationSlots(t *testing.T) {
@@ -46,67 +61,97 @@ func TestPaginationSlots(t *testing.T) {
 			t.Errorf("slots(%d, %d) = %v, want %v", c.page, c.pages, got, c.want)
 		}
 	}
-	page := 10
-	tt := ui.NewTester(func(c *ui.Context) { Pagination(c, "Pages", &page, 20, PaginationOptions{}) }, 600, 100)
-	before := baseline()
-	click(t, tt, "Page 11")
-	if page != 11 || !tt.FramePending() {
-		t.Errorf("page %d, popping %v", page, tt.FramePending())
+	page, changed := ui.NewSignal(10), 0
+	tt := open(t, func() { Pagination("Pages", page, 20, PaginationOptions{}).OnChange(tally(&changed)) }, 600, 100)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Page 11")
+	if page.Peek() != 11 || changed != 1 || !moving(tt) {
+		t.Errorf("page %d, changed %d, popping %v", page.Peek(), changed, moving(tt))
 	}
-	click(t, tt, "Next")
-	if page != 12 {
-		t.Errorf("next: page %d", page)
+	uitest.Click(t, tt, "Next")
+	if page.Peek() != 12 {
+		t.Errorf("next: page %d", page.Peek())
 	}
-	cues(t, before, sound.Tick, sound.Tick)
-	settles(t, tt, "Pagination")
-	panics(t, "page 0", func() { render(func(c *ui.Context) { p := 0; Pagination(c, "x", &p, 3, PaginationOptions{}) }) })
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	uitest.Rests(t, tt, "Pagination")
+	page.Set(1)
+	tt.Frame()
+	if !tt.Checked("Page 1") || changed != 2 {
+		t.Errorf("from outside: page 1 %v, changed %d", tt.Checked("Page 1"), changed)
+	}
+	panics(t, `navigation: Pagination "x" needs a page from 1 to 3`, func() { Pagination("x", ui.NewSignal(0), 3, PaginationOptions{}) })
 }
 
 func TestPager(t *testing.T) {
-	page := 1
-	tt := ui.NewTester(func(c *ui.Context) { Pager(c, "Pages", &page, 5, PagerOptions{}) }, 500, 100)
-	before := baseline()
-	click(t, tt, "Next")
-	if page != 2 || !tt.HasText("Page 2 of 5") {
-		t.Errorf("page %d, %q", page, tt.Texts())
+	page, changed := ui.NewSignal(1), 0
+	tt := open(t, func() { Pager("Pages", page, 5, PagerOptions{}).OnChange(tally(&changed)) }, 500, 100)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Next")
+	if page.Peek() != 2 || changed != 1 || !tt.HasText("Page 2 of 5") {
+		t.Errorf("page %d, changed %d, %q", page.Peek(), changed, tt.Texts())
 	}
-	cues(t, before, sound.Tick)
-	settles(t, tt, "Pager")
+	uitest.Cues(t, before, sound.Tick)
+	uitest.Rests(t, tt, "Pager")
+	page.Set(5)
+	tt.Frame()
+	if !tt.HasText("Page 5 of 5") || changed != 1 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
+	}
 }
 
+// numbers are the first n whole numbers.
+func numbers(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+func self(i int) int { return i }
+
 func TestLoadMore(t *testing.T) {
-	shown := 10
-	tt := ui.NewTester(func(c *ui.Context) {
-		LoadMore(c, "Posts", &shown, 25, func(i int) { ui.Text(c, fmt.Sprintf("Post %d", i)) }, LoadMoreOptions{})
+	shown, changed := ui.NewSignal(10), 0
+	tt := open(t, func() {
+		LoadMore("Posts", shown, numbers(25), self, func(i int) { ui.Text(fmt.Sprintf("Post %d", i)) }, LoadMoreOptions{}).OnChange(tally(&changed))
 	}, 400, 1200)
-	settles(t, tt, "LoadMore")
-	before := baseline()
-	click(t, tt, "Show more")
-	if shown != 20 || !tt.FramePending() {
-		t.Errorf("shown %d, staggering %v", shown, tt.FramePending())
+	uitest.Rests(t, tt, "LoadMore")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Show more")
+	if shown.Peek() != 20 || changed != 1 || !moving(tt) {
+		t.Errorf("shown %d, changed %d, staggering %v", shown.Peek(), changed, moving(tt))
 	}
-	settles(t, tt, "more")
-	click(t, tt, "Show more")
-	settles(t, tt, "the rest")
-	if shown != 25 || tt.HasText("Show more") || !tt.HasText("Post 24") {
-		t.Errorf("shown %d, %q", shown, tt.Texts())
+	uitest.Rests(t, tt, "more")
+	uitest.Click(t, tt, "Show more")
+	uitest.Rests(t, tt, "the rest")
+	if shown.Peek() != 25 || tt.HasText("Show more") || !tt.HasText("Post 24") {
+		t.Errorf("shown %d, %q", shown.Peek(), tt.Texts())
 	}
-	cues(t, before, sound.Tap, sound.Tap)
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	shown.Set(5)
+	uitest.Rests(t, tt, "from outside")
+	if tt.HasText("Post 24") || !tt.HasText("Show more") || changed != 2 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
+	}
+}
+
+func scrollDown(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	tt.Scroll(middle(uitest.Find(t, tt, "Feed")), 0, 5000)
+	tt.Advance(time.Second)
 }
 
 func TestInfiniteListAsksOnce(t *testing.T) {
-	count, loading, asks := 30, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		InfiniteList(c, "Feed", count, loading, func(i int) { ui.Box(c).Height(30).Label(fmt.Sprintf("Row %d", i)) },
-			func() { asks++; loading = true }, InfiniteListOptions{}).Height(200)
+	list, loading, asks := ui.NewSignalFunc(numbers(30), slices.Equal), ui.NewSignal(false), 0
+	tt := open(t, func() {
+		InfiniteList("Feed", list, self, loading.Get, func(i int) { ui.Box().Style(s.Height(30)).Label(fmt.Sprintf("Row %d", i)) },
+			func() { asks++; loading.Set(true) }, InfiniteListOptions{}).Style(s.Height(200))
 	}, 300, 300)
-	settles(t, tt, "InfiniteList")
+	uitest.Rests(t, tt, "InfiniteList")
 	if asks != 0 {
 		t.Fatalf("asked %d times before scrolling", asks)
 	}
-	r := find(t, tt, "Feed")
-	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 5000)
-	tt.Advance(time.Second)
+	scrollDown(t, tt)
 	if asks != 1 || !tt.HasText("Loading") {
 		t.Fatalf("near the end: asks %d, %q", asks, tt.Texts())
 	}
@@ -114,15 +159,21 @@ func TestInfiniteListAsksOnce(t *testing.T) {
 	if asks != 1 {
 		t.Errorf("asked again: %d", asks)
 	}
-	count, loading = 40, false
+	list.Set(numbers(40))
+	loading.Set(false)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if asks != 1 {
 		t.Errorf("asked for more while away from the end: %d", asks)
 	}
-	short, shortAsks := 2, 0
-	ts := ui.NewTester(func(c *ui.Context) {
-		InfiniteList(c, "Feed", short, false, func(i int) { ui.Box(c).Height(30) }, func() { shortAsks++ }, InfiniteListOptions{}).Height(200)
+	scrollDown(t, tt)
+	if asks != 2 {
+		t.Errorf("at the new end: asks %d", asks)
+	}
+	shortAsks := 0
+	ts := open(t, func() {
+		InfiniteList("Feed", numbers(2), self, nil, func(i int) { ui.Box().Style(s.Height(30)) }, func() { shortAsks++ }, InfiniteListOptions{}).
+			Style(s.Height(200))
 	}, 300, 300)
 	ts.Advance(time.Second)
 	if shortAsks != 1 {
@@ -131,34 +182,40 @@ func TestInfiniteListAsksOnce(t *testing.T) {
 }
 
 func TestInfiniteListRowsFromAClick(t *testing.T) {
-	count, loading, asks := 30, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if ui.ButtonBase(c).Label("Done").Size(40, 20).Clicked() {
-			count, loading = count+10, false
-		}
-		InfiniteList(c, "Feed", count, loading, func(i int) { ui.Box(c).Height(30) },
-			func() { asks++; loading = true }, InfiniteListOptions{}).Height(200)
+	list, loading, asks := ui.NewSignalFunc(numbers(30), slices.Equal), ui.NewSignal(false), 0
+	tt := open(t, func() {
+		ui.Column().Children(func() {
+			ui.ButtonBase().Label("Done").Style(s.Size(40, 20)).OnClick(func() {
+				list.Set(numbers(len(list.Peek()) + 10))
+				loading.Set(false)
+			})
+			InfiniteList("Feed", list, self, loading.Get, func(int) { ui.Box().Style(s.Height(30)) },
+				func() { asks++; loading.Set(true) }, InfiniteListOptions{}).Style(s.Height(200))
+		})
 	}, 300, 300)
-	settles(t, tt, "InfiniteList")
-	r := find(t, tt, "Feed")
-	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 5000)
+	uitest.Rests(t, tt, "InfiniteList")
+	scrollDown(t, tt)
+	uitest.Click(t, tt, "Done")
 	tt.Advance(time.Second)
-	click(t, tt, "Done")
-	tt.Advance(time.Second)
-	if asks != 1 || count != 40 {
-		t.Errorf("rows added by a click: asks %d, count %d", asks, count)
+	if asks != 1 || len(list.Peek()) != 40 {
+		t.Errorf("rows added by a click: asks %d, count %d", asks, len(list.Peek()))
 	}
 }
 
 func TestSteps(t *testing.T) {
-	current := 0
-	tt := ui.NewTester(func(c *ui.Context) { Steps(c, "Checkout", []string{"Cart", "Address", "Pay"}, &current) }, 600, 150)
-	before := baseline()
-	click(t, tt, "Pay")
-	if current != 2 || !tt.FramePending() {
-		t.Errorf("current %d, filling %v", current, tt.FramePending())
+	current, changed := ui.NewSignal("Cart"), 0
+	tt := open(t, func() { Steps("Checkout", []string{"Cart", "Address", "Pay"}, current).OnChange(tally(&changed)) }, 600, 150)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Pay")
+	if current.Peek() != "Pay" || changed != 1 || !moving(tt) {
+		t.Errorf("current %q, changed %d, filling %v", current.Peek(), changed, moving(tt))
 	}
-	cues(t, before, sound.Select)
-	settles(t, tt, "Steps")
-	panics(t, "one step", func() { render(func(c *ui.Context) { s := 0; Steps(c, "x", []string{"A"}, &s) }) })
+	uitest.Cues(t, before, sound.Select)
+	uitest.Rests(t, tt, "Steps")
+	current.Set("Address")
+	uitest.Rests(t, tt, "from outside")
+	if tt.HasExactText("1") || !tt.HasExactText("2") || changed != 1 {
+		t.Errorf("from outside: %q, changed %d", tt.Texts(), changed)
+	}
+	panics(t, `navigation: Steps "x" needs two steps and a current one`, func() { Steps("x", []string{"A"}, ui.NewSignal("A")) })
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,6 +24,30 @@ type DeployInfo struct {
 	Steps                           []DeployStep
 }
 
+// count is the steps in state.
+func (d DeployInfo) count(state StepState) (n int) {
+	for _, v := range d.Steps {
+		if v.State == state {
+			n++
+		}
+	}
+	return n
+}
+
+// state sums up the steps; StepPending is queued.
+func (d DeployInfo) state() StepState {
+	done := d.count(StepDone)
+	switch {
+	case d.count(StepFailed) > 0:
+		return StepFailed
+	case done == len(d.Steps):
+		return StepDone
+	case d.count(StepRunning) > 0 || done > 0:
+		return StepRunning
+	}
+	return StepPending
+}
+
 // DeployOptions word the card; Stages names the four stages.
 type DeployOptions struct {
 	Running, Ready, Failed, Queued string
@@ -30,84 +55,72 @@ type DeployOptions struct {
 }
 
 // Deploy is a deploy card with its steps.
-func Deploy(c *ui.Context, d DeployInfo, o DeployOptions) ui.Element {
-	if d.Commit == "" || d.Message == "" || d.Author == "" || d.Branch == "" || len(d.Steps) == 0 {
-		panic(fmt.Sprintf("devtools: Deploy %q needs a commit, message, author, branch and steps", d.Commit))
-	}
-	validStage("Deploy", d.Stage)
-	names := make([]string, len(d.Steps))
-	done, failed, running := 0, false, false
-	for i, s := range d.Steps {
-		if s.State < StepPending || s.State > StepFailed || s.Duration < 0 {
-			panic(fmt.Sprintf("devtools: Deploy step %q needs a state and non-negative duration", s.Name))
+func Deploy(info func() DeployInfo, o DeployOptions) ui.Element {
+	read, name := orZero(info), func(v DeployStep) string { return v.Name }
+	now := checked(func() DeployInfo {
+		d := read()
+		if d.Commit == "" || d.Message == "" || d.Author == "" || d.Branch == "" || len(d.Steps) == 0 {
+			panic(fmt.Sprintf("devtools: Deploy %q needs a commit, message, author, branch and steps", d.Commit))
 		}
-		names[i] = s.Name
-		switch s.State {
-		case StepDone:
-			done++
-		case StepFailed:
-			failed = true
-		case StepRunning:
-			running = true
+		validStage("Deploy", d.Stage)
+		for _, v := range d.Steps {
+			if v.State < StepPending || v.State > StepFailed || v.Duration < 0 {
+				panic(fmt.Sprintf("devtools: Deploy step %q needs a state and non-negative duration", v.Name))
+			}
 		}
-	}
-	unique("Deploy", names)
+		unique("Deploy", column(d.Steps, name))
+		return d
+	})
 	def(&o.Running, "Building")
 	def(&o.Ready, "Ready")
 	def(&o.Failed, "Failed")
 	def(&o.Queued, "Queued")
-	t := c.Theme()
-	status, ink := o.Queued, t.TextMuted
-	switch {
-	case failed:
-		status, ink = o.Failed, t.Danger
-	case done == len(d.Steps):
-		status, ink = o.Ready, t.Success
-	case running || done > 0:
-		status, ink = o.Running, t.Accent
-	}
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(4)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				tile(c, "rocket", ink, t.Space(9))
-				ui.Text(c, d.Message).FontSize(t.Rem(0.9)).Bold().Grow(1).MinWidth(0).Wrap()
-				c.Key(status)
-				kit.Arrive(kit.Chip(c, status, ink), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-			})
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				EnvBadge(c, d.Stage, EnvBadgeOptions{Stages: o.Stages})
-				ui.Box(c).Padding(t.Space(0.5), t.Space(1.5)).Radius(t.Radius * 0.6).Background(t.Surface).Children(func() {
-					ui.Text(c, d.Commit).Font("monospace").FontSize(t.Rem(0.72)).Bold().Shrink(0)
-				})
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "git-branch", 14)
-					ui.Text(c, d.Branch).Font("monospace").FontSize(t.Rem(0.72)).Shrink(0)
-				})
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					display.Avatar(c, d.Author, nil).Size(t.Space(6), t.Space(6)).FontSize(t.Rem(0.55)).Shrink(0)
-					kit.Muted(c, d.Author).FontSize(t.Rem(0.75)).Shrink(0)
+	return card(ui.RoleGroup).Children(func() {
+		deployHead(now.Get, o)
+		ui.Column().BaseStyle(s.Padding(8, 12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(func() []DeployStep { return now.Get().Steps }, name, func(k string, step func() DeployStep) {
+				arrive(ui.Box().BaseStyle(across, s.Gap(10), s.Padding(6, 4)).Style(filled)).Children(func() {
+					stepMark(func() StepState { return step().State })
+					ui.Text(k).Style(rem(0.82), restLine, s.When(func() bool { return step().State == StepPending }, muted))
+					ui.Show(func() bool { return step().Duration > 0 }, func() {
+						kit.Muted(func() string { return took(step().Duration) }).Style(mono, rem(0.7), kept)
+					})
 				})
 			})
-			meter(c, float32(done)/float32(len(d.Steps)), ink)
-		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, s := range d.Steps {
-				c.Key(s.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(1))
-				kit.Stagger(c, list, row, i).Children(func() {
-					stepMark(c, s.State)
-					name := ui.Text(c, s.Name).FontSize(t.Rem(0.82)).Grow(1).MinWidth(0).SingleLine()
-					if s.State == StepPending {
-						name.TextColor(t.TextMuted)
-					}
-					if s.Duration > 0 {
-						kit.Muted(c, took(s.Duration)).Font("monospace").FontSize(t.Rem(0.7)).Shrink(0)
-					}
-				})
-			}
 		})
 	})
-	return root
+}
+
+// deployHead is the commit, its status and its progress.
+func deployHead(now func() DeployInfo, o DeployOptions) {
+	names := [...]string{StepPending: o.Queued, StepRunning: o.Running, StepDone: o.Ready, StepFailed: o.Failed}
+	inks := [...]s.Color{StepPending: s.Palette.TextMuted, StepRunning: s.Palette.Accent, StepDone: s.Palette.Success, StepFailed: s.Palette.Danger}
+	ink := func() s.Color { return inks[now().state()] }
+	ui.Column().BaseStyle(s.Gap(8), s.Padding(16)).Style(underRule).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			tile("rocket", ink, 9)
+			ui.Text(func() string { return now().Message }).Style(rem(0.9), bold, flexible)
+			ui.DynamicOn(func() StepState { return now().state() }, func(v StepState) {
+				kit.Arrive(kit.Chip(names[v], inks[v]), kit.From{Scale: 0.7, Fade: 1}, 0)
+			})
+		})
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled, s.Wrap(true)).Children(func() {
+			EnvBadge(func() Stage { return now().Stage }, EnvBadgeOptions{Stages: o.Stages})
+			ui.Box().BaseStyle(s.Padding(2, 6)).Style(s.Radius(kit.Radius(0.6)), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Text(func() string { return now().Commit }).Style(mono, rem(0.72), bold, kept)
+			})
+			ui.Box().BaseStyle(across, s.Gap(4)).Style(muted).Children(func() {
+				glyph("git-branch", 14)
+				ui.Text(func() string { return now().Branch }).Style(mono, rem(0.72), kept)
+			})
+			ui.Box().BaseStyle(metaBase).Children(func() {
+				display.Avatar(func() string { return now().Author }, nil).Style(s.Size(kit.Space(6)), rem(0.55), kept)
+				kit.Muted(func() string { return now().Author }).Style(rem(0.75), kept)
+			})
+		})
+		meter(func() string { return now().Message }, func() float64 {
+			return part(float64(now().count(StepDone)), float64(len(now().Steps)))
+		}, ink, 1.5)
+	})
 }

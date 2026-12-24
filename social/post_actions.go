@@ -3,6 +3,7 @@ package social
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,7 +11,7 @@ import (
 type PostActionsOptions struct{ Like, Comment, Share, Save string }
 
 // PostActions toggles like and save, comment and share; cue Pop.
-func PostActions(c *ui.Context, state *PostState, o PostActionsOptions) ui.Element {
+func PostActions(state *ui.Signal[PostState], o PostActionsOptions) ui.Element {
 	if state == nil {
 		panic("social: PostActions needs state")
 	}
@@ -18,49 +19,41 @@ func PostActions(c *ui.Context, state *PostState, o PostActionsOptions) ui.Eleme
 	def(&o.Comment, "Comment")
 	def(&o.Share, "Share")
 	def(&o.Save, "Save")
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(1)).Justify(ui.SpaceBetween).Role(ui.RoleGroup)
-	root.Children(func() {
-		actions := []struct {
+	root := ui.Box().BaseStyle(across, s.Gap(4), s.Justify(s.SpaceBetween)).Style(filled).Role(ui.RoleGroup)
+	never := func() bool { return false }
+	return root.Children(func() {
+		for _, action := range []struct {
 			id, label, mark string
-			on              bool
-			ink             ui.Color
+			on              func() bool
+			ink             s.Color
 		}{
-			{"like", o.Like, "heart", state.Liked, t.Danger},
-			{"comment", o.Comment, "message-circle", false, t.Accent},
-			{"share", o.Share, "repeat-2", false, t.Success},
-			{"save", o.Save, "bookmark", state.Saved, t.Accent},
-		}
-		for _, action := range actions {
-			c.Key(action.id)
-			b := kit.Press(ui.ButtonBase(c).Label(action.label).Padding(t.Space(1.5), t.Space(2.5)).Radius(999).Shrink(0).Checked(action.on))
-			hover := unit(b.Hovered())
-			b.Background(b.AnimateColor("bg", t.Background.Mix(action.ink.Alpha(0.1), max(hover, unit(action.on))), ui.Snappy))
-			b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(action.ink, max(hover*0.7, unit(action.on))), ui.Snappy))
-			b.Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					c.Key(action.on)
-					mark := glyph(c, action.mark, 16)
-					if action.on {
-						kit.Arrive(mark, ui.Pose{Scale: 1.5, Fade: 0.5}, 0)
-					}
-					ui.Text(c, action.label).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-				})
+			{"like", o.Like, "heart", func() bool { return state.Get().Liked }, s.Palette.Danger},
+			{"comment", o.Comment, "message-circle", never, s.Palette.Accent},
+			{"share", o.Share, "repeat-2", never, s.Palette.Success},
+			{"save", o.Save, "bookmark", func() bool { return state.Get().Saved }, s.Palette.Accent},
+		} {
+			b := ui.ButtonBase().BaseStyle(buttonRow, s.Gap(6), s.Padding(6, 10)).Label(action.label).Checked(action.on)
+			kit.Press(b.Style(round, tinted(action.on, action.ink, 0.1))).Children(func() {
+				ui.Show(action.on, func() { kit.Arrive(glyph(action.mark, 16), kit.From{Scale: 1.5, Fade: 0.5}, 0) }, func() { glyph(action.mark, 16) })
+				ui.Text(action.label).Style(size(0.8), bold, kept)
 			})
-			if b.Clicked() {
+			kit.OnClick(b, sound.Pop, func() {
+				was := state.Peek()
+				next := was
 				switch action.id {
 				case "like":
-					state.Liked = !state.Liked
+					next.Liked = !next.Liked
 				case "save":
-					state.Saved = !state.Saved
+					next.Saved = !next.Saved
 				default:
-					state.Action = action.id
+					next.Action = action.id
 				}
-				root.SetChanged()
-				sound.Play(sound.Pop)
+				state.Set(next)
 				kit.Log("PostActions", "action", "id", action.id)
-			}
+				if next != was {
+					root.SetChanged()
+				}
+			})
 		}
 	})
-	return root
 }

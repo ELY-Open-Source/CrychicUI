@@ -1,5 +1,3 @@
-//go:build demos_agent
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,9 +50,7 @@ func TestAgentDemosLog(t *testing.T) {
 		"ContextFiles":  {press("Remove brief.pdf"), "3 files left"},
 		"SlashCommands": {press("/deploy"), "selected /deploy"},
 		"SystemPrompt": {func(tt *ui.Tester) error {
-			if err := tt.Click("System prompt"); err != nil {
-				return err
-			}
+			tt.Key(0, ui.KeyTab)
 			tt.Type("x")
 			return nil
 		}, "edited "},
@@ -92,7 +89,7 @@ func TestAgentDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -114,7 +111,7 @@ func TestAgentDemosLog(t *testing.T) {
 
 func TestSuggestionsDemoLogsTheBox(t *testing.T) {
 	var logs []string
-	tt := ui.NewTester(func(c *ui.Context) { demoSuggestions(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+	tt := uitest.Open(t, func() { demoSuggestions(func(s string) { logs = append(logs, s) }) }, 900, 700)
 	tt.Advance(time.Second)
 	if err := tt.Click("Ask anything"); err != nil {
 		t.Fatal(err)
@@ -132,7 +129,7 @@ func TestSuggestionsDemoLogsTheBox(t *testing.T) {
 }
 
 func TestStreamTextDemoRestarts(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) { demoStreamText(c, func(string) {}) }, 900, 700)
+	tt := uitest.Open(t, func() { demoStreamText(func(string) {}) }, 900, 700)
 	tt.Advance(4 * time.Second)
 	if !tt.HasText("milestones.") {
 		t.Fatalf("stream did not finish: %q", tt.Texts())

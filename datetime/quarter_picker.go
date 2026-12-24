@@ -4,9 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,39 +13,22 @@ type QuarterPickerOptions struct {
 	Previous, Next, Format string
 }
 
-// QuarterPicker picks a quarter; *date becomes its first day.
-func QuarterPicker(c *ui.Context, date *time.Time, o QuarterPickerOptions) ui.Element {
+// QuarterPicker picks a quarter; date becomes its first day.
+func QuarterPicker(date *ui.Signal[time.Time], o QuarterPickerOptions) ui.Element {
 	if date == nil {
 		panic("datetime: QuarterPicker needs a date")
 	}
-	def(&o.Previous, "Previous year")
-	def(&o.Next, "Next year")
 	def(&o.Format, "Q%d")
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2)).Width(t.Space(72))
-	year := ui.Local(root, "year", func() int { return date.Year() })
+	root := ui.Column().BaseStyle(pickerBase)
 	return root.Children(func() {
-		shown := time.Date(*year, 1, 1, 0, 0, 0, 0, time.UTC)
-		back, ahead := head(c, i18n.FormatDate(locale(c), shown, i18n.DateOptions{Skeleton: "y"}), o.Previous, o.Next)
-		if back.Clicked() {
-			(*year)--
-		}
-		if ahead.Clicked() {
-			(*year)++
-		}
-		labels := make([]string, 4)
-		for i := range labels {
-			labels[i] = fmt.Sprintf(o.Format, i+1)
-		}
-		kit.Slide(c, *year, func() {
-			tiles(c, labels, 4, func(q int, label string) {
-				chosen := date.Year() == *year && (int(date.Month())-1)/3 == q
-				if tile(c, label, chosen, false).Clicked() {
-					*date = onDay(time.Date(*year, time.Month(q*3+1), 1, 0, 0, 0, 0, date.Location()), *date)
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("QuarterPicker", "picked", "quarter", q+1)
-				}
+		years(date.Peek().Year(), o.Previous, o.Next, func(year int) {
+			tiles(4, 4, func(q int) {
+				tile(func() string { return fmt.Sprintf(o.Format, q+1) },
+					func() bool { return date.Get().Year() == year && (int(date.Get().Month())-1)/3 == q }, false,
+					func() {
+						first := time.Date(year, time.Month(q*3+1), 1, 0, 0, 0, 0, date.Peek().Location())
+						pick(root, date, onDay(first, date.Peek()), "QuarterPicker", "quarter", q+1)
+					})
 			})
 		})
 	})

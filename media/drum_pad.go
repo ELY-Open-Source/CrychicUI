@@ -2,74 +2,68 @@ package media
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// Pad is one drum; an empty Name takes its piece.
+type Pad struct {
+	ID, Name string
+	Piece    sound.Piece
+}
+
 // DrumPadOptions tune a DrumPad.
 type DrumPadOptions struct {
-	// Names label the pads; the piece names when empty.
-	Names []string
 	// Columns per row; zero gives 3.
 	Columns int
 }
 
 // DrumPad pads play drums and flash; hit is the last.
-func DrumPad(c *ui.Context, label string, pads []sound.Piece, hit *int, o DrumPadOptions) ui.Element {
-	if label == "" || len(pads) == 0 || len(o.Names) != 0 && len(o.Names) != len(pads) || o.Columns < 0 {
+func DrumPad(label string, pads []Pad, hit *ui.Signal[string], o DrumPadOptions) ui.Element {
+	unnamed := func(p Pad) bool { return p.Name == "" }
+	some := slices.ContainsFunc(pads, unnamed)
+	if label == "" || len(pads) == 0 || some && !allOf(pads, unnamed) || o.Columns < 0 {
 		panic(fmt.Sprintf("media: DrumPad %q needs a label, pads, a name each or none and columns not negative", label))
 	}
 	for _, p := range pads {
-		if int(p) >= len(sound.Pieces()) {
-			panic(fmt.Sprintf("media: DrumPad %q has unknown %v", label, p))
+		if int(p.Piece) >= len(sound.Pieces()) {
+			panic(fmt.Sprintf("media: DrumPad %q has unknown %v", label, p.Piece))
 		}
 	}
-	chosen("DrumPad", label, hit, -1, len(pads))
-	if len(o.Names) == 0 {
-		for _, p := range pads {
-			s := p.String()
-			o.Names = append(o.Names, strings.ToUpper(s[:1])+s[1:])
-		}
-	}
+	id := func(p Pad) string { return p.ID }
+	all := listed("DrumPad", label, func() []Pad { return pads }, id, func([]Pad) {})
+	chosen("DrumPad", label, all, id, hit, true)
 	if o.Columns == 0 {
 		o.Columns = 3
 	}
-	t := c.Theme()
-	tones := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger}
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).Label(label)
-	padEls := make([]ui.Element, len(pads))
-	root.Children(func() {
-		for r := 0; r < len(pads); r += o.Columns {
-			c.Key(r)
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				for i := r; i < r+o.Columns; i++ {
-					c.Key(i)
-					if i >= len(pads) {
-						ui.Box(c).Grow(1).Basis(0)
-						continue
-					}
-					padEls[i] = kit.Press(ui.ButtonBase(c).Label(o.Names[i]).Grow(1).Basis(0).AspectRatio(1.4).Center().
-						Radius(t.Radius * 1.5))
-				}
+	tones := []s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+	root := columns(label, o.Columns)
+	return root.Children(func() {
+		for i, p := range pads {
+			name, tint := p.Name, tones[i%len(tones)]
+			if name == "" {
+				piece := p.Piece.String()
+				name = strings.ToUpper(piece[:1]) + piece[1:]
+			}
+			b := kit.Press(ui.ButtonBase().BaseStyle(center).Label(name)).Style(s.AspectRatio(1.4), s.Radius(kit.Radius(1.5)))
+			lit := strike(b, func() {
+				hit.Set(p.ID)
+				root.SetChanged()
+				sound.PlayDrum(p.Piece)
+				kit.Log("DrumPad", "hit", "pad", i)
 			})
+			b.Style(s.BorderWidth(1), s.Background(func() s.Color { return tint.Alpha(0.14 + 0.6*lit.Get()) }),
+				s.BorderColor(func() s.Color { return tint.Alpha(0.4 + 0.4*lit.Get()) })).
+				Children(func() { ui.Text(name).Style(single, bold) })
 		}
 	})
-	for i, b := range padEls {
-		run := ui.Local(b, "run", func() int { return 0 })
-		if strike(b) {
-			*run++
-			*hit = i
-			root.SetChanged()
-			sound.PlayDrum(pads[i])
-			kit.Log("DrumPad", "hit", "pad", i)
-		}
-		tint := tones[i%len(tones)]
-		lit := flash(b, *run)
-		b.Background(tint.Alpha(0.14+0.6*lit)).Border(1, tint.Alpha(0.4+0.4*lit)).
-			Children(func() { ui.Text(c, o.Names[i]).SingleLine().Bold() })
-	}
-	return root
+}
+
+func allOf[T any](items []T, ok func(T) bool) bool {
+	return !slices.ContainsFunc(items, func(it T) bool { return !ok(it) })
 }

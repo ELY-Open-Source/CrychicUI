@@ -3,18 +3,18 @@ package marketing
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Partner is one tile; Text shows in the top tier.
-type Partner struct{ Name, Icon, Text string }
+type Partner struct{ ID, Name, Icon, Text string }
 
 // PartnerTier is a named group of partners, top tier first.
 type PartnerTier struct {
-	Name     string
+	ID, Name string
 	Partners []Partner
 }
 
@@ -22,65 +22,62 @@ type PartnerTier struct {
 type PartnersOptions struct{ Title, Text string }
 
 // Partners shows partner tiers, the top one larger.
-func Partners(c *ui.Context, tiers []PartnerTier, o PartnersOptions) ui.Element {
+func Partners(tiers []PartnerTier, o PartnersOptions) ui.Element {
 	if len(tiers) == 0 {
 		panic(fmt.Sprintf("marketing: Partners %q needs tiers", o.Title))
 	}
-	names, all := make([]string, len(tiers)), []string{}
-	for i, tier := range tiers {
+	var all []Partner
+	for _, tier := range tiers {
 		if len(tier.Partners) == 0 {
 			panic(fmt.Sprintf("marketing: Partners tier %q needs partners", tier.Name))
 		}
 		for _, p := range tier.Partners {
-			if strings.TrimSpace(p.Icon) == "" {
+			if blank(p.Icon) {
 				panic(fmt.Sprintf("marketing: Partners partner %q needs an icon", p.Name))
 			}
-			all = append(all, p.Name)
+			all = append(all, p)
 		}
-		names[i] = tier.Name
 	}
-	unique("Partners", names)
-	unique("Partners", all)
-	t := c.Theme()
-	inks := []ui.Color{t.Warning, t.TextMuted, t.Accent}
-	root := ui.Column(c).FillWidth().Gap(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		heading(c, o.Title, o.Text)
+	distinct("Partners", o.Title, tiers, func(t PartnerTier) string { return t.Name }, func(t PartnerTier) string { return t.ID })
+	distinct("Partners", o.Title, all, func(p Partner) string { return p.Name }, func(p Partner) string { return p.ID })
+	ranks := [3]s.Color{s.Palette.Warning, s.Palette.TextMuted, s.Palette.Accent}
+	return section(20).Children(func() {
+		heading(always(o.Title), o.Text)
 		for r, tier := range tiers {
-			top, ink := r == 0, inks[min(r, len(inks)-1)]
-			c.Key(strconv.Quote(tier.Name))
-			ui.Column(c).FillWidth().Gap(t.Space(2.5)).Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					glyph(c, "medal", 16).TextColor(ink)
-					ui.Text(c, tier.Name).FontSize(t.Rem(0.88)).Bold().Grow(1).MinWidth(0).SingleLine()
-					kit.Chip(c, strconv.Itoa(len(tier.Partners)), ink)
+			ink := ranks[min(r, len(ranks)-1)]
+			ui.Column().BaseStyle(s.Gap(10)).Style(filled).Children(func() {
+				ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+					glyph("medal", 16).Style(s.TextColor(ink))
+					say(tier.Name, 0.88, bold, restLine)
+					kit.Chip(strconv.Itoa(len(tier.Partners)), ink)
 				})
-				grid := ui.Row(c).FillWidth().Wrap().Gap(t.Space(2.5))
-				grid.Children(func() {
-					for i, p := range tier.Partners {
-						basis, side := t.Space(30), t.Space(8)
-						if top {
-							basis, side = t.Space(48), t.Space(11)
-						}
-						c.Key(strconv.Quote(p.Name))
-						box := ui.Row(c).Grow(1).Basis(basis).MinWidth(0).Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(3)).
-							Radius(t.Radius*1.5).Border(1, t.Border).Background(t.Background)
-						if top {
-							box.Border(1, ink.Alpha(0.4)).Background(t.Background.Mix(ink, 0.05))
-						}
-						kit.Stagger(c, grid, box, i).Children(func() {
-							tile(c, p.Icon, ink, side)
-							ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-								ui.Text(c, p.Name).FontSize(t.Rem(0.84)).Bold().FillWidth().Wrap()
-								if top && p.Text != "" {
-									kit.Muted(c, p.Text).FontSize(t.Rem(0.74)).FillWidth().Wrap()
-								}
-							})
-						})
+				ui.Box().BaseStyle(wrapping, s.Gap(10)).Style(filled).Children(func() {
+					arrive := kit.Stagger()
+					for _, p := range tier.Partners {
+						arrive(partnerBox(p, ink, r == 0))
 					}
 				})
 			})
 		}
 	})
-	return root
+}
+
+// partnerBox is one partner, larger and tinted at the top.
+func partnerBox(p Partner, ink s.Color, top bool) ui.Element {
+	basis, side := float32(30), float32(8)
+	look := s.Of(edged, s.Background(s.Palette.Background))
+	if top {
+		basis, side = 48, 11
+		look = s.Of(s.BorderWidth(1), s.BorderColor(ink.Alpha(0.4)), s.Background(mixed(s.Palette.Background, ink, 0.05)))
+	}
+	return ui.Box().BaseStyle(across, s.Gap(10), s.Padding(12)).
+		Style(flexible, s.Basis(kit.Space(basis)), s.Radius(kit.Radius(1.5)), look).Children(func() {
+		tile(p.Icon, ink, side)
+		ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+			say(p.Name, 0.84, bold, filled)
+			if top && p.Text != "" {
+				mute(p.Text, 0.74, filled)
+			}
+		})
+	})
 }

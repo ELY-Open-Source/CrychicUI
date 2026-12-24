@@ -1,59 +1,78 @@
 package finance
 
 import (
-	"slices"
+	"fmt"
 	"testing"
-	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// show opens view inset in its own window.
+func show(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	return uitest.Open(t, uitest.Padded(view), width, height)
 }
+
+func moving(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
 
 func settles(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Error("animation did not settle")
-	}
+	uitest.Rests(t, tt, "card")
 }
 
 func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, name)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
+func baseline() []sound.Cue { return uitest.Baseline() }
 
 func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
 	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
-		}
-		got = after[i:]
+	uitest.Cues(t, before, want...)
+}
+
+func rectOf(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+	t.Helper()
+	return uitest.Find(t, tt, name)
+}
+
+// swapUnderPress presses at r, reorders, then releases there.
+func swapUnderPress(tt *ui.Tester, r ui.Rect, swap func()) {
+	tt.PressButton(r.Center(), 0, 1)
+	tt.Frame()
+	swap()
+	tt.Frame()
+	tt.ReleaseButton(r.Center(), 0)
+	tt.Frame()
+}
+
+// panics checks the whole message as view is first built.
+func panics(t *testing.T, want string, view func()) {
+	t.Helper()
+	uitest.Panics(t, want, func() { ui.Render(view, 500, 600, 1) })
+}
+
+// list is a caller's list; every Set wakes its readers.
+func list[T any](items ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(items, nil) }
+
+func categories(names ...string) []Category {
+	var out []Category
+	for _, name := range names {
+		out = append(out, Category{name, name})
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+	return out
+}
+
+func badPair(pair string) string {
+	return fmt.Sprintf("finance: ExchangeRate %q needs a BASE/QUOTE pair, a positive rate and a finite change", pair)
 }
 
 func testTransaction() Transaction {
-	return Transaction{Merchant: "Bookstore", Category: "Books", Amount: -24}
+	return Transaction{ID: "Bookstore", Merchant: "Bookstore", Category: "Books", Amount: -24}
 }
 
 func testLevels() []BookLevel {
@@ -62,14 +81,4 @@ func testLevels() []BookLevel {
 
 func testAsks() []BookLevel {
 	return []BookLevel{{Price: 101, Amount: 3}, {Price: 102, Amount: 1}}
-}
-
-func panics(t *testing.T, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Error("expected panic")
-		}
-	}()
-	fn()
 }

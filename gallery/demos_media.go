@@ -1,16 +1,16 @@
-//go:build demos_media
-
 package gallery
 
 import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/media"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -42,288 +42,266 @@ var mediaEntries = []Entry{
 
 func init() { register(mediaEntries...) }
 
+// mediaPhotos gives n gallery photos, each its place as ID.
+func mediaPhotos(n int) []media.Photo {
+	p, out := photos(), make([]media.Photo, n)
+	for i := range out {
+		out[i] = media.Photo{ID: strconv.Itoa(i), Image: p[i%len(p)]}
+	}
+	return out
+}
+
+func mediaPhotoID(p media.Photo) string { return p.ID }
+
+// mediaPlace is where photo id stands, or -1.
+func mediaPlace(all []media.Photo, id string) int {
+	return slices.IndexFunc(all, func(p media.Photo) bool { return p.ID == id })
+}
+
+// mediaSlide fills a slide with a photo.
+func mediaSlide(p media.Photo) {
+	ui.Image(p.Image).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+}
+
+// mediaWidth lays content out in a column w wide.
+func mediaWidth(w float32, content func()) {
+	ui.Column().Style(s.Width(w), s.Gap(12)).Children(content)
+}
+
 // mediaTracks are sample songs with gallery photos.
 func mediaTracks() []media.Track {
 	p := photos()
 	return []media.Track{
-		{Title: "Blue Hour", Artist: "Kai Mori", Length: 3*time.Minute + 24*time.Second, Cover: p[1]},
-		{Title: "Dune Road", Artist: "Ana Reyes", Length: 4*time.Minute + 2*time.Second, Cover: p[0]},
-		{Title: "Green Room", Artist: "The Ferns", Length: 2*time.Minute + 51*time.Second, Cover: p[2]},
+		{ID: "blue", Title: "Blue Hour", Artist: "Kai Mori", Length: 3*time.Minute + 24*time.Second, Cover: p[1]},
+		{ID: "dune", Title: "Dune Road", Artist: "Ana Reyes", Length: 4*time.Minute + 2*time.Second, Cover: p[0]},
+		{ID: "green", Title: "Green Room", Artist: "The Ferns", Length: 2*time.Minute + 51*time.Second, Cover: p[2]},
 	}
 }
 
-func demoImageView(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320).Gap(12)
-	since := ui.Local(root, "since", func() time.Time { return c.Now() })
-	root.Children(func() {
-		var img *ui.Bitmap
-		if wait := 1200*time.Millisecond - c.Now().Sub(*since); wait > 0 {
-			c.After(wait)
-		} else {
-			img = photos()[1]
-		}
-		media.ImageView(c, "Harbor at dusk", img, media.ImageViewOptions{})
-		if button.Outline(c, "Reload").Clicked() {
-			*since = c.Now()
+func demoImageView(log func(string)) {
+	c, img, stop := ui.Current(), ui.NewSignal[*ui.Bitmap](nil), func() {}
+	ui.OnCleanup(func() { stop() })
+	load := func() { stop = c.After(1200*time.Millisecond, func() { img.Set(photos()[1]) }) }
+	load()
+	mediaWidth(320, func() {
+		media.ImageView("Harbor at dusk", img.Get, media.ImageViewOptions{})
+		button.Outline("Reload", func() {
+			stop()
+			img.Set(nil)
+			load()
 			log("reloading")
-		}
+		})
 	})
 }
 
-func demoMediaGallery(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	open := intState(root, "open", -1)
-	p := photos()
-	root.Children(func() {
-		if media.Gallery(c, "Trip photos", slices.Concat(p, p), open, media.GalleryOptions{}).Changed() {
-			log(fmt.Sprintf("open: %d", *open))
-		}
+func demoMediaGallery(log func(string)) {
+	open, p := ui.NewSignal(""), mediaPhotos(6)
+	mediaWidth(420, func() {
+		media.Gallery("Trip photos", p, open, media.GalleryOptions{}).OnChange(func() {
+			log(fmt.Sprintf("open: %d", mediaPlace(p, open.Peek())))
+		})
 	})
 }
 
-func demoCarousel(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	at := intState(root, "at", 0)
-	p := photos()
-	root.Children(func() {
-		slide := func(i int) { ui.Image(c, p[i]).Fill().Fit(ui.Cover) }
-		if media.Carousel(c, "Featured", len(p), at, slide, media.CarouselOptions{Height: 220}).Changed() {
-			log(fmt.Sprintf("slide %d", *at+1))
-		}
+func demoCarousel(log func(string)) {
+	at, p := ui.NewSignal("0"), mediaPhotos(3)
+	mediaWidth(420, func() {
+		media.Carousel("Featured", p, mediaPhotoID, at, mediaSlide, media.CarouselOptions{Height: 220}).OnChange(func() {
+			log(fmt.Sprintf("slide %d", mediaPlace(p, at.Peek())+1))
+		})
 	})
 }
 
-func demoSlideshow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	at := intState(root, "at", 0)
-	p := photos()
-	root.Children(func() {
-		slide := func(i int) { ui.Image(c, p[i]).Fill().Fit(ui.Cover) }
-		if media.Slideshow(c, "Highlights", len(p), at, slide, media.SlideshowOptions{Height: 220}).Changed() {
-			log(fmt.Sprintf("slide %d", *at+1))
-		}
+func demoSlideshow(log func(string)) {
+	at, p := ui.NewSignal("0"), mediaPhotos(3)
+	mediaWidth(420, func() {
+		media.Slideshow("Highlights", p, mediaPhotoID, at, mediaSlide, media.SlideshowOptions{Height: 220}).OnChange(func() {
+			log(fmt.Sprintf("slide %d", mediaPlace(p, at.Peek())+1))
+		})
 	})
 }
 
-func demoThumbStrip(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	at := intState(root, "at", 0)
-	root.Children(func() {
-		if media.ThumbStrip(c, "Listing photos", photos(), at, media.ThumbStripOptions{}).Changed() {
-			log(fmt.Sprintf("photo %d", *at+1))
-		}
+func demoThumbStrip(log func(string)) {
+	at, p := ui.NewSignal("0"), mediaPhotos(3)
+	mediaWidth(420, func() {
+		media.ThumbStrip("Listing photos", p, at, media.ThumbStripOptions{}).OnChange(func() {
+			log(fmt.Sprintf("photo %d", mediaPlace(p, at.Peek())+1))
+		})
 	})
 }
 
-func demoZoomImage(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	z := numberState(root, "zoom", 1)
-	root.Children(func() {
-		if media.ZoomImage(c, "Site map", photos()[2], z, media.ZoomImageOptions{Height: 240}).Changed() {
-			log(fmt.Sprintf("zoom %.2f", *z))
-		}
+func demoZoomImage(log func(string)) {
+	z := ui.NewSignal(1.0)
+	mediaWidth(420, func() {
+		media.ZoomImage("Site map", photos()[2], z, media.ZoomImageOptions{Height: 240}).
+			OnChange(func() { log(fmt.Sprintf("zoom %.2f", z.Peek())) })
 	})
 }
 
-func demoCompare(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	split := numberState(root, "split", 0.5)
-	p := photos()
-	root.Children(func() {
-		if media.Compare(c, "Color grade", p[0], p[1], split, media.CompareOptions{}).Changed() {
-			log(fmt.Sprintf("split %.2f", *split))
-		}
+func demoCompare(log func(string)) {
+	split, p := ui.NewSignal(0.5), photos()
+	mediaWidth(420, func() {
+		media.Compare("Color grade", p[0], p[1], split, media.CompareOptions{}).
+			OnChange(func() { log(fmt.Sprintf("split %.2f", split.Peek())) })
 	})
 }
 
-func demoCropper(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	crop := ui.Local(root, "crop", func() media.Crop { return media.Crop{X: 0.2, Y: 0.2, W: 0.5, H: 0.5} })
-	root.Children(func() {
-		if media.Cropper(c, "Cover photo", photos()[0], crop, media.CropperOptions{}).Changed() {
-			log(fmt.Sprintf("crop %.2f, %.2f, %.2f × %.2f", crop.X, crop.Y, crop.W, crop.H))
-		}
+func demoCropper(log func(string)) {
+	crop := ui.NewSignal(media.Crop{X: 0.2, Y: 0.2, W: 0.5, H: 0.5})
+	mediaWidth(360, func() {
+		media.Cropper("Cover photo", photos()[0], crop, media.CropperOptions{}).OnChange(func() {
+			k := crop.Peek()
+			log(fmt.Sprintf("crop %.2f, %.2f, %.2f × %.2f", k.X, k.Y, k.W, k.H))
+		})
 	})
 }
 
-func demoImageFilters(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	f := ui.Local(root, "filter", func() media.Filter { return media.Original })
-	root.Children(func() {
-		if media.ImageFilters(c, "Photo looks", photos()[1], f, media.ImageFiltersOptions{Height: 200}).Changed() {
-			log(fmt.Sprintf("filter %d", *f))
-		}
+func demoImageFilters(log func(string)) {
+	f := ui.NewSignal(media.Original)
+	mediaWidth(440, func() {
+		media.ImageFilters("Photo looks", photos()[1], f, media.ImageFiltersOptions{Height: 200}).
+			OnChange(func() { log(fmt.Sprintf("filter %d", f.Peek())) })
 	})
 }
 
-func demoAudioPlayer(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	pos := ui.Local(root, "pos", func() time.Duration { return 0 })
-	playing := boolState(root, "playing", false)
+func demoAudioPlayer(log func(string)) {
+	pos, playing := ui.NewSignal(time.Duration(0)), ui.NewSignal(false)
 	tune := media.Clip{Notes: []float64{261.63, 261.63, 392, 392, 440, 440, 392, 0}, Beat: 400 * time.Millisecond}
-	root.Children(func() {
-		if media.AudioPlayer(c, "Lullaby", tune, pos, playing, media.AudioPlayerOptions{}).Changed() {
-			log(fmt.Sprintf("playing %v at %s", *playing, pos.Round(100*time.Millisecond)))
-		}
+	mediaWidth(420, func() {
+		media.AudioPlayer("Lullaby", tune, pos, playing, media.AudioPlayerOptions{}).OnChange(func() {
+			log(fmt.Sprintf("playing %v at %s", playing.Peek(), pos.Peek().Round(100*time.Millisecond)))
+		})
 	})
 }
 
-func demoWaveform(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	played := numberState(root, "played", 0.3)
-	levels := make([]float64, 48)
+func demoWaveform(log func(string)) {
+	played, levels := ui.NewSignal(0.3), make([]float64, 48)
 	for i := range levels {
 		levels[i] = 0.2 + 0.8*math.Abs(math.Sin(float64(i)*0.45)*math.Cos(float64(i)*0.13))
 	}
-	root.Children(func() {
-		media.Waveform(c, "Voice memo", levels, *played, media.WaveformOptions{})
-		if button.Outline(c, "Play 10% more").Clicked() {
-			*played = math.Mod(*played+0.1, 1.0001)
-			log(fmt.Sprintf("played %.0f%%", *played*100))
-		}
+	mediaWidth(420, func() {
+		media.Waveform("Voice memo", levels, played, media.WaveformOptions{})
+		button.Outline("Play 10% more", func() {
+			// 1.0001 lets the bar fill up.
+			played.Set(min(1, math.Mod(played.Peek()+0.1, 1.0001)))
+			log(fmt.Sprintf("played %.0f%%", played.Peek()*100))
+		})
 	})
 }
 
-func demoSpectrum(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	playing := boolState(root, "playing", false)
-	root.Children(func() {
-		media.Spectrum(c, "Live audio", *playing, media.SpectrumOptions{})
-		if button.PlayButton(c, playing, button.PlayButtonOptions{}).Changed() {
-			log(fmt.Sprintf("playing %v", *playing))
-		}
+func demoSpectrum(log func(string)) {
+	playing := ui.NewSignal(false)
+	mediaWidth(420, func() {
+		media.Spectrum("Live audio", playing, media.SpectrumOptions{})
+		button.PlayButton(playing, button.PlayButtonOptions{}).
+			OnChange(func() { log(fmt.Sprintf("playing %v", playing.Peek())) })
 	})
 }
 
-func demoPlayerControls(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	playing, shuffle := boolState(root, "playing", false), boolState(root, "shuffle", false)
-	rep := ui.Local(root, "repeat", func() media.Repeat { return media.RepeatOff })
-	root.Children(func() {
-		box, prev, next := media.PlayerControls(c, "Player", playing, shuffle, rep, media.PlayerControlsOptions{})
-		if box.Changed() {
-			log(fmt.Sprintf("playing %v, shuffle %v, repeat %d", *playing, *shuffle, *rep))
-		}
-		if prev.Clicked() {
-			log("previous")
-		}
-		if next.Clicked() {
-			log("next")
-		}
+func demoPlayerControls(log func(string)) {
+	playing, shuffle, rep := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(media.RepeatOff)
+	media.PlayerControls("Player", playing, shuffle, rep, media.PlayerControlsOptions{
+		OnPrevious: func() { log("previous") }, OnNext: func() { log("next") },
+	}).OnChange(func() {
+		log(fmt.Sprintf("playing %v, shuffle %v, repeat %d", playing.Peek(), shuffle.Peek(), rep.Peek()))
 	})
 }
 
-func demoSeekBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	pos := ui.Local(root, "pos", func() time.Duration { return 42 * time.Second })
-	root.Children(func() {
-		if media.SeekBar(c, "Episode position", pos, 90*time.Second, 3*time.Minute, media.SeekBarOptions{}).Changed() {
-			log(fmt.Sprintf("seek %s", *pos))
-		}
+func demoSeekBar(log func(string)) {
+	pos := ui.NewSignal(42 * time.Second)
+	mediaWidth(420, func() {
+		media.SeekBar("Episode position", pos, func() time.Duration { return 90 * time.Second }, 3*time.Minute, media.SeekBarOptions{}).
+			OnChange(func() { log(fmt.Sprintf("seek %s", pos.Peek())) })
 	})
 }
 
-func demoVolume(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320)
-	level := numberState(root, "level", 60)
-	root.Children(func() {
-		if media.Volume(c, "Volume", level, media.VolumeOptions{}).Changed() {
-			log(fmt.Sprintf("volume %.0f", *level))
-		}
+func demoVolume(log func(string)) {
+	level := ui.NewSignal(60.0)
+	mediaWidth(320, func() {
+		media.Volume("Volume", level, media.VolumeOptions{}).
+			OnChange(func() { log(fmt.Sprintf("volume %.0f", level.Peek())) })
 	})
 }
 
-func demoPlaylist(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	playing := intState(root, "playing", -1)
-	root.Children(func() {
-		if media.Playlist(c, "Up next", mediaTracks(), playing, media.PlaylistOptions{}).Changed() {
-			log(fmt.Sprintf("playing track %d", *playing+1))
-		}
+func demoPlaylist(log func(string)) {
+	playing, tracks := ui.NewSignal(""), mediaTracks()
+	mediaWidth(420, func() {
+		media.Playlist("Up next", tracks, playing, media.PlaylistOptions{}).OnChange(func() {
+			i := slices.IndexFunc(tracks, func(k media.Track) bool { return k.ID == playing.Peek() })
+			log(fmt.Sprintf("playing track %d", i+1))
+		})
 	})
 }
 
-func demoNowPlaying(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	pos := ui.Local(root, "pos", func() time.Duration { return 72 * time.Second })
-	track := mediaTracks()[0]
-	root.Children(func() {
-		media.NowPlaying(c, track, *pos, media.NowPlayingOptions{})
-		if button.Outline(c, "Skip 30 s").Clicked() {
-			*pos = min(track.Length, *pos+30*time.Second)
-			log(fmt.Sprintf("at %s", *pos))
-		}
+func demoNowPlaying(log func(string)) {
+	pos, track := ui.NewSignal(72*time.Second), mediaTracks()[0]
+	mediaWidth(420, func() {
+		media.NowPlaying(func() media.Track { return track }, pos.Get, media.NowPlayingOptions{})
+		button.Outline("Skip 30 s", func() {
+			pos.Set(min(track.Length, pos.Peek()+30*time.Second))
+			log(fmt.Sprintf("at %s", pos.Peek()))
+		})
 	})
 }
 
-func demoMiniBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	playing := boolState(root, "playing", false)
-	track := mediaTracks()[1]
-	root.Children(func() {
-		if media.MiniBar(c, track, playing, 95*time.Second, media.MiniBarOptions{}).Changed() {
-			log(fmt.Sprintf("playing %v", *playing))
-		}
+func demoMiniBar(log func(string)) {
+	playing, track := ui.NewSignal(false), mediaTracks()[1]
+	mediaWidth(420, func() {
+		media.MiniBar(func() media.Track { return track }, playing, func() time.Duration { return 95 * time.Second }, media.MiniBarOptions{}).
+			OnChange(func() { log(fmt.Sprintf("playing %v", playing.Peek())) })
 	})
 }
 
-func demoLyrics(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	pos := ui.Local(root, "pos", func() time.Duration { return 0 })
+func demoLyrics(log func(string)) {
+	pos := ui.NewSignal(time.Duration(0))
 	words := []string{"The harbor lights are low", "The tide is coming in", "I count the boats by name",
 		"And wait for you again", "The gulls have gone to sleep", "The rope is cold and wet",
 		"I hum the song you knew", "The one I can't forget"}
 	var lines []media.Line
 	for i, w := range words {
-		lines = append(lines, media.Line{At: time.Duration(i) * 4 * time.Second, Text: w})
+		lines = append(lines, media.Line{ID: strconv.Itoa(i), At: time.Duration(i) * 4 * time.Second, Text: w})
 	}
-	root.Children(func() {
-		media.Lyrics(c, "Harbor song", lines, *pos, media.LyricsOptions{Height: 180})
-		if button.Outline(c, "Next line").Clicked() {
-			*pos = (*pos + 4*time.Second) % (time.Duration(len(lines)) * 4 * time.Second)
-			log(fmt.Sprintf("at %s", *pos))
-		}
+	mediaWidth(420, func() {
+		media.Lyrics("Harbor song", lines, pos.Get, media.LyricsOptions{Height: 180})
+		button.Outline("Next line", func() {
+			pos.Set((pos.Peek() + 4*time.Second) % (time.Duration(len(lines)) * 4 * time.Second))
+			log(fmt.Sprintf("at %s", pos.Peek()))
+		})
 	})
 }
 
-func demoPodcastCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	playing := boolState(root, "playing", false)
+func demoPodcastCard(log func(string)) {
+	playing := ui.NewSignal(false)
 	ep := media.Track{Title: "How lighthouses kept time", Artist: "Night Talk", Length: 41*time.Minute + 40*time.Second, Cover: photos()[1]}
-	root.Children(func() {
-		if media.PodcastCard(c, ep, playing, media.PodcastCardOptions{}).Changed() {
-			log(fmt.Sprintf("playing %v", *playing))
-		}
+	mediaWidth(420, func() {
+		media.PodcastCard(ep, playing, media.PodcastCardOptions{}).
+			OnChange(func() { log(fmt.Sprintf("playing %v", playing.Peek())) })
 	})
 }
 
-func demoRecorder(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	state := ui.Local(root, "state", func() media.Take { return media.Idle })
-	root.Children(func() {
-		if media.Recorder(c, "Voice note", state, 0.55, media.RecorderOptions{}).Changed() {
-			log(fmt.Sprintf("state %d", *state))
-		}
+func demoRecorder(log func(string)) {
+	state := ui.NewSignal(media.Idle)
+	mediaWidth(420, func() {
+		media.Recorder("Voice note", state, 0.55, media.RecorderOptions{}).
+			OnChange(func() { log(fmt.Sprintf("state %d", state.Peek())) })
 	})
 }
 
-func demoPiano(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	note := intState(root, "note", -1)
-	root.Children(func() {
-		if media.Piano(c, "Piano", note, media.PianoOptions{}).Changed() {
-			log(fmt.Sprintf("note %d", *note))
-		}
+func demoPiano(log func(string)) {
+	note := ui.NewSignal(-1)
+	mediaWidth(440, func() {
+		media.Piano("Piano", note, media.PianoOptions{}).
+			OnChange(func() { log(fmt.Sprintf("note %d", note.Peek())) })
 	})
 }
 
-func demoDrumPad(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	hit := intState(root, "hit", -1)
-	pads := []sound.Piece{sound.Kick, sound.Snare, sound.Hat, sound.Clap, sound.Tom}
-	root.Children(func() {
-		if media.DrumPad(c, "Drums", pads, hit, media.DrumPadOptions{}).Changed() {
-			log(fmt.Sprintf("hit %s", pads[*hit]))
-		}
+func demoDrumPad(log func(string)) {
+	hit := ui.NewSignal("")
+	var pads []media.Pad
+	for _, piece := range []sound.Piece{sound.Kick, sound.Snare, sound.Hat, sound.Clap, sound.Tom} {
+		pads = append(pads, media.Pad{ID: piece.String(), Piece: piece})
+	}
+	mediaWidth(420, func() {
+		media.DrumPad("Drums", pads, hit, media.DrumPadOptions{}).OnChange(func() { log("hit " + hit.Peek()) })
 	})
 }

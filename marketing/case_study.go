@@ -2,89 +2,85 @@ package marketing
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Metric is one headline result.
-type Metric struct{ Value, Label string }
+type Metric struct{ ID, Value, Label string }
 
-// Case is a customer story; nil Cover hides the band.
+// Case is a customer story.
 type Case struct {
 	Company, Icon, Quote, Name, Role string
-	Photo, Cover                     *ui.Bitmap
-	Metrics                          []Metric
+	Photo                            *ui.Bitmap
+	// Cover follows; nil hides the band.
+	Cover   func() *ui.Bitmap
+	Metrics []Metric
 }
 
 // CaseStudyOptions word the card; Read labels the action.
 type CaseStudyOptions struct{ Read string }
 
+var metricLook = s.Of(flexible, s.Basis(0), s.BorderWidth(0, 0, 0, 2), s.BorderColor(s.Palette.Accent.Alpha(0.5)))
+
 // CaseStudy is a customer story card; cue Tap.
-func CaseStudy(c *ui.Context, cs Case, o CaseStudyOptions) (root, read ui.Element) {
+func CaseStudy(cs Case, onRead func(), o CaseStudyOptions) ui.Element {
 	def(&o.Read, "Read the story")
-	if strings.TrimSpace(cs.Company) == "" || strings.TrimSpace(cs.Icon) == "" || strings.TrimSpace(cs.Quote) == "" ||
-		strings.TrimSpace(cs.Name) == "" || len(cs.Metrics) == 0 || len(cs.Metrics) > 4 {
+	if blank(cs.Company) || blank(cs.Icon) || blank(cs.Quote) || blank(cs.Name) || len(cs.Metrics) == 0 || len(cs.Metrics) > 4 {
 		panic(fmt.Sprintf("marketing: CaseStudy %q needs an icon, a quote, a name and 1 to 4 metrics", cs.Company))
 	}
 	for _, m := range cs.Metrics {
-		if strings.TrimSpace(m.Value) == "" || strings.TrimSpace(m.Label) == "" {
+		if blank(m.Value) || blank(m.Label) {
 			panic(fmt.Sprintf("marketing: CaseStudy %q metric needs a value and a label", cs.Company))
 		}
 	}
-	t := c.Theme()
-	root = card(c).Clip().Role(ui.RoleGroup)
-	root.Children(func() {
-		if cs.Cover != nil {
-			band := ui.Box(c).FillWidth().AspectRatio(2.4).Clip().Background(t.SurfaceHover)
-			band.Children(func() {
-				img := ui.Image(c, cs.Cover).Fill().Fit(ui.Cover)
-				z := img.Keyframes("zoom", []ui.Keyframe{{Value: 1.08}, {At: 900 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-				img.Scale(z, z)
+	kit.Unique(cs.Metrics, func(m Metric) string { return m.ID }, fmt.Sprintf("marketing: CaseStudy %q", cs.Company))
+	need("CaseStudy", cs.Company, "onRead", onRead)
+	band := orZero(cs.Cover)
+	return card().Style(clipped).Role(ui.RoleGroup).Children(func() {
+		ui.Show(func() bool { return band() != nil }, func() {
+			ui.Box().Style(filled, s.AspectRatio(2.4), clipped, s.Background(s.Palette.SurfaceHover)).Children(func() {
+				zoom := ui.Keyframes([]ui.Keyframe{{Value: 1.08}, {At: 900 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
+				cover(band).Style(ui.LivePose(ui.AnimatedPose{Scale: zoom}))
 			})
-		}
-		c.Key("body")
-		ui.Column(c).FillWidth().Gap(t.Space(4)).Padding(t.Space(5)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-				tile(c, cs.Icon, t.Accent, t.Space(9))
-				ui.Text(c, cs.Company).FontSize(t.Rem(1)).Bold().Grow(1).MinWidth(0).SingleLine()
+		})
+		ui.Column().BaseStyle(s.Gap(16), s.Padding(20)).Style(filled).Children(func() {
+			ui.Box().BaseStyle(across, s.Gap(10)).Style(filled).Children(func() {
+				tile(cs.Icon, s.Palette.Accent, 9)
+				say(cs.Company, 1, bold, restLine)
 			})
-			stats := ui.Row(c).FillWidth().Gap(t.Space(3))
-			stats.Children(func() {
-				for i, m := range cs.Metrics {
-					cell := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(0.5)).Padding(0, 0, 0, t.Space(3)).
-						BorderWidth(0, 0, 0, t.Space(0.5)).BorderColor(t.Accent.Alpha(0.5))
-					kit.Stagger(c, stats, cell, i).Children(func() {
-						ui.Text(c, m.Value).FontSize(t.Rem(1.4)).Bold().TextColor(t.Accent).FillWidth().MinWidth(0).SingleLine()
-						kit.Muted(c, m.Label).FontSize(t.Rem(0.74)).FillWidth().Wrap()
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(12)).Style(filled).Children(func() {
+				arrive := kit.Stagger()
+				for _, m := range cs.Metrics {
+					arrive(ui.Column().BaseStyle(s.Gap(2), s.Padding(0, 0, 0, 12)).Style(metricLook)).Children(func() {
+						say(m.Value, 1.4, bold, accented, fullLine)
+						mute(m.Label, 0.74, filled)
 					})
 				}
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				glyph(c, "quote", 18).TextColor(t.Accent.Alpha(0.6))
-				ui.Text(c, cs.Quote).FontSize(t.Rem(0.9)).Grow(1).MinWidth(0).Wrap()
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8)).Style(filled).Children(func() {
+				glyph("quote", 18).Style(s.AlignSelf(s.Start), s.TextColor(s.Palette.Accent.Alpha(0.6)))
+				say(cs.Quote, 0.9, flexible)
 			})
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-					avatar(c, cs.Name, cs.Photo, 9)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-						ui.Text(c, cs.Name).FontSize(t.Rem(0.84)).Bold().FillWidth().MinWidth(0).SingleLine()
+			ui.Box().BaseStyle(apart, s.Wrap(true), s.Gap(12)).Style(filled).Children(func() {
+				ui.Box().BaseStyle(across, s.Gap(10)).Style(flexible).Children(func() {
+					avatar(always(cs.Name), always(cs.Photo), 9)
+					ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+						say(cs.Name, 0.84, bold, fullLine)
 						if cs.Role != "" {
-							kit.Muted(c, cs.Role).FontSize(t.Rem(0.72)).FillWidth().MinWidth(0).SingleLine()
+							mute(cs.Role, 0.72, fullLine)
 						}
 					})
 				})
-				c.Key("read")
-				read = action(c, o.Read, "arrow-right", false, t.Space(60))
+				kit.OnClick(action(o.Read, "arrow-right", false, 60), sound.Tap, func() {
+					kit.Log("CaseStudy", "read")
+					onRead()
+				})
 			})
 		})
 	})
-	if read.Clicked() {
-		sound.Play(sound.Tap)
-		kit.Log("CaseStudy", "read")
-	}
-	return root, read
 }

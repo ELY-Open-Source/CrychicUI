@@ -1,10 +1,9 @@
 package social
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,54 +11,26 @@ import (
 type WhoToFollowOptions struct{ Title, Follow, Following, Label string }
 
 // WhoToFollow follows suggested people; cue Toggle.
-func WhoToFollow(c *ui.Context, users []User, following *map[string]bool, o WhoToFollowOptions) ui.Element {
-	if len(users) == 0 || following == nil || *following == nil {
-		panic("social: WhoToFollow needs users and state")
-	}
-	ids := make([]string, len(users))
-	for i, user := range users {
-		validUser("WhoToFollow", user)
-		ids[i] = user.ID
-	}
-	unique("WhoToFollow", ids)
+func WhoToFollow[V ui.ListValue[User]](users V, following *ui.Signal[map[string]bool], o WhoToFollowOptions) ui.Element {
+	const bad = "social: WhoToFollow needs users and state"
+	needMap(following, bad)
+	all := people("WhoToFollow", bad, users)
 	def(&o.Title, "Who to follow")
 	def(&o.Follow, "Follow")
 	def(&o.Following, "Following")
 	def(&o.Label, "%s %s")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.CardHead(c, "user-plus", o.Title, nil)
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, user := range users {
-				c.Key(user.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					avatar(c, user, t.Space(10))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-						ui.Text(c, user.Name).FontSize(t.Rem(0.85)).Bold().FillWidth().MinWidth(0).SingleLine()
-						kit.Muted(c, user.Handle).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
-						if user.Bio != "" {
-							ui.Text(c, user.Bio).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
-						}
-					})
-					on := (*following)[user.ID]
-					text := o.Follow
-					if on {
-						text = o.Following
-					}
-					b := follow(c, fmt.Sprintf(o.Label, text, user.Name), text, "user-plus", on)
-					if b.Clicked() {
-						(*following)[user.ID] = !on
-						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("WhoToFollow", "following", "index", i, "on", !on)
-					}
-				})
-			}
+	pill := toggles{"WhoToFollow", "following", "user-plus", o.Following, o.Follow, o.Label, sound.Toggle}
+	root := card().Role(ui.RoleGroup)
+	return root.Children(func() {
+		kit.CardHead("user-plus", o.Title, nil)
+		userList(all, 8, func(id string, at func() spot[User]) {
+			avatar(func() User { return at().item }, 10)
+			ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+				line(nameOf(at), 0.85, bold)
+				line(handleOf(at), 0.75, muted)
+				ui.Show(func() bool { return at().item.Bio != "" }, func() { line(func() string { return at().item.Bio }, 0.75) })
+			})
+			pill.add(root, following, id, at)
 		})
 	})
-	return root
 }

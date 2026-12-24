@@ -3,60 +3,84 @@ package dashboard
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // KPI is one tile; Icon is Lucide, Points a trend.
 type KPI struct {
-	Label, Value, Delta, Icon string
-	Points                    []float64
+	ID, Label, Value, Delta, Icon string
+	Points                        []float64
 }
 
+var (
+	kpisBase = s.Of(halves, s.Gap(12))
+	kpiBase  = s.Of(s.Gap(6), s.Padding(12))
+	kpiHead  = s.Of(across, s.Gap(6))
+)
+
 // KPIGrid shows KPI tiles in two columns; values roll.
-func KPIGrid(c *ui.Context, tiles []KPI) ui.Element {
-	if len(tiles) == 0 {
-		panic("dashboard: KPIGrid needs tiles")
-	}
-	names := make([]string, len(tiles))
-	for i, tile := range tiles {
-		if tile.Value == "" || len(tile.Points) == 1 {
-			panic(fmt.Sprintf("dashboard: KPIGrid tile %q needs a value and no single point", tile.Label))
+func KPIGrid[V ui.ListValue[KPI]](tiles V) ui.Element {
+	list := listed(items[KPI](tiles), func(k KPI) string { return k.ID }, "dashboard: KPIGrid", func(all []KPI) {
+		if len(all) == 0 {
+			panic("dashboard: KPIGrid needs tiles")
 		}
-		names[i] = tile.Label
-	}
-	unique("KPIGrid", names)
-	t := c.Theme()
-	root := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(3)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, tile := range tiles {
-			c.Key(tile.Label)
-			box := kit.Card(c).Gap(t.Space(1.5)).Padding(t.Space(3)).MinWidth(0)
-			box.BorderColor(box.AnimateColor("edge", t.Border.Mix(t.Accent, 0.5*unit(box.Hovered())), ui.Snappy))
-			kit.Stagger(c, root, box, i).Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					if tile.Icon != "" {
-						ui.Icon(c, icon.Must(tile.Icon)).Size(14, 14).Shrink(0)
-					}
-					kit.Muted(c, tile.Label).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-				})
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-					kit.Numeric(c, tile.Value).Bold().FontSize(t.Rem(1.5)).Grow(1).MinWidth(0).SingleLine().
-						ContentTransition(ui.ContentTransition{Numeric: true})
-					if tile.Delta != "" {
-						deltaChip(c, tile.Delta)
-					}
-				})
-				if len(tile.Points) > 1 {
-					points := make([]Point, len(tile.Points))
-					for j, value := range tile.Points {
-						points[j] = Point{Value: value}
-					}
-					series(c, fmt.Sprintf("KPIGrid tile %q", tile.Label), points, t.Accent).Height(t.Space(10))
-				}
-			})
+		for _, k := range all {
+			if k.Value == "" || len(k.Points) == 1 {
+				panic(fmt.Sprintf("dashboard: KPIGrid tile %q needs a value and no single point", k.Label))
+			}
 		}
+		unique("KPIGrid", column(all, func(k KPI) string { return k.Label }))
 	})
-	return root
+	c := ui.Current()
+	return ui.Box().BaseStyle(kpisBase).Style(filled).Role(ui.RoleGroup).Children(func() {
+		arrive := kit.Stagger()
+		list.each(func(_ string, tile func() KPI, _ func() int) {
+			box := kit.Card().BaseStyle(kpiBase).Style(s.MinWidth(0), eased, s.Dynamic(func() s.Attr {
+				return s.Hover(s.BorderColor(mixed(c.Theme(), s.Palette.Border, s.Palette.Accent, 0.5)))
+			}))
+			arrive(box).Children(func() { kpiTile(tile) })
+		})
+	})
+}
+
+// kpiTile is a label, value, delta and trend.
+func kpiTile(tile func() KPI) {
+	label := func() string { return tile().Label }
+	ui.Box().BaseStyle(kpiHead).Style(filled, muted).Children(func() {
+		ui.Show(func() bool { return tile().Icon != "" }, func() {
+			last := "circle"
+			glyph(func() string {
+				if name := tile().Icon; name != "" {
+					last = name
+				}
+				return last
+			}, 14)
+		})
+		kit.Muted(label).Style(rem(0.8), restLine)
+	})
+	line().Children(func() {
+		kit.Numeric(func() string { return tile().Value }).Style(rem(1.5), bold, restLine)
+		deltaChip(func() string { return tile().Delta })
+	})
+	ui.Show(func() bool { return len(tile().Points) > 1 }, func() {
+		var last []Point
+		series(func() string { return fmt.Sprintf("KPIGrid tile %q", label()) }, label, func() []Point {
+			// A trend on its way out keeps its points.
+			if values := tile().Points; len(values) > 1 {
+				last = unnamed(values)
+			}
+			return last
+		}, ui.NewAnimatedColor(s.Palette.Accent, ui.Snappy), 10)
+	})
+}
+
+// unnamed makes points of values without labels.
+func unnamed(values []float64) []Point {
+	points := make([]Point, len(values))
+	for i, v := range values {
+		points[i] = Point{Value: v}
+	}
+	return points
 }

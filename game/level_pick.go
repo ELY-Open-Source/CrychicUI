@@ -2,17 +2,19 @@ package game
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Level is one level tile; Stars is 0 to 3.
 type Level struct {
-	Name   string
-	Stars  int
-	Locked bool
+	ID, Name string
+	Stars    int
+	Locked   bool
 }
 
 // LevelPickOptions word the grid; Label and Locked take the name.
@@ -22,69 +24,82 @@ type LevelPickOptions struct {
 }
 
 // LevelPick is a grid of starred levels; cue Select.
-func LevelPick(c *ui.Context, levels []Level, picked *int, o LevelPickOptions) ui.Element {
+func LevelPick[L ui.ListValue[Level]](levels L, picked *ui.Signal[string], o LevelPickOptions) ui.Element {
 	def(&o.Title, "Levels")
-	if picked == nil || len(levels) == 0 || *picked < -1 || *picked >= len(levels) || o.Columns < 0 {
-		panic(fmt.Sprintf("game: LevelPick %q needs levels and a pick in range", o.Title))
+	bad := fmt.Sprintf("game: LevelPick %q needs levels and a pick in range", o.Title)
+	read, id := kit.List[Level](levels), func(l Level) string { return l.ID }
+	if picked == nil || read == nil || o.Columns < 0 {
+		panic(bad)
 	}
-	names := make([]string, len(levels))
-	total := 0
-	for i, l := range levels {
-		if l.Stars < 0 || l.Stars > 3 || l.Locked && l.Stars > 0 {
-			panic(fmt.Sprintf("game: LevelPick %q needs 0 to 3 stars, and none while locked", l.Name))
+	now := checked(read, id, fmt.Sprintf("game: LevelPick %q", o.Title), func(all []Level) {
+		at := slices.IndexFunc(all, func(l Level) bool { return l.ID == picked.Get() })
+		if len(all) == 0 || at < 0 && picked.Get() != "" {
+			panic(bad)
 		}
-		names[i] = l.Name
-		total += l.Stars
-	}
-	unique("LevelPick", names)
-	if *picked >= 0 && levels[*picked].Locked {
-		panic(fmt.Sprintf("game: LevelPick %q pick %q is locked", o.Title, levels[*picked].Name))
-	}
+		for _, l := range all {
+			if l.Stars < 0 || l.Stars > 3 || l.Locked && l.Stars > 0 {
+				panic(fmt.Sprintf("game: LevelPick %q needs 0 to 3 stars, and none while locked", l.Name))
+			}
+		}
+		unique("LevelPick", names(all, func(l Level) string { return l.Name }))
+		if at >= 0 && all[at].Locked {
+			panic(fmt.Sprintf("game: LevelPick %q pick %q is locked", o.Title, all[at].Name))
+		}
+	})
 	def(&o.Label, "Level %s")
 	def(&o.Locked, "Level %s, locked")
 	def(&o.Total, "%d / %d")
 	if o.Columns == 0 {
 		o.Columns = 4
 	}
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.CardHead(c, "map", o.Title, func() {
-			ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-				stars(c, 1, t.Space(3), t.Warning)
-				kit.Muted(c, fmt.Sprintf(o.Total, total, 3*len(levels))).FontSize(t.Rem(0.72)).Bold().Shrink(0)
+	root := card().Role(ui.RoleGroup).Label(o.Title)
+	return root.Children(func() {
+		kit.CardHead("map", o.Title, func() {
+			ui.Box().BaseStyle(across, s.Gap(4)).Children(func() {
+				stars(always(1), 3)
+				kit.Muted(func() string {
+					total := 0
+					for _, l := range now.Get() {
+						total += l.Stars
+					}
+					return fmt.Sprintf(o.Total, total, 3*len(now.Get()))
+				}).Style(rem(0.72), bold, kept)
 			})
 		})
-		grid := ui.Grid(c).Columns(o.Columns).FillWidth().Gap(t.Space(2)).Padding(t.Space(3))
-		grid.Children(func() {
-			for i, l := range levels {
-				on := *picked == i
-				label := fmt.Sprintf(o.Label, l.Name)
-				if l.Locked {
-					label = fmt.Sprintf(o.Locked, l.Name)
-				}
-				c.Key(l.Name)
-				b := kit.Press(ui.ButtonBase(c).Label(label).AspectRatio(1).Column().Center().Gap(t.Space(1)).Radius(t.Radius * 1.2).
-					Disabled(l.Locked).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(0.6).Mix(t.SurfaceHover, unit(b.Hovered())).
-					Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-				b.Border(1, b.AnimateColor("line", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-				kit.Stagger(c, grid, b, i).Children(func() {
-					if l.Locked {
-						glyph(c, "lock", 18).TextColor(t.TextMuted)
+		ui.Box().BaseStyle(s.Columns(s.Repeat(o.Columns, s.Fr(1))), s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(id string, at func() int, level func() Level) {
+				arrive(levelTile(level, func() bool { return picked.Get() == id })).Label(func() string {
+					if level().Locked {
+						return fmt.Sprintf(o.Locked, level().Name)
+					}
+					return fmt.Sprintf(o.Label, level().Name)
+				}).OnClick(func() {
+					if picked.Peek() == id || ui.Untrack(level).Locked {
 						return
 					}
-					ui.Text(c, l.Name).FontSize(t.Rem(1.05)).Bold().TextColor(t.Text.Mix(t.Accent, unit(on))).MaxWidth(t.Space(16)).SingleLine()
-					stars(c, l.Stars, t.Space(2.5), t.Warning)
-				})
-				if b.Clicked() && !on && !l.Locked {
-					*picked = i
+					picked.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Select)
-					kit.Log("LevelPick", "picked", "index", i)
-				}
-			}
+					kit.Log("LevelPick", "picked", "index", ui.Untrack(at))
+				})
+			})
 		})
 	})
-	return root
+}
+
+// levelTile is a level's name and stars, or a lock.
+func levelTile(level func() Level, on func() bool) ui.Element {
+	locked, lit := func() bool { return level().Locked }, s.Palette.Accent.Alpha(0.12)
+	b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Gap(4)).Style(s.AspectRatio(1), s.Radius(kit.Radius(1.2)), s.BorderWidth(1),
+		s.BorderColor(either(on, s.Palette.Accent, s.Palette.Border)),
+		fill(either(on, lit, s.Palette.SurfaceHover.Alpha(0.6)), either(on, lit, s.Palette.SurfaceHover)))).
+		Disabled(locked).Checked(on)
+	return b.Children(func() {
+		ui.Show(locked, func() { glyph("lock", 18).Style(inked(s.Palette.TextMuted)) }, func() {
+			ui.Text(func() string { return level().Name }).BaseStyle(s.MaxWidth(64)).
+				Style(rem(1.05), bold, s.SingleLine(true), s.TextColor(either(on, s.Palette.Accent, s.Palette.Text)))
+			stars(func() int { return level().Stars }, 2.5)
+		})
+	})
 }

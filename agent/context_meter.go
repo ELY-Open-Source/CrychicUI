@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,40 +13,53 @@ type ContextMeterOptions struct {
 	Label, Tokens, Warning string
 }
 
+var meterBase = s.Of(across, s.Gap(12), s.Padding(8, 12))
+
 // ContextMeter is a ring of context used; warns near full.
-func ContextMeter(c *ui.Context, used, limit int, o ContextMeterOptions) ui.Element {
-	if used < 0 || limit <= 0 || used > limit {
-		panic(fmt.Sprintf("agent: ContextMeter needs 0 ≤ used ≤ limit, got %d of %d", used, limit))
-	}
+func ContextMeter(used func() int, limit int, o ContextMeterOptions) ui.Element {
+	need("ContextMeter", "used", used)
+	now := valid(used, func(n int) bool { return n >= 0 && limit > 0 && n <= limit }, func(n int) string {
+		return fmt.Sprintf("agent: ContextMeter needs 0 ≤ used ≤ limit, got %d of %d", n, limit)
+	})
 	def(&o.Label, "Context window")
 	def(&o.Tokens, "%s of %s tokens")
 	def(&o.Warning, "Older messages will be summarized")
-	t := c.Theme()
-	share := float64(used) / float64(limit)
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-		Radius(t.Radius).Background(t.Background).Border(1, t.Border).Role(ui.RoleGroup).Label(o.Label)
+	share := func() float64 { return float64(now.Get()) / float64(limit) }
+	ink := meterInk(share)
+	root := ui.Row().BaseStyle(meterBase).Style(hugged, bordered, rounded(), s.Background(s.Palette.Background)).Role(ui.RoleGroup).Label(o.Label)
 	return root.Children(func() {
-		side, w := t.Space(12), t.Space(1.25)
-		ring := ui.Box(c).Size(side, side).Shrink(0).Center().Role(ui.RoleProgress).Label(o.Label).Range(0, 1, share)
-		arc := ring.AnimateTo("arc", float32(share), ui.Smooth)
-		ink := ring.AnimateColor("ink", meterInk(c, share), ui.Snappy)
-		ring.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, min(r.W, r.H)/2-w
-			var track, fill ui.Path
-			p.StrokePath(track.Circle(cx, cy, rad), w, t.Border)
-			if arc > 0 {
-				p.Transform(ui.Rotation(-90), cx, cy, func() { p.StrokePath(fill.Circle(cx, cy, rad).Trim(0, arc), w, ink) })
-			}
-		}))
-		ring.Children(func() { kit.Numeric(c, fmt.Sprintf("%.0f%%", share*100)).FontSize(t.Rem(0.75)).Bold() })
-		ui.Column(c).Gap(t.Space(0.5)).Children(func() {
-			ui.Text(c, o.Label).Bold().SingleLine()
-			kit.Numeric(c, fmt.Sprintf(o.Tokens, short(used), short(limit))).FontSize(t.Rem(0.8)).TextColor(t.TextMuted)
-			if share >= 0.8 {
-				warn := kit.Muted(c, o.Warning).FontSize(t.Rem(0.75)).TextColor(meterInk(c, share))
-				kit.Arrive(warn, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-			}
+		contextRing(o.Label, share, ink)
+		ui.Column().BaseStyle(s.Gap(2)).Children(func() {
+			ui.Text(o.Label).Style(bold, oneLine)
+			kit.Numeric(func() string { return fmt.Sprintf(o.Tokens, short(now.Get()), short(limit)) }).Style(rem(0.8), muted)
+			ui.Show(func() bool { return share() >= 0.8 }, func() {
+				kit.Arrive(note(o.Warning, 0.75).Style(s.TextColor(ink)), kit.From{Y: 4, Fade: 1}, 0)
+			})
 		})
+	})
+}
+
+// contextRing is the arc and percent of a share.
+func contextRing(label string, share func() float64, ink func() s.Color) {
+	ring := ui.Box().BaseStyle(centered, s.Size(48)).Style(kept).Role(ui.RoleProgress).Label(label).Range(0, 1, share)
+	arc := ui.AnimateTo(func() float32 { return float32(share()) }, ui.Smooth)
+	col := ui.AnimateColorTo(ink, ui.Snappy)
+	repaint(ring, func() {
+		arc.Get()
+		col.Get()
+	})
+	ring.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		side := min(r.W, r.H)
+		w := side * 5 / 48
+		cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, side/2-w
+		var track, fill ui.Path
+		p.StrokePath(track.Circle(cx, cy, rad), w, s.Palette.Border)
+		if at := arc.Peek(); at > 0 {
+			p.Transform(ui.Rotation(-90).Around(cx, cy), func() { p.StrokePath(fill.Circle(cx, cy, rad).Trim(0, at), w, col.Peek()) })
+		}
+	}))
+	ring.Children(func() {
+		kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", share()*100) }).Style(rem(0.75), bold)
 	})
 }
 

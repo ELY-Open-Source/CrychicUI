@@ -4,11 +4,13 @@ package schedule
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,11 +27,11 @@ func def(s *string, d string) {
 	}
 }
 
-func unit(v bool) float32 {
-	if v {
-		return 1
+// need panics for a nil func, signal or memo.
+func need(v any, component, what string) {
+	if kit.IsNil(v) {
+		panic("schedule: " + component + " requires non-nil " + what)
 	}
-	return 0
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -51,6 +53,38 @@ func validEvents(component string, events []Event) {
 	}
 }
 
+// followEvent checks an event whenever it changes.
+func followEvent(component string, event func() Event) *ui.Memo[Event] {
+	if event == nil {
+		validEvent(component, Event{})
+	}
+	return ui.NewMemo(func() Event {
+		e := event()
+		validEvent(component, e)
+		return e
+	})
+}
+
+// followEvents checks a list of events whenever it changes.
+func followEvents[V ui.ListValue[Event]](component string, events V) func() []Event {
+	need(events, component, "events")
+	read := kit.List[Event](events)
+	return ui.NewMemoFunc(func() []Event {
+		all := read()
+		validEvents(component, all)
+		return all
+	}, nil).Get
+}
+
+func eventID(e Event) string { return e.ID }
+
+// byStart is events sorted by their start.
+func byStart(events []Event) []Event {
+	list := append([]Event(nil), events...)
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Start.Before(list[j].Start) })
+	return list
+}
+
 // eventText is the event's hours on loc's clock.
 func eventText(event Event, loc *time.Location) string {
 	return event.Start.In(loc).Format("15:04") + "–" + event.End.In(loc).Format("15:04")
@@ -62,34 +96,150 @@ func sameDate(a, b time.Time) bool {
 }
 
 // inks are the four calendar colors.
-func inks(t *ui.Theme) []ui.Color { return []ui.Color{t.Accent, t.Success, t.Warning, t.Danger} }
+var inks = [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
 
-// card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return kit.Arrive(kit.Card(c).FillWidth().Role(ui.RoleGroup), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+// always is a value that never changes.
+func always[T any](v T) func() T { return func() T { return v } }
+
+// pick follows on with one of two values.
+func pick[T any](on func() bool, yes, no T) func() T {
+	return func() T {
+		if on() {
+			return yes
+		}
+		return no
+	}
 }
 
-// pill is a choice chip tinted by ink while on.
-func pill(c *ui.Context, label string, on bool, ink ui.Color, content func()) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1), t.Space(2.5)).Radius(999).Shrink(0).Checked(on))
-	b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(ink.Alpha(0.14), unit(on)), ui.Snappy))
-	b.Border(1, b.AnimateColor("line", t.Border.Mix(ink, unit(on)), ui.Snappy))
-	b.TextColor(b.AnimateColor("ink", t.Text.Mix(ink, unit(on)), ui.Snappy))
-	return b.Children(func() { ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(content) })
+// whole reads v as int, -1 if out of range.
+func whole[V ui.FloatValue](v V) func() int {
+	if kit.IsNil(v) {
+		return always(-1)
+	}
+	r := reflect.ValueOf(v)
+	if r.CanInt() {
+		return always(int(r.Int()))
+	}
+	read := r.Float
+	switch x := any(v).(type) {
+	case func() float64:
+		read = x
+	case ui.Reader[float64]:
+		read = x.Get
+	}
+	return func() int {
+		n := math.Floor(read())
+		if !(math.Abs(n) <= 1<<53) {
+			return -1
+		}
+		return int(n)
+	}
 }
 
-// glyph is a small icon in the current text color.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+// words reads any string value; nil is empty.
+func words[V ui.StringValue](v V) func() string {
+	if kit.IsNil(v) {
+		return always("")
+	}
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
+	}
+	return always(reflect.ValueOf(v).String())
 }
 
-// tile is a tinted rounded icon square.
-func tile(c *ui.Context, name string, ink ui.Color) ui.Element {
-	t := c.Theme()
-	return ui.Box(c).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).
-		TextColor(ink).Children(func() { glyph(c, name, 16) })
+// rows keeps a row per key; item follows its value.
+func rows[T any, K comparable](read func() []T, key func(T) K, row func(k K, item func() T)) {
+	all := ui.NewMemoFunc(read, nil)
+	ui.For(func() []K {
+		var keys []K
+		for _, it := range all.Get() {
+			keys = append(keys, key(it))
+		}
+		return keys
+	}, func(k K) K { return k }, func(k K) {
+		var last T
+		row(k, ui.NewMemoFunc(func() T {
+			for _, it := range all.Get() {
+				if key(it) == k {
+					last = it
+					break
+				}
+			}
+			// A row on its way out keeps what it showed.
+			return last
+		}, nil).Get)
+	})
+}
+
+// places makes a row for each place below n.
+func places(n func() int, row func(i int)) {
+	ui.For(func() []int {
+		all := make([]int, n())
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	}, func(i int) int { return i }, row)
+}
+
+// wave arrives a grid's cells, delayed by line while young.
+func wave() func(el ui.Element, line int) ui.Element {
+	c := ui.Current()
+	born := c.Now()
+	return func(el ui.Element, line int) ui.Element {
+		var delay time.Duration
+		if c.Now().Sub(born) < time.Second {
+			delay = time.Duration(min(line, 8)) * 40 * time.Millisecond
+		}
+		return kit.Arrive(el, kit.From{Y: 4, Fade: 1}, delay)
+	}
+}
+
+// follows is the time, read again after each wait.
+func follows(now func() time.Time, wait func(now time.Time) time.Duration) *ui.Memo[time.Time] {
+	c, beat := ui.Current(), ui.NewSignal(0)
+	at := ui.NewMemoFunc(func() time.Time {
+		beat.Get()
+		return now()
+	}, nil)
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	ui.WatchFunc(func() time.Duration { return wait(at.Get()) }, func(d, _ time.Duration) {
+		stop()
+		stop = func() {}
+		if d > 0 {
+			stop = c.After(d, func() { beat.Set(beat.Peek() + 1) })
+		}
+	}, nil)
+	return at
+}
+
+// clock is o, or the window's time if unset.
+func clock(o func() time.Time, wait func(now time.Time) time.Duration) func() time.Time {
+	c := ui.Current()
+	fixed := func() bool { return o != nil && !o().IsZero() }
+	return follows(func() time.Time {
+		if fixed() {
+			return o()
+		}
+		return c.Now()
+	}, func(now time.Time) time.Duration {
+		if fixed() {
+			return 0
+		}
+		return wait(now)
+	}).Get
+}
+
+func nextMinute(now time.Time) time.Duration {
+	return now.Truncate(time.Minute).Add(time.Minute).Sub(now)
+}
+
+func nextDay(now time.Time) time.Duration {
+	return time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()).Sub(now)
 }
 
 // span clips an event to day's local midnight bounds.
@@ -148,57 +298,23 @@ func lanes(events []Event, day time.Time, least float32) [][]Event {
 	return out
 }
 
-// dayColumn lays a day's events by time; block draws each.
-func dayColumn(c *ui.Context, day time.Time, events []Event, now time.Time, hourH float32, block func(e Event, top, height float32)) {
-	t := c.Theme()
-	col := ui.Box(c).Grow(1).Basis(0).MinWidth(0).Height(24*hourH).BorderWidth(0, 0, 0, 1).BorderColor(t.Border)
-	col.Draw(func(p *ui.Painter, r ui.Rect) {
-		for h := 1; h < 24; h++ {
-			y := r.Y + float32(h)*hourH
-			p.Line(r.X, y, r.X+r.W, y, 1, t.Border.Alpha(0.6))
-		}
-	})
-	col.Children(func() {
-		ui.Row(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Children(func() {
-			for i, lane := range lanes(events, day, t.Space(5)/hourH) {
-				c.Key(i)
-				ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
-					for _, e := range lane {
-						from, to, _ := span(e, day)
-						c.Key(e.ID)
-						block(e, hours(from, day)*hourH, max((hours(to, day)-hours(from, day))*hourH, t.Space(5)))
-					}
-				})
-			}
-		})
-		if sameDate(now, day) {
-			c.Key("now")
-			y := hours(now.In(day.Location()), day) * hourH
-			line := ui.Box(c).Absolute().Left(0).Right(0).Top(y - t.Space(0.75)).Height(t.Space(1.5))
-			line.Draw(func(p *ui.Painter, r ui.Rect) {
-				mid := r.Y + r.H/2
-				p.Fill(ui.Rect{X: r.X, Y: mid - 1, W: r.W, H: 2}, t.Danger, 0)
-				p.Fill(ui.Rect{X: r.X - r.H/2, Y: r.Y, W: r.H, H: r.H}, t.Danger, r.H/2)
-			})
-		}
-	})
-}
-
-// eventBox is a tinted block with bar, title, time.
-func eventBox(c *ui.Context, e Event, loc *time.Location, b ui.Element, on bool) ui.Element {
-	t := c.Theme()
-	ink := inks(t)[e.Tint]
-	b.Padding(t.Space(0.75), t.Space(1), t.Space(0.75), t.Space(1.5)).Radius(t.Space(1)).Clip().
-		AlignItems(ui.Stretch).TextColor(ink.Mix(t.Text, 0.35))
-	b.Background(b.AnimateColor("bg", ink.Alpha(0.14).Mix(ink.Alpha(0.26), unit(on || b.Hovered())), ui.Snappy))
-	b.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: t.Space(0.75), H: r.H}, ink, 0) })
-	return b.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			ui.Text(c, e.Title).FontSize(t.Rem(0.7)).Bold().SingleLine().MinWidth(0)
-			ui.Text(c, eventText(e, loc)).FontSize(t.Rem(0.6)).SingleLine().MinWidth(0).Opacity(0.8)
-		})
-	})
+// lanesOf lists the events that touch day.
+func lanesOf(events []Event, day time.Time) []Event {
+	var out []Event
+	for _, lane := range lanes(events, day, 0) {
+		out = append(out, lane...)
+	}
+	return out
 }
 
 // instant keys a time over its whole range.
 func instant(v time.Time) [2]int64 { return [2]int64{v.Unix(), int64(v.Nanosecond())} }
+
+// glyph is a square Lucide icon in the text color.
+func glyph[V ui.StringValue](name V, size float32) ui.Element {
+	look := s.Of(s.Size(size), kept)
+	if read, ok := any(name).(func() string); ok {
+		return ui.Icon(func() *ui.SVG { return icon.Must(read()) }).Style(look)
+	}
+	return ui.Icon(icon.Must(reflect.ValueOf(name).String())).Style(look)
+}

@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,14 +18,20 @@ type TrashOptions struct {
 }
 
 // Trash lists deleted items to restore; cue Success.
-func Trash(c *ui.Context, label string, items []FileItem, restored *int, o TrashOptions) ui.Element {
-	if label == "" || restored == nil || *restored < -1 || *restored >= len(items) {
+func Trash[V ui.ListValue[FileItem]](label string, items V, onRestore func(id string), o TrashOptions) ui.Element {
+	read := kit.List[FileItem](items)
+	if label == "" || read == nil {
 		panic(fmt.Sprintf("files: Trash %q needs a label and a restore index or -1", label))
 	}
-	for _, f := range items {
-		validFile("Trash", f)
+	if onRestore == nil {
+		panic(fmt.Sprintf("files: Trash %q requires non-nil onRestore", label))
 	}
-	unique("Trash", label, items)
+	all := tabled("Trash", label, read, fileID, func(now []FileItem) {
+		for _, f := range now {
+			validFile("Trash", f)
+		}
+		unique("Trash", label, now)
+	})
 	def(&o.Restore, "Restore")
 	def(&o.Empty, "Trash is empty")
 	def(&o.Note, "Items are deleted forever after 30 days")
@@ -33,54 +39,47 @@ func Trash(c *ui.Context, label string, items []FileItem, restored *int, o Trash
 	if o.FormatDate == nil {
 		o.FormatDate = shortDate
 	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		kit.CardHead(c, "trash-2", label, func() {
-			kit.Numeric(c, strconv.Itoa(len(items))).FontSize(t.Rem(0.75)).TextColor(t.TextMuted).ContentTransition(ui.ContentTransition{Numeric: true})
+	root, stagger := card().Role(ui.RoleList).Label(label), kit.Stagger()
+	return root.Children(func() {
+		kit.CardHead("trash-2", label, func() {
+			kit.Numeric(func() string { return strconv.Itoa(len(all.Get().ids)) }).Style(s.FontSize(kit.Rem(0.75)), s.TextColor(s.Palette.TextMuted))
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(1)).Children(func() {
-			if len(items) == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(4)).Transition(kit.Enter).Children(func() {
-					ui.Icon(c, icon.Must("trash-2")).Size(20, 20).TextColor(t.TextMuted)
-					kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-				})
-			}
-			for i, f := range items {
-				c.Key(fileKey(f))
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Transition(rowExit)
-				kit.Stagger(c, root, row, i).Children(func() {
-					ui.Box(c).Opacity(0.6).Children(func() { fileTile(c, f, t.Space(8)) })
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, f.Name).FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						meta := fmt.Sprintf(o.Deleted, o.FormatDate(f.Modified))
-						if f.Path != "" {
-							meta += " · " + f.Path
-						}
-						kit.Muted(c, meta).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(all.Get().ids) == 0 }, func() { nothing("trash-2", o.Empty, s.Padding(16)) })
+			rows(all, func(id string, now *ui.Memo[FileItem]) {
+				row := ui.Box().BaseStyle(across, s.Gap(10), s.Padding(6, 8)).Style(filled, rowExit, s.Radius(kit.Radius(1)))
+				stagger(row).Children(func() {
+					ui.Box().Style(s.Opacity(0.6)).Children(func() { fileTile(now.Get, kit.Space(8)) })
+					ui.Column().Style(grown).Children(func() {
+						text(func() string { return now.Get().Name }, 0.85, filled, single)
+						muted(func() string {
+							meta := fmt.Sprintf(o.Deleted, o.FormatDate(now.Get().Modified))
+							if now.Get().Path != "" {
+								meta += " · " + now.Get().Path
+							}
+							return meta
+						}, 0.75, filled, single)
 					})
-					name := o.Restore + " " + f.Name
-					b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(o.Restore).Padding(t.Space(1), t.Space(2.5)).Radius(t.Radius).Border(1, t.Border))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy)).Children(func() {
-						ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icon.Must("rotate-ccw")).Size(12, 12)
-							ui.Text(c, o.Restore).FontSize(t.Rem(0.8)).Shrink(0)
-						})
-					})
-					if b.Clicked() {
-						*restored = i
-						root.SetChanged()
+					restore(func() string { return o.Restore + " " + now.Get().Name }, o.Restore, "rotate-ccw", func() {
 						sound.Play(sound.Success)
-						kit.Log("Trash", "restored", "index", i)
-					}
+						kit.Log("Trash", "restored", "index", all.Peek().place(id))
+						onRestore(id)
+					})
 				})
-			}
+			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Background(t.Surface).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Icon(c, icon.Must("info")).Size(12, 12).TextColor(t.TextMuted)
-			kit.Muted(c, o.Note).FontSize(t.Rem(0.75))
+		ui.Box().BaseStyle(across, s.Gap(6), s.Padding(8, 12)).Style(filled, above, s.Background(s.Palette.Surface)).Children(func() {
+			mark("info", 12, s.TextColor(s.Palette.TextMuted))
+			muted(o.Note, 0.75)
 		})
 	})
-	return root
+}
+
+// restore is a bordered button that brings an item back.
+func restore(name func() string, words, glyph string, run func()) {
+	b := ui.ButtonBase().Label(name).Tooltip(words).BaseStyle(center, s.Gap(6), s.Padding(4, 10)).Style(plainLook, s.Radius(kit.Radius(1)))
+	kit.Press(b).OnClick(run).Children(func() {
+		mark(glyph, 12)
+		text(words, 0.8, whole)
+	})
 }

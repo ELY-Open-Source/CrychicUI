@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestStreamTextUnspacedScripts(t *testing.T) {
@@ -14,8 +12,7 @@ func TestStreamTextUnspacedScripts(t *testing.T) {
 		"今天天气很好，我们去公园散步，看到了很多鸫在树上唱歌。",
 		"きょうはいい天気ですね。コーヒーを飲みましょう。",
 	} {
-		tt := ui.NewTester(padded(func(c *ui.Context) { StreamText(c, text, false) }), 600, 200)
-		tt.Frame()
+		tt := first(t, func() { StreamText(text, false) }, 600, 200)
 		shown, steps, biggest := 0, 0, 0
 		for range 400 {
 			tt.Advance(16 * time.Millisecond)

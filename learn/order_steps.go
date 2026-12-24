@@ -3,88 +3,115 @@ package learn
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Step is one step to put in its place.
+type Step struct{ ID, Text string }
 
 // OrderStepsOptions word the list; Count takes placed and total.
 type OrderStepsOptions struct{ Title, Count, Done string }
 
+type stepDrag struct {
+	of *int
+	id string
+}
+
+var (
+	stepBase = s.Of(across, s.Gap(10), s.Padding(8, 10))
+	stepLook = s.Of(ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Position: true}), filled,
+		s.Cursor(s.CursorGrab), s.BorderWidth(1))
+)
+
 // OrderSteps drags steps into order; cue Drop.
-func OrderSteps(c *ui.Context, steps *[]string, correct []string, o OrderStepsOptions) ui.Element {
+func OrderSteps[V ui.ListValue[Step]](steps *ui.Signal[[]Step], correct V, o OrderStepsOptions) ui.Element {
 	def(&o.Title, "Put the steps in order")
-	if steps == nil || len(correct) < 2 || len(*steps) != len(correct) {
-		panic(fmt.Sprintf("learn: OrderSteps %q needs at least 2 steps, as many as the answer", o.Title))
+	few := fmt.Sprintf("learn: OrderSteps %q needs at least 2 steps, as many as the answer", o.Title)
+	answer := kit.List[Step](correct)
+	if steps == nil || answer == nil {
+		panic(few)
 	}
-	unique("OrderSteps", correct)
-	if !slices.Equal(slices.Sorted(slices.Values(*steps)), slices.Sorted(slices.Values(correct))) {
-		panic(fmt.Sprintf("learn: OrderSteps %q steps are not the answer's steps", o.Title))
-	}
+	id := func(t Step) string { return t.ID }
+	name := fmt.Sprintf("learn: OrderSteps %q", o.Title)
+	now := listed(name, steps.Get, id, func(all []Step) {
+		right := answer()
+		if len(right) < 2 || len(all) != len(right) {
+			panic(few)
+		}
+		unique("OrderSteps", column(right, func(t Step) string { return t.Text }))
+		kit.Unique(right, id, name)
+		if slices.ContainsFunc(all, func(t Step) bool { return !slices.Contains(right, t) }) {
+			panic(fmt.Sprintf("learn: OrderSteps %q steps are not the answer's steps", o.Title))
+		}
+	})
 	def(&o.Count, "%d of %d in place")
 	def(&o.Done, "In order")
-	t := c.Theme()
-	placed := 0
-	for i, s := range *steps {
-		if s == correct[i] {
-			placed++
+	good := func(i int) bool { return i < len(now.all.Get()) && answer()[i].ID == now.all.Get()[i].ID }
+	placed := func() (n int) {
+		for i := range now.all.Get() {
+			if good(i) {
+				n++
+			}
 		}
+		return n
 	}
-	all := placed == len(correct)
-	root := card(c).Role(ui.RoleList)
-	id := ui.Local(root, "id", func() *int { return new(int) })
-	from, to := -1, -1
-	root.Children(func() {
-		kit.CardHead(c, "list-ordered", o.Title, func() {
-			c.Key(all)
-			if all {
-				kit.Arrive(kit.Chip(c, o.Done, t.Success), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-			} else {
-				kit.Chip(c, fmt.Sprintf(o.Count, placed, len(correct)), t.Accent)
-			}
-		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, s := range *steps {
-				good := s == correct[i]
-				c.Key(strconv.Quote(s))
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(2.5)).Radius(t.Radius).
-					Label(s).Focusable().Cursor(ui.CursorGrab).Drag(stepDrag{list: *id, from: i}).
-					Transition(ui.ElementTransition{Animation: &ui.Snappy, Position: true})
-				_, over := ui.DragOver[stepDrag](row)
-				ink := t.Border
-				if good {
-					ink = t.Success
-				}
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())).Mix(t.Accent.Alpha(0.12), unit(over)), ui.Snappy))
-				row.Border(1, row.AnimateColor("line", ink.Mix(t.Accent, unit(over)), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					glyph(c, "grip-vertical", 16).TextColor(t.TextMuted)
-					badge := ui.Box(c).Size(t.Space(6), t.Space(6)).Shrink(0).Center().Radius(999)
-					badge.Background(badge.AnimateColor("bg", t.SurfaceHover.Mix(t.Success, unit(good)), ui.Snappy))
-					badge.TextColor(badge.AnimateColor("ink", t.TextMuted.Mix(t.AccentText, unit(good)), ui.Snappy))
-					badge.Children(func() { ui.Text(c, fmt.Sprint(i+1)).FontSize(t.Rem(0.72)).Bold().Shrink(0) })
-					ui.Text(c, s).FontSize(t.Rem(0.84)).Grow(1).MinWidth(0).Wrap()
-				})
-				if d, ok := ui.Drop[stepDrag](row); ok && d.list == *id && d.from != i {
-					from, to = d.from, i
-				}
-			}
-		})
-	})
-	if from >= 0 {
-		s := (*steps)[from]
-		*steps = slices.Insert(slices.Delete(slices.Clone(*steps), from, from+1), to, s)
+	of, root := new(int), card().Role(ui.RoleList).Label(o.Title)
+	move := func(id string, to int) {
+		from := now.index(id)
+		if from < 0 || from == to {
+			return
+		}
+		all := now.all.Peek()
+		steps.Set(slices.Insert(slices.Delete(slices.Clone(all), from, from+1), to, all[from]))
 		root.SetChanged()
 		sound.Play(sound.Drop)
 		kit.Log("OrderSteps", "moved", "from", from, "to", to)
 	}
-	return root
+	return root.Children(func() {
+		kit.CardHead("list-ordered", o.Title, func() {
+			tally(func() bool { return placed() == len(now.all.Get()) },
+				func() string { return fmt.Sprintf(o.Count, placed(), len(now.all.Get())) }, o.Done)
+		})
+		ui.Column().BaseStyle(s.Gap(6), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			now.each(func(id string, step func() Step, at func() int) {
+				arrive(stepRow(stepDrag{of, id}, step, at, func() bool { return good(at()) }, move))
+			})
+		})
+	})
 }
 
-type stepDrag struct {
-	list *int
-	from int
+// stepRow is a draggable step with its number.
+func stepRow(self stepDrag, step func() Step, at func() int, good func() bool, move func(id string, to int)) ui.Element {
+	over := ui.NewSignal(false)
+	text := func() string { return step().Text }
+	row := ui.Box().BaseStyle(stepBase).Style(stepLook, s.Radius(kit.Radius(1)),
+		fill(s.Palette.Background, s.Palette.SurfaceHover, over.Get, always(s.Palette.Accent.Alpha(0.12))),
+		s.BorderColor(func() s.Color {
+			switch {
+			case over.Get():
+				return s.Palette.Accent
+			case good():
+				return s.Palette.Success
+			}
+			return s.Palette.Border
+		})).Label(text).Focusable().Drag(self)
+	row.OnDragOver(func(d stepDrag, in bool) { over.Set(in && d.of == self.of) })
+	row.OnDrop(func(d stepDrag, _ ui.Point) {
+		if d.of == self.of {
+			move(d.id, at())
+		}
+	})
+	return row.Children(func() {
+		glyph("grip-vertical", 16).Style(muted)
+		disc(6).Style(eased, s.Background(either(good, s.Palette.Success, s.Palette.SurfaceHover)),
+			s.TextColor(either(good, s.Palette.AccentText, s.Palette.TextMuted))).Children(func() {
+			ui.Text(func() string { return fmt.Sprint(at() + 1) }).Style(rem(0.72), bold, kept)
+		})
+		ui.Text(text).Style(rem(0.84), flexible)
+	})
 }

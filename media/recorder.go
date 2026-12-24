@@ -6,10 +6,16 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	recordBase = s.Of(center, s.Size(44, 44))
+	recordLook = s.Of(pill, s.TextColor(s.Palette.Danger), s.Background(s.Palette.Danger.Alpha(0.12)))
+	recordOn   = s.Of(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover))
 )
 
 // Take is a Recorder's state.
@@ -28,84 +34,113 @@ type RecorderOptions struct {
 }
 
 // Recorder records, pauses and stops with level and time.
-func Recorder(c *ui.Context, label string, state *Take, level float64, o RecorderOptions) ui.Element {
-	if label == "" || state == nil || *state >= takeCount || !(level >= 0 && level <= 1) {
-		panic(fmt.Sprintf("media: Recorder %q needs a label, a known state and a level from 0 to 1", label))
+func Recorder[L ui.FloatValue](label string, state *ui.Signal[Take], level L, o RecorderOptions) ui.Element {
+	bad := fmt.Sprintf("media: Recorder %q needs a label, a known state and a level from 0 to 1", label)
+	if label == "" || state == nil {
+		panic(bad)
 	}
+	needs(func() bool { return state.Get() < takeCount }, bad)
+	loud := checked(number("Recorder", label, "level", level), func(v float64) bool { return v >= 0 && v <= 1 }, bad)
 	def(&o.Record, "Record")
 	def(&o.Pause, "Pause")
 	def(&o.Resume, "Resume")
 	def(&o.Stop, "Stop")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(4)).Radius(t.Radius).Border(1, t.Border).Label(label)
-	now := c.Now()
-	banked := ui.Local(root, "banked", func() time.Duration { return 0 })
-	since := ui.Local(root, "since", func() time.Time { return now })
-	seen := ui.Local(root, "seen", func() Take { return Idle })
-	var dot, meter, main, stop ui.Element
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			dot = ui.Box(c).Size(t.Space(3), t.Space(3)).Radius(999).Background(t.Danger)
-			meter = ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(t.Space(3))
-		})
-		ui.Row(c).Gap(t.Space(2)).Children(func() {
-			main = kit.Press(ui.ButtonBase(c).Size(t.Space(11), t.Space(11)).Center().Radius(999))
-			stop = kit.Press(ui.ButtonBase(c).Label(o.Stop).Tooltip(o.Stop).Size(t.Space(11), t.Space(11)).Center().Radius(999).
-				Border(1, t.Border))
-		})
-	})
+	root := group(ui.Column(), label).BaseStyle(s.Gap(12), s.Padding(16)).Style(wide, s.Radius(kit.Radius(1)), edged)
+	on := func() bool { return state.Get() == Recording }
+	took := stopwatch(state)
 	act := func(to Take, event string) {
-		*state = to
+		state.Set(to)
 		root.SetChanged()
 		sound.Play(sound.Toggle)
 		kit.Log("Recorder", event)
 	}
-	switch {
-	case main.Clicked() && *state == Recording:
-		act(Paused, "paused")
-	case main.Clicked():
-		act(Recording, "recording")
-	case stop.Clicked() && *state != Idle:
-		act(Idle, "stopped")
-	}
-	if *state != *seen {
-		if *seen == Recording {
-			*banked += now.Sub(*since)
+	name := func() string {
+		switch state.Get() {
+		case Recording:
+			return o.Pause
+		case Paused:
+			return o.Resume
 		}
-		if *state == Recording {
-			*since = now
-		}
-		if *state == Idle {
-			kit.Log("Recorder", "length", "seconds", banked.Seconds())
-			*banked = 0
-		}
-		*seen = *state
+		return o.Record
 	}
-	took := *banked
-	on := *state == Recording
-	if on {
-		took += now.Sub(*since)
-		c.After(time.Second - took%time.Second)
-	}
-	glow := float32(0.3)
-	if on {
-		glow = 0.4 + 0.6*float32(math.Abs(math.Sin(math.Pi*float64(dot.Loop("pulse", 1200*time.Millisecond, ui.Linear)))))
-	}
-	dot.Opacity(dot.AnimateTo("glow", glow, ui.Snappy))
-	meter.Children(func() {
-		kit.Numeric(c, clock(took)).FontSize(t.Rem(1.4)).Bold()
-		feedback.LevelMeter(c, label, level*float64(unit(on))).Grow(1)
+	idle := func() bool { return state.Get() == Idle }
+	return root.Children(func() {
+		ui.Box().BaseStyle(line, s.Gap(12)).Style(wide).Children(func() {
+			ui.Box().BaseStyle(s.Size(12, 12)).Style(s.NoShrink(true), pill, s.Background(s.Palette.Danger), ui.LiveOpacity(pulsing(on)))
+			kit.Numeric(func() string { return clock(took.Get()) }).Style(bold, s.FontSize(kit.Rem(1.4)))
+			feedback.LevelMeter(label, func() float64 { return loud.Get() * float64(unit(on())) }).Style(s.Grow(1))
+		})
+		ui.Row().Style(s.Gap(kit.Space(2))).Children(func() {
+			kit.Press(ui.ButtonBase().BaseStyle(recordBase).Label(name).Tooltip(name)).Style(recordLook, s.When(on, recordOn)).OnClick(func() {
+				if state.Peek() == Recording {
+					act(Paused, "paused")
+				} else {
+					act(Recording, "recording")
+				}
+			}).Children(func() {
+				swapping(func() string {
+					if on() {
+						return "pause"
+					}
+					return "circle"
+				})
+			})
+			unless(kit.Press(ui.ButtonBase().BaseStyle(recordBase).Label(o.Stop).Tooltip(o.Stop)).Style(pill, edged), idle).OnClick(func() {
+				if state.Peek() != Idle {
+					act(Idle, "stopped")
+				}
+			}).Children(func() { glyph("square") })
+		})
 	})
-	name, glyph, fg, bg := o.Record, "circle", t.Danger, t.Danger.Alpha(0.12)
-	switch *state {
-	case Recording:
-		name, glyph, fg, bg = o.Pause, "pause", t.Text, t.SurfaceHover
-	case Paused:
-		name = o.Resume
+}
+
+// stopwatch counts the recorded time, a second at a time.
+func stopwatch(state *ui.Signal[Take]) *ui.Signal[time.Duration] {
+	c, took := ui.Current(), ui.NewSignal(time.Duration(0))
+	var banked time.Duration
+	var since time.Time
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	var tick func()
+	tick = func() {
+		took.Set(banked + c.Now().Sub(since))
+		stop = c.After(time.Second-took.Peek()%time.Second, tick)
 	}
-	main.Label(name).Tooltip(name).TextColor(main.AnimateColor("fg", fg, ui.Snappy)).
-		Background(main.AnimateColor("bg", bg, ui.Snappy)).
-		Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{}) })
-	stop.Disabled(*state == Idle).Children(func() { ui.Icon(c, icon.Must("square")).Size(16, 16) })
-	return root
+	ui.Watch(state.Get, func(now, was Take) {
+		stop()
+		stop = func() {}
+		if was == Recording {
+			banked += c.Now().Sub(since)
+		}
+		if now == Recording {
+			since = c.Now()
+			tick()
+			return
+		}
+		if now == Idle {
+			if was != Idle {
+				kit.Log("Recorder", "length", "seconds", banked.Seconds())
+			}
+			banked = 0
+		}
+		took.Set(banked)
+	})
+	return took
+}
+
+// pulsing glows while on, else stays dim.
+func pulsing(on func() bool) *ui.Animated {
+	ph := ui.NewAnimated(0, ui.Animation{})
+	ui.Watch(on, func(on, _ bool) {
+		ph.Jump(0)
+		if on {
+			ph.Play([]ui.Keyframe{{}, {At: 1200 * time.Millisecond, Value: 1, Ease: ui.Linear}}, ui.KeyframeOptions{Repeat: ui.RepeatForever})
+		}
+	})
+	return ui.AnimateTo(func() float32 {
+		if !on() {
+			return 0.3
+		}
+		return 0.4 + 0.6*float32(math.Abs(math.Sin(math.Pi*float64(ph.Get()))))
+	}, ui.Snappy)
 }

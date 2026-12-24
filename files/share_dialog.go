@@ -5,75 +5,78 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SharePerson is one person, their email and access role.
 type SharePerson struct {
-	Name, Email, Role string
+	// ID stays the same for the life of a person.
+	ID, Name, Email, Role string
 }
 
 // ShareDialogOptions word the dialog.
 type ShareDialogOptions struct {
 	Title, Copy, Anyone string
+	// OnCopy runs once the link is on the clipboard.
+	OnCopy func()
 }
 
 // ShareDialog shows people with their roles and a copyable link.
-func ShareDialog(c *ui.Context, label string, people []SharePerson, link string, o ShareDialogOptions) (root, copy ui.Element) {
-	if label == "" || len(people) == 0 || link == "" {
-		panic(fmt.Sprintf("files: ShareDialog %q needs people and a link", label))
+func ShareDialog[V ui.ListValue[SharePerson], L ui.StringValue](label string, people V, link L, o ShareDialogOptions) ui.Element {
+	bad := fmt.Sprintf("files: ShareDialog %q needs people and a link", label)
+	if kit.IsNil(link) {
+		panic(bad)
 	}
-	seen := map[string]bool{}
-	for _, p := range people {
-		if p.Name == "" || p.Role == "" || seen[p.Name+"\x00"+p.Email] {
-			panic(fmt.Sprintf("files: ShareDialog %q people need unique names and roles", label))
+	url := checked(words(link), func(v string) bool { return v != "" }, bad)
+	all := follow("ShareDialog", label, bad, people, func(p SharePerson) string { return p.ID }, func(now []SharePerson) {
+		seen := map[string]bool{}
+		for _, p := range now {
+			if p.Name == "" || p.Role == "" || seen[p.Name+"\x00"+p.Email] {
+				panic(fmt.Sprintf("files: ShareDialog %q people need unique names and roles", label))
+			}
+			seen[p.Name+"\x00"+p.Email] = true
 		}
-		seen[p.Name+"\x00"+p.Email] = true
-	}
+	})
 	def(&o.Title, "People with access")
 	def(&o.Copy, "Copy link")
 	def(&o.Anyone, "Anyone with the link can view")
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Role(ui.RoleDialog).Label(label)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Scale: 0.98, Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "share-2", label, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2), t.Space(3)).Children(func() {
-			kit.Muted(c, o.Title).FontSize(t.Rem(0.7)).Bold().Padding(0, 0, t.Space(1), 0)
-			for i, p := range people {
-				c.Key(fmt.Sprintf("%q %q", p.Name, p.Email))
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1), 0)
-				kit.Stagger(c, root, row, i).Children(func() {
-					display.Avatar(c, p.Name, nil).Size(t.Space(8), t.Space(8)).FontSize(t.Rem(0.7)).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, p.Name).FontSize(t.Rem(0.85)).Bold().FillWidth().SingleLine()
-						if p.Email != "" {
-							kit.Muted(c, p.Email).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-						}
+	root, stagger := card().Role(ui.RoleDialog).Label(label), kit.Stagger()
+	return kit.Arrive(root, kit.From{Y: 8, Scale: 0.98, Fade: 1}, 0).Children(func() {
+		kit.CardHead("share-2", label, nil)
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(8, 12)).Style(filled).Children(func() {
+			muted(o.Title, 0.7, bold).BaseStyle(s.Padding(0, 0, 4, 0))
+			rows(all, func(_ string, now *ui.Memo[SharePerson]) {
+				name := func() string { return now.Get().Name }
+				stagger(ui.Box().BaseStyle(across, s.Gap(10), s.Padding(4, 0)).Style(filled)).Children(func() {
+					display.Avatar(name, nil).Style(s.Size(kit.Space(8)), s.FontSize(kit.Rem(0.7)), whole)
+					ui.Column().Style(grown).Children(func() {
+						text(name, 0.85, bold, filled, single)
+						ui.Show(func() bool { return now.Get().Email != "" }, func() {
+							muted(func() string { return now.Get().Email }, 0.75, filled, single)
+						})
 					})
-					kit.Chip(c, p.Role, t.TextMuted)
+					kit.Chip(func() string { return now.Get().Role }, s.Palette.TextMuted)
 				})
-			}
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(2.5), t.Space(3)).Background(t.Surface).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(t.Space(6), t.Space(6)).Center().Radius(999).Background(t.Success.Alpha(0.14)).TextColor(t.Success).
-					Children(func() { ui.Icon(c, icon.Must("globe")).Size(14, 14) })
-				ui.Text(c, o.Anyone).FontSize(t.Rem(0.8))
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(2.5)).
-				Background(t.Background).Border(1, t.Border).Radius(t.Radius).Children(func() {
-				ui.Icon(c, icon.Must("link")).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
-				ui.Text(c, link).Font("monospace").FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).SingleLine()
-				copy = button.CopyButton(c, o.Copy, link)
+		})
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(10, 12)).Style(filled, above, s.Background(s.Palette.Surface)).Children(func() {
+			ui.Box().BaseStyle(across, s.Gap(8)).Children(func() {
+				ui.Box().BaseStyle(center, s.Size(24, 24)).Style(round, s.Background(s.Palette.Success.Alpha(0.14)), s.TextColor(s.Palette.Success)).
+					Children(func() { mark("globe", 14) })
+				text(o.Anyone, 0.8)
+			})
+			ui.Box().BaseStyle(across, s.Gap(8), s.Padding(4, 4, 4, 10)).Style(filled, edged, s.Background(s.Palette.Background), s.Radius(kit.Radius(1))).Children(func() {
+				mark("link", 14, s.TextColor(s.Palette.TextMuted))
+				text(url, 0.75, mono, grown, single)
+				button.CopyButton(o.Copy, url, button.CopyButtonOptions{OnCopy: func() {
+					kit.Log("ShareDialog", "copied", "people", len(all.Peek().ids))
+					if o.OnCopy != nil {
+						o.OnCopy()
+					}
+				}})
 			})
 		})
 	})
-	if copy.Clicked() {
-		kit.Log("ShareDialog", "copied", "people", len(people))
-	}
-	return root, copy
 }

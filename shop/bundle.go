@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,76 +16,88 @@ type BundleOptions struct {
 	Off                float64
 }
 
+var bundleRow = s.Of(row, s.Gap(10), s.Padding(6, 8))
+
 // Bundle picks items for a bundle price; cue Toggle.
-func Bundle(c *ui.Context, items []Product, selected *[]bool, currency string, o BundleOptions) ui.Element {
-	if len(items) == 0 || selected == nil || len(*selected) != len(items) || currency == "" || !(o.Off >= 0 && o.Off < 1) {
-		panic(fmt.Sprintf("shop: Bundle needs items, one flag each, a currency and Off in [0,1), got %v", o.Off))
-	}
-	for i, p := range items {
-		validProduct("Bundle", p)
-		if slices.IndexFunc(items, func(q Product) bool { return q.Name == p.Name }) != i {
-			panic(fmt.Sprintf("shop: Bundle product %q must be unique", p.Name))
-		}
+func Bundle[V ui.ListValue[Product]](items V, selected *ui.Signal[[]string], currency string, o BundleOptions) ui.Element {
+	text := fmt.Sprintf("shop: Bundle needs items, one flag each, a currency and Off in [0,1), got %v", o.Off)
+	read := kit.List[Product](items)
+	if read == nil || selected == nil || currency == "" || !(o.Off >= 0 && o.Off < 1) {
+		panic(text)
 	}
 	def(&o.Title, "Frequently bought together")
 	def(&o.Total, "Bundle price")
 	def(&o.Save, "Save %s")
-	sum, n := 0.0, 0
-	for i, p := range items {
-		if (*selected)[i] {
-			sum += p.Price
-			n++
+	list := listed(read, productID, "shop: Bundle", func(all []Product) {
+		if len(all) == 0 || !subset(selected.Get(), column(all, productID)) {
+			panic(text)
 		}
-	}
-	off := 0.0
-	if n >= 2 {
-		off = o.Off
-	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Text(c, o.Title).Bold()
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			for i, p := range items {
-				c.Key(p.Name)
-				if i > 0 {
-					ui.Icon(c, icon.Must("plus")).Size(14, 14).TextColor(t.TextMuted)
-				}
-				img := thumb(c, p.Image, t.Space(14))
-				img.Opacity(img.AnimateTo("dim", 0.35+0.65*unit((*selected)[i]), ui.Snappy))
+		for i, p := range all {
+			validProduct("Bundle", p)
+			if repeats(all, i, func(p Product) string { return p.Name }) {
+				panic(fmt.Sprintf("shop: Bundle product %q must be unique", p.Name))
 			}
+		}
+	})
+	sum := func() float64 {
+		var v float64
+		for _, p := range list.all.Get() {
+			if slices.Contains(selected.Get(), p.ID) {
+				v += p.Price
+			}
+		}
+		return v
+	}
+	off := func() float64 {
+		if len(selected.Get()) < 2 {
+			return 0
+		}
+		return o.Off
+	}
+	price := moneyText(currency)
+	root := card(8, s.Gap(12), s.Padding(12)).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Text(o.Title).Style(bold)
+		ui.Row().BaseStyle(row, s.Gap(8)).Children(func() {
+			list.each(func(id string, p func() Product) {
+				ui.Show(func() bool { return list.place(id)() > 0 }, func() { glyph("plus", 14).Style(muted) })
+				thumb(func() *ui.Bitmap { return p().Image }, 14).Style(eased, s.Opacity(func() float32 {
+					return 0.35 + 0.65*unit(slices.Contains(selected.Get(), id))
+				}))
+			})
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5))
-		list.Children(func() {
-			for i, p := range items {
-				c.Key(p.Name)
-				on := (*selected)[i]
-				b := kit.Press(ui.ButtonBase(c).Label(p.Name).Row().FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).
-					Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					checkbox(c, on)
-					ui.Text(c, p.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-					money(c, p.Price, currency).FontSize(t.Rem(0.85)).Shrink(0)
-				})
-				if b.Clicked() {
-					(*selected)[i] = !on
+		ui.Column().BaseStyle(s.Gap(2)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(id string, p func() Product) {
+				on := func() bool { return slices.Contains(selected.Get(), id) }
+				b := kit.Press(ui.ButtonBase().BaseStyle(bundleRow).Label(func() string { return p().Name }).Checked(on).Style(filled, round(), plain))
+				kit.OnClick(b, sound.Toggle, func() {
+					selected.Set(flip(selected.Peek(), id))
 					root.SetChanged()
-					sound.Play(sound.Toggle)
-					kit.Log("Bundle", "toggled", "index", i, "selected", !on)
-				}
-			}
+					kit.Log("Bundle", "toggled", "index", list.at(id), "selected", slices.Contains(selected.Peek(), id))
+				})
+				stagger(b).Children(func() {
+					checkbox(on)
+					ui.Text(func() string { return p().Name }).Style(size(0.85), rest, s.SingleLine(true))
+					money(func() float64 { return p().Price }, currency).Style(size(0.85), kept)
+				})
+			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2.5), 0, 0, 0).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Text(c, o.Total).Bold().Grow(1).MinWidth(0)
-			if off > 0 {
-				kit.Chip(c, fmt.Sprintf(o.Save, moneyText(c, sum*off, currency)), t.Success)
-				money(c, sum, currency).FontSize(t.Rem(0.8)).TextColor(t.TextMuted).Strikethrough().Shrink(0)
-			}
-			money(c, sum*(1-off), currency).Bold().FontSize(t.Rem(1.05)).Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+		ui.Row().BaseStyle(row, s.Gap(8), s.Padding(10, 0, 0, 0)).Style(filled, above).Children(func() {
+			ui.Text(o.Total).Style(bold, rest)
+			ui.Show(func() bool { return off() > 0 }, func() {
+				kit.Chip(func() string { return fmt.Sprintf(o.Save, price(sum()*off())) }, s.Palette.Success)
+				money(sum, currency).Style(size(0.8), struck, kept)
+			})
+			money(func() float64 { return sum() * (1 - off()) }, currency).Style(bold, size(1.05), kept)
 		})
 	})
-	return root
+}
+
+// flip adds or removes an ID in a new list.
+func flip(ids []string, id string) []string {
+	if i := slices.Index(ids, id); i >= 0 {
+		return slices.Delete(slices.Clone(ids), i, i+1)
+	}
+	return append(slices.Clone(ids), id)
 }

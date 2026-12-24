@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,43 +14,44 @@ type Notice struct {
 	ID, Text, Detail, Time, Icon string
 }
 
+var (
+	noticeLook = s.Of(filled, s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background),
+		s.Hover(s.Background(s.Palette.SurfaceHover)))
+	fresh = s.Of(s.Background(s.Palette.Accent.Alpha(0.05)), s.Hover(s.Background(s.Palette.Accent.Alpha(0.05))))
+)
+
 // Notification opens a notification row; cue Tap.
-func Notification(c *ui.Context, notice Notice, opened *bool) ui.Element {
+func Notification(notice Notice, opened *ui.Signal[bool]) ui.Element {
 	if notice.ID == "" || notice.Text == "" || notice.Time == "" || opened == nil {
 		panic(fmt.Sprintf("mail: Notification %q needs text, time, and state", notice.ID))
 	}
-	if notice.Icon == "" {
-		notice.Icon = "bell"
-	}
-	t := c.Theme()
-	root := kit.Press(ui.ButtonBase(c).Label(notice.Text).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(2.5), t.Space(3)).
-		Radius(t.Radius).Border(1, t.Border))
-	root.Background(root.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(root.Hovered())).Mix(t.Accent.Alpha(0.05), unit(!*opened)), ui.Snappy))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Start).Children(func() {
-			tile(c, notice.Icon, t.Accent)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				text := ui.Text(c, notice.Text).FontSize(t.Rem(0.85)).Wrap().FillWidth()
-				if !*opened {
-					text.Bold()
-				}
+	def(&notice.Icon, "bell")
+	unread := func() bool { return !opened.Get() }
+	root := kit.Press(ui.ButtonBase().BaseStyle(s.Padding(10, 12)).
+		Style(noticeLook, s.Radius(kit.Radius(1)), s.When(unread, fresh)).Label(notice.Text))
+	root.OnClick(func() {
+		if !opened.Peek() {
+			opened.Set(true)
+			root.SetChanged()
+		}
+		sound.Play(sound.Tap)
+		kit.Log("Notification", "opened")
+	})
+	kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Align(s.Start), s.Gap(10)).Style(filled).Children(func() {
+			tile(notice.Icon, always(s.Palette.Accent))
+			ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+				text(notice.Text, 0.85, filled, s.When(unread, bold))
 				if notice.Detail != "" {
-					kit.Muted(c, notice.Detail).FontSize(t.Rem(0.75)).Wrap().FillWidth()
+					quiet(notice.Detail, 0.75, filled)
 				}
-				kit.Muted(c, notice.Time).FontSize(t.Rem(0.7))
+				quiet(notice.Time, 0.7)
 			})
-			ui.Box(c).Shrink(0).Padding(t.Space(1), 0, 0, 0).Children(func() {
-				dot := ui.Box(c).Size(t.Space(2), t.Space(2)).Radius(999)
-				dot.Background(dot.AnimateColor("dot", t.Accent.Alpha(unit(!*opened)), ui.Snappy))
+			ui.Box().BaseStyle(s.Padding(4, 0, 0, 0)).Style(kept).Children(func() {
+				ui.Box().BaseStyle(s.Size(8)).Style(pill, eased,
+					s.Background(func() s.Color { return s.Palette.Accent.Alpha(unit(unread())) }))
 			})
 		})
 	})
-	if root.Clicked() {
-		*opened = true
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("Notification", "opened")
-	}
-	return root
 }

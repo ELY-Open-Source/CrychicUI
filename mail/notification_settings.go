@@ -2,75 +2,86 @@ package mail
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // NotificationSetting is one event's channel settings.
 type NotificationSetting struct {
-	Event       string
+	ID, Event   string
 	Email, Push bool
 }
 
 // NotificationSettingsOptions word the card; Toggle joins event and channel.
 type NotificationSettingsOptions struct{ Title, Email, Push, Toggle string }
 
+var channelBase = s.Of(across, s.Justify(s.Center), s.Width(56))
+
 // NotificationSettings toggles channels by event; cue Toggle.
-func NotificationSettings(c *ui.Context, settings *[]NotificationSetting, o NotificationSettingsOptions) ui.Element {
-	if settings == nil || len(*settings) == 0 {
-		panic("mail: NotificationSettings needs settings")
+func NotificationSettings(settings *ui.Signal[[]NotificationSetting], o NotificationSettingsOptions) ui.Element {
+	const want = "mail: NotificationSettings needs settings"
+	if settings == nil {
+		panic(want)
 	}
 	def(&o.Title, "Notifications")
 	def(&o.Email, "Email")
 	def(&o.Push, "Push")
 	def(&o.Toggle, "%s %s")
-	events := make([]string, len(*settings))
-	for i, s := range *settings {
-		events[i] = s.Event
+	id := func(v NotificationSetting) string { return v.ID }
+	list := listed(settings.Get, id, func(all []NotificationSetting) {
+		if len(all) == 0 {
+			panic(want)
+		}
+		unique("NotificationSettings", column(all, func(v NotificationSetting) string { return v.Event }))
+		kit.Unique(all, id, "mail: NotificationSettings")
+	})
+	channels := []struct {
+		name, mark string
+		at         func(*NotificationSetting) *bool
+	}{
+		{o.Email, "mail", func(v *NotificationSetting) *bool { return &v.Email }},
+		{o.Push, "bell", func(v *NotificationSetting) *bool { return &v.Push }},
 	}
-	unique("NotificationSettings", events)
-	t := c.Theme()
-	col := t.Space(14)
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "bell-ring", o.Title, nil)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(t.Space(2), t.Space(3), t.Space(1), t.Space(3)).Children(func() {
-			ui.Box(c).Grow(1)
-			for _, ch := range []struct{ name, mark string }{{o.Email, "mail"}, {o.Push, "bell"}} {
-				ui.Row(c).Width(col).Shrink(0).Gap(t.Space(1)).Justify(ui.Center).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					glyph(c, ch.mark, 12)
-					ui.Text(c, ch.name).FontSize(t.Rem(0.7)).Bold().Shrink(0)
+	root := card()
+	return root.Children(func() {
+		kit.CardHead("bell-ring", o.Title, nil)
+		bar(s.Padding(8, 12, 4, 12)).Style(filled).Children(func() {
+			ui.Box().Style(s.Grow(1))
+			for _, ch := range channels {
+				ui.Box().BaseStyle(channelBase, s.Gap(4)).Style(kept, muted).Children(func() {
+					glyph(ch.mark, 12)
+					text(ch.name, 0.7, bold, kept)
 				})
 			}
 		})
-		list := ui.Column(c).FillWidth().Padding(0, 0, t.Space(1.5), 0)
-		list.Children(func() {
-			for i, setting := range *settings {
-				c.Key(setting.Event)
-				line := ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(t.Space(2), t.Space(3))
-				kit.Stagger(c, list, line, i).Children(func() {
-					ui.Text(c, setting.Event).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
-					channels := []struct {
-						label string
-						value *bool
-					}{{o.Email, &(*settings)[i].Email}, {o.Push, &(*settings)[i].Push}}
-					for j, channel := range channels {
-						c.Key(j)
-						ui.Row(c).Width(col).Shrink(0).Justify(ui.Center).Children(func() {
-							b := toggle(c, fmt.Sprintf(o.Toggle, setting.Event, channel.label), *channel.value)
-							if b.Clicked() {
-								*channel.value = !*channel.value
+		ui.Column().BaseStyle(s.Padding(0, 0, 6, 0)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(id string, setting func() NotificationSetting) {
+				stagger(bar(s.Padding(8, 12)).Style(filled)).Children(func() {
+					text(func() string { return setting().Event }, 0.85, rest)
+					for j, ch := range channels {
+						on := func() bool {
+							v := setting()
+							return *ch.at(&v)
+						}
+						ui.Box().BaseStyle(channelBase).Style(kept).Children(func() {
+							toggle(func() string { return fmt.Sprintf(o.Toggle, setting().Event, ch.name) }, on, func() {
+								i, all := list.index(id), slices.Clone(settings.Peek())
+								value := ch.at(&all[i])
+								*value = !*value
+								settings.Set(all)
 								root.SetChanged()
 								sound.Play(sound.Toggle)
-								kit.Log("NotificationSettings", "toggled", "event", i, "channel", j, "on", *channel.value)
-							}
+								kit.Log("NotificationSettings", "toggled", "event", i, "channel", j, "on", *value)
+							})
 						})
 					}
 				})
-			}
+			})
 		})
 	})
-	return root
 }

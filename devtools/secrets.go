@@ -2,9 +2,11 @@ package devtools
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,84 +20,91 @@ type SecretsOptions struct{ Title, Reveal, Hide, Empty string }
 const mask = "••••••••••••"
 
 // Secrets lists masked secrets; reveal reports a change; cue Toggle.
-func Secrets(c *ui.Context, secrets []Secret, o SecretsOptions) ui.Element {
+func Secrets[V ui.ListValue[Secret]](secrets V, o SecretsOptions) ui.Element {
 	def(&o.Title, "Secrets")
-	names := make([]string, len(secrets))
-	for i, s := range secrets {
-		if s.Value == "" {
-			panic(fmt.Sprintf("devtools: Secrets %q needs a value", s.Name))
+	read, name := listed[Secret](secrets), func(v Secret) string { return v.Name }
+	now := checked(func() []Secret {
+		all := read()
+		for _, v := range all {
+			if v.Value == "" {
+				panic(fmt.Sprintf("devtools: Secrets %q needs a value", v.Name))
+			}
 		}
-		names[i] = s.Name
-	}
-	if len(secrets) > 0 {
-		unique("Secrets", names)
-	}
+		unique("Secrets", column(all, name))
+		return all
+	})
 	def(&o.Reveal, "Reveal %s")
 	def(&o.Hide, "Hide %s")
 	def(&o.Empty, "No secrets")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	shown := ui.Local(root, "shown", func() map[string]bool { return map[string]bool{} })
-	root.Children(func() {
-		kit.CardHead(c, "lock", o.Title, func() { kit.Chip(c, fmt.Sprint(len(secrets)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			if len(secrets) == 0 {
-				empty(c, "lock", o.Empty)
-			}
-			for i, s := range secrets {
-				open := (*shown)[s.Name]
-				c.Key(s.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ink, mark := t.TextMuted, "lock"
-					if open {
-						ink, mark = t.Warning, "lock-open"
-					}
-					c.Key(open)
-					kit.Arrive(tile(c, mark, ink, t.Space(8)), ui.Pose{Scale: 0.8, Fade: 1}, 0)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.75)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, s.Name).Font("monospace").FontSize(t.Rem(0.78)).Bold().Shrink(0).MaxWidth(t.Space(40)).SingleLine()
-							if s.Updated != "" {
-								dot(c)
-								kit.Muted(c, s.Updated).FontSize(t.Rem(0.68)).MinWidth(0).SingleLine()
-							}
-						})
-						value := mask
-						if open {
-							value = s.Value
-						}
-						c.Key(open)
-						v := ui.Text(c, value).Font("monospace").FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
-						kit.Arrive(v, ui.Pose{X: -t.Space(1), Fade: 1}, 0)
-						if !open {
-							v.TextColor(t.TextMuted)
-						}
-					})
-					label := fmt.Sprintf(o.Reveal, s.Name)
-					if open {
-						label = fmt.Sprintf(o.Hide, s.Name)
-					}
-					b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(8), t.Space(8)).Center().Radius(999).Shrink(0).Checked(open))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Warning.Alpha(0.15), unit(open)), ui.Snappy))
-					b.Children(func() {
-						eye := "eye"
-						if open {
-							eye = "eye-off"
-						}
-						glyph(c, eye, 16).TextColor(t.TextMuted)
-					})
-					if b.Clicked() {
-						(*shown)[s.Name] = !open
+	shown := ui.NewSignalFunc(map[string]bool{}, nil)
+	root := card(ui.RoleList)
+	return root.Children(func() {
+		kit.CardHead("lock", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get())) }, s.Palette.Accent)
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(now.Get()) == 0 }, func() { empty("lock", o.Empty) })
+			arrive := kit.Stagger()
+			rows(now.Get, name, func(k string, secret func() Secret) {
+				at, open := place(now.Get, name, k), func() bool { return shown.Get()[k] }
+				arrive(hoverRow(rowBase)).Children(func() {
+					secretWords(k, secret, open)
+					secretEye(k, open, o, func() {
+						next := maps.Clone(shown.Peek())
+						next[k] = !next[k]
+						shown.Set(next)
 						root.SetChanged()
 						sound.Play(sound.Toggle)
-						kit.Log("Secrets", "revealed", "index", i, "shown", !open)
-					}
+						kit.Log("Secrets", "revealed", "index", ui.Untrack(at), "shown", next[k])
+					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// secretWords is a secret's lock, name and masked value.
+func secretWords(name string, secret func() Secret, open func() bool) {
+	popped := kit.From{Scale: 0.8, Fade: 1}
+	ui.Show(open, func() {
+		kit.Arrive(tile("lock-open", always(s.Palette.Warning), 8), popped, 0)
+	}, func() {
+		kit.Arrive(tile("lock", always(s.Palette.TextMuted), 8), popped, 0)
+	})
+	ui.Column().BaseStyle(s.Gap(3)).Style(flexible).Children(func() {
+		ui.Box().BaseStyle(metaBase).Style(filled).Children(func() {
+			ui.Text(name).BaseStyle(s.MaxWidth(160)).Style(mono, rem(0.78), bold, kept, s.SingleLine(true))
+			updated := func() string { return secret().Updated }
+			given(updated, func() {
+				dot()
+				kit.Muted(updated).Style(rem(0.68), thin)
+			})
+		})
+		line := func(e ui.Element) { kit.Arrive(e.Style(mono, rem(0.75), fullLine), kit.From{X: -4, Fade: 1}, 0) }
+		ui.Show(open, func() {
+			line(ui.Text(func() string { return secret().Value }))
+		}, func() {
+			line(kit.Muted(mask))
+		})
+	})
+}
+
+// secretEye shows or hides one secret.
+func secretEye(name string, open func() bool, o SecretsOptions, toggle func()) {
+	b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Size(32)).Style(kept, round, snappy, muted,
+		s.Background(s.Palette.Background), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Warning.Alpha(0.15)))))
+	b.Label(func() string {
+		if open() {
+			return fmt.Sprintf(o.Hide, name)
+		}
+		return fmt.Sprintf(o.Reveal, name)
+	}).Checked(open).OnClick(toggle).Children(func() {
+		glyph(func() string {
+			if open() {
+				return "eye-off"
+			}
+			return "eye"
+		}, 16)
+	})
 }

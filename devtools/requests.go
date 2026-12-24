@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,70 +23,62 @@ type Request struct {
 type RequestsOptions struct{ Title, Empty, Label string }
 
 // Requests lists requests with method, status and time; cue Select.
-func Requests(c *ui.Context, requests []Request, selected *string, o RequestsOptions) ui.Element {
+func Requests[V ui.ListValue[Request]](requests V, selected *ui.Signal[string], o RequestsOptions) ui.Element {
 	if selected == nil {
 		panic("devtools: Requests needs a selection")
 	}
-	ids := make([]string, len(requests))
-	var slowest time.Duration
-	for i, r := range requests {
-		if r.Method == "" || r.Path == "" || r.Status < 100 || r.Status > 599 || r.Time < 0 || r.Size < 0 {
-			panic(fmt.Sprintf("devtools: Requests %q needs a method, path, status 100-599 and non-negative time and size", r.ID))
+	read, id := listed[Request](requests), func(r Request) string { return r.ID }
+	now := checked(func() []Request {
+		all := read()
+		for _, r := range all {
+			if r.Method == "" || r.Path == "" || r.Status < 100 || r.Status > 599 || r.Time < 0 || r.Size < 0 {
+				panic(fmt.Sprintf("devtools: Requests %q needs a method, path, status 100-599 and non-negative time and size", r.ID))
+			}
 		}
-		ids[i] = r.ID
-		slowest = max(slowest, r.Time)
-	}
-	if len(requests) > 0 {
-		unique("Requests", ids)
-	}
+		unique("Requests", column(all, id))
+		return all
+	})
 	def(&o.Title, "Network")
 	def(&o.Empty, "No requests yet")
 	def(&o.Label, "%s %s")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "network", o.Title, func() { kit.Chip(c, fmt.Sprint(len(requests)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			if len(requests) == 0 {
-				empty(c, "network", o.Empty)
-			}
-			for i, r := range requests {
-				on := *selected == r.ID
-				c.Key(r.ID)
-				b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Label, r.Method, r.Path)).FillWidth().
-					Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Checked(on))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent.Alpha(0.08), unit(on)), ui.Snappy))
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						m := methodInk(t, r.Method)
-						ui.Box(c).Width(t.Space(14)).Shrink(0).Center().Padding(t.Space(0.5), 0).Radius(t.Radius * 0.6).
-							Background(m.Alpha(0.12)).TextColor(m).Children(func() {
-							ui.Text(c, r.Method).Font("monospace").FontSize(t.Rem(0.65)).Bold().Shrink(0)
-						})
-						ui.Text(c, r.Path).Font("monospace").FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).SingleLine()
-						ui.Text(c, strconv.Itoa(r.Status)).Font("monospace").FontSize(t.Rem(0.72)).Bold().
-							TextColor(statusInk(t, r.Status)).Shrink(0)
-						typography.Bytes(c, r.Size).FontSize(t.Rem(0.7)).TextColor(t.TextMuted).
-							Width(t.Space(14)).Shrink(0).TextAlign(ui.End)
-						ui.Column(c).Width(t.Space(16)).Shrink(0).Gap(t.Space(0.5)).AlignItems(ui.End).Children(func() {
-							kit.Numeric(c, took(r.Time)).Font("monospace").FontSize(t.Rem(0.7)).Shrink(0)
-							share := float32(0)
-							if slowest > 0 {
-								share = float32(float64(r.Time) / float64(slowest))
-							}
-							meter(c, share, statusInk(t, r.Status)).Height(t.Space(0.75))
-						})
-					})
+	slowest := ui.NewMemo(func() (d time.Duration) {
+		for _, r := range now.Get() {
+			d = max(d, r.Time)
+		}
+		return d
+	})
+	root := card(ui.RoleList)
+	return root.Children(func() {
+		kit.CardHead("network", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get())) }, s.Palette.Accent)
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			ui.Show(func() bool { return len(now.Get()) == 0 }, func() { empty("network", o.Empty) })
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(k string, r func() Request) {
+				label := func() string { return fmt.Sprintf(o.Label, r().Method, r().Path) }
+				b := pickRow(root, "Requests", k, selected, place(now.Get, id, k)).
+					BaseStyle(across, s.Gap(8), s.Padding(6, 8)).Label(label)
+				arrive(b).Children(func() {
+					requestRow(r, label, func() float64 { return part(float64(r().Time), float64(slowest.Get())) })
 				})
-				if b.Clicked() && !on {
-					*selected = r.ID
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("Requests", "selected", "index", i)
-				}
-			}
+			})
 		})
 	})
-	return root
+}
+
+// requestRow is a request's method, path, status, size and time.
+func requestRow(r func() Request, label func() string, share func() float64) {
+	method, status := func() s.Color { return methodInk(r().Method) }, func() s.Color { return statusInk(r().Status) }
+	ui.Box().BaseStyle(centered, s.Width(56), s.Padding(2, 0)).Style(kept, s.Radius(kit.Radius(0.6)), s.TextColor(method),
+		s.Background(func() s.Color { return method().Alpha(0.12) })).Children(func() {
+		ui.Text(func() string { return r().Method }).Style(mono, rem(0.65), bold, kept)
+	})
+	ui.Text(func() string { return r().Path }).Style(mono, rem(0.75), restLine)
+	ui.Text(func() string { return strconv.Itoa(r().Status) }).Style(mono, rem(0.72), bold, kept, s.TextColor(status))
+	typography.Bytes(func() int64 { return r().Size }).Style(rem(0.7), muted, kept, s.Width(kit.Space(14)), s.TextAlign(s.End))
+	ui.Column().BaseStyle(s.Width(64), wordBase, s.Align(s.End)).Style(kept).Children(func() {
+		kit.Numeric(func() string { return took(r().Time) }).Style(mono, rem(0.7), kept)
+		meter(label, share, status, 0.75)
+	})
 }

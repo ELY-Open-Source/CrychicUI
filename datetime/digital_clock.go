@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,42 +19,41 @@ type DigitalClockOptions struct {
 }
 
 // DigitalClock rolls its digits; the colon blinks each second.
-func DigitalClock(c *ui.Context, o DigitalClockOptions) ui.Element {
+func DigitalClock(o DigitalClockOptions) ui.Element {
 	if o.Location == nil {
 		o.Location = time.Local
 	}
-	t := c.Theme()
-	now := c.Now().In(o.Location)
-	c.After(time.Second - time.Duration(now.Nanosecond()))
+	c, where, tick := ui.Current(), regional(), every(time.Second)
+	now := func() time.Time { return tick().In(o.Location) }
 	skeleton := "jm"
 	if o.Seconds {
 		skeleton = "jms"
 	}
-	label := i18n.FormatDate(locale(c), now, i18n.DateOptions{Skeleton: skeleton})
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).FontSize(t.Rem(2)).FontWeight(600).
-		Role(ui.RoleText).Label(label)
-	lit := unit(c.Preferences().ReduceMotion || now.Second()%2 == 0)
-	return root.Children(func() {
-		hour := now.Hour()
-		h12 := twelve(c)
-		if h12 {
-			hour = (hour+11)%12 + 1
-		}
-		kit.Numeric(c, fmt.Sprintf("%02d", hour))
-		colon := ui.Text(c, ":")
-		colon.Opacity(colon.AnimateTo("blink", lit, ui.Smooth))
-		kit.Numeric(c, fmt.Sprintf("%02d", now.Minute()))
-		if o.Seconds {
-			ui.Text(c, ":")
-			kit.Numeric(c, fmt.Sprintf("%02d", now.Second()))
-		}
-		if h12 {
-			am, pm := i18n.DayPeriods(locale(c), i18n.Abbreviated)
-			period := am
-			if now.Hour() >= 12 {
-				period = pm
+	lit := ui.AnimateTo(func() float32 { return unit(c.Preferences().ReduceMotion || now().Second()%2 == 0) }, ui.Smooth)
+	digits := func(value func() int) { kit.Numeric(func() string { return fmt.Sprintf("%02d", value()) }) }
+	return ui.Row().Style(start, s.FontSize(kit.Rem(2)), s.FontWeight(600)).Role(ui.RoleText).
+		Label(func() string { return where().write(now(), skeleton) }).Children(func() {
+		digits(func() int {
+			hour := now().Hour()
+			if where().twelve {
+				hour = (hour+11)%12 + 1
 			}
-			ui.Text(c, period).FontSize(t.Rem(1)).TextColor(t.TextMuted).Margin(0, 0, 0, t.Space(2))
+			return hour
+		})
+		ui.Text(":").Style(ui.LiveOpacity(lit))
+		digits(func() int { return now().Minute() })
+		if o.Seconds {
+			ui.Text(":")
+			digits(func() int { return now().Second() })
 		}
+		ui.Show(func() bool { return where().twelve }, func() {
+			ui.Text(func() string {
+				am, pm := i18n.DayPeriods(where().locale, i18n.Abbreviated)
+				if now().Hour() >= 12 {
+					return pm
+				}
+				return am
+			}).BaseStyle(s.MarginLeft(8)).Style(s.FontSize(kit.Rem(1)), s.TextColor(s.Palette.TextMuted))
+		})
 	})
 }

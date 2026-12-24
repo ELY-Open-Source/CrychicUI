@@ -4,78 +4,90 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // MRROptions word the card; Net takes the signed net new.
 type MRROptions struct{ Title, New, Expansion, Churn, Net string }
 
+// recurring is revenue now, its moves and their net.
+type recurring struct {
+	current, net, peak float64
+	moves              [3]float64
+}
+
 // MRR shows recurring revenue split into new, expansion and churn.
-func MRR(c *ui.Context, current, new, expansion, churn float64, currency string, o MRROptions) ui.Element {
+func MRR[A, B, C, D ui.FloatValue](current A, new B, expansion C, churn D, currency string, o MRROptions) ui.Element {
 	def(&o.Title, "MRR")
-	if current < 0 || new < 0 || expansion < 0 || churn < 0 || !finite(current) || !finite(new) || !finite(expansion) || !finite(churn) || currency == "" {
-		panic(fmt.Sprintf("dashboard: MRR %q needs finite amounts of zero or more and a currency", o.Title))
-	}
-	// Exact sum, rounded once, so cancellation keeps small nets.
-	sum := big.NewFloat(new).SetPrec(2200)
-	sum.Add(sum, big.NewFloat(expansion)).Sub(sum, big.NewFloat(churn))
-	net, _ := sum.Float64()
-	if !finite(net) {
-		panic(fmt.Sprintf("dashboard: MRR %q net overflows", o.Title))
-	}
 	def(&o.New, "New")
 	def(&o.Expansion, "Expansion")
 	def(&o.Churn, "Churn")
 	def(&o.Net, "Net new %s")
-	peak := max(new, expansion, churn)
-	if peak == 0 {
-		peak = 1
-	}
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "repeat", o.Title, func() {
-			sign := ""
-			if net > 0 {
-				sign = "+"
-			}
-			kit.Chip(c, fmt.Sprintf(o.Net, sign+moneyText(c, net, currency)), changeOf(t, net))
+	total, moves := num(current), [3]func() float64{num(new), num(expansion), num(churn)}
+	now := ui.NewMemo(func() recurring {
+		v := recurring{current: total()}
+		bad := v.current < 0 || !finite(v.current) || currency == ""
+		for i, read := range moves {
+			v.moves[i] = read()
+			bad = bad || v.moves[i] < 0 || !finite(v.moves[i])
+			v.peak = max(v.peak, v.moves[i])
+		}
+		if bad {
+			panic(fmt.Sprintf("dashboard: MRR %q needs finite amounts of zero or more and a currency", o.Title))
+		}
+		// Exact sum, rounded once, so cancellation keeps small nets.
+		sum := big.NewFloat(v.moves[0]).SetPrec(2200)
+		sum.Add(sum, big.NewFloat(v.moves[1])).Sub(sum, big.NewFloat(v.moves[2]))
+		if v.net, _ = sum.Float64(); !finite(v.net) {
+			panic(fmt.Sprintf("dashboard: MRR %q net overflows", o.Title))
+		}
+		if v.peak == 0 {
+			v.peak = 1
+		}
+		return v
+	})
+	money := moneyText(currency)
+	return card().Children(func() {
+		kit.CardHead("repeat", o.Title, func() {
+			kit.Chip(func() string {
+				sign, net := "", now.Get().net
+				if net > 0 {
+					sign = "+"
+				}
+				return fmt.Sprintf(o.Net, sign+money(net))
+			}, func() s.Color { return changeOf(now.Get().net) })
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3))
-		list.Children(func() {
-			typography.Money(c, current, currency).Bold().FontSize(t.Rem(1.8)).ContentTransition(ui.ContentTransition{Numeric: true})
-			for i, row := range []struct {
-				name, glyph string
-				value       float64
-				ink         ui.Color
-			}{{o.New, "plus", new, t.Success}, {o.Expansion, "arrow-up-right", expansion, t.Accent}, {o.Churn, "minus", churn, t.Danger}} {
-				c.Key(i)
-				line := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				kit.Stagger(c, list, line, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(t.Space(6), t.Space(6)).Shrink(0).Center().Radius(999).Background(row.ink.Alpha(0.12)).
-							TextColor(row.ink).Children(func() { ui.Icon(c, icon.Must(row.glyph)).Size(12, 12) })
-						ui.Text(c, row.name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-						typography.Money(c, row.value, currency).Bold().FontSize(t.Rem(0.85)).Shrink(0)
+		stack(bodyBase).Children(func() {
+			typography.Money(func() float64 { return now.Get().current }, currency).Style(rem(1.8), bold)
+			arrive := kit.Stagger()
+			for i, row := range [...]struct {
+				name, mark string
+				ink        s.Color
+			}{{o.New, "plus", s.Palette.Success}, {o.Expansion, "arrow-up-right", s.Palette.Accent}, {o.Churn, "minus", s.Palette.Danger}} {
+				arrive(stack(s.Gap(6))).Children(func() {
+					line().Children(func() {
+						ui.Box().BaseStyle(middle, s.Size(24)).Style(kept, pill, s.Background(row.ink.Alpha(0.12)), s.TextColor(row.ink)).
+							Children(func() { glyph(row.mark, 12) })
+						ui.Text(row.name).Style(rem(0.85), restLine)
+						typography.Money(func() float64 { return now.Get().moves[i] }, currency).Style(rem(0.85), bold, kept)
 					})
-					progress(c, row.value/peak, row.ink)
+					progress(always(row.name), func() float64 { return now.Get().moves[i] / now.Get().peak }, ui.NewAnimatedColor(row.ink, ui.Snappy))
 				})
 			}
 		})
 	})
-	return root
 }
 
 // changeOf is green above zero, red below, else muted.
-func changeOf(t *ui.Theme, v float64) ui.Color {
+func changeOf(v float64) s.Color {
 	switch {
 	case v > 0:
-		return t.Success
+		return s.Palette.Success
 	case v < 0:
-		return t.Danger
+		return s.Palette.Danger
 	}
-	return t.TextMuted
+	return s.Palette.TextMuted
 }

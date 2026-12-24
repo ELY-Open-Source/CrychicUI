@@ -1,14 +1,15 @@
-//go:build demos_agent
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/agent"
 	"github.com/ELY-Open-Source/CrychicUI/button"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,320 +38,282 @@ var agentEntries2 = []Entry{
 
 func init() { register(agentEntries2...) }
 
-func demoProposedDiff(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480).Gap(12)
-	decision := ui.Local(root, "decision", func() agent.Decision { return agent.Undecided })
+func demoProposedDiff(log func(string)) {
+	decision := ui.NewSignal(agent.Undecided)
 	diff := "@@ -12,6 +12,7 @@ func Price(p Plan) Money {\n \tbase := p.Seats * p.Rate\n-\tif p.Annual {\n-\t\treturn base * 10\n+\tif p.Annual && p.Seats >= 5 {\n+\t\treturn base * 10 * 0.9\n \t}\n+\t// monthly plans keep list price\n \treturn base * 12"
-	root.Children(func() {
-		_, apply, reject := agent.ProposedDiff(c, "billing/price.go", diff, decision, agent.ProposedDiffOptions{})
-		if apply.Clicked() {
-			log("applied")
-		}
-		if reject.Clicked() {
-			log("rejected")
-		}
-		if *decision != agent.Undecided && button.Outline(c, "Show again").Clicked() {
-			*decision = agent.Undecided
-			log("reset")
-		}
+	agentColumn(480, 12, func() {
+		root := agent.ProposedDiff("billing/price.go", diff, decision, agent.ProposedDiffOptions{})
+		agentDecided(root, decision, "applied", "rejected", "Show again", "reset", log)
 	})
 }
 
-func demoAgentAvatar(c *ui.Context, log func(string)) {
-	ui.Row(c).Width(360).Gap(24).AlignItems(ui.Center).Children(func() {
-		for i, a := range []struct {
+func demoAgentAvatar(log func(string)) {
+	ui.Row().Style(s.Width(360), s.Gap(24), s.Align(s.Center)).Children(func() {
+		for _, a := range []struct {
 			name    string
 			working bool
 		}{{"Planner Bot", true}, {"Researcher", true}, {"Writer", false}} {
-			c.Key(i)
-			ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				agent.AgentAvatar(c, a.name, nil, a.working)
-				ui.Text(c, a.name).FontSize(c.Theme().Rem(0.8))
+			ui.Column().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				agent.AgentAvatar(a.name, nil, a.working)
+				ui.Text(a.name).Style(s.FontSize(kit.Rem(0.8)))
 			})
 		}
 	})
 }
 
-func demoVoiceOrb(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320).Gap(16).AlignItems(ui.Center)
-	level := numberState(root, "level", 0.3)
-	root.Children(func() {
-		agent.VoiceOrb(c, *level, agent.VoiceOrbOptions{})
-		ui.Text(c, "Listening…").FontSize(c.Theme().Rem(0.9))
-		ui.Row(c).Gap(8).Children(func() {
-			if button.Outline(c, "Quieter").Clicked() {
-				*level = max(*level-0.25, 0)
-				log(fmt.Sprintf("level %.2f", *level))
-			}
-			if button.Outline(c, "Louder").Clicked() {
-				*level = min(*level+0.25, 1)
-				log(fmt.Sprintf("level %.2f", *level))
-			}
+func demoVoiceOrb(log func(string)) {
+	level := ui.NewSignal(0.3)
+	step := func(by float64) func() {
+		return func() {
+			level.Set(min(max(level.Peek()+by, 0), 1))
+			log(fmt.Sprintf("level %.2f", level.Peek()))
+		}
+	}
+	ui.Column().Style(s.Width(320), s.Gap(16), s.Align(s.Center)).Children(func() {
+		agent.VoiceOrb(level, agent.VoiceOrbOptions{})
+		ui.Text("Listening…").Style(s.FontSize(kit.Rem(0.9)))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			button.Outline("Quieter", step(-0.25))
+			button.Outline("Louder", step(0.25))
 		})
 	})
 }
 
-func demoMemories(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	facts := ui.Local(root, "facts", func() []agent.Memory {
-		return []agent.Memory{
-			{Fact: "Prefers metric units and 24-hour time", Saved: "Saved 3 days ago"},
-			{Fact: "Works at Lumen as a product designer", Saved: "Saved last week"},
-			{Fact: "Vegetarian; allergic to peanuts", Saved: "Saved in May"},
-			{Fact: "Writes release notes in British English", Saved: "Saved in April"},
-		}
-	})
-	root.Children(func() {
-		if agent.Memories(c, "Memory", facts, agent.MemoriesOptions{}).Changed() {
-			log(fmt.Sprintf("%d left", len(*facts)))
-		}
+func demoMemories(log func(string)) {
+	facts := ui.NewSignalFunc([]agent.Memory{
+		{ID: "units", Fact: "Prefers metric units and 24-hour time", Saved: "Saved 3 days ago"},
+		{ID: "work", Fact: "Works at Lumen as a product designer", Saved: "Saved last week"},
+		{ID: "food", Fact: "Vegetarian; allergic to peanuts", Saved: "Saved in May"},
+		{ID: "english", Fact: "Writes release notes in British English", Saved: "Saved in April"},
+	}, nil)
+	agentColumn(420, 0, func() {
+		agent.Memories("Memory", facts, agent.MemoriesOptions{}).OnChange(func() { log(fmt.Sprintf("%d left", len(facts.Peek()))) })
 	})
 }
 
-func demoAgentStatus(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(12)
-	state := ui.Local(root, "state", func() agent.RunState { return agent.Working })
-	root.Children(func() {
-		ui.Row(c).Gap(8).Wrap().Children(func() {
-			for _, s := range []agent.RunState{agent.Idle, agent.Working, agent.Blocked, agent.Done} {
-				c.Key(s)
-				agent.AgentStatus(c, s, agent.AgentStatusOptions{})
+func demoAgentStatus(log func(string)) {
+	state := ui.NewSignal(agent.Working)
+	agentColumn(360, 12, func() {
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			for _, fixed := range []agent.RunState{agent.Idle, agent.Working, agent.Blocked, agent.Done} {
+				agent.AgentStatus(func() agent.RunState { return fixed }, agent.AgentStatusOptions{})
 			}
 		})
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Deploy agent")
-			agent.AgentStatus(c, *state, agent.AgentStatusOptions{})
+		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Text("Deploy agent")
+			agent.AgentStatus(state.Get, agent.AgentStatusOptions{})
 		})
-		if button.Outline(c, "Next state").Clicked() {
-			*state = (*state + 1) % 4
-			log(fmt.Sprintf("state %d", *state))
-		}
+		button.Outline("Next state", func() {
+			state.Set((state.Peek() + 1) % 4)
+			log(fmt.Sprintf("state %d", state.Peek()))
+		})
 	})
 }
 
-func demoRunTimeline(c *ui.Context, log func(string)) {
+func demoRunTimeline(log func(string)) {
 	steps := []agent.RunStep{
-		{Name: "Plan the answer", Duration: 2 * time.Second, State: agent.StepDone},
-		{Name: "Search the web", Duration: 9 * time.Second, State: agent.StepDone},
-		{Name: "Read 6 pages", Duration: 14 * time.Second, State: agent.StepDone},
-		{Name: "Run the numbers", Duration: 4 * time.Second, State: agent.StepFailed},
-		{Name: "Write the report", Duration: 7 * time.Second, State: agent.StepRunning},
+		{ID: "plan", Name: "Plan the answer", Duration: 2 * time.Second, State: agent.StepDone},
+		{ID: "search", Name: "Search the web", Duration: 9 * time.Second, State: agent.StepDone},
+		{ID: "read", Name: "Read 6 pages", Duration: 14 * time.Second, State: agent.StepDone},
+		{ID: "numbers", Name: "Run the numbers", Duration: 4 * time.Second, State: agent.StepFailed},
+		{ID: "write", Name: "Write the report", Duration: 7 * time.Second, State: agent.StepRunning},
 	}
-	ui.Column(c).Width(480).Children(func() { agent.RunTimeline(c, "Run #1842", steps, agent.RunTimelineOptions{}) })
+	agentColumn(480, 0, func() { agent.RunTimeline("Run #1842", steps, agent.RunTimelineOptions{}) })
 }
 
-func demoAgentBoard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520).Gap(12)
-	agents := ui.Local(root, "agents", func() []agent.BoardAgent {
-		return []agent.BoardAgent{
-			{Name: "Alpha", Task: "Drafting the launch email", Status: agent.Working},
-			{Name: "Beta", Task: "Summarizing 40 tickets", Status: agent.Working},
-			{Name: "Gamma", Task: "Needs a database password", Status: agent.Blocked},
-			{Name: "Delta", Task: "Waiting for a task", Status: agent.Idle},
-			{Name: "Epsilon", Task: "Shipped the changelog", Status: agent.Done},
+func demoAgentBoard(log func(string)) {
+	agents := ui.NewSignalFunc([]agent.BoardAgent{
+		{ID: "alpha", Name: "Alpha", Task: "Drafting the launch email", Status: agent.Working},
+		{ID: "beta", Name: "Beta", Task: "Summarizing 40 tickets", Status: agent.Working},
+		{ID: "gamma", Name: "Gamma", Task: "Needs a database password", Status: agent.Blocked},
+		{ID: "delta", Name: "Delta", Task: "Waiting for a task", Status: agent.Idle},
+		{ID: "epsilon", Name: "Epsilon", Task: "Shipped the changelog", Status: agent.Done},
+	}, nil)
+	move := func(i int, to agent.RunState, line string) func() {
+		return func() {
+			next := slices.Clone(agents.Peek())
+			next[i].Status = to
+			agents.Set(next)
+			log(line)
 		}
-	})
-	root.Children(func() {
-		agent.AgentBoard(c, "Agents", *agents, agent.AgentBoardOptions{})
-		ui.Row(c).Gap(8).Children(func() {
-			if button.Outline(c, "Unblock Gamma").Clicked() {
-				(*agents)[2].Status = agent.Working
-				log("gamma working")
-			}
-			if button.Outline(c, "Finish Alpha").Clicked() {
-				(*agents)[0].Status = agent.Done
-				log("alpha done")
-			}
+	}
+	agentColumn(520, 12, func() {
+		agent.AgentBoard("Agents", agents, agent.AgentBoardOptions{})
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			button.Outline("Unblock Gamma", move(2, agent.Working, "gamma working"))
+			button.Outline("Finish Alpha", move(0, agent.Done, "alpha done"))
 		})
 	})
 }
 
-func demoContextFiles(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	files := ui.Local(root, "files", func() []agent.ContextFile {
-		return []agent.ContextFile{
-			{Name: "brief.pdf", Size: 248_000}, {Name: "price.go", Size: 4_120},
-			{Name: "q3-revenue.csv", Size: 18_400}, {Name: "hero.png", Size: 1_240_000},
-		}
-	})
-	root.Children(func() {
-		if agent.ContextFiles(c, "Attached files", files, agent.ContextFilesOptions{}).Changed() {
-			log(fmt.Sprintf("%d files left", len(*files)))
-		}
+func demoContextFiles(log func(string)) {
+	files := ui.NewSignalFunc([]agent.ContextFile{
+		{ID: "brief", Name: "brief.pdf", Size: 248_000}, {ID: "price", Name: "price.go", Size: 4_120},
+		{ID: "revenue", Name: "q3-revenue.csv", Size: 18_400}, {ID: "hero", Name: "hero.png", Size: 1_240_000},
+	}, nil)
+	agentColumn(440, 0, func() {
+		agent.ContextFiles("Attached files", files, agent.ContextFilesOptions{}).
+			OnChange(func() { log(fmt.Sprintf("%d files left", len(files.Peek()))) })
 	})
 }
 
-func demoSlashCommands(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400).Gap(8)
-	query := textState(root, "query", "/")
-	chosen := textState(root, "chosen", "")
+func demoSlashCommands(log func(string)) {
+	query, picked := ui.NewSignal("/"), ui.NewSignal("")
 	cmds := []agent.Command{
-		{Name: "/deploy", Description: "Ship the branch to production", Icon: "rocket"},
-		{Name: "/review", Description: "Review the open pull request", Icon: "eye"},
-		{Name: "/summarize", Description: "Summarize this conversation", Icon: "list"},
-		{Name: "/translate", Description: "Translate the last answer", Icon: "languages"},
-		{Name: "/image", Description: "Generate an image", Icon: "image"},
+		{ID: "/deploy", Name: "/deploy", Description: "Ship the branch to production", Icon: "rocket"},
+		{ID: "/review", Name: "/review", Description: "Review the open pull request", Icon: "eye"},
+		{ID: "/summarize", Name: "/summarize", Description: "Summarize this conversation", Icon: "list"},
+		{ID: "/translate", Name: "/translate", Description: "Translate the last answer", Icon: "languages"},
+		{ID: "/image", Name: "/image", Description: "Generate an image", Icon: "image"},
 	}
-	root.Children(func() {
-		if ui.TextInput(c, query).Label("Command").FillWidth().Font("monospace").Changed() {
-			log(fmt.Sprintf("query %d runes", utf8.RuneCountInString(*query)))
-		}
-		if agent.SlashCommands(c, "Commands", cmds, *query, chosen, agent.SlashCommandsOptions{}).Changed() {
-			log("selected " + *chosen)
-		}
+	agentColumn(400, 8, func() {
+		ui.TextInput(query).Label("Command").Style(s.Width(s.Fill), s.Font("monospace")).
+			OnChange(func() { log(fmt.Sprintf("query %d runes", utf8.RuneCountInString(query.Peek()))) })
+		agent.SlashCommands("Commands", cmds, query, picked, agent.SlashCommandsOptions{}).
+			OnChange(func() { log("selected " + picked.Peek()) })
 	})
 }
 
-func demoSystemPrompt(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	text := textState(root, "text", "You are Lumen's support agent. Answer in two short paragraphs, cite the help center and never promise refunds.")
-	root.Children(func() {
-		if agent.SystemPrompt(c, "System prompt", text, agent.SystemPromptOptions{}).Changed() {
-			log(fmt.Sprintf("edited %d runes", utf8.RuneCountInString(*text)))
-		}
+func demoSystemPrompt(log func(string)) {
+	text := ui.NewSignal("You are Lumen's support agent. Answer in two short paragraphs, cite the help center and never promise refunds.")
+	agentColumn(460, 0, func() {
+		agent.SystemPrompt("System prompt", text, agent.SystemPromptOptions{}).
+			OnChange(func() { log(fmt.Sprintf("edited %d runes", utf8.RuneCountInString(text.Peek()))) })
 	})
 }
 
-func demoTemperature(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	value := numberState(root, "value", 0.5)
-	root.Children(func() {
-		if agent.Temperature(c, value, agent.TemperatureOptions{}).Changed() {
-			log(fmt.Sprintf("value %.2f", *value))
-		}
+func demoTemperature(log func(string)) {
+	value := ui.NewSignal(0.5)
+	agentColumn(380, 0, func() {
+		agent.Temperature(value, agent.TemperatureOptions{}).OnChange(func() { log(fmt.Sprintf("value %.2f", value.Peek())) })
 	})
 }
 
-func demoEvalScore(c *ui.Context, log func(string)) {
+func demoEvalScore(log func(string)) {
 	checks := []agent.EvalCheck{
-		{Name: "Factual accuracy", Score: 0.94, Pass: 0.85},
-		{Name: "Cites sources", Score: 0.88, Pass: 0.8},
-		{Name: "Tone matches brand", Score: 0.62, Pass: 0.7},
-		{Name: "No unsafe advice", Score: 1, Pass: 0.99},
+		{ID: "facts", Name: "Factual accuracy", Score: 0.94, Pass: 0.85},
+		{ID: "sources", Name: "Cites sources", Score: 0.88, Pass: 0.8},
+		{ID: "tone", Name: "Tone matches brand", Score: 0.62, Pass: 0.7},
+		{ID: "safety", Name: "No unsafe advice", Score: 1, Pass: 0.99},
 	}
-	ui.Column(c).Width(480).Children(func() { agent.EvalScore(c, "Support eval · v14", checks, agent.EvalScoreOptions{}) })
+	agentColumn(480, 0, func() { agent.EvalScore("Support eval · v14", checks, agent.EvalScoreOptions{}) })
 }
 
-func demoRateAnswer(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	rating, reason := intState(root, "rating", 0), intState(root, "reason", -1)
-	sent := boolState(root, "sent", false)
-	reasons := []string{"Inaccurate", "Too long", "Missed the question", "Unsafe"}
-	root.Children(func() {
-		box, send := agent.RateAnswer(c, rating, reasons, reason, sent, agent.RateAnswerOptions{})
-		if send.Clicked() && *sent {
-			log(fmt.Sprintf("rating %d, reason %d", *rating, *reason))
-		} else if box.Changed() {
-			log(fmt.Sprintf("rating %d", *rating))
-		}
-		if *sent && button.Outline(c, "Rate again").Clicked() {
-			*rating, *reason, *sent = 0, -1, false
-			log("reset")
-		}
+func demoRateAnswer(log func(string)) {
+	rating, reason, sent := ui.NewSignal(0), ui.NewSignal(""), ui.NewSignal(false)
+	reasons := []agent.RateReason{{ID: "inaccurate", Text: "Inaccurate"}, {ID: "long", Text: "Too long"},
+		{ID: "missed", Text: "Missed the question"}, {ID: "unsafe", Text: "Unsafe"}}
+	agentColumn(420, 12, func() {
+		agent.RateAnswer(rating, reasons, reason, sent, agent.RateAnswerOptions{}).OnChange(func() {
+			if sent.Peek() {
+				log(fmt.Sprintf("rating %d, reason %s", rating.Peek(), reason.Peek()))
+			} else {
+				log(fmt.Sprintf("rating %d", rating.Peek()))
+			}
+		})
+		ui.Show(sent, func() {
+			button.Outline("Rate again", func() {
+				rating.Set(0)
+				reason.Set("")
+				sent.Set(false)
+				log("reset")
+			})
+		})
 	})
 }
 
-func demoStreamCode(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480).Gap(12)
-	restart := intState(root, "restart", 0)
+func demoStreamCode(log func(string)) {
+	restart := ui.NewSignal(0)
 	code := "func Price(p Plan) Money {\n\tbase := p.Seats * p.Rate\n\tif p.Annual {\n\t\treturn base * 10\n\t}\n\treturn base * 12\n}\n"
-	root.Children(func() {
-		ui.Column(c).FillWidth().Key(*restart).Children(func() {
-			if _, cp := agent.StreamCode(c, "Go", code, false, agent.StreamCodeOptions{}); cp.Clicked() {
-				log("copied 7 lines")
-			}
+	agentColumn(480, 12, func() {
+		ui.DynamicOn(restart.Get, func(int) {
+			agent.StreamCode("Go", code, false, agent.StreamCodeOptions{OnCopy: func() { log("copied 7 lines") }})
 		})
-		if button.Outline(c, "Restart").Clicked() {
-			*restart++
+		button.Outline("Restart", func() {
+			restart.Set(restart.Peek() + 1)
 			log("restarted")
-		}
-	})
-}
-
-func demoSearchSteps(c *ui.Context, log func(string)) {
-	steps := []agent.SearchStep{
-		{Label: "Searching", Count: 24, State: agent.StepDone},
-		{Label: "Reading", Count: 3, Detail: "of 8", State: agent.StepRunning},
-		{Label: "Writing", State: agent.StepPending},
-	}
-	ui.Column(c).Width(520).Children(func() { agent.SearchSteps(c, "Research", steps) })
-}
-
-func demoImageGenerating(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400).Gap(12)
-	progress := numberState(root, "progress", 0.4)
-	root.Children(func() {
-		agent.ImageGenerating(c, "A lighthouse at dusk, film grain, 35mm", *progress)
-		if button.Outline(c, "10% more").Clicked() {
-			*progress = min(*progress+0.1, 1)
-			log(fmt.Sprintf("%.0f%%", *progress*100))
-		}
-	})
-}
-
-func demoAgentHandoff(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	at := timeState(root, "at", c)
-	root.Children(func() {
-		agent.AgentHandoff(c, "Researcher", "Writer", "Gathered 8 sources on EU pricing; draft the comparison table next.", *at)
-	})
-}
-
-func demoStopButton(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380).Gap(12)
-	running := boolState(root, "running", true)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			label := "Writing the report…"
-			if !*running {
-				label = "Stopped"
-			}
-			ui.Text(c, label).Grow(1)
-			if agent.StopButton(c, *running, agent.StopButtonOptions{}).Changed() {
-				*running = false
-				log("stopped")
-			}
 		})
-		if !*running && button.Outline(c, "Run again").Clicked() {
-			*running = true
-			log("running")
-		}
 	})
 }
 
-func demoPromptHistory(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	at := intState(root, "at", 0)
-	entries := []string{
-		"Summarize the Q3 revenue sheet",
-		"Draft a reply to Kai about the deck",
-		"Translate the release note to Japanese",
-		"List risks for the May launch",
-		"Plan a three-day trip to Kyoto",
+func demoSearchSteps(log func(string)) {
+	steps := []agent.SearchStep{
+		{ID: "search", Label: "Searching", Count: 24, State: agent.StepDone},
+		{ID: "read", Label: "Reading", Count: 3, Detail: "of 8", State: agent.StepRunning},
+		{ID: "write", Label: "Writing", State: agent.StepPending},
 	}
-	root.Children(func() {
-		if agent.PromptHistory(c, entries, at, agent.PromptHistoryOptions{}).Changed() {
-			log(fmt.Sprintf("at %d", *at+1))
-		}
+	agentColumn(520, 0, func() { agent.SearchSteps("Research", steps) })
+}
+
+func demoImageGenerating(log func(string)) {
+	progress := ui.NewSignal(0.4)
+	agentColumn(400, 12, func() {
+		agent.ImageGenerating("A lighthouse at dusk, film grain, 35mm", progress)
+		button.Outline("10% more", func() {
+			progress.Set(min(progress.Peek()+0.1, 1))
+			log(fmt.Sprintf("%.0f%%", progress.Peek()*100))
+		})
 	})
 }
 
-func demoAgentWelcome(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	chosen := intState(root, "chosen", -1)
+func demoAgentHandoff(log func(string)) {
+	agentColumn(460, 0, func() {
+		agent.AgentHandoff("Researcher", "Writer", "Gathered 8 sources on EU pricing; draft the comparison table next.", ui.Current().Now())
+	})
+}
+
+func demoStopButton(log func(string)) {
+	running := ui.NewSignal(true)
+	agentColumn(380, 12, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string {
+				if running.Get() {
+					return "Writing the report…"
+				}
+				return "Stopped"
+			}).Style(s.Grow(1))
+			agent.StopButton(running, func() {
+				running.Set(false)
+				log("stopped")
+			}, agent.StopButtonOptions{})
+		})
+		ui.Show(func() bool { return !running.Get() }, func() {
+			button.Outline("Run again", func() {
+				running.Set(true)
+				log("running")
+			})
+		})
+	})
+}
+
+func demoPromptHistory(log func(string)) {
+	entries := []agent.PastPrompt{
+		{ID: "1", Text: "Summarize the Q3 revenue sheet"},
+		{ID: "2", Text: "Draft a reply to Kai about the deck"},
+		{ID: "3", Text: "Translate the release note to Japanese"},
+		{ID: "4", Text: "List risks for the May launch"},
+		{ID: "5", Text: "Plan a three-day trip to Kyoto"},
+	}
+	at := ui.NewSignal("1")
+	agentColumn(420, 0, func() {
+		agent.PromptHistory(entries, at, agent.PromptHistoryOptions{}).OnChange(func() { log("at " + at.Peek()) })
+	})
+}
+
+func demoAgentWelcome(log func(string)) {
+	picked := ui.NewSignal("")
 	prompts := []agent.Suggestion{
-		{Text: "Draft the deck", Icon: "presentation"},
-		{Text: "Plan a trip", Icon: "map"},
-		{Text: "Explain a chart", Icon: "chart-line"},
+		{ID: "Draft the deck", Text: "Draft the deck", Icon: "presentation"},
+		{ID: "Plan a trip", Text: "Plan a trip", Icon: "map"},
+		{ID: "Explain a chart", Text: "Explain a chart", Icon: "chart-line"},
 	}
 	caps := []agent.Capability{
-		{Icon: "search", Title: "Research", Text: "Reads and cites the web"},
-		{Icon: "code", Title: "Code", Text: "Writes and runs Go"},
-		{Icon: "image", Title: "Images", Text: "Draws from a prompt"},
+		{ID: "research", Icon: "search", Title: "Research", Text: "Reads and cites the web"},
+		{ID: "code", Icon: "code", Title: "Code", Text: "Writes and runs Go"},
+		{ID: "images", Icon: "image", Title: "Images", Text: "Draws from a prompt"},
 	}
-	root.Children(func() {
-		if agent.AgentWelcome(c, "Good morning, Ana", prompts, caps, chosen, agent.AgentWelcomeOptions{Subtitle: "What should we work on today?"}).Changed() {
-			log("picked " + prompts[*chosen].Text)
-		}
+	agentColumn(520, 0, func() {
+		agent.AgentWelcome("Good morning, Ana", prompts, caps, picked, agent.AgentWelcomeOptions{Subtitle: "What should we work on today?"}).
+			OnChange(func() { log("picked " + picked.Peek()) })
 	})
 }

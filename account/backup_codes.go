@@ -1,69 +1,78 @@
 package account
 
 import (
-	"crypto/sha256"
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// BackupCode is one recovery code; codes may repeat, IDs not.
+type BackupCode struct{ ID, Code string }
 
 // BackupCodesOptions word the card; Copied takes the code number.
 type BackupCodesOptions struct{ Title, Subtitle, Copied string }
 
 // BackupCodes copies recovery codes; cue Pop.
-func BackupCodes(c *ui.Context, codes []string, copied *int, o BackupCodesOptions) ui.Element {
-	if len(codes) == 0 || copied == nil || *copied < -1 || *copied >= len(codes) {
-		panic("account: BackupCodes needs codes and state")
+func BackupCodes[V ui.ListValue[BackupCode]](codes V, copied *ui.Signal[string], o BackupCodesOptions) ui.Element {
+	const bad = "account: BackupCodes needs codes and state"
+	read := kit.List[BackupCode](codes)
+	if read == nil || copied == nil {
+		panic(bad)
 	}
+	id := func(it BackupCode) string { return it.ID }
+	all := listed("BackupCodes", read, id, func(list []BackupCode) {
+		if len(list) == 0 || copied.Get() != "" && !slices.Contains(column(list, id), copied.Get()) {
+			panic(bad)
+		}
+		for _, it := range list {
+			if it.Code == "" {
+				panic("account: BackupCodes code must not be empty")
+			}
+		}
+	})
 	def(&o.Title, "Backup codes")
 	def(&o.Subtitle, "Each code works once. Keep them somewhere safe.")
 	def(&o.Copied, "Code %02d copied")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		head(c, "key-square", o.Title, o.Subtitle)
-		grid := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2))
-		seen := map[[sha256.Size]byte]int{}
-		grid.Children(func() {
-			for i, code := range codes {
-				if code == "" {
-					panic("account: BackupCodes code must not be empty")
-				}
-				digest := sha256.Sum256([]byte(code))
-				occurrence := seen[digest]
-				seen[digest] = occurrence + 1
-				c.Key(fmt.Sprintf("%x.%d", digest, occurrence))
-				on := *copied == i
-				b := kit.Press(ui.ButtonBase(c).Label(code).Padding(t.Space(2), t.Space(2.5)).Radius(t.Radius).MinWidth(0).Checked(on))
-				b.Background(b.AnimateColor("bg", t.Surface.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Success.Alpha(0.12), unit(on)), ui.Snappy))
-				b.Border(1, b.AnimateColor("line", t.Border.Mix(t.Success, unit(on)), ui.Snappy))
-				kit.Stagger(c, grid, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						kit.Muted(c, fmt.Sprintf("%02d", i+1)).FontSize(t.Rem(0.7)).Shrink(0)
-						ui.Text(c, code).Font("monospace").FontSize(t.Rem(0.85)).Bold().Grow(1).MinWidth(0).SingleLine()
-						c.Key(on)
+	c := ui.Current()
+	root := card(formBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		head("key-square", o.Title, o.Subtitle)
+		ui.Box().BaseStyle(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			all.each(func(id string, item func() BackupCode) {
+				on := func() bool { return copied.Get() == id }
+				code := func() string { return item().Code }
+				b := kit.Press(ui.ButtonBase().BaseStyle(row, s.Gap(8), s.Padding(8, 10)).Label(code).Checked(on).Style(s.MinWidth(0),
+					rounded(1), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+					s.Checked(s.Background(s.Palette.Success.Alpha(0.12)), s.BorderColor(s.Palette.Success))))
+				kit.OnClick(stagger(b), sound.Pop, func() {
+					c.WriteClipboard(ui.Untrack(code))
+					if copied.Peek() != id {
+						copied.Set(id)
+						root.SetChanged()
+					}
+					kit.Log("BackupCodes", "copied", "index", all.index(id))
+				}).Children(func() {
+					kit.Muted(func() string { return fmt.Sprintf("%02d", all.at(id)+1) }).Style(size(0.7), kept)
+					ui.Text(code).Style(mono, size(0.85), bold, s.Grow(1), single)
+					ui.DynamicOn(on, func(on bool) {
 						if on {
-							kit.Arrive(glyph(c, "check", 14).TextColor(t.Success), ui.Pose{Scale: 0.4, Fade: 1}, 0)
+							kit.Arrive(glyph("check", 14).Style(s.TextColor(s.Palette.Success)), kit.From{Scale: 0.4, Fade: 1}, 0)
 						} else {
-							glyph(c, "copy", 14).TextColor(t.TextMuted)
+							glyph("copy", 14).Style(muted)
 						}
 					})
 				})
-				if b.Clicked() {
-					c.WriteClipboard(code)
-					*copied = i
-					root.SetChanged()
-					sound.Play(sound.Pop)
-					kit.Log("BackupCodes", "copied", "index", i)
-				}
-			}
+			})
 		})
-		if *copied >= 0 {
-			c.Key("copied")
-			kit.Arrive(kit.Muted(c, fmt.Sprintf(o.Copied, *copied+1)).FontSize(t.Rem(0.75)), ui.Pose{Fade: 1}, 0)
-		}
+		ui.Show(func() bool { return copied.Get() != "" }, func() {
+			text := func() string { return fmt.Sprintf(o.Copied, all.at(copied.Get())+1) }
+			kit.Arrive(kit.Muted(text).Style(size(0.75)), kit.From{Fade: 1}, 0)
+		})
 	})
-	return root
 }

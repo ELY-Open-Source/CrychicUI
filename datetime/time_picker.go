@@ -2,11 +2,13 @@ package datetime
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,7 +21,7 @@ type TimePickerOptions struct {
 }
 
 // TimePicker turns hour and minute wheels in the region's cycle.
-func TimePicker(c *ui.Context, label string, at *time.Time, o TimePickerOptions) ui.Element {
+func TimePicker(label string, at *ui.Signal[time.Time], o TimePickerOptions) ui.Element {
 	if o.Step == 0 {
 		o.Step = 5
 	}
@@ -29,41 +31,46 @@ func TimePicker(c *ui.Context, label string, at *time.Time, o TimePickerOptions)
 	def(&o.Hours, "Hours")
 	def(&o.Minutes, "Minutes")
 	def(&o.Period, "AM or PM")
-	t := c.Theme()
-	h12 := twelve(c)
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1))
+	var mins []string
+	for m := 0; m < 60; m += o.Step {
+		mins = append(mins, fmt.Sprintf("%02d", m))
+	}
+	where, root := regional(), ui.Column().BaseStyle(s.Gap(4)).Style(start)
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		hour, minute, period := at.Hour(), at.Minute()/o.Step, at.Hour()/12
-		var hours []string
-		if h12 {
-			hour %= 12
-			for h := range 12 {
-				hours = append(hours, fmt.Sprint((h+11)%12+1))
-			}
-		} else {
-			for h := range 24 {
-				hours = append(hours, fmt.Sprintf("%02d", h))
-			}
-		}
-		var mins []string
-		for m := 0; m < 60; m += o.Step {
-			mins = append(mins, fmt.Sprintf("%02d", m))
-		}
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			moved := choice.Wheel(c, o.Hours, hours, &hour).Changed()
-			ui.Text(c, ":").Bold()
-			moved = choice.Wheel(c, o.Minutes, mins, &minute).Changed() || moved
-			if h12 {
-				am, pm := i18n.DayPeriods(locale(c), i18n.Abbreviated)
-				moved = choice.Wheel(c, o.Period, []string{am, pm}, &period).Changed() || moved
-				hour += 12 * period
-			}
-			if moved {
-				*at = time.Date(at.Year(), at.Month(), at.Day(), hour, minute*o.Step, 0, 0, at.Location())
-				root.SetChanged()
-				kit.Log("TimePicker", "changed")
-			}
+		ui.Text(label).Style(s.FontWeight(500))
+		ui.Row().BaseStyle(line, s.Gap(8)).Children(func() {
+			ui.DynamicOn(where, func(r region) {
+				var hours []string
+				for h := range 24 {
+					if !r.twelve {
+						hours = append(hours, fmt.Sprintf("%02d", h))
+					} else if h < 12 {
+						hours = append(hours, fmt.Sprint((h+11)%12+1))
+					}
+				}
+				am, pm := i18n.DayPeriods(r.locale, i18n.Abbreviated)
+				halves := []string{am, pm}
+				hour, syncHour := mirror(func() string { return hours[at.Get().Hour()%len(hours)] })
+				minute, syncMinute := mirror(func() string { return mins[at.Get().Minute()/o.Step] })
+				period, syncPeriod := mirror(func() string { return halves[at.Get().Hour()/12] })
+				edit := func() {
+					h, was := slices.Index(hours, hour.Peek()), at.Peek()
+					if r.twelve {
+						h += 12 * slices.Index(halves, period.Peek())
+					}
+					set(root, at, time.Date(was.Year(), was.Month(), was.Day(), h, slices.Index(mins, minute.Peek())*o.Step, 0, 0, was.Location()))
+					syncHour()
+					syncMinute()
+					syncPeriod()
+					kit.Log("TimePicker", "changed")
+				}
+				choice.Wheel(o.Hours, hours, hour).OnChange(edit)
+				ui.Text(":").Style(bold)
+				choice.Wheel(o.Minutes, mins, minute).OnChange(edit)
+				if r.twelve {
+					choice.Wheel(o.Period, halves, period).OnChange(edit)
+				}
+			})
 		})
 	})
 }

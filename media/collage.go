@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,28 +17,22 @@ type CollageOptions struct {
 }
 
 // Collage sets one large image beside the rest.
-func Collage(c *ui.Context, label string, images []*ui.Bitmap, o CollageOptions) ui.Element {
-	pictures("Collage", label, images)
-	t := c.Theme()
-	size("Collage", label, &o.Gap, t.Space(2))
-	size("Collage", label, &o.Height, t.Space(64))
-	root := ui.Row(c).FillWidth().Height(o.Height).Gap(o.Gap).Label(label)
-	tile := func(i int) ui.Element {
-		e := ui.Box(c).Radius(t.Radius).Clip().Background(t.Surface).Children(func() { ui.Image(c, images[i]).Fill().Fit(ui.Cover) })
-		return kit.Arrive(e, ui.Pose{Fade: 1, Scale: 0.96}, time.Duration(i)*50*time.Millisecond)
+func Collage[V ui.ListValue[Photo]](label string, images V, o CollageOptions) ui.Element {
+	all := pictures("Collage", label, images)
+	gap, height := size("Collage", label, o.Gap, 2), size("Collage", label, o.Height, 64)
+	tile := func(p Photo) ui.Element {
+		i := place(ui.Untrack(all), photoID, p.ID)
+		e := ui.Box().Style(s.Radius(kit.Radius(1)), clip, sunk).Children(func() { shot(p.Image) })
+		return kit.Arrive(e, kit.From{Fade: 1, Scale: 0.96}, time.Duration(i)*50*time.Millisecond)
 	}
-	return root.Children(func() {
-		c.Key(0)
-		tile(0).Grow(2).Basis(0).Height(o.Height)
-		if len(images) == 1 {
-			return
-		}
-		c.Key("rest")
-		ui.Column(c).Grow(1).Basis(0).Height(o.Height).Gap(o.Gap).Children(func() {
-			for i := 1; i < len(images); i++ {
-				c.Key(i)
-				tile(i).FillWidth().Grow(1).Basis(0)
-			}
+	first := func() []Photo { return all()[:min(1, len(all()))] }
+	rest := func() []Photo { return all()[min(1, len(all())):] }
+	return group(ui.Row(), label).Style(wide, s.Height(height), s.Gap(gap), s.Align(s.Stretch)).Children(func() {
+		ui.For(first, photoID, func(p Photo) { tile(p).Style(s.Grow(2), s.Basis(0), s.MinWidth(0)) })
+		ui.Show(func() bool { return len(rest()) > 0 }, func() {
+			ui.Column().Style(share, s.Gap(gap)).Children(func() {
+				ui.For(rest, photoID, func(p Photo) { tile(p).Style(wide, s.Grow(1), s.Basis(0), s.MinHeight(0)) })
+			})
 		})
 	})
 }

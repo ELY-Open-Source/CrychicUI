@@ -2,16 +2,16 @@ package marketing
 
 import (
 	"fmt"
-	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Member is one person; nil Photo shows initials.
 type Member struct {
-	Name, Role string
-	Photo      *ui.Bitmap
+	ID, Name, Role string
+	Photo          *ui.Bitmap
 }
 
 // TeamOptions word the grid; zero Columns is three.
@@ -21,41 +21,32 @@ type TeamOptions struct {
 }
 
 // Team lays people out in a grid of lifting cards.
-func Team(c *ui.Context, members []Member, o TeamOptions) ui.Element {
+func Team(members []Member, o TeamOptions) ui.Element {
 	if o.Columns == 0 {
 		o.Columns = 3
 	}
 	if len(members) == 0 || o.Columns < 1 || o.Columns > 4 {
 		panic(fmt.Sprintf("marketing: Team %q needs members and 1 to 4 columns", o.Title))
 	}
-	names := make([]string, len(members))
-	for i, m := range members {
-		names[i] = m.Name
-	}
-	unique("Team", names)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		heading(c, o.Title, o.Text)
-		grid := ui.Grid(c).Columns(o.Columns).FillWidth().Gap(t.Space(3))
-		grid.Children(func() {
-			for i, m := range members {
-				c.Key(strconv.Quote(m.Name))
-				cell := ui.Column(c).MinWidth(0)
-				kit.Stagger(c, grid, cell, i).Children(func() {
-					face := ui.Column(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(4), t.Space(2)).
-						Radius(t.Radius * 1.5)
-					face.Border(1, face.AnimateColor("edge", t.Border.Mix(t.Accent, 0.5*unit(face.Hovered())), ui.Snappy))
+	distinct("Team", o.Title, members, func(m Member) string { return m.Name }, func(m Member) string { return m.ID })
+	edge := mixed(s.Palette.Border, s.Palette.Accent, 0.5)
+	return section(16).Children(func() {
+		heading(always(o.Title), o.Text)
+		ui.Box().BaseStyle(s.Columns(s.Repeat(o.Columns, s.Fr(1))), s.Gap(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			for _, m := range members {
+				arrive(ui.Column().Style(s.MinWidth(0))).Children(func() {
+					face := ui.Column().BaseStyle(s.Gap(6), s.Align(s.Center), s.Padding(16, 8)).
+						Style(filled, edged, s.Radius(kit.Radius(1.5)), s.Dynamic(func() s.Attr { return s.Hover(s.BorderColor(edge())) }))
 					kit.Lift(face).Children(func() {
-						avatar(c, m.Name, m.Photo, 16)
-						ui.Text(c, m.Name).FontSize(t.Rem(0.84)).Bold().FillWidth().MinWidth(0).TextAlign(ui.Center).Wrap()
+						avatar(always(m.Name), always(m.Photo), 16)
+						say(m.Name, 0.84, bold, midText)
 						if m.Role != "" {
-							kit.Muted(c, m.Role).FontSize(t.Rem(0.72)).FillWidth().MinWidth(0).TextAlign(ui.Center).Wrap()
+							mute(m.Role, 0.72, midText)
 						}
 					})
 				})
 			}
 		})
 	})
-	return root
 }

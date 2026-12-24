@@ -1,7 +1,11 @@
 package navigation
 
 import (
+	"reflect"
+
 	"github.com/ELY-Open-Source/CrychicUI/button"
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -9,23 +13,31 @@ import (
 type TopBarOptions struct {
 	// Back names the back button.
 	Back string
+	// OnBack runs as the user presses it.
+	OnBack func()
 }
 
+var (
+	topBase = s.Of(across, s.Height(56), s.Gap(8), s.Padding(0, 8))
+	topEnd  = s.Of(across, s.Gap(4))
+)
+
 // TopBar is a title between back and actions; titles cross-fade.
-func TopBar(c *ui.Context, title string, o TopBarOptions, actions func()) (root, back ui.Element) {
-	if title == "" {
+func TopBar[V ui.StringValue](title V, o TopBarOptions, actions func()) ui.Element {
+	if reflect.ValueOf(title).IsZero() {
 		panic("navigation: TopBar needs a title")
 	}
 	def(&o.Back, "Back")
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().Height(t.Space(14)).AlignItems(ui.Center).Gap(t.Space(2)).PaddingX(t.Space(2)).
-		Background(t.Surface).Border(1, t.Border).Radius(t.Radius)
-	root.Children(func() {
-		back = button.IconButton(c, o.Back, "chevron-left")
-		ui.Text(c, title).Bold().Grow(1).SingleLine().ContentTransition(ui.ContentTransition{})
+	root := ui.Row().BaseStyle(topBase).Style(fill, framed, s.Background(s.Palette.Surface), s.Radius(kit.Radius(1)))
+	return root.Children(func() {
+		button.IconButton(o.Back, "chevron-left", func() {
+			if o.OnBack != nil {
+				o.OnBack()
+			}
+		})
+		ui.Text(title).Style(bold, single, s.Grow(1)).ContentTransition(ui.ContentTransition{})
 		if actions != nil {
-			ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(actions)
+			ui.Row().BaseStyle(topEnd).Children(actions)
 		}
 	})
-	return root, back
 }

@@ -1,114 +1,101 @@
-//go:build demos_marketing
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
+	"unicode/utf8"
 
+	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/marketing"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func demoMarketingFAQ(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	open := textState(root, "open", "")
-	root.Children(func() {
-		items := []marketing.QA{
-			{Question: "Can members book kiln space themselves?", Answer: "Yes. Members pick a firing, choose shelf space and get a text when their pieces are out."},
-			{Question: "Do you take a cut of class fees?", Answer: "No. You pay the plan price; card fees go to the payment provider."},
-			{Question: "Can I import my member list?", Answer: "Upload a spreadsheet of names and emails and we send each member an invite."},
-			{Question: "What happens if I cancel?", Answer: "Your studio stays readable for 90 days, and you can export everything at any time."},
-		}
-		if marketing.FAQ(c, items, open, marketing.FAQOptions{}).Changed() {
-			log(fmt.Sprintf("open %q", *open))
-		}
+func demoMarketingFAQ(log func(string)) {
+	open, items := ui.NewSignal(""), []marketing.QA{
+		{ID: "can-members-book", Question: "Can members book kiln space themselves?", Answer: "Yes. Members pick a firing, choose shelf space and get a text when their pieces are out."},
+		{ID: "do-you-take", Question: "Do you take a cut of class fees?", Answer: "No. You pay the plan price; card fees go to the payment provider."},
+		{ID: "can-i-import", Question: "Can I import my member list?", Answer: "Upload a spreadsheet of names and emails and we send each member an invite."},
+		{ID: "what-happens-if", Question: "What happens if I cancel?", Answer: "Your studio stays readable for 90 days, and you can export everything at any time."},
+	}
+	ui.Column().Style(s.Width(480)).Children(func() {
+		marketing.FAQ(items, open, marketing.FAQOptions{}).OnChange(func() {
+			question := ""
+			if i := slices.IndexFunc(items, func(q marketing.QA) bool { return q.ID == open.Peek() }); i >= 0 {
+				question = items[i].Question
+			}
+			log(fmt.Sprintf("open %q", question))
+		})
 	})
 }
 
-func demoMarketingCTA(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		_, b := marketing.CTA(c, "Fire up your studio today", "Set up classes and the kiln schedule in an afternoon.", "Start free trial",
-			marketing.CTAOptions{Note: "14 days free. No card needed."})
-		if b.Clicked() {
-			log("start trial")
-		}
+func demoMarketingCTA(log func(string)) {
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.CTA("Fire up your studio today", "Set up classes and the kiln schedule in an afternoon.", "Start free trial",
+			func() { log("start trial") }, marketing.CTAOptions{Note: "14 days free. No card needed."})
 	})
 }
 
-func demoMarketingNewsletter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	email, sent := textState(root, "email", ""), boolState(root, "sent", false)
-	root.Children(func() {
-		r, _ := marketing.Newsletter(c, email, sent, marketing.NewsletterOptions{Text: "Studio tips, glaze recipes and product news, once a month.",
-			Note: "No spam. Unsubscribe any time."})
-		if r.Changed() && *sent {
-			log("subscribed")
-		} else if r.Changed() {
-			log(fmt.Sprintf("email %d runes", len([]rune(*email))))
-		}
+func demoMarketingNewsletter(log func(string)) {
+	email, sent := ui.NewSignal(""), ui.NewSignal(false)
+	ui.Column().Style(s.Width(480)).Children(func() {
+		marketing.Newsletter(email, sent, func() { log("subscribed") }, marketing.NewsletterOptions{
+			Text: "Studio tips, glaze recipes and product news, once a month.", Note: "No spam. Unsubscribe any time."}).OnChange(func() {
+			if !sent.Peek() {
+				log(fmt.Sprintf("email %d runes", utf8.RuneCountInString(email.Peek())))
+			}
+		})
 	})
 }
 
-func demoMarketingSiteFooter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	opened := textState(root, "opened", "")
-	root.Children(func() {
-		r := marketing.SiteFooter(c, "Glaze", []marketing.FooterColumn{
-			{Title: "Product", Links: []marketing.Link{{Label: "Features", URL: "https://glaze.example/features"},
-				{Label: "Pricing", URL: "https://glaze.example/pricing"}, {Label: "Changelog", URL: "https://glaze.example/changelog"}}},
-			{Title: "Company", Links: []marketing.Link{{Label: "About", URL: "https://glaze.example/about"},
-				{Label: "Careers", URL: "https://glaze.example/careers"}, {Label: "Contact", URL: "https://glaze.example/contact"}}},
+func demoMarketingSiteFooter(log func(string)) {
+	opened := ui.NewSignal("")
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.SiteFooter("Glaze", []marketing.FooterColumn{
+			{ID: "product", Title: "Product", Links: []marketing.Link{{ID: "features", Label: "Features", URL: "https://glaze.example/features"},
+				{ID: "pricing", Label: "Pricing", URL: "https://glaze.example/pricing"}, {ID: "changelog", Label: "Changelog", URL: "https://glaze.example/changelog"}}},
+			{ID: "company", Title: "Company", Links: []marketing.Link{{ID: "about", Label: "About", URL: "https://glaze.example/about"},
+				{ID: "careers", Label: "Careers", URL: "https://glaze.example/careers"}, {ID: "contact", Label: "Contact", URL: "https://glaze.example/contact"}}},
 		}, marketing.SiteFooterOptions{Tagline: "Studio software for people who make things with clay.",
 			Legal: "© 2026 Glaze Labs, Inc. Privacy · Terms",
-			Socials: []marketing.Social{{Label: "Instagram", Icon: "camera", URL: "https://glaze.example/instagram"},
-				{Label: "YouTube", Icon: "play", URL: "https://glaze.example/youtube"}, {Label: "Blog feed", Icon: "rss", URL: "https://glaze.example/rss"}},
-			Opened: opened})
-		if r.Changed() {
-			log("opened " + *opened)
-		}
+			Socials: []marketing.Social{{ID: "instagram", Label: "Instagram", Icon: "camera", URL: "https://glaze.example/instagram"},
+				{ID: "youtube", Label: "YouTube", Icon: "play", URL: "https://glaze.example/youtube"}, {ID: "blog-feed", Label: "Blog feed", Icon: "rss", URL: "https://glaze.example/rss"}},
+			Opened: opened}).OnChange(func() { log("opened " + opened.Peek()) })
 	})
 }
 
-func demoMarketingSiteNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	active := textState(root, "active", "Features")
-	root.Children(func() {
-		r, signIn := marketing.SiteNav(c, "Glaze", []string{"Features", "Pricing", "Customers", "Blog"}, active, "Sign in", marketing.SiteNavOptions{})
-		if r.Changed() {
-			log("page " + *active)
-		}
-		if signIn.Clicked() {
-			log("sign in")
-		}
+func demoMarketingSiteNav(log func(string)) {
+	active := ui.NewSignal("features")
+	links := []marketing.NavLink{{ID: "features", Label: "Features"}, {ID: "pricing", Label: "Pricing"},
+		{ID: "customers", Label: "Customers"}, {ID: "blog", Label: "Blog"}}
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.SiteNav("Glaze", links, active, "Sign in", func() { log("sign in") }, marketing.SiteNavOptions{}).OnChange(func() {
+			i := slices.IndexFunc(links, func(l marketing.NavLink) bool { return l.ID == active.Peek() })
+			log("page " + links[i].Label)
+		})
 	})
 }
 
-func demoMarketingAnnouncePill(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(400).AlignItems(ui.Center).Children(func() {
-		if marketing.AnnouncePill(c, "New", "Kiln scheduling is here").Clicked() {
-			log("opened announcement")
-		}
+func demoMarketingAnnouncePill(log func(string)) {
+	ui.Column().Style(s.Width(400), s.Align(s.Center)).Children(func() {
+		marketing.AnnouncePill("New", "Kiln scheduling is here", func() { log("opened announcement") })
 	})
 }
 
-func demoMarketingWaitlist(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	email := textState(root, "email", "")
-	place := intState(root, "place", 0)
-	root.Children(func() {
-		r, _ := marketing.Waitlist(c, email, place, marketing.WaitlistOptions{Title: "Glaze for potters' co-ops",
-			Text: "Shared billing for co-op studios is coming in spring. Join to get early access.", Count: 1204,
-			Recent: []string{"Maya Chen", "Lucas Martin", "Jonas Berg"}})
-		if r.Changed() {
-			log(fmt.Sprintf("place %d", *place))
-		}
+func demoMarketingWaitlist(log func(string)) {
+	email, place := ui.NewSignal(""), ui.NewSignal(0)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		marketing.Waitlist(email, place, func() {}, marketing.WaitlistOptions{Title: "Glaze for potters' co-ops",
+			Text: "Shared billing for co-op studios is coming in spring. Join to get early access.", Count: func() int { return 1204 },
+			Recent: []display.AvatarGroupItem{{ID: "maya", Name: "Maya Chen"}, {ID: "lucas", Name: "Lucas Martin"}, {ID: "jonas", Name: "Jonas Berg"}},
+		}).OnChange(func() { log(fmt.Sprintf("place %d", place.Peek())) })
 	})
 }
 
-func demoMarketingTeam(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		marketing.Team(c, []marketing.Member{{Name: "Maya Chen", Role: "Founder, product"}, {Name: "Daniel Okafor", Role: "Engineering"},
-			{Name: "Priya Nair", Role: "Studio partnerships"}, {Name: "Lucas Martin", Role: "Design"}, {Name: "Sofia Rossi", Role: "Customer success"},
-			{Name: "Jonas Berg", Role: "Payments"}}, marketing.TeamOptions{Title: "The people behind Glaze"})
+func demoMarketingTeam(log func(string)) {
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.Team([]marketing.Member{{ID: "maya-chen", Name: "Maya Chen", Role: "Founder, product"}, {ID: "daniel-okafor", Name: "Daniel Okafor", Role: "Engineering"},
+			{ID: "priya-nair", Name: "Priya Nair", Role: "Studio partnerships"}, {ID: "lucas-martin", Name: "Lucas Martin", Role: "Design"}, {ID: "sofia-rossi", Name: "Sofia Rossi", Role: "Customer success"},
+			{ID: "jonas-berg", Name: "Jonas Berg", Role: "Payments"}}, marketing.TeamOptions{Title: "The people behind Glaze"})
 	})
 }

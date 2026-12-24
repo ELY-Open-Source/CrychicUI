@@ -1,13 +1,13 @@
-//go:build demos_navigation
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/navigation"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,337 +44,240 @@ var navigationEntries2 = []Entry{
 func init() { register(navigationEntries2...) }
 
 var (
-	navApps = []navigation.NavItem{{Label: "Mail", Icon: "mail"}, {Label: "Calendar", Icon: "calendar"}, {Label: "Files", Icon: "folder"}, {Label: "Notes", Icon: "notebook-pen"}, {Label: "Music", Icon: "music"}, {Label: "Photos", Icon: "image"}}
+	navApps = []navigation.NavItem{{ID: "mail", Label: "Mail", Icon: "mail"}, {ID: "calendar", Label: "Calendar", Icon: "calendar"},
+		{ID: "files", Label: "Files", Icon: "folder"}, {ID: "notes", Label: "Notes", Icon: "notebook-pen"},
+		{ID: "music", Label: "Music", Icon: "music"}, {ID: "photos", Label: "Photos", Icon: "image"}}
 	navMail = []navigation.Page{{Name: "Inbox", Path: "/inbox"}, {Name: "Sent", Path: "/sent"}, {Name: "Drafts", Path: "/drafts"}}
 )
 
 // navLines fills a demo scroll.
-func navLines(c *ui.Context) {
+func navLines() {
 	for i := range 30 {
-		ui.Text(c, fmt.Sprintf("Line %d of the story", i+1))
+		ui.Text(fmt.Sprintf("Line %d of the story", i+1))
 	}
 }
 
 // mailPages builds the demo routers' pages.
-func mailPages(c *ui.Context) func(rt *ui.Route) {
-	return func(rt *ui.Route) {
-		for _, p := range navMail {
-			if rt.Match(p.Path) {
-				rt.Title(p.Name)
-				ui.Text(c, p.Name+" page").Padding(16)
-			}
+func mailPages(rt *ui.Route) {
+	for _, p := range navMail {
+		if rt.Match(p.Path) {
+			rt.Title(p.Name)
+			ui.Text(p.Name + " page").Style(s.Padding(16))
 		}
 	}
 }
 
 // opens logs a menu's open state and its pick.
-func opens(log func(string), open bool, pick any) { log(fmt.Sprintf("open %v, picked %v", open, pick)) }
+func opens(log func(string), open *ui.Signal[bool], pick func() int) func() {
+	return func() { log(fmt.Sprintf("open %v, picked %v", open.Peek(), pick())) }
+}
 
-func demoSkipLink(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(8)
-	h := ui.Local(root, "main", func() *ui.Handle { return &ui.Handle{} })
-	root.Children(func() {
-		if navigation.SkipLink(c, "Skip to content", *h).Clicked() {
-			log("jumped to content")
-		}
-		kit.Muted(c, "Press Tab to show the link.")
-		ui.Column(c).Focusable().Label("Content").Bind(*h).Padding(12).Children(func() { ui.Text(c, "Main content") })
+// navAmong is the place of what at holds.
+func navAmong(list []string, at *ui.Signal[string]) func() int {
+	return func() int { return slices.Index(list, at.Peek()) }
+}
+
+func demoSkipLink(log func(string)) {
+	var main ui.Element
+	ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
+		navigation.SkipLink("Skip to content", func() ui.Element { return main },
+			navigation.SkipLinkOptions{OnSkip: func() { log("jumped to content") }})
+		kit.Muted("Press Tab to show the link.")
+		main = ui.Column().Focusable().Label("Content").Style(s.Padding(12)).Children(func() { ui.Text("Main content") })
 	})
 }
 
-func demoPagerDots(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	p := index(root, 0)
-	root.Children(func() {
-		if navigation.PagerDots(c, "Slides", p, 5, navigation.PagerDotsOptions{}).Changed() {
-			log(fmt.Sprintf("page %d", *p+1))
-		}
-	})
+func demoPagerDots(log func(string)) {
+	page := ui.NewSignal(0)
+	navigation.PagerDots("Slides", page, 5, navigation.PagerDotsOptions{}).
+		OnChange(func() { log(fmt.Sprintf("page %d", page.Peek()+1)) })
 }
 
-func demoPageIndicator(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	p := index(root, 2)
-	root.Children(func() {
-		if navigation.PageIndicator(c, "Results", p, 10, navigation.PageIndicatorOptions{}).Changed() {
-			log(fmt.Sprintf("page %d", *p+1))
-		}
-	})
+func demoPageIndicator(log func(string)) {
+	page := ui.NewSignal(2)
+	navigation.PageIndicator("Results", page, 10, navigation.PageIndicatorOptions{}).
+		OnChange(func() { log(fmt.Sprintf("page %d", page.Peek()+1)) })
 }
 
-func demoToTop(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320).Gap(8)
-	st := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	root.Children(func() {
-		ui.Scroll(c).Height(200).TrackScroll(st).Label("Story").Children(func() { navLines(c) })
-		ui.Row(c).FillWidth().Height(48).Justify(ui.End).Children(func() {
-			if _, up := navigation.ToTop(c, "Back to top", st, navigation.ToTopOptions{After: 120}); up.Clicked() {
-				log("scrolled up")
-			}
+func demoToTop(log func(string)) {
+	st := ui.NewScrollState()
+	ui.Column().Style(s.Width(320), s.Gap(8)).Children(func() {
+		ui.ScrollView().Style(s.Height(200)).TrackScroll(st).Label("Story").Children(navLines)
+		ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Justify(s.End)).Children(func() {
+			navigation.ToTop("Back to top", st, navigation.ToTopOptions{After: 120, OnTop: func() { log("scrolled up") }})
 		})
 	})
 }
 
-func demoSectionSwitch(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	i := index(root, 0)
-	names := []string{"Day", "Week", "Month"}
-	root.Children(func() {
-		if navigation.SectionSwitch(c, "Range", names, i, func(n int) { ui.Text(c, names[n]+" view").Padding(12) }).Changed() {
-			log(names[*i])
-		}
+func demoSectionSwitch(log func(string)) {
+	active := ui.NewSignal("Day")
+	navWide(360, func() {
+		navigation.SectionSwitch("Range", []string{"Day", "Week", "Month"}, active, func(name string) {
+			ui.Text(name + " view").Style(s.Padding(12))
+		}).OnChange(func() { log(active.Peek()) })
 	})
 }
 
-func demoWizardNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	step := index(root, 0)
-	root.Children(func() {
-		nav, finish := navigation.WizardNav(c, "Setup", step, 4, navigation.WizardNavOptions{})
-		if nav.Changed() {
-			log(fmt.Sprintf("step %d", *step+1))
-		}
-		if finish.Clicked() {
-			log("finished")
-		}
+func demoWizardNav(log func(string)) {
+	step := ui.NewSignal(0)
+	navWide(420, func() {
+		navigation.WizardNav("Setup", step, 4, navigation.WizardNavOptions{OnFinish: func() { log("finished") }}).
+			OnChange(func() { log(fmt.Sprintf("step %d", step.Peek()+1)) })
 	})
 }
 
-func demoIconToolbar(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	used := ui.Local(root, "used", func() [2]int { return [2]int{-1, -1} })
-	groups := [][]navigation.NavItem{{{Label: "Bold", Icon: "bold"}, {Label: "Italic", Icon: "italic"}, {Label: "Underline", Icon: "underline"}},
-		{{Label: "Link", Icon: "link"}, {Label: "Image", Icon: "image"}}}
-	root.Children(func() {
-		if navigation.IconToolbar(c, "Format", groups, used).Changed() {
-			log(groups[used[0]][used[1]].Label)
-		}
+func demoIconToolbar(log func(string)) {
+	groups := [][]navigation.NavItem{{{ID: "bold", Label: "Bold", Icon: "bold"}, {ID: "italic", Label: "Italic", Icon: "italic"},
+		{ID: "underline", Label: "Underline", Icon: "underline"}},
+		{{ID: "link", Label: "Link", Icon: "link"}, {ID: "image", Label: "Image", Icon: "image"}}}
+	navigation.IconToolbar("Format", groups, func(id string) { log(navLabel(slices.Concat(groups...), id)) })
+}
+
+func demoDockBar(log func(string)) {
+	opened := ui.NewSignal("")
+	navWide(420, func() {
+		navigation.DockBar("Dock", navApps, opened).OnChange(func() { log(navLabel(navApps, opened.Peek())) })
 	})
 }
 
-func demoDockBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	opened := index(root, -1)
-	root.Children(func() {
-		if navigation.DockBar(c, "Dock", navApps, opened).Changed() {
-			log(navApps[*opened].Label)
-		}
+func demoAppSwitcher(log func(string)) {
+	app, open := ui.NewSignal(""), ui.NewSignal(false)
+	navigation.AppSwitcher("Apps", navApps, app, open).OnChange(opens(log, open, func() int {
+		return slices.IndexFunc(navApps, func(a navigation.NavItem) bool { return a.ID == app.Peek() })
+	}))
+}
+
+func demoWorkspaceSwitcher(log func(string)) {
+	spaces := []string{"Acme Labs", "Globex", "Initech"}
+	space, open := ui.NewSignal(spaces[0]), ui.NewSignal(false)
+	navigation.WorkspaceSwitcher("Workspace", spaces, space, open).OnChange(opens(log, open, navAmong(spaces, space)))
+}
+
+func demoAccountNav(log func(string)) {
+	items := []string{"Profile", "Settings", "Sign out"}
+	item, open := ui.NewSignal(""), ui.NewSignal(false)
+	navigation.AccountNav("Ada Lovelace", nil, items, item.Set, open).OnChange(opens(log, open, navAmong(items, item)))
+}
+
+func demoLanguageMenu(log func(string)) {
+	langs := []string{"English", "Deutsch", "Français", "Español"}
+	lang, open := ui.NewSignal(langs[0]), ui.NewSignal(false)
+	navigation.LanguageMenu("Language", langs, lang, open).OnChange(opens(log, open, navAmong(langs, lang)))
+}
+
+func demoQuickLinks(log func(string)) {
+	navWide(420, func() {
+		navigation.QuickLinks("Shortcuts", navApps, func(id string) { log(navLabel(navApps, id)) })
 	})
 }
 
-func demoAppSwitcher(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	app := index(root, -1)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if navigation.AppSwitcher(c, "Apps", navApps, app, open).Changed() {
-			opens(log, *open, *app)
-		}
+func demoFooterNav(log func(string)) {
+	navWide(560, func() {
+		navigation.FooterNav("Footer", navGroups, func(_, link string) { log(link) })
 	})
 }
 
-func demoWorkspaceSwitcher(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	space := index(root, 0)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if navigation.WorkspaceSwitcher(c, "Workspace", []string{"Acme Labs", "Globex", "Initech"}, space, open).Changed() {
-			opens(log, *open, *space)
-		}
+func demoSitemap(log func(string)) {
+	picked := ui.NewSignal("")
+	navigation.Sitemap("Pages", navSite, picked).OnChange(func() { log(picked.Peek()) })
+}
+
+func demoFilterBar(log func(string)) {
+	sel := ui.NewSignalFunc([]string(nil), slices.Equal)
+	navWide(480, func() {
+		navigation.FilterBar("Status", []string{"Open", "In review", "Closed"}, sel, navigation.FilterBarOptions{}).
+			OnChange(func() { log(fmt.Sprintf("filters %v", sel.Peek())) })
 	})
 }
 
-func demoAccountNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	item := index(root, -1)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if navigation.AccountNav(c, "Ada Lovelace", nil, []string{"Profile", "Settings", "Sign out"}, item, open).Changed() {
-			opens(log, *open, *item)
-		}
-	})
+func demoSortMenu(log func(string)) {
+	keys := []string{"Name", "Date", "Size"}
+	key, desc, open := ui.NewSignal(keys[0]), ui.NewSignal(false), ui.NewSignal(false)
+	at := navAmong(keys, key)
+	navigation.SortMenu("Sort", keys, key, desc, open, navigation.SortMenuOptions{}).
+		OnChange(func() { log(fmt.Sprintf("open %v, key %d, descending %v", open.Peek(), at(), desc.Peek())) })
 }
 
-func demoLanguageMenu(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	lang := index(root, 0)
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if navigation.LanguageMenu(c, "Language", []string{"English", "Deutsch", "Français", "Español"}, lang, open).Changed() {
-			opens(log, *open, *lang)
-		}
-	})
+func demoViewSwitch(log func(string)) {
+	view := ui.NewSignal("list")
+	at := navAmong([]string{"list", "grid", "board"}, view)
+	navigation.ViewSwitch("View", view, navigation.ViewSwitchOptions{}).OnChange(func() { log(fmt.Sprintf("view %d", at())) })
 }
 
-func demoQuickLinks(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	p := index(root, -1)
-	root.Children(func() {
-		if navigation.QuickLinks(c, "Shortcuts", navApps, p).Changed() {
-			log(navApps[*p].Label)
-		}
-	})
+func demoZoomControl(log func(string)) {
+	zoom := ui.NewSignal(1.0)
+	navigation.ZoomControl("Zoom", zoom, navigation.ZoomControlOptions{}).
+		OnChange(func() { log(fmt.Sprintf("zoom %.0f%%", zoom.Peek()*100)) })
 }
 
-func demoFooterNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(560)
-	pick := ui.Local(root, "pick", func() [2]int { return [2]int{-1, -1} })
-	root.Children(func() {
-		if navigation.FooterNav(c, "Footer", navGroups, pick).Changed() {
-			log(navGroups[pick[0]].Links[pick[1]])
-		}
-	})
-}
-
-func demoSitemap(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	picked := ui.Local(root, "picked", func() string { return "" })
-	root.Children(func() {
-		if navigation.Sitemap(c, "Pages", navSite, picked).Changed() {
-			log(*picked)
-		}
-	})
-}
-
-func demoFilterBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	sel := ui.Local(root, "sel", func() []string { return nil })
-	root.Children(func() {
-		if navigation.FilterBar(c, "Status", []string{"Open", "In review", "Closed"}, sel, navigation.FilterBarOptions{}).Changed() {
-			log(fmt.Sprintf("filters %v", *sel))
-		}
-	})
-}
-
-func demoSortMenu(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	key := index(root, 0)
-	desc := ui.Local(root, "desc", func() bool { return false })
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if navigation.SortMenu(c, "Sort", []string{"Name", "Date", "Size"}, key, desc, open, navigation.SortMenuOptions{}).Changed() {
-			log(fmt.Sprintf("open %v, key %d, descending %v", *open, *key, *desc))
-		}
-	})
-}
-
-func demoViewSwitch(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	view := index(root, 0)
-	root.Children(func() {
-		if navigation.ViewSwitch(c, "View", view, navigation.ViewSwitchOptions{}).Changed() {
-			log(fmt.Sprintf("view %d", *view))
-		}
-	})
-}
-
-func demoZoomControl(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	zoom := ui.Local(root, "zoom", func() float64 { return 1 })
-	root.Children(func() {
-		if navigation.ZoomControl(c, "Zoom", zoom, navigation.ZoomControlOptions{}).Changed() {
-			log(fmt.Sprintf("zoom %.0f%%", *zoom*100))
-		}
-	})
-}
-
-func demoRecentNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(8)
-	r := ui.Local(root, "router", func() *ui.Router { return ui.NewRouter("/inbox") })
-	open := ui.Local(root, "open", func() bool { return false })
-	root.Children(func() {
-		if navigation.RecentNav(c, "History", *r, open, navigation.RecentNavOptions{}).Changed() {
-			log(fmt.Sprintf("open %v, at %s", *open, (*r).Path()))
-		}
-		ui.Row(c).Gap(8).Children(func() {
+func demoRecentNav(log func(string)) {
+	r, open := ui.NewRouter("/inbox"), ui.NewSignal(false)
+	ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
+		navigation.RecentNav("History", r, open, navigation.RecentNavOptions{}).
+			OnChange(func() { log(fmt.Sprintf("open %v, at %s", open.Peek(), ui.Untrack(r.Path))) })
+		ui.Row().Style(s.Gap(8)).Children(func() {
 			for _, p := range navMail {
-				c.Key(p.Path)
-				if button.Ghost(c, "Open "+p.Name).Clicked() {
-					(*r).Push(p.Path)
+				button.Ghost("Open "+p.Name, func() {
+					r.Push(p.Path)
 					log("opened " + p.Path)
-				}
+				})
 			}
 		})
-		(*r).View(c, mailPages(c)).Height(60)
+		r.View(mailPages).Style(s.Height(60))
 	})
 }
 
-func demoKeyHints(c *ui.Context, log func(string)) {
-	navigation.KeyHints(c, "Shortcuts", []navigation.KeyHint{{Keys: []string{"Ctrl", "K"}, Label: "Search"},
-		{Keys: []string{"J"}, Label: "Next"}, {Keys: []string{"K"}, Label: "Previous"}, {Keys: []string{"Esc"}, Label: "Close"}}).Width(440)
+func demoKeyHints(func(string)) {
+	navigation.KeyHints("Shortcuts", []navigation.KeyHint{{Keys: []string{"Ctrl", "K"}, Label: "Search"},
+		{Keys: []string{"J"}, Label: "Next"}, {Keys: []string{"K"}, Label: "Previous"}, {Keys: []string{"Esc"}, Label: "Close"}}).Style(s.Width(440))
 }
 
-func demoRelatedNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	p := index(root, -1)
-	links := []string{"Install the CLI", "Your first window", "Deploy to the web"}
-	root.Children(func() {
-		if navigation.RelatedNav(c, "Related", links, p).Changed() {
-			log(links[*p])
-		}
-	})
+func demoRelatedNav(log func(string)) {
+	navigation.RelatedNav("Related", []string{"Install the CLI", "Your first window", "Deploy to the web"}, log)
 }
 
-func demoFloatingNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(8)
-	st := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	i := index(root, 0)
-	links := []string{"Intro", "Usage", "API"}
-	root.Children(func() {
-		ui.Box(c).Height(48).FillWidth().Children(func() {
-			if navigation.FloatingNav(c, "Sections", links, i, st, navigation.FloatingNavOptions{After: 80}).Changed() {
-				log(links[*i])
-			}
+func demoFloatingNav(log func(string)) {
+	st, active := ui.NewScrollState(), ui.NewSignal("Intro")
+	ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
+		ui.Box().Style(s.Height(48), s.Width(s.Fill)).Children(func() {
+			navigation.FloatingNav("Sections", []string{"Intro", "Usage", "API"}, active, st, navigation.FloatingNavOptions{After: 80}).
+				OnChange(func() { log(active.Peek()) })
 		})
-		ui.Scroll(c).Height(200).TrackScroll(st).Label("Story").Children(func() { navLines(c) })
+		ui.ScrollView().Style(s.Height(200)).TrackScroll(st).Label("Story").Children(navLines)
 	})
 }
 
-func demoStepperNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	cur := index(root, 1)
-	steps := []navigation.Step{{Title: "Account", Detail: "Name and email"}, {Title: "Plan", Detail: "Pick a plan"},
-		{Title: "Payment", Detail: "Add a card"}, {Title: "Done", Detail: "Start using it"}}
-	root.Children(func() {
-		if navigation.StepperNav(c, "Signup", steps, cur).Changed() {
-			log(steps[*cur].Title)
-		}
+func demoStepperNav(log func(string)) {
+	current := ui.NewSignal("Plan")
+	steps := []navigation.Step{{ID: "Account", Title: "Account", Detail: "Name and email"}, {ID: "Plan", Title: "Plan", Detail: "Pick a plan"},
+		{ID: "Payment", Title: "Payment", Detail: "Add a card"}, {ID: "Done", Title: "Done", Detail: "Start using it"}}
+	navigation.StepperNav("Signup", steps, current).OnChange(func() { log(current.Peek()) })
+}
+
+func demoTabBarBadges(log func(string)) {
+	active, counts := ui.NewSignal("All"), ui.NewSignalFunc([]int{4, 12, 0}, slices.Equal)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		navigation.TabBarBadges("Inbox", []string{"All", "Mentions", "Archived"}, counts, active).OnChange(func() { log(active.Peek()) })
+		button.Ghost("New mention", func() {
+			now := slices.Clone(counts.Peek())
+			now[1]++
+			counts.Set(now)
+			log(fmt.Sprintf("mentions %d", now[1]))
+		})
 	})
 }
 
-func demoTabBarBadges(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Gap(12)
-	i := index(root, 0)
-	counts := ui.Local(root, "counts", func() []int { return []int{4, 12, 0} })
-	names := []string{"All", "Mentions", "Archived"}
-	root.Children(func() {
-		if navigation.TabBarBadges(c, "Inbox", names, *counts, i).Changed() {
-			log(names[*i])
-		}
-		if button.Ghost(c, "New mention").Clicked() {
-			(*counts)[1]++
-			log(fmt.Sprintf("mentions %d", (*counts)[1]))
-		}
+func demoSegmentNav(log func(string)) {
+	r := ui.NewRouter("/inbox")
+	ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
+		navigation.SegmentNav("Mail", r, navMail).OnChange(func() { log(ui.Untrack(r.Path)) })
+		r.View(mailPages).Style(s.Height(60))
 	})
 }
 
-func demoSegmentNav(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(8)
-	r := ui.Local(root, "router", func() *ui.Router { return ui.NewRouter("/inbox") })
-	root.Children(func() {
-		if navigation.SegmentNav(c, "Mail", *r, navMail).Changed() {
-			log((*r).Path())
-		}
-		(*r).View(c, mailPages(c)).Height(60)
-	})
-}
-
-func demoRouterTabs(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	r := ui.Local(root, "router", func() *ui.Router { return ui.NewRouter("/inbox") })
-	root.Children(func() {
-		if navigation.RouterTabs(c, "Mail", *r, navMail, mailPages(c)).Changed() {
-			log((*r).Path())
-		}
+func demoRouterTabs(log func(string)) {
+	r := ui.NewRouter("/inbox")
+	navWide(400, func() {
+		navigation.RouterTabs("Mail", r, navMail, mailPages).OnChange(func() { log(ui.Untrack(r.Path)) })
 	})
 }

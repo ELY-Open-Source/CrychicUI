@@ -3,9 +3,11 @@ package social
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,51 +20,65 @@ type GiftData struct {
 // GiftOptions word the send hint; Count formats the grouped total.
 type GiftOptions struct{ Send, Count string }
 
-// Gift sends gifts with counts; cue Pop.
-func Gift(c *ui.Context, gifts *[]GiftData, selected *int, o GiftOptions) ui.Element {
-	if gifts == nil || len(*gifts) == 0 || selected == nil || *selected < -1 || *selected >= len(*gifts) {
-		panic("social: Gift needs gifts and selection")
+func giftID(g GiftData) string { return g.ID }
+
+var giftInks = [...]s.Color{s.Palette.Danger, s.Palette.Warning, s.Palette.Accent, s.Palette.Success}
+
+// Gift sends gifts, selecting the sent ID; cue Pop.
+func Gift(gifts *ui.Signal[[]GiftData], selected *ui.Signal[string], o GiftOptions) ui.Element {
+	const bad = "social: Gift needs gifts and selection"
+	if gifts == nil || selected == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(*gifts))
-	for i, gift := range *gifts {
-		if gift.Name == "" || gift.Icon == "" || gift.Count < 0 {
-			panic(fmt.Sprintf("social: Gift %q needs a name, icon and count", gift.ID))
+	all := listed(gifts, giftID, bad, func(all []GiftData) {
+		if len(all) == 0 {
+			panic(bad)
 		}
-		ids[i] = gift.ID
-	}
-	unique("Gift", ids)
-	def(&o.Send, "Send")
-	def(&o.Count, "×%s")
-	t := c.Theme()
-	inks := []ui.Color{t.Danger, t.Warning, t.Accent, t.Success}
-	root := ui.Grid(c).Columns(3).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, gift := range *gifts {
-			ink := inks[i%len(inks)]
-			on := *selected == i
-			c.Key(gift.ID)
-			b := kit.Press(ui.ButtonBase(c).Label(gift.Name).Column().Gap(t.Space(1)).AlignItems(ui.Center).MinWidth(0).
-				Padding(t.Space(3), t.Space(2)).Radius(t.Radius * 1.5).Checked(on).Disabled(gift.Count == math.MaxInt))
-			hover := unit(b.Hovered())
-			b.Background(b.AnimateColor("bg", t.Background.Mix(ink.Alpha(0.08), max(hover, unit(on))), ui.Snappy))
-			b.Border(1, b.AnimateColor("line", t.Border.Mix(ink, unit(on)), ui.Snappy))
-			kit.Stagger(c, root, b, i).Children(func() {
-				c.Key(gift.Count)
-				tile := ui.Box(c).Size(t.Space(11), t.Space(11)).Center().Radius(999).Background(ink.Alpha(0.14)).TextColor(ink)
-				kit.Arrive(tile, ui.Pose{Scale: 1.35, Rotate: -12}, 0).Children(func() { glyph(c, gift.Icon, 22) })
-				ui.Text(c, gift.Name).FontSize(t.Rem(0.8)).Bold().FillWidth().MinWidth(0).SingleLine().TextAlign(ui.Center)
-				kit.Numeric(c, fmt.Sprintf(o.Count, number(c, gift.Count))).FontSize(t.Rem(0.72)).TextColor(ink).
-					FillWidth().MinWidth(0).SingleLine().TextAlign(ui.Center)
-				kit.Muted(c, o.Send).FontSize(t.Rem(0.68)).Shrink(0)
-			})
-			if b.Clicked() && gift.Count < math.MaxInt {
-				(*gifts)[i].Count++
-				*selected = i
-				root.SetChanged()
-				sound.Play(sound.Pop)
-				kit.Log("Gift", "sent", "index", i, "count", (*gifts)[i].Count)
+		for _, gift := range all {
+			if gift.Name == "" || gift.Icon == "" || gift.Count < 0 {
+				panic(fmt.Sprintf("social: Gift %q needs a name, icon and count", gift.ID))
 			}
 		}
+		unique("Gift", column(all, giftID))
 	})
-	return root
+	known(all, selected, bad)
+	def(&o.Send, "Send")
+	def(&o.Count, "×%s")
+	number := numbers()
+	root := ui.Box().BaseStyle(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(8)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		each(all, func(id string, at func() spot[GiftData]) {
+			ink := func() s.Color { return giftInks[at().index%len(giftInks)] }
+			name, count := func() string { return at().item.Name }, func() int { return at().item.Count }
+			on := is(selected, id)
+			glow := func() s.Attr { return s.Background(ink().Alpha(0.08)) }
+			b := ui.ButtonBase().BaseStyle(s.Direction(s.Vertical), s.Align(s.Center), s.Gap(4), s.Padding(12, 8)).
+				Label(name).Checked(on).Disabled(func() bool { return count() == math.MaxInt })
+			kit.Press(b.Style(s.MinWidth(0), s.Radius(kit.Radius(1.5)), s.BorderWidth(1), over(glow),
+				s.Background(func() s.Color { return hue(on, ink().Alpha(0.08), s.Palette.Background)() }),
+				s.BorderColor(func() s.Color { return hue(on, ink(), s.Palette.Border)() })))
+			kit.OnClick(b, sound.Pop, func() {
+				next := slices.Clone(gifts.Peek())
+				i := all.Peek().at[id].index
+				next[i].Count++
+				gifts.Set(next)
+				selected.Set(id)
+				kit.Log("Gift", "sent", "index", i, "count", next[i].Count)
+				root.SetChanged()
+			})
+			arrive(b).Children(func() {
+				ui.Box().BaseStyle(s.Size(44)).Style(kept).Children(func() {
+					ui.DynamicOn(count, func(int) {
+						tile := ui.Box().BaseStyle(centered).Style(s.Size(s.Fill), round, s.TextColor(ink),
+							s.Background(func() s.Color { return ink().Alpha(0.14) }))
+						turn(tile, -12, 1.35, 0).Children(func() { glyph(func() string { return at().item.Icon }, 22) })
+					})
+				})
+				line(name, 0.8, bold, middle)
+				kit.Numeric(func() string { return fmt.Sprintf(o.Count, number(count())) }).Style(size(0.72), fullLine, middle, s.TextColor(ink))
+				kit.Muted(o.Send).Style(size(0.68), kept)
+			})
+		})
+	})
 }

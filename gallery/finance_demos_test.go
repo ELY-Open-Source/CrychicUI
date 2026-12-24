@@ -1,5 +1,3 @@
-//go:build demos_finance
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,7 +18,7 @@ func TestFinanceDemosLog(t *testing.T) {
 		want string
 	}{
 		"Balance":     {press("Hide balance"), "hidden true"},
-		"Watchlist":   {press("TSLA"), "selected 1"},
+		"Watchlist":   {press("TSLA"), "selected TSLA"},
 		"Ticker":      {press("Next tick"), "price 227.30"},
 		"PriceAlert":  {press("Simulate a rally"), "triggered"},
 		"OrderTicket": {press("Increase"), "quantity 2"},
@@ -51,8 +50,8 @@ func TestFinanceDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
-		tt.Advance(time.Second)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
 			continue

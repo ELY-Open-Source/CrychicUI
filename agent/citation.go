@@ -6,30 +6,35 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// CitationOptions tune a Citation.
+type CitationOptions struct {
+	// OnOpen runs once the user opened the source.
+	OnOpen func()
+}
+
+var (
+	citeBase = s.Of(across, s.Justify(s.Center), s.MinWidth(20), s.Padding(1, 5))
+	citeLook = s.Of(kept, pill, s.AlignSelf(s.Center), tinted, accent, s.Hover(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+)
+
 // Citation is a numbered chip opening a source.
-func Citation(c *ui.Context, n int, src Source) ui.Element {
+func Citation(n int, src Source, o CitationOptions) ui.Element {
 	if n < 1 {
 		panic(fmt.Sprintf("agent: Citation %d needs a number from 1", n))
 	}
 	validSource("Citation", src)
-	t := c.Theme()
-	name := strconv.Itoa(n)
-	root := kit.Press(ui.ButtonBase(c).Label(name+" "+src.Title).Tooltip(src.Title+" · "+src.Host).AlignSelf(ui.Center).
-		Center().MinWidth(t.Space(5)).Padding(t.Space(0.25), t.Space(1.25)).Radius(999))
-	root.Background(root.AnimateColor("bg", t.Accent.Alpha(0.12).Mix(t.Accent, unit(root.Hovered())), ui.Snappy))
-	root.TextColor(root.AnimateColor("ink", t.Accent.Mix(t.AccentText, unit(root.Hovered())), ui.Snappy))
-	kit.Lift(root)
-	root.Children(func() { ui.Text(c, name).FontSize(t.Rem(0.7)).Bold().Shrink(0) })
-	if root.Clicked() {
-		if ui.SafeToOpen(src.URL) {
-			c.OpenURL(src.URL)
-		}
-		root.SetChanged()
-		sound.Play(sound.Open)
+	visit, name := opener(src), strconv.Itoa(n)
+	root := kit.Press(ui.ButtonBase().BaseStyle(citeBase).Style(citeLook).Label(name + " " + src.Title).Tooltip(src.Title + " · " + src.Host))
+	kit.OnClick(kit.Lift(root), sound.Open, func() {
+		visit()
 		kit.Log("Citation", "opened", "index", n)
-	}
-	return root
+		if o.OnOpen != nil {
+			o.OnOpen()
+		}
+	})
+	return root.Children(func() { ui.Text(name).Style(rem(0.7), bold, kept) })
 }

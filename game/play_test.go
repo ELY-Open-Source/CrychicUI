@@ -1,68 +1,51 @@
 package game
 
 import (
-	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestDiceRoll(t *testing.T) {
-	faces := []int{1, 2}
-	changes := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Dice(c, &faces, DiceOptions{Rand: fixed(5)}).Changed() {
-			changes++
-		}
-	}), 400, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Roll")
-	cues(t, before, sound.Drop)
-	settles(t, tt)
-	if !slices.Equal(faces, []int{6, 6}) || changes != 1 || !exact(tt, "Total 12") {
-		t.Errorf("faces %v, changes %d: %q", faces, changes, tt.Texts())
+	faces, changes := list(1, 2), 0
+	tt := open(t, func() { Dice(faces, DiceOptions{Rand: fixed(5)}).OnChange(func() { changes++ }) }, 400, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Roll")
+	uitest.Cues(t, before, sound.Drop)
+	uitest.Settles(t, tt, "roll")
+	if !slices.Equal(faces.Peek(), []int{6, 6}) || changes != 1 {
+		t.Errorf("faces %v, changes %d", faces.Peek(), changes)
 	}
-	func() {
-		defer func() {
-			if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "Rand gave 6") {
-				t.Errorf("panic %v, want a bad Rand named", r)
-			}
-		}()
-		f := []int{1}
-		bad := ui.NewTester(padded(func(c *ui.Context) { Dice(c, &f, DiceOptions{Rand: fixed(6)}) }), 400, 300)
-		bad.Frame()
-		_ = bad.Click("Roll")
-		bad.Frame()
-	}()
-	panics(t, "shows 7", func(c *ui.Context) { f := []int{7}; Dice(c, &f, DiceOptions{}) })
+	shows(t, tt, "Total 12")
+	bad := open(t, func() { Dice(list(1), DiceOptions{Rand: fixed(6)}) }, 400, 300)
+	uitest.Panics(t, `game: Dice "Roll" Rand gave 6 for 6 faces`, func() { _ = bad.Click("Roll") })
+	panics(t, `game: Dice "Roll" die 0 shows 7, not 1 to 6`, func() { Dice(list(7), DiceOptions{}) })
 }
 
 func TestCoinFlip(t *testing.T) {
-	heads := true
-	tt := ui.NewTester(padded(func(c *ui.Context) { Coin(c, &heads, CoinOptions{Rand: fixed(1)}) }), 400, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Flip")
-	cues(t, before, sound.Pop)
-	settles(t, tt)
-	if heads || !exact(tt, "Tails 1") || !exact(tt, "Heads 0") || !exact(tt, "Tails") {
-		t.Errorf("heads %v: %q", heads, tt.Texts())
+	heads := ui.NewSignal(true)
+	tt := open(t, func() { Coin(heads, CoinOptions{Rand: fixed(1)}) }, 400, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Flip")
+	uitest.Cues(t, before, sound.Pop)
+	uitest.Settles(t, tt, "flip")
+	if heads.Peek() {
+		t.Error("still heads")
 	}
+	shows(t, tt, "Tails 1", "Heads 0", "Tails")
 }
 
 func TestSpinWheelTicks(t *testing.T) {
-	picked := -1
-	slices3 := []string{"Gold", "Gem", "Shield", "Key"}
-	tt := ui.NewTester(padded(func(c *ui.Context) { SpinWheel(c, slices3, &picked, SpinWheelOptions{Rand: fixed(2)}) }), 400, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Spin")
+	picked := ui.NewSignal("")
+	four := []WheelSlice{{"gold", "Gold"}, {"gem", "Gem"}, {"shield", "Shield"}, {"key", "Key"}}
+	tt := open(t, func() { SpinWheel(four, picked, SpinWheelOptions{Rand: fixed(2)}) }, 400, 500)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Spin")
 	for range 200 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -73,227 +56,238 @@ func TestSpinWheelTicks(t *testing.T) {
 		}
 	}
 	// Four turns pass at least sixteen slices.
-	if picked != 2 || ticks < 16 || !exact(tt, "Landed on Shield") {
-		t.Errorf("picked %d, %d ticks: %q", picked, ticks, tt.Texts())
+	if picked.Peek() != "shield" || ticks < 16 {
+		t.Errorf("picked %q, %d ticks", picked.Peek(), ticks)
 	}
-	panics(t, "2 to 12 slices", func(c *ui.Context) { p := -1; SpinWheel(c, []string{"a"}, &p, SpinWheelOptions{}) })
+	shows(t, tt, "Landed on Shield")
+	panics(t, `game: SpinWheel "Spin" needs 2 to 12 slices and a pick in range`, func() {
+		SpinWheel([]WheelSlice{{"a", "a"}}, ui.NewSignal(""), SpinWheelOptions{})
+	})
 }
 
 func TestScoreboardAdds(t *testing.T) {
-	teams := [2]Team{{Name: "Comets", Score: 3}, {Name: "Giants", Score: math.MaxInt}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Scoreboard(c, &teams, ScoreboardOptions{}) }), 420, 400)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Add a point to Comets")
-	_ = tt.Click("Add a point to Giants")
-	tt.Frame()
-	cues(t, before, sound.Pop)
-	if teams[0].Score != 4 || teams[1].Score != math.MaxInt {
-		t.Errorf("scores %+v", teams)
+	teams := ui.NewSignal([2]Team{{Name: "Comets", Score: 3}, {Name: "Giants", Score: math.MaxInt}})
+	tt := open(t, func() { Scoreboard(teams, ScoreboardOptions{}) }, 420, 400)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Add a point to Comets")
+	tryClick(tt, "Add a point to Giants")
+	uitest.Cues(t, before, sound.Pop)
+	if v := teams.Peek(); v[0].Score != 4 || v[1].Score != math.MaxInt {
+		t.Errorf("scores %+v", v)
 	}
-	panics(t, "two teams named", func(c *ui.Context) {
-		s := [2]Team{{Name: "A"}, {Name: "A"}}
-		Scoreboard(c, &s, ScoreboardOptions{})
+	panics(t, `game: Scoreboard has two teams named "A"`, func() {
+		Scoreboard(ui.NewSignal([2]Team{{Name: "A"}, {Name: "A"}}), ScoreboardOptions{})
 	})
 }
 
 func TestLeaderboardMoves(t *testing.T) {
-	players := []Player{{Name: "Priya", Score: 9, Prev: 3}, {Name: "Maya", Score: 8, Prev: 1}, {Name: "Sofia", Score: 5}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Leaderboard(c, players, LeaderboardOptions{}) }), 480, 400)
-	settles(t, tt)
-	if !exact(tt, "2") || !exact(tt, "New") {
-		t.Errorf("moves: %q", tt.Texts())
+	players := list(Player{"p", "Priya", 9, 3}, Player{"m", "Maya", 8, 1}, Player{"s", "Sofia", 5, 0})
+	tt := open(t, func() { Leaderboard(players, LeaderboardOptions{}) }, 480, 400)
+	shows(t, tt, "2", "New")
+	players.Set([]Player{{"s", "Sofia", 1200, 3}, {"p", "Priya", 9, 1}, {"m", "Maya", 8, 2}})
+	uitest.Settles(t, tt, "new ranks")
+	shows(t, tt, "1,200")
+	lacks(t, tt, "New")
+	if a, b := uitest.Find(t, tt, "Sofia"), uitest.Find(t, tt, "Priya"); a.Y >= b.Y {
+		t.Errorf("Sofia at %v is not above Priya at %v", a, b)
 	}
-	panics(t, "high to low", func(c *ui.Context) {
-		Leaderboard(c, []Player{{Name: "a", Score: 1}, {Name: "b", Score: 2}}, LeaderboardOptions{})
+	panics(t, `game: Leaderboard "b" needs scores high to low and a last rank of at least 0`, func() {
+		Leaderboard([]Player{{ID: "a", Name: "a", Score: 1}, {ID: "b", Name: "b", Score: 2}}, LeaderboardOptions{})
 	})
 }
 
 func TestHealthBarTrail(t *testing.T) {
-	hp := 96
-	tt := ui.NewTester(padded(func(c *ui.Context) { HealthBar(c, hp, 120, HealthBarOptions{}) }), 420, 120)
-	settles(t, tt)
-	r, _ := tt.Find("HP")
+	hp := ui.NewSignal(96.0)
+	tt := start(t, func() { HealthBar(hp, 120, HealthBarOptions{}) }, 420, 120)
+	tt.Advance(2 * time.Second)
+	bar, ok := tt.AccessByRole(ui.RoleMeter, "HP")
+	if !ok {
+		t.Fatal("no HP meter")
+	}
+	r := bar.Bounds
 	x, y := int(r.X+r.W*0.65), int(r.Y+r.H-10)
 	calm := tt.Image().RGBAAt(x, y)
-	hp = 60
+	hp.Set(60)
 	tt.Frame()
 	tt.Advance(150 * time.Millisecond)
 	trail := tt.Image().RGBAAt(x, y)
-	settles(t, tt)
+	tt.Advance(2 * time.Second)
 	drained := tt.Image().RGBAAt(x, y)
 	if trail == drained || trail == calm {
 		t.Errorf("no trail between 50%% and 80%%: before %v, during %v, after %v", calm, trail, drained)
 	}
-	if !exact(tt, "60 / 120") {
-		t.Errorf("count: %q", tt.Texts())
-	}
-	panics(t, "0 <= hp <= max", func(c *ui.Context) { HealthBar(c, 5, 4, HealthBarOptions{}) })
+	shows(t, tt, "60 / 120")
+	panics(t, `game: HealthBar "HP" needs 0 <= hp <= max and a positive max`, func() { HealthBar(5, 4, HealthBarOptions{}) })
 }
 
 func TestXPBarLevelUpOnce(t *testing.T) {
-	level, xp := 11, int64(2900)
-	tt := ui.NewTester(padded(func(c *ui.Context) { XPBar(c, level, xp, 3000, XPBarOptions{}) }), 440, 200)
-	settles(t, tt)
-	before := baseline()
-	level, xp = 12, 500
+	level, xp := ui.NewSignal(11.0), ui.NewSignal(2900.0)
+	tt := open(t, func() { XPBar(level, xp, 3000, XPBarOptions{}) }, 440, 200)
+	before := uitest.Baseline()
+	level.Set(12)
+	xp.Set(500)
 	for range 5 {
 		tt.Frame()
 	}
-	settles(t, tt)
-	cues(t, before, sound.Success)
-	if !exact(tt, "Level 12") || !exact(tt, "500 / 3,000 XP") {
-		t.Errorf("xp: %q", tt.Texts())
-	}
-	panics(t, "0 <= xp < need", func(c *ui.Context) { XPBar(c, 1, 10, 10, XPBarOptions{}) })
+	tt.Advance(2 * time.Second)
+	uitest.Rests(t, tt, "level up")
+	uitest.Cues(t, before, sound.Success)
+	shows(t, tt, "Level 12", "500 / 3,000 XP")
+	panics(t, `game: XPBar "Level 1" needs a level of 1 or more and 0 <= xp < need`, func() { XPBar(1, 10, 10, XPBarOptions{}) })
 }
 
 func TestInventoryDragSwaps(t *testing.T) {
-	slots := []Item{{Name: "Sword", Icon: "sword", Count: 1}, {}, {Name: "Gem", Icon: "gem", Count: 3, Rarity: Rare}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Inventory(c, &slots, InventoryOptions{Columns: 3}) }), 420, 300)
-	settles(t, tt)
-	a, _ := tt.Find("Sword")
-	b, _ := tt.Find("Empty slot 2")
-	before := baseline()
-	drag(tt, a, b)
-	cues(t, before, sound.Drop)
-	if slots[0].Name != "" || slots[1].Name != "Sword" || !exact(tt, "2 / 3") {
-		t.Errorf("slots %+v: %q", slots, tt.Texts())
+	slots := list(Item{Name: "Sword", Icon: "sword", Count: 1}, Item{}, Item{Name: "Gem", Icon: "gem", Count: 3, Rarity: Rare})
+	changes := 0
+	tt := open(t, func() { Inventory(slots, InventoryOptions{Columns: 3}).OnChange(func() { changes++ }) }, 420, 300)
+	a, b := uitest.Find(t, tt, "Sword").Center(), uitest.Find(t, tt, "Empty slot 2").Center()
+	before := uitest.Baseline()
+	tt.Drag(a, b)
+	tt.Frame()
+	uitest.Cues(t, before, sound.Drop)
+	if v := slots.Peek(); v[0].Name != "" || v[1].Name != "Sword" || changes != 1 {
+		t.Errorf("slots %+v, changes %d", v, changes)
 	}
-	if _, ok := tt.Find("Gem × 3"); !ok {
-		t.Error("a stack is not named with its count")
+	shows(t, tt, "2 / 3")
+	uitest.Find(t, tt, "Gem × 3")
+	// An empty slot has nothing to drag.
+	tt.Drag(a, uitest.Find(t, tt, "Gem × 3").Center())
+	if v := slots.Peek(); v[2].Name != "Gem" || changes != 1 {
+		t.Errorf("an empty slot moved: %+v, changes %d", v, changes)
 	}
-	panics(t, "count of at least 1", func(c *ui.Context) {
-		s := []Item{{Name: "x", Icon: "gem"}}
-		Inventory(c, &s, InventoryOptions{})
+	panics(t, `game: Inventory "x" slot 0 needs an icon and a count of at least 1`, func() {
+		Inventory(list(Item{Name: "x", Icon: "gem"}), InventoryOptions{})
 	})
 }
 
 func TestItemTipStats(t *testing.T) {
-	it := ItemDetail{Name: "Ember sword", Kind: "Sword", Icon: "sword", Rarity: Epic, Level: 12,
-		Stats: []Stat{{Name: "Damage", Value: 48, Delta: 12}, {Name: "Durability", Value: 80, Delta: -20}, {Name: "Speed", Value: 1}}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { ItemTip(c, it, ItemTipOptions{}) }), 400, 400)
-	settles(t, tt)
-	if !exact(tt, "+12") || !exact(tt, "-20") || exact(tt, "+0") || !exact(tt, "Epic") || !exact(tt, "Requires level 12") {
-		t.Errorf("tip: %q", tt.Texts())
-	}
-	panics(t, "repeated", func(c *ui.Context) {
-		ItemTip(c, ItemDetail{Name: "a", Kind: "k", Icon: "gem", Stats: []Stat{{Name: "x"}, {Name: "x"}}}, ItemTipOptions{})
+	it := ui.NewSignalFunc(ItemDetail{Name: "Ember sword", Kind: "Sword", Icon: "sword", Rarity: Epic, Level: 12,
+		Stats: []Stat{{"dmg", "Damage", 48, 12}, {"dur", "Durability", 80, -20}, {"spd", "Speed", 1, 0}}}, nil)
+	tt := open(t, func() { ItemTip(it.Get, ItemTipOptions{}) }, 400, 400)
+	shows(t, tt, "+12", "-20", "Epic", "Requires level 12")
+	lacks(t, tt, "+0")
+	it.Set(ItemDetail{Name: "Oak shield", Kind: "Shield", Icon: "shield"})
+	tt.Advance(2 * time.Second)
+	shows(t, tt, "Oak shield", "Common")
+	lacks(t, tt, "+12", "Requires level 12")
+	panics(t, `game: ItemTip item "x" is blank or repeated`, func() {
+		ItemTip(func() ItemDetail {
+			return ItemDetail{Name: "a", Kind: "k", Icon: "gem", Stats: []Stat{{ID: "1", Name: "x"}, {ID: "2", Name: "x"}}}
+		}, ItemTipOptions{})
 	})
 }
 
 func TestAchievementsCount(t *testing.T) {
-	list := []Achievement{{Name: "First", Icon: "star", Unlocked: true}, {Name: "Collector", Icon: "gem", Goal: 50, Progress: 34}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Achievements(c, list, AchievementsOptions{}) }), 460, 300)
-	settles(t, tt)
-	if !exact(tt, "1 of 2 unlocked") || !exact(tt, "34 / 50") {
-		t.Errorf("achievements: %q", tt.Texts())
-	}
-	panics(t, "0 <= progress <= goal", func(c *ui.Context) {
-		Achievements(c, []Achievement{{Name: "x", Icon: "gem", Goal: 1, Progress: 2}}, AchievementsOptions{})
+	all := list(Achievement{ID: "1", Name: "First", Icon: "star", Unlocked: true},
+		Achievement{ID: "2", Name: "Collector", Icon: "gem", Goal: 50, Progress: 34})
+	tt := open(t, func() { Achievements(all, AchievementsOptions{}) }, 460, 300)
+	shows(t, tt, "1 of 2 unlocked", "34 / 50")
+	next := slices.Clone(all.Peek())
+	next[1].Unlocked = true
+	all.Set(next)
+	uitest.Settles(t, tt, "unlock")
+	shows(t, tt, "2 of 2 unlocked")
+	lacks(t, tt, "34 / 50")
+	panics(t, `game: Achievements "x" needs an icon and 0 <= progress <= goal`, func() {
+		Achievements([]Achievement{{ID: "x", Name: "x", Icon: "gem", Goal: 1, Progress: 2}}, AchievementsOptions{})
 	})
 }
 
 func TestQuestsTrack(t *testing.T) {
-	quests := []Quest{{Title: "Drake", Steps: []QuestStep{{Text: "a", Done: true}, {Text: "b"}}},
-		{Title: "Gift", Steps: []QuestStep{{Text: "c", Done: true}}}}
-	tracked := ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Quests(c, quests, &tracked, QuestsOptions{}) }), 460, 500)
-	settles(t, tt)
-	if !exact(tt, "1 of 2") || !exact(tt, "Complete") {
-		t.Errorf("quests: %q", tt.Texts())
+	quests := []Quest{{ID: "drake", Title: "Drake", Steps: []QuestStep{{ID: "a", Text: "a", Done: true}, {ID: "b", Text: "b"}}},
+		{ID: "gift", Title: "Gift", Steps: []QuestStep{{ID: "c", Text: "c", Done: true}}}}
+	tracked := ui.NewSignal("")
+	tt := open(t, func() { Quests(quests, tracked, QuestsOptions{}) }, 460, 500)
+	shows(t, tt, "1 of 2", "Complete")
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Track Drake")
+	if tracked.Peek() != "drake" {
+		t.Errorf("tracked %q", tracked.Peek())
 	}
-	before := baseline()
-	click(t, tt, "Track Drake")
-	click(t, tt, "Stop tracking Drake")
-	cues(t, before, sound.Select, sound.Select)
-	if tracked != "" {
-		t.Errorf("tracked %q", tracked)
+	tt.Frame()
+	uitest.Click(t, tt, "Stop tracking Drake")
+	uitest.Cues(t, before, sound.Select, sound.Select)
+	if tracked.Peek() != "" {
+		t.Errorf("tracked %q", tracked.Peek())
 	}
-	panics(t, "needs steps", func(c *ui.Context) { tr := ""; Quests(c, []Quest{{Title: "x"}}, &tr, QuestsOptions{}) })
+	panics(t, `game: Quests "x" needs steps`, func() { Quests([]Quest{{ID: "x", Title: "x"}}, ui.NewSignal(""), QuestsOptions{}) })
 }
 
 func TestTurnTimerWarnsOnce(t *testing.T) {
-	var start time.Time
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if start.IsZero() {
-			start = c.Now()
-		}
-		TurnTimer(c, "Maya", start.Add(30*time.Second), time.Minute, TurnTimerOptions{})
-	}), 420, 200)
+	var end *ui.Signal[time.Time]
+	tt := start(t, func() {
+		end = ui.NewSignal(ui.Current().Now().Add(30 * time.Second))
+		TurnTimer("Maya", end.Get, time.Minute, TurnTimerOptions{})
+	}, 420, 200)
 	tt.Frame()
-	if !exact(tt, "0:30") {
-		t.Fatalf("start: %q", tt.Texts())
-	}
-	before := baseline()
+	shows(t, tt, "0:30")
+	before := uitest.Baseline()
 	tt.Advance(25 * time.Second)
-	cues(t, before, sound.Warning)
+	uitest.Cues(t, before, sound.Warning)
 	tt.Advance(6 * time.Second)
-	if !exact(tt, "Time's up") {
-		t.Errorf("after deadline: %q", tt.Texts())
-	}
-	cues(t, before, sound.Warning)
+	shows(t, tt, "Time's up")
+	uitest.Cues(t, before, sound.Warning)
+	end.Set(tt.Now().Add(5 * time.Second))
+	tt.Advance(time.Second)
+	lacks(t, tt, "Time's up")
+	uitest.Cues(t, before, sound.Warning, sound.Warning)
 }
 
 func TestHandPicks(t *testing.T) {
-	cards := []Card{{Rank: "9", Suit: SuitHearts}, {Rank: "K", Suit: SuitSpades}}
-	picked := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { Hand(c, cards, &picked, HandOptions{}) }), 420, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "K of spades")
-	if picked != 1 {
-		t.Fatalf("picked %d", picked)
+	cards, picked := list(Card{"9", "9", SuitHearts}, Card{"K", "K", SuitSpades}), ui.NewSignal("")
+	tt := open(t, func() { Hand(cards, picked, HandOptions{}) }, 420, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "K of spades")
+	if picked.Peek() != "K" {
+		t.Fatalf("picked %q", picked.Peek())
 	}
-	click(t, tt, "K of spades")
-	cues(t, before, sound.Swipe, sound.Swipe)
-	if picked != -1 {
-		t.Errorf("second click left %d", picked)
+	uitest.Click(t, tt, "K of spades")
+	uitest.Cues(t, before, sound.Swipe, sound.Swipe)
+	if picked.Peek() != "" {
+		t.Errorf("second click left %q", picked.Peek())
 	}
-	swapUnderPress(t, tt, "9 of hearts", func() { cards[0], cards[1] = cards[1], cards[0] })
-	if picked == 0 {
+	swapUnderPress(t, tt, "9 of hearts", func() { swapped(cards) })
+	if picked.Peek() == "K" {
 		t.Error("a press on the 9 picked the king after the swap")
 	}
-	panics(t, "repeated", func(c *ui.Context) { p := -1; Hand(c, []Card{{Rank: "A"}, {Rank: "A"}}, &p, HandOptions{}) })
+	panics(t, `game: Hand item "A/0" is blank or repeated`, func() {
+		Hand([]Card{{ID: "1", Rank: "A"}, {ID: "2", Rank: "A"}}, ui.NewSignal(""), HandOptions{})
+	})
 }
 
 func TestPlayingCardFlips(t *testing.T) {
-	up := false
-	tt := ui.NewTester(padded(func(c *ui.Context) { PlayingCard(c, Card{Rank: "A", Suit: SuitSpades}, &up, PlayingCardOptions{}) }), 300, 300)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Face-down card")
-	cues(t, before, sound.Swipe)
-	tt.Advance(100 * time.Millisecond)
-	if exact(tt, "A") {
+	up := ui.NewSignal(false)
+	tt := start(t, func() { PlayingCard(Card{Rank: "A", Suit: SuitSpades}, up, PlayingCardOptions{}) }, 300, 300)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Face-down card")
+	uitest.Cues(t, before, sound.Swipe)
+	tt.Advance(flipTime)
+	if tt.HasExactText("A") {
 		t.Error("the face shows before the card turns edge-on")
 	}
-	settles(t, tt)
-	if !up || !exact(tt, "A") {
-		t.Errorf("up %v: %q", up, tt.Texts())
+	uitest.Settles(t, tt, "flip")
+	if !up.Peek() {
+		t.Error("still face down")
 	}
-	if _, ok := tt.Find("A of spades"); !ok {
-		t.Error("the face-up card is not named")
-	}
+	shows(t, tt, "A")
+	uitest.Find(t, tt, "A of spades")
 }
 
 func TestTicTacToeWins(t *testing.T) {
-	board := [9]Mark{MarkX, Blank, MarkO, Blank, MarkX, Blank, Blank, MarkO, Blank}
-	tt := ui.NewTester(padded(func(c *ui.Context) { TicTacToe(c, &board, TicTacToeOptions{}) }), 400, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Cell 9")
-	cues(t, before, sound.Success)
-	settles(t, tt)
-	if board[8] != MarkX || !exact(tt, "X wins") {
-		t.Errorf("board %v: %q", board, tt.Texts())
+	board := ui.NewSignal([9]Mark{MarkX, Blank, MarkO, Blank, MarkX, Blank, Blank, MarkO, Blank})
+	tt := open(t, func() { TicTacToe(board, TicTacToeOptions{}) }, 400, 500)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Cell 9")
+	uitest.Cues(t, before, sound.Success)
+	uitest.Settles(t, tt, "win")
+	if board.Peek()[8] != MarkX {
+		t.Errorf("board %v", board.Peek())
 	}
-	if _, ok := tt.Find("Cell 1, X"); !ok {
-		t.Error("a taken cell is not named with its mark")
+	shows(t, tt, "X wins")
+	uitest.Find(t, tt, "Cell 1, X")
+	uitest.Click(t, tt, "New game")
+	if board.Peek() != [9]Mark{} {
+		t.Errorf("reset left %v", board.Peek())
 	}
-	click(t, tt, "New game")
-	if board != [9]Mark{} {
-		t.Errorf("reset left %v", board)
-	}
-	panics(t, "X moves first", func(c *ui.Context) { b := [9]Mark{MarkO}; TicTacToe(c, &b, TicTacToeOptions{}) })
+	panics(t, "game: TicTacToe has 0 X and 1 O; X moves first", func() { TicTacToe(ui.NewSignal([9]Mark{MarkO}), TicTacToeOptions{}) })
 }

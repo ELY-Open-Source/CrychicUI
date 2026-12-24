@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,45 +23,51 @@ const (
 type SyncRowOptions struct{ Done, Working, Failed string }
 
 // SyncRow shows a file's sync state, spinning while syncing.
-func SyncRow(c *ui.Context, item FileItem, state SyncState, o SyncRowOptions) ui.Element {
+func SyncRow(item FileItem, state func() SyncState, o SyncRowOptions) ui.Element {
 	validFile("SyncRow", item)
-	if state > SyncFailed {
-		panic(fmt.Sprintf("files: SyncRow %q needs a known state", item.Name))
+	bad := fmt.Sprintf("files: SyncRow %q needs a known state", item.Name)
+	if state == nil {
+		panic(bad)
 	}
+	now := checked(state, func(v SyncState) bool { return v <= SyncFailed }, bad)
 	def(&o.Done, "Synced")
 	def(&o.Working, "Syncing")
 	def(&o.Failed, "Sync failed")
-	t := c.Theme()
-	name, glyph, ink := o.Done, "cloud-check", t.Success
-	switch state {
-	case Syncing:
-		name, glyph, ink = o.Working, "refresh-cw", t.Accent
-	case SyncFailed:
-		name, glyph, ink = o.Failed, "cloud-alert", t.Danger
-	}
-	root := kit.Card(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(2), t.Space(2), t.Space(2), t.Space(2.5)).Role(ui.RoleGroup).Label(item.Name)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	root.Row().AlignItems(ui.Center).Children(func() {
-		fileTile(c, item, t.Space(8))
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, item.Name).FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				sizeText(c, item.Size).FontSize(t.Rem(0.75))
+	names := [...]string{o.Done, o.Working, o.Failed}
+	marks := [...]string{"cloud-check", "refresh-cw", "cloud-alert"}
+	colors := [...]s.Color{s.Palette.Success, s.Palette.Accent, s.Palette.Danger}
+	root := card().BaseStyle(across, s.Gap(10), s.Padding(8, 8, 8, 10)).Role(ui.RoleGroup).Label(item.Name)
+	return kit.Arrive(root, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+		fileTile(fixed(item), kit.Space(8))
+		ui.Column().Style(grown).Children(func() {
+			text(item.Name, 0.85, filled, single)
+			ui.Box().BaseStyle(across, s.Gap(6)).Children(func() {
+				sizeText(fixed(item.Size), 0.75)
 				if item.Path != "" {
-					kit.Muted(c, "·").FontSize(t.Rem(0.75))
-					kit.Muted(c, item.Path).FontSize(t.Rem(0.75)).Shrink(1).MinWidth(0).SingleLine()
+					between(0.75)
+					muted(item.Path, 0.75, s.MinWidth(0), single)
 				}
 			})
 		})
-		pill := ui.Row(c).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(2.5)).Radius(999)
-		pill.Background(pill.AnimateColor("bg", ink.Alpha(0.12), ui.Snappy)).TextColor(pill.AnimateColor("ink", ink, ui.Snappy))
+		pill := ui.Box().BaseStyle(line, s.Gap(6), s.Padding(4, 10)).Style(round, snappy,
+			s.Background(func() s.Color { return colors[now.Get()].Alpha(0.12) }), s.TextColor(func() s.Color { return colors[now.Get()] }))
 		pill.Children(func() {
-			mark := ui.Icon(c, icon.Must(glyph)).Size(14, 14).ContentTransition(ui.ContentTransition{})
-			if state == Syncing {
-				mark.Rotate(360 * mark.Loop("spin", time.Second, ui.Linear))
-			}
-			ui.Text(c, name).FontSize(t.Rem(0.75)).Bold().Shrink(0).ContentTransition(ui.ContentTransition{})
+			turn := looping(func() bool { return now.Get() == Syncing }, time.Second, ui.Linear, 360)
+			swap(func() string { return marks[now.Get()] }, 14, ui.LivePose(ui.AnimatedPose{Rotate: turn}))
+			text(func() string { return names[now.Get()] }, 0.75, bold, whole).ContentTransition(ui.ContentTransition{})
 		})
 	})
-	return root
+}
+
+// looping runs from 0 to end each period while on.
+func looping(on func() bool, period time.Duration, ease ui.Easing, end float32) *ui.Animated {
+	x := ui.NewAnimated(0, ui.Animation{})
+	ui.Watch(on, func(now, _ bool) {
+		if now {
+			x.Play([]ui.Keyframe{{}, {At: period, Value: end, Ease: ease}}, ui.KeyframeOptions{Repeat: ui.RepeatForever})
+			return
+		}
+		x.Jump(0)
+	})
+	return x
 }

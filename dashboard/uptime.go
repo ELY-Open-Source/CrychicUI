@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,8 +20,8 @@ const (
 
 // UptimeDay is one day's service status.
 type UptimeDay struct {
-	Label  string
-	Status Status
+	ID, Label string
+	Status    Status
 }
 
 // UptimeOptions word the card; States name each status.
@@ -29,63 +30,89 @@ type UptimeOptions struct {
 	States        [3]string
 }
 
+var daysBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(2), s.Height(40))
+
 // Uptime shows day bars by status; hover names a day.
-func Uptime(c *ui.Context, days []UptimeDay, o UptimeOptions) ui.Element {
-	if len(days) == 0 || len(days) > 90 {
-		panic("dashboard: Uptime needs 1–90 days")
-	}
-	up := 0
-	for _, day := range days {
-		if day.Label == "" || day.Status > Down {
-			panic(fmt.Sprintf("dashboard: Uptime day %q needs a label and a status", day.Label))
-		}
-		if day.Status != Down {
-			up++
-		}
-	}
+func Uptime[V ui.ListValue[UptimeDay]](days V, o UptimeOptions) ui.Element {
 	def(&o.Title, "Uptime")
 	def(&o.Uptime, "%s uptime")
-	for i, name := range [...]string{"Operational", "Degraded", "Outage"} {
-		def(&o.States[i], name)
-	}
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "activity", o.Title, func() {
-			share := float64(up) / float64(len(days))
-			kit.Chip(c, fmt.Sprintf(o.Uptime, fmt.Sprintf("%.2f%%", 100*share)), statusInk(t, Up).Mix(t.Danger, unit(share < 0.99)))
+	nameStates(&o.States)
+	list := listed(items[UptimeDay](days), func(d UptimeDay) string { return d.ID }, fmt.Sprintf("dashboard: Uptime %q", o.Title), func(all []UptimeDay) {
+		if len(all) == 0 || len(all) > 90 {
+			panic("dashboard: Uptime needs 1–90 days")
+		}
+		for _, d := range all {
+			if d.Label == "" || d.Status > Down {
+				panic(fmt.Sprintf("dashboard: Uptime day %q needs a label and a status", d.Label))
+			}
+		}
+	})
+	up := ui.NewMemo(func() float64 {
+		n := 0
+		for _, d := range list.all.Get() {
+			if d.Status != Down {
+				n++
+			}
+		}
+		return float64(n) / float64(len(list.all.Get()))
+	})
+	return card().Children(func() {
+		kit.CardHead("activity", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Uptime, fmt.Sprintf("%.2f%%", 100*up.Get())) },
+				either(func() bool { return up.Get() < 0.99 }, s.Palette.Danger, s.Palette.Success))
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			hover := -1
-			bars := ui.Row(c).FillWidth().Height(t.Space(10)).Gap(t.Space(0.5)).AlignItems(ui.Stretch)
-			sweep := bars.Keyframes("crychic.sweep", []ui.Keyframe{{Value: 0}, {At: 900 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			bars.Children(func() {
-				for i, day := range days {
-					c.Key(i)
-					bar := ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight()
-					if bar.Hovered() {
-						hover = i
-					}
-					ink := bar.AnimateColor("ink", statusInk(t, day.Status).Alpha(0.75+0.25*unit(bar.Hovered())), ui.Snappy)
-					grow := min(1, max(0, sweep*float32(len(days)+6)-float32(i))/6)
-					bar.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-						h := r.H * grow
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, ink, t.Space(0.5))
-					}))
-				}
+		stack(tightBox).Children(func() {
+			over := ui.NewSignal(picked[string]{})
+			sweep := drawIn(900 * time.Millisecond)
+			ui.Box().BaseStyle(daysBase).Style(filled).Role(ui.RoleImage).Label(o.Title).Children(func() {
+				list.each(func(id string, day func() UptimeDay, place func() int) {
+					uptimeBar(id, day, place, list.last, over, sweep)
+				})
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				if hover < 0 {
-					kit.Muted(c, days[0].Label).FontSize(t.Rem(0.7)).Grow(1)
-					kit.Muted(c, days[len(days)-1].Label).FontSize(t.Rem(0.7)).Shrink(0)
-					return
+			var last UptimeDay
+			shown := func() UptimeDay {
+				if i := list.at(over.Get().key); i >= 0 {
+					last = list.all.Get()[i]
 				}
-				day := days[hover]
-				ui.Box(c).Size(t.Space(2), t.Space(2)).Shrink(0).Radius(999).Background(statusInk(t, day.Status))
-				ui.Text(c, day.Label).FontSize(t.Rem(0.75)).Bold().Shrink(0)
-				kit.Muted(c, o.States[day.Status]).FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).SingleLine()
+				return last
+			}
+			line().Children(func() {
+				ui.Show(func() bool { return over.Get().on && list.at(over.Get().key) >= 0 }, func() {
+					ui.Box().BaseStyle(s.Size(8)).Style(kept, pill, s.Background(func() s.Color { return statusInk(shown().Status) }))
+					ui.Text(func() string { return shown().Label }).Style(rem(0.75), bold, kept)
+					kit.Muted(func() string { return o.States[shown().Status] }).Style(rem(0.75), restLine)
+				}, func() {
+					kit.Muted(func() string { return list.all.Get()[0].Label }).Style(rem(0.7), s.Grow(1))
+					kit.Muted(func() string { return list.all.Get()[list.last()].Label }).Style(rem(0.7), kept)
+				})
 			})
 		})
 	})
-	return root
+}
+
+// nameStates fills in the default name of each status.
+func nameStates(names *[3]string) {
+	for i, name := range [...]string{"Operational", "Degraded", "Outage"} {
+		def(&names[i], name)
+	}
+}
+
+// uptimeBar is a day's bar, rising as the sweep comes.
+func uptimeBar(id string, day func() UptimeDay, place, last func() int, over *ui.Signal[picked[string]], sweep *ui.Animated) {
+	bar := ui.Box().Style(share, s.Height(s.Fill))
+	pick(bar, over, id)
+	ink := ui.AnimateColorTo(func() s.Color {
+		c := statusInk(day().Status)
+		if over.Get() == (picked[string]{id, true}) {
+			return c
+		}
+		return c.Alpha(0.75)
+	}, ui.Snappy)
+	grow := ui.NewMemo(func() float32 { return min(1, max(0, sweep.Get()*float32(last()+7)-float32(place()))/6) })
+	bar.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		h := r.H * grow.Peek()
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - h, W: r.W, H: h}, ink.Peek(), r.H/20)
+	}))
+	repaint(bar, ink.Get)
+	repaint(bar, grow.Get)
 }

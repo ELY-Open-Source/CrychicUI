@@ -4,61 +4,55 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // RecentFilesOptions word when a file was opened.
 type RecentFilesOptions struct {
 	FormatDate func(t time.Time) string
+	// OnOpen runs on each click, also on the open file.
+	OnOpen func(id string)
 }
 
 // RecentFiles lists files by when they were opened; cue Tap.
-func RecentFiles(c *ui.Context, label string, list []FileItem, opened *int, o RecentFilesOptions) ui.Element {
-	validFiles("RecentFiles", label, list)
-	if opened == nil || *opened < -1 || *opened >= len(list) {
-		panic(fmt.Sprintf("files: RecentFiles %q needs an open index or -1", label))
-	}
+func RecentFiles[V ui.ListValue[FileItem]](label string, list V, opened *ui.Signal[string], o RecentFilesOptions) ui.Element {
+	all := follow("RecentFiles", label, "files: RecentFiles needs a label and files", list, fileID, func(now []FileItem) {
+		for _, f := range now {
+			validFile("RecentFiles", f)
+		}
+	})
+	oneOf(all, opened, fmt.Sprintf("files: RecentFiles %q needs an open index or -1", label))
 	if o.FormatDate == nil {
 		o.FormatDate = func(t time.Time) string { return t.Format("Jan 2, 15:04") }
 	}
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		seen := map[string]int{}
-		for i, f := range list {
-			key := fmt.Sprintf("%q %q", f.Path, f.Name)
-			seen[key]++
-			c.Key(fmt.Sprint(key, seen[key]))
-			on := i == *opened
-			row := kit.Press(ui.ButtonBase(c).Label(f.Name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1.5), t.Space(2)).
-				Radius(t.Radius).Checked(on))
-			kit.Stagger(c, root, row, i)
-			hover := row.AnimateTo("hover", unit(row.Hovered()), ui.Snappy)
-			row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())).Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-			row.Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-					fileTile(c, f, t.Space(8))
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, f.Name).FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						if f.Path != "" {
-							kit.Muted(c, f.Path).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-						}
-					})
-					kit.Muted(c, o.FormatDate(f.Modified)).FontSize(t.Rem(0.75)).Shrink(0)
-					arrow := ui.Icon(c, icon.Must("arrow-up-right")).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
-					arrow.Opacity(hover).Translate(t.Space(1)*(1-hover), 0)
-				})
-			})
-			if row.Clicked() {
-				*opened = i
-				root.SetChanged()
+	root, stagger := ui.Column().BaseStyle(s.Gap(2)).Style(filled).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label), kit.Stagger()
+	return root.Children(func() {
+		rows(all, func(id string, now *ui.Memo[FileItem]) {
+			name := func() string { return now.Get().Name }
+			row := ui.ButtonBase().Label(name).Checked(is(opened, id)).Group().BaseStyle(line, s.Gap(10), s.Padding(6, 8)).Style(rowLook, s.Radius(kit.Radius(1)))
+			row.OnClick(func() {
+				if opened.Peek() != id {
+					opened.Set(id)
+					root.SetChanged()
+				}
 				sound.Play(sound.Tap)
-				kit.Log("RecentFiles", "opened", "index", i)
-			}
-		}
+				kit.Log("RecentFiles", "opened", "index", all.Peek().place(id))
+				if o.OnOpen != nil {
+					o.OnOpen(id)
+				}
+			})
+			stagger(kit.Press(row)).Children(func() {
+				fileTile(now.Get, kit.Space(8))
+				ui.Column().Style(grown).Children(func() {
+					text(name, 0.85, filled, single)
+					folderLine(now.Get, 0.75)
+				})
+				muted(func() string { return o.FormatDate(now.Get().Modified) }, 0.75, whole)
+				mark("arrow-up-right", 14, snappy, s.TextColor(s.Palette.TextMuted), s.Opacity(0), s.X(4), s.GroupHover(s.Opacity(1), s.X(0)))
+			})
+		})
 	})
-	return root
 }

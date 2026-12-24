@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,40 +14,47 @@ type CompressOptions struct {
 }
 
 // Compress shows sizes before and after compression as two bars.
-func Compress(c *ui.Context, label string, before, after int64, o CompressOptions) ui.Element {
-	if label == "" || before < 0 || after < 0 {
-		panic(fmt.Sprintf("files: Compress %q needs sizes not below zero", label))
+func Compress(label string, before, after func() int64, o CompressOptions) ui.Element {
+	bad := fmt.Sprintf("files: Compress %q needs sizes not below zero", label)
+	if label == "" || before == nil || after == nil {
+		panic(bad)
 	}
+	was, now := checked(before, notNegative, bad), checked(after, notNegative, bad)
 	def(&o.Smaller, "%s smaller")
 	def(&o.Larger, "%s larger")
 	def(&o.Before, "Before")
 	def(&o.After, "After")
-	t := c.Theme()
-	format, delta, ink := o.Smaller, before-after, t.Success
-	if after > before {
-		format, delta, ink = o.Larger, after-before, t.Warning
+	grew := func() bool { return now.Get() > was.Get() }
+	ink := func() s.Color {
+		if grew() {
+			return s.Palette.Warning
+		}
+		return s.Palette.Success
 	}
-	biggest := max(before, after, 1)
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "minimize-2", label, func() {
-			kit.Chip(c, fmt.Sprintf(format, sizeLabel(delta)), ink)
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(3)).Children(func() {
-			bar := func(key, name string, bytes int64, ink ui.Color) {
-				c.Key(key)
-				ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-					kit.Muted(c, name).FontSize(t.Rem(0.8)).Width(t.Space(14)).Shrink(0)
-					ui.Box(c).Grow(1).Children(func() { progressBar(c, float64(bytes)/float64(biggest), ink) })
-					sizeText(c, bytes).Width(t.Space(16)).Shrink(0).TextAlign(ui.End)
+	change := func() string {
+		if grew() {
+			return fmt.Sprintf(o.Larger, sizeLabel(now.Get()-was.Get()))
+		}
+		return fmt.Sprintf(o.Smaller, sizeLabel(was.Get()-now.Get()))
+	}
+	biggest := func() float64 { return float64(max(was.Get(), now.Get(), 1)) }
+	root := kit.Arrive(card(), kit.From{Y: 4, Fade: 1}, 0).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		kit.CardHead("minimize-2", label, func() { kit.Chip(change, ink) })
+		ui.Column().BaseStyle(s.Gap(10), s.Padding(12)).Style(filled).Children(func() {
+			bar := func(name string, bytes func() int64, ink func() s.Color) {
+				ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Children(func() {
+					muted(name, 0.8, whole).BaseStyle(s.Width(56))
+					ui.Box().Style(s.Grow(1)).Children(func() {
+						progressBar(fixed(name), func() float64 { return float64(bytes()) / biggest() }, ink)
+					})
+					sizeText(bytes, 0.8, whole, s.TextAlign(s.End)).BaseStyle(s.Width(64))
 				})
 			}
-			bar("before", o.Before, before, t.TextMuted)
-			bar("after", o.After, after, ink)
+			bar(o.Before, was.Get, fixed(s.Palette.TextMuted))
+			bar(o.After, now.Get, ink)
 		})
 	})
-	return root
 }
 
 // sizeLabel is a byte size in decimal units, as Bytes.

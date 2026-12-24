@@ -6,61 +6,65 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SearchStep is one phase of a SearchSteps list.
 type SearchStep struct {
-	Label, Detail string
-	Count         int
-	State         StepState
+	ID, Label, Detail string
+	Count             int
+	State             StepState
 }
 
+var (
+	phaseBase = s.Of(across, s.Gap(6), s.Padding(4, 10, 4, 6))
+	phaseLook = s.Of(pill, s.Background(s.Palette.Surface), snappy)
+)
+
 // SearchSteps shows search phases; the running one spins.
-func SearchSteps(c *ui.Context, label string, steps []SearchStep) ui.Element {
-	if label == "" || len(steps) == 0 {
-		panic(fmt.Sprintf("agent: SearchSteps %q needs a label and steps", label))
+func SearchSteps[V ui.ListValue[SearchStep]](label string, steps V) ui.Element {
+	missing := fmt.Sprintf("agent: SearchSteps %q needs a label and steps", label)
+	read := kit.List[SearchStep](steps)
+	if label == "" || read == nil {
+		panic(missing)
 	}
-	seen := map[string]bool{}
-	for _, s := range steps {
-		if s.Label == "" || seen[s.Label] || s.Count < 0 || s.State > StepFailed {
-			panic(fmt.Sprintf("agent: SearchSteps %q step %q needs a unique label, a count and a known state", label, s.Label))
+	phases := listed(read, func(p SearchStep) string { return p.ID }, fmt.Sprintf("agent: SearchSteps %q", label), func(all []SearchStep) {
+		if len(all) == 0 {
+			panic(missing)
 		}
-		seen[s.Label] = true
-	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).AlignItems(ui.Center).Role(ui.RoleList).Label(label)
+		seen := map[string]bool{}
+		for _, p := range all {
+			if p.Label == "" || seen[p.Label] || p.Count < 0 || p.State > StepFailed {
+				panic(fmt.Sprintf("agent: SearchSteps %q step %q needs a unique label, a count and a known state", label, p.Label))
+			}
+			seen[p.Label] = true
+		}
+	})
+	root := ui.Row().BaseStyle(across, s.Wrap(true), s.Gap(6)).Style(filled).Role(ui.RoleList).Label(label)
 	return root.Children(func() {
-		for i, s := range steps {
-			c.Key(s.Label)
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() { searchStep(c, i, s) })
-		}
+		arrive := staggered(kit.From{X: -8, Fade: 1}, 0, 60*time.Millisecond)
+		phases.each(func(id string, step func() SearchStep) {
+			ui.Row().BaseStyle(across, s.Gap(6)).Children(func() {
+				ui.Show(func() bool { return phases.index(id) > 0 }, func() {
+					ui.Box().BaseStyle(s.Width(16)).Style(s.Height(1), s.Background(s.Palette.Border))
+				})
+				arrive(searchStep(step))
+			})
+		})
 	})
 }
 
-// searchStep draws one phase pill, after a rule unless first.
-func searchStep(c *ui.Context, i int, s SearchStep) {
-	t := c.Theme()
-	if i > 0 {
-		ui.Box(c).Size(t.Space(4), 1).Background(t.Border)
-	}
-	pill := ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(2.5), t.Space(1), t.Space(1.5)).
-		Radius(999).Role(ui.RoleListItem).Label(s.Label)
-	kit.Arrive(pill, ui.Pose{X: -t.Space(2), Fade: 1}, time.Duration(i)*60*time.Millisecond)
-	on := s.State == StepRunning
-	pill.Background(pill.AnimateColor("bg", t.Surface.Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-	pill.Children(func() {
-		mark(c, s.State)
-		text := ui.Text(c, s.Label).FontSize(t.Rem(0.85)).Shrink(0)
-		if !on {
-			text.TextColor(t.TextMuted)
-		}
-		if s.Count > 0 {
-			kit.Numeric(c, strconv.Itoa(s.Count)).FontSize(t.Rem(0.7)).Bold().TextColor(t.Accent).
-				Padding(0, t.Space(1.5)).Radius(999).Background(t.Accent.Alpha(0.12))
-		}
-		if s.Detail != "" {
-			kit.Muted(c, s.Detail).FontSize(t.Rem(0.75)).Shrink(0)
-		}
+// searchStep is one phase's pill.
+func searchStep(step func() SearchStep) ui.Element {
+	on, label := func() bool { return step().State == StepRunning }, func() string { return step().Label }
+	root := ui.Row().BaseStyle(phaseBase).Style(phaseLook, s.When(on, tinted)).Role(ui.RoleListItem).Label(label)
+	return root.Children(func() {
+		mark(func() StepState { return step().State })
+		ui.Text(label).Style(rem(0.85), kept, s.When(func() bool { return !on() }, muted))
+		ui.Show(func() bool { return step().Count > 0 }, func() {
+			kit.Numeric(func() string { return strconv.Itoa(step().Count) }).BaseStyle(countBase).Style(countLook, rem(0.7))
+		})
+		ui.Show(func() bool { return step().Detail != "" }, func() { note(func() string { return step().Detail }, 0.75).Style(kept) })
 	})
 }

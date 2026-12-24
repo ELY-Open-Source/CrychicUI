@@ -5,18 +5,18 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FileItem describes one file or folder.
 type FileItem struct {
-	Name     string
+	// ID stays the same for the life of a file.
+	ID, Name string
 	Size     int64
 	Modified time.Time
 	Dir      bool
@@ -24,9 +24,13 @@ type FileItem struct {
 	Path string
 }
 
-func def(s *string, d string) {
-	if *s == "" {
-		*s = d
+func fileID(f FileItem) string { return f.ID }
+
+func same(v string) string { return v }
+
+func def(v *string, d string) {
+	if *v == "" {
+		*v = d
 	}
 }
 
@@ -37,22 +41,44 @@ func unit(v bool) float32 {
 	return 0
 }
 
-func dimension(component string, v *float32, d float32) {
-	if *v < 0 || math.IsNaN(float64(*v)) || math.IsInf(float64(*v), 0) {
-		panic(fmt.Sprintf("files: %s size must be finite and nonnegative", component))
+// fixed gives a plain value to what follows one.
+func fixed[T any](v T) func() T { return func() T { return v } }
+
+// words reads any text value.
+func words[V ui.StringValue](v V) func() string {
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
 	}
-	if *v == 0 {
-		*v = d
-	}
+	return fixed(reflect.ValueOf(v).String())
 }
 
-func validFiles(component, label string, list []FileItem) {
-	if label == "" || len(list) == 0 {
-		panic(fmt.Sprintf("files: %s needs a label and files", component))
+// number reads any number value.
+func number[V ui.FloatValue](v V) func() float64 {
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
 	}
-	for _, f := range list {
-		validFile(component, f)
+	r := reflect.ValueOf(v)
+	if r.CanInt() {
+		return fixed(float64(r.Int()))
 	}
+	return fixed(r.Float())
+}
+
+// tileSide follows a caller's size, else n units of spacing.
+func tileSide(component string, v float32, d func() float32) func() float32 {
+	if v < 0 || math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		panic(fmt.Sprintf("files: %s size must be finite and nonnegative", component))
+	}
+	if v == 0 {
+		return d
+	}
+	return fixed(v)
 }
 
 func validFile(component string, f FileItem) {
@@ -90,40 +116,30 @@ func itemGlyph(f FileItem) string {
 }
 
 // kindInk is the theme color of a file's kind.
-func kindInk(t *ui.Theme, f FileItem) ui.Color {
+func kindInk(f FileItem) s.Color {
 	switch itemGlyph(f) {
 	case "folder", "file-archive":
-		return t.Warning
+		return s.Palette.Warning
 	case "file-code":
-		return t.Accent
+		return s.Palette.Accent
 	case "image", "file-spreadsheet":
-		return t.Success
+		return s.Palette.Success
 	case "file-audio", "file-video":
-		return t.Danger
+		return s.Palette.Danger
 	}
 	if strings.EqualFold(filepath.Ext(f.Name), ".pdf") {
-		return t.Danger
+		return s.Palette.Danger
 	}
-	return t.TextMuted
+	return s.Palette.TextMuted
 }
 
-// fileTile is a tinted square holding a file's icon.
-func fileTile(c *ui.Context, f FileItem, side float32) ui.Element {
-	t := c.Theme()
-	ink := kindInk(t, f)
-	tile := ui.Box(c).Size(side, side).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.14)).TextColor(ink)
-	return tile.Children(func() {
-		ui.Icon(c, icon.Must(itemGlyph(f))).Size(side/2, side/2).ContentTransition(ui.ContentTransition{})
-	})
-}
+// inks color parts and tags in turn.
+var inks = []s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger, s.Palette.TextMuted}
 
 // shortDate is the default date format of file rows.
 func shortDate(t time.Time) string { return t.Format("Jan 2, 2006") }
 
-// rowExit fades a row out; kit.Stagger brings rows in.
-var rowExit = ui.ElementTransition{Duration: 160 * time.Millisecond, Exit: &ui.Motion{}}
-
-// fileKey is a file's identity: its folder and name.
+// fileKey is a file's folder and name.
 func fileKey(f FileItem) string { return fmt.Sprintf("%q %q", f.Path, f.Name) }
 
 // unique panics when two files share a folder and name.
@@ -135,21 +151,4 @@ func unique(component, label string, list []FileItem) {
 		}
 		seen[fileKey(f)] = true
 	}
-}
-
-func sizeText(c *ui.Context, size int64) ui.Element {
-	return typography.Bytes(c, size).FontSize(c.Theme().Rem(0.8)).TextColor(c.Theme().TextMuted)
-}
-
-func progressBar(c *ui.Context, value float64, color ui.Color) ui.Element {
-	if value < 0 || value > 1 || math.IsNaN(value) || math.IsInf(value, 0) {
-		panic("files: progress must be in [0,1]")
-	}
-	t := c.Theme()
-	bar := ui.Box(c).FillWidth().Height(t.Space(1)).Radius(999).Clip().Background(t.SurfaceHover)
-	w := bar.AnimateTo("progress", float32(value), ui.Smooth)
-	bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * w, H: r.H}, color, 999)
-	}))
-	return bar
 }

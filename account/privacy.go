@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,54 +19,56 @@ type Setting struct {
 type PrivacyOptions struct{ Title string }
 
 // Privacy toggles privacy settings; cue Toggle.
-func Privacy(c *ui.Context, settings *[]Setting, o PrivacyOptions) ui.Element {
-	if settings == nil || len(*settings) == 0 {
-		panic("account: Privacy needs settings")
+func Privacy(settings *ui.Signal[[]Setting], o PrivacyOptions) ui.Element {
+	const bad = "account: Privacy needs settings"
+	if settings == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(*settings))
-	for i, s := range *settings {
-		if s.Title == "" || s.Detail == "" {
-			panic(fmt.Sprintf("account: Privacy %q needs a title and detail", s.ID))
+	all := listed("Privacy", settings.Get, func(it Setting) string { return it.ID }, func(list []Setting) {
+		if len(list) == 0 {
+			panic(bad)
 		}
-		ids[i] = s.ID
-	}
-	unique("Privacy", ids)
+		for _, it := range list {
+			if it.Title == "" || it.Detail == "" {
+				panic(fmt.Sprintf("account: Privacy %q needs a title and detail", it.ID))
+			}
+		}
+	})
 	def(&o.Title, "Privacy")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		kit.CardHead(c, "shield", o.Title, nil)
-		list := ui.Column(c).FillWidth().Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, s := range *settings {
-				c.Key(s.ID)
-				row := kit.Press(ui.ButtonBase(c).Label(s.Title).FillWidth().Padding(t.Space(2.5), t.Space(2)).Radius(t.Radius).
-					Role(ui.RoleSwitch).Checked(s.On))
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-						mark := s.Icon
-						def(&mark, "eye")
-						ink := t.TextMuted
-						if s.On {
-							ink = t.Accent
-						}
-						tile(c, mark, ink, t.Space(9))
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-							ui.Text(c, s.Title).FontSize(t.Rem(0.85)).Bold().Wrap().FillWidth()
-							kit.Muted(c, s.Detail).FontSize(t.Rem(0.75)).Wrap().FillWidth()
-						})
-						track(c, s.On, row.Hovered())
-					})
-				})
-				if row.Clicked() {
-					(*settings)[i].On = !s.On
+	root := card().Role(ui.RoleGroup)
+	return root.Children(func() {
+		kit.CardHead("shield", o.Title, nil)
+		ui.Column().BaseStyle(s.Padding(6)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			all.each(func(id string, item func() Setting) {
+				on := func() bool { return item().On }
+				b := switchRow(func() string { return item().Title }, func() string { return item().Detail }, func() string {
+					mark := item().Icon
+					def(&mark, "eye")
+					return mark
+				}, on, s.Padding(10, 8))
+				stagger(b.Style(plain)).OnClick(func() {
+					i := all.index(id)
+					change(settings, i, func(it *Setting) { it.On = !it.On })
 					root.SetChanged()
 					sound.Play(sound.Toggle)
-					kit.Log("Privacy", "toggled", "index", i, "on", !s.On)
-				}
-			}
+					kit.Log("Privacy", "toggled", "index", i, "on", ui.Untrack(on))
+				})
+			})
 		})
 	})
-	return root
+}
+
+// switchRow is a switch with icon, title and note.
+func switchRow(title, detail, mark func() string, on func() bool, pad s.Attr) ui.Element {
+	b := kit.Press(ui.ButtonBase().BaseStyle(row, s.Gap(12), pad).Role(ui.RoleSwitch).Label(title).Checked(on).Group().
+		Style(filled, rounded(1)))
+	return b.Children(func() {
+		tile(mark, pick(on, s.Palette.Accent, s.Palette.TextMuted), 9)
+		lines(func() {
+			ui.Text(title).Style(size(0.85), bold, filled)
+			kit.Muted(detail).Style(size(0.75), filled)
+		})
+		track(on)
+	})
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,30 +16,23 @@ type PagerOptions struct {
 }
 
 // Pager steps pages around "Page x of y".
-func Pager(c *ui.Context, label string, page *int, pages int, o PagerOptions) ui.Element {
-	if label == "" || page == nil || pages < 1 || *page < 1 || *page > pages {
-		panic(fmt.Sprintf("navigation: Pager %q needs a page from 1 to %d", label, pages))
-	}
+func Pager(label string, page *ui.Signal[int], pages int, o PagerOptions) ui.Element {
+	paged("Pager", label, page, pages)
 	def(&o.Prev, "Previous")
 	def(&o.Next, "Next")
 	def(&o.Format, "Page %d of %d")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(2)).FocusGroup(ui.Horizontal).Label(label)
-	down := ui.Local(root, "down", func() bool { return false })
-	shown := *page
-	to := func(p int) {
-		*down, *page = p < shown, p
-		root.SetChanged()
-		sound.Play(sound.Tick)
-		kit.Log("Pager", "paged", "page", p)
+	root := ui.Row().BaseStyle(across, s.Gap(8)).Style(start).FocusGroup(ui.Horizontal).Label(label)
+	step := func(by int) func() {
+		return func() {
+			page.Set(page.Peek() + by)
+			root.SetChanged()
+			sound.Play(sound.Tick)
+			kit.Log("Pager", "paged", "page", page.Peek())
+		}
 	}
 	return root.Children(func() {
-		if pageButton(c, o.Prev, "chevron-left", false, shown == 1).Clicked() {
-			to(shown - 1)
-		}
-		kit.Numeric(c, fmt.Sprintf(o.Format, shown, pages)).ContentTransition(ui.ContentTransition{Numeric: true, Down: *down})
-		if pageButton(c, o.Next, "chevron-right", false, shown == pages).Clicked() {
-			to(shown + 1)
-		}
+		pageArrow(o.Prev, "chevron-left", func() bool { return page.Get() == 1 }, step(-1))
+		kit.Numeric(func() string { return fmt.Sprintf(o.Format, page.Get(), pages) })
+		pageArrow(o.Next, "chevron-right", func() bool { return page.Get() == pages }, step(1))
 	})
 }

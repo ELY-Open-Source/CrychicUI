@@ -1,5 +1,3 @@
-//go:build demos_dashboard
-
 package gallery
 
 import (
@@ -7,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 )
 
 func TestDashboardDemosLog(t *testing.T) {
@@ -25,7 +23,7 @@ func TestDashboardDemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := uitest.Open(t, func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(time.Second)
 		if err := tt.Click("Year"); err != nil {
 			t.Errorf("%s: %v", e.Name, err)

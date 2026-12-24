@@ -1,10 +1,9 @@
 package account
 
 import (
-	"math"
-
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,57 +11,52 @@ import (
 type TwoFactorOptions struct{ Title, Subtitle, Code, Resend, Verify, Verified string }
 
 // TwoFactor verifies six digits with resend; cue Success.
-func TwoFactor(c *ui.Context, code *string, resent *int, verified *bool, o TwoFactorOptions) (root, verify ui.Element) {
-	if code == nil || resent == nil || *resent < 0 || verified == nil {
-		panic("account: TwoFactor needs code and state")
+func TwoFactor(code *ui.Signal[string], resent *ui.Signal[int], verified *ui.Signal[bool], onVerify func(code string), o TwoFactorOptions) ui.Element {
+	const bad = "account: TwoFactor needs code and state"
+	if code == nil || resent == nil || verified == nil {
+		panic(bad)
 	}
+	needs("TwoFactor", "onVerify", onVerify)
+	ui.Effect(func() {
+		if resent.Get() < 0 {
+			panic(bad)
+		}
+	})
 	def(&o.Title, "Two-step verification")
 	def(&o.Subtitle, "Enter the code from your authenticator app.")
 	def(&o.Code, "Six-digit code")
 	def(&o.Resend, "Resend")
 	def(&o.Verify, "Verify")
 	def(&o.Verified, "Verified")
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		head(c, "smartphone", o.Title, o.Subtitle)
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			in := field(c, o.Code, "key-round", code, false)
-			if in.Changed() {
-				root.SetChanged()
-			}
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).Children(func() {
+	c := ui.Current()
+	root := card(formBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		head("smartphone", o.Title, o.Subtitle)
+		var in ui.Element
+		ui.Column().BaseStyle(s.Gap(8)).Style(filled).Children(func() {
+			in = field(o.Code, "key-round", code, false).OnChange(func() { root.SetChanged() })
+			ui.Row().BaseStyle(row, s.Gap(6)).Style(filled).Children(func() {
 				for i := range 6 {
-					filled := i < len(*code) && (*code)[i] >= '0' && (*code)[i] <= '9'
-					pip := ui.Box(c).Grow(1).Height(t.Space(1)).Radius(999)
-					pip.Background(pip.AnimateColor("ink", t.SurfaceHover.Mix(t.Accent, unit(filled)), ui.Snappy))
+					ui.Box().BaseStyle(s.Height(4)).Style(s.Grow(1), pill, eased, s.Background(s.Palette.SurfaceHover),
+						s.When(func() bool {
+							v := code.Get()
+							return i < len(v) && v[i] >= '0' && v[i] <= '9'
+						}, s.Background(s.Palette.Accent)))
 				}
 			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			resend := outline(c, o.Resend, o.Resend, "rotate-cw", t.Text).Disabled(*resent == math.MaxInt)
-			if resend.Clicked() && *resent < math.MaxInt {
-				*resent++
+		ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+			resend(root, outline(o.Resend, o.Resend, "rotate-cw", s.Palette.Text), "TwoFactor", resent)
+			submits(o.Verify, "shield-check", in, func() bool { return sixDigits(code.Get()) && !verified.Get() }, sound.Success, func() {
+				verified.Set(true)
 				root.SetChanged()
-				sound.Play(sound.Send)
-				kit.Log("TwoFactor", "resent", "count", *resent)
-			}
-			valid := sixDigits(*code)
-			verify = primary(c, o.Verify, "shield-check").Grow(1).Disabled(!valid || *verified)
-			if verify.Clicked() && valid && !*verified {
-				*verified = true
-				verify.SetChanged()
-				root.SetChanged()
-				sound.Play(sound.Success)
+				c.Announce(o.Verified)
 				kit.Log("TwoFactor", "verified")
-			}
+				onVerify(code.Peek())
+			}).Style(s.Grow(1))
 		})
-		if *verified {
-			c.Key("verified")
-			note(c, "circle-check", o.Verified, t.Success)
-		}
+		ui.Show(verified, func() { note("circle-check", o.Verified, s.Palette.Success) })
 	})
-	return root, verify
 }
 
 func sixDigits(s string) bool {

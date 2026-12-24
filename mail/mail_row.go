@@ -3,49 +3,62 @@ package mail
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	swipeBase = s.Of(across, s.Padding(0, 16))
+	layer     = s.Of(s.ColumnStart(1), s.RowStart(1))
+	frontLook = s.Of(layer, filled, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Cursor(s.CursorGrab))
+)
+
 // MailRow shows a message and swipes to archive; cue Swipe.
-func MailRow(c *ui.Context, m Mail, archived *bool) ui.Element {
+func MailRow(message func() Mail, archived *ui.Signal[bool]) ui.Element {
 	if archived == nil {
 		panic("mail: MailRow needs archive state")
 	}
-	validMail("MailRow", m)
-	t := c.Theme()
-	root := ui.Grid(c).Columns(1).FillWidth().Clip().Radius(t.Radius)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	w := root.LayoutBounds().W
-	kit.Settle(c, root, []float32{w}, func() []float32 { return []float32{root.LayoutBounds().W} })
-	drag := ui.Local(root, "drag", func() ui.Point { return ui.Point{} })
-	reach := float32(0)
-	if w > 0 {
-		reach = min(1, max(0, drag.X/(w/2)))
+	need(message, "MailRow", "message")
+	m := ui.NewMemo(func() Mail {
+		v := message()
+		validMail("MailRow", v)
+		return v
+	})
+	root := ui.Box().Style(s.Columns(s.Tracks(s.Fr(1))), filled, s.Overflow(s.Clip), s.Radius(kit.Radius(1)))
+	kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0)
+	size, drag, shown := root.Size(), ui.NewSignal(ui.Point{}), ui.NewSignal(ui.Point{})
+	width := func() float32 { return root.LayoutBounds().W }
+	reach := func() float32 {
+		if w := size.Get().Width; w > 0 {
+			return min(1, max(0, shown.Get().X/(w/2)))
+		}
+		return 0
 	}
-	root.Children(func() {
-		ui.Row(c).ColumnStart(1).RowStart(1).FillWidth().FillHeight().AlignItems(ui.Center).Padding(0, t.Space(4)).
-			Background(t.Success.Alpha(0.25 + 0.75*reach)).TextColor(t.AccentText).Children(func() {
-			glyph(c, "archive", 18).Scale(0.8+0.3*reach, 0.8+0.3*reach)
+	return root.Children(func() {
+		ui.Box().BaseStyle(swipeBase).Style(layer, filled, s.Height(s.Fill), s.TextColor(s.Palette.AccentText),
+			s.Background(func() s.Color { return s.Palette.Success.Alpha(0.25 + 0.75*reach()) })).Children(func() {
+			glyph("archive", 18).Style(ui.LivePose(func() s.Transform { return s.Transform{Scale: 0.8 + 0.3*reach()} }))
 		})
-		front := ui.Column(c).ColumnStart(1).RowStart(1).FillWidth().Padding(t.Space(2.5)).Radius(t.Radius).
-			Background(t.Background).Border(1, t.Border).Shadow(0, 1, 2+6*reach, 0, kit.Shade(0.05+0.06*reach)).
-			Focusable().Label(m.Subject).Cursor(ui.CursorGrab).Draggable(drag, ui.DraggableOptions{
-			Axis: ui.Horizontal, Animation: ui.Snappy,
+		ui.Column().BaseStyle(s.Padding(10)).Style(frontLook, s.Radius(kit.Radius(1)), s.Shadow(func() s.BoxShadow {
+			return s.BoxShadow{Y: 1, Blur: 2 + 6*reach(), Color: kit.Shade(0.05 + 0.06*reach())}
+		})).Focusable().Label(func() string { return m.Get().Subject }).Draggable(drag, ui.DraggableOptions{
+			Axis: s.Horizontal, Animation: ui.Snappy, Shown: shown,
 			Snap: func(p ui.Point) ui.Point {
-				if w > 0 && p.X > w/2 {
+				if w := width(); w > 0 && p.X > w/2 {
 					return ui.Point{X: w}
 				}
 				return ui.Point{}
 			},
-		})
-		front.Children(func() { mailFace(c, m) })
-		if w > 0 && kit.Resting(front) && drag.X >= w && !*archived {
-			*archived = true
-			*drag = ui.Point{}
-			root.SetChanged()
-			sound.Play(sound.Swipe)
-			kit.Log("MailRow", "archived")
-		}
+			OnSettle: func(at ui.Point) {
+				if w := width(); w <= 0 || at.X < w || archived.Peek() {
+					return
+				}
+				archived.Set(true)
+				drag.Set(ui.Point{})
+				root.SetChanged()
+				sound.Play(sound.Swipe)
+				kit.Log("MailRow", "archived")
+			},
+		}).Children(func() { mailFace(m.Get) })
 	})
-	return root
 }

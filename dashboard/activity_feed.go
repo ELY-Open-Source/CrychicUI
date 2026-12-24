@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,54 +17,62 @@ type Activity struct {
 // ActivityFeedOptions word the card.
 type ActivityFeedOptions struct{ Title, Empty string }
 
+var eventBase = s.Of(across, s.Gap(12), s.Padding(8, 0))
+
 // ActivityFeed lists recent events; new rows slide in.
-func ActivityFeed(c *ui.Context, events []Activity, o ActivityFeedOptions) ui.Element {
-	ids := make([]string, len(events))
-	for i, event := range events {
-		if event.Text == "" || event.Time == "" {
-			panic(fmt.Sprintf("dashboard: ActivityFeed event %q needs text and a time", event.ID))
-		}
-		ids[i] = event.ID
-	}
-	unique("ActivityFeed", ids)
+func ActivityFeed[V ui.ListValue[Activity]](events V, o ActivityFeedOptions) ui.Element {
 	def(&o.Title, "Activity")
 	def(&o.Empty, "No activity yet")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "activity", o.Title, nil)
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(2), t.Space(3))
-		list.Children(func() {
-			if len(events) == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(5)).Transition(kit.Enter).
-					Children(func() {
-						ui.Icon(c, icon.Must("inbox")).Size(20, 20).TextColor(t.TextMuted)
-						kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-					})
+	if kit.IsNil(events) {
+		panic(fmt.Sprintf("dashboard: ActivityFeed %q requires non-nil events", o.Title))
+	}
+	id := func(e Activity) string { return e.ID }
+	list := listed(items[Activity](events), id, fmt.Sprintf("dashboard: ActivityFeed %q", o.Title), func(all []Activity) {
+		for _, e := range all {
+			if e.Text == "" || e.Time == "" {
+				panic(fmt.Sprintf("dashboard: ActivityFeed event %q needs text and a time", e.ID))
 			}
-			for i, event := range events {
-				c.Key(event.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(events)-1)))
-				kit.Stagger(c, list, row, i).Children(func() {
-					if event.Actor != "" {
-						display.Avatar(c, event.Actor, nil)
-					} else {
-						glyph := event.Icon
-						if glyph == "" {
-							glyph = "zap"
-						}
-						tile(c, glyph, palette(t, i))
-					}
-					spans := []ui.Span{{Text: event.Text}}
-					if event.Actor != "" {
-						spans = []ui.Span{{Text: event.Actor + " ", Weight: 700}, {Text: event.Text}}
-					}
-					ui.RichText(c, spans...).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
-					kit.Muted(c, event.Time).FontSize(t.Rem(0.75)).Shrink(0)
-				})
-			}
+		}
+		unique("ActivityFeed", column(all, id))
+	})
+	return card().Children(func() {
+		kit.CardHead("activity", o.Title, nil)
+		stack(s.Padding(4, 12, 8, 12)).Children(func() {
+			ui.Show(list.empty, func() { empty("inbox", o.Empty, 20) })
+			arrive := kit.Stagger()
+			list.each(func(_ string, event func() Activity, place func() int) {
+				row := ui.Box().BaseStyle(eventBase).Style(filled, ruled(func() bool { return place() < list.last() }))
+				arrive(row).Children(func() { eventRow(event, place) })
+			})
 		})
 	})
-	return root
+}
+
+// ruled is a hairline below a row, clear while off.
+func ruled(on func() bool) s.Attr {
+	return s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(either(on, s.Palette.Border, s.Palette.Border.Alpha(0))))
+}
+
+// eventRow is an event's picture, words and time.
+func eventRow(event func() Activity, place func() int) {
+	ui.DynamicOn(func() string { return event().Actor }, func(actor string) {
+		if actor != "" {
+			display.Avatar(actor, nil)
+			return
+		}
+		tile(func() string {
+			if mark := event().Icon; mark != "" {
+				return mark
+			}
+			return "zap"
+		}, paletteOf(place))
+	})
+	ui.Spans(func() []ui.Span {
+		e := event()
+		if e.Actor == "" {
+			return []ui.Span{{Text: e.Text}}
+		}
+		return []ui.Span{{Text: e.Actor + " ", Style: bold}, {Text: e.Text}}
+	}).Style(rem(0.85), flexible)
+	kit.Muted(func() string { return event().Time }).Style(rem(0.75), kept)
 }

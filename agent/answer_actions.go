@@ -4,61 +4,57 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // AnswerActionsOptions name the actions.
 type AnswerActionsOptions struct {
 	Copy, Retry, Like, Dislike string
+	// OnCopy runs once the text is on the clipboard.
+	OnCopy func()
+	// OnRetry runs as the user asks for another answer.
+	OnRetry func()
 }
 
+var voting = s.Of(muted, s.Checked(s.TextColor(s.Palette.Accent)))
+
 // AnswerActions are copy, retry, like and dislike.
-func AnswerActions(c *ui.Context, text string, vote *int, o AnswerActionsOptions) (root, copy, retry ui.Element) {
-	if text == "" || vote == nil || *vote < -1 || *vote > 1 {
-		panic("agent: AnswerActions needs text and a vote from -1 to 1")
+func AnswerActions[T ui.StringValue](text T, voted *ui.Signal[int], o AnswerActionsOptions) ui.Element {
+	const bad = "agent: AnswerActions needs text and a vote from -1 to 1"
+	if kit.IsNil(text) || voted == nil {
+		panic(bad)
 	}
+	answer := filledText(str(text), bad)
+	ui.Effect(func() {
+		answer.Get()
+		if v := voted.Get(); v < -1 || v > 1 {
+			panic(bad)
+		}
+	})
 	def(&o.Copy, "Copy")
 	def(&o.Retry, "Retry")
 	def(&o.Like, "Like")
 	def(&o.Dislike, "Dislike")
-	t := c.Theme()
-	root = ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(0.5)).Role(ui.RoleGroup)
-	var like, dislike ui.Element
-	root.Children(func() {
-		copy = button.CopyButton(c, o.Copy, text)
-		retry = round(c, o.Retry, "rotate-cw")
-		like = round(c, o.Like, "thumbs-up").Checked(*vote == 1)
-		dislike = round(c, o.Dislike, "thumbs-down").Checked(*vote == -1)
+	root := ui.Row().BaseStyle(across, s.Gap(2)).Style(hugged).Role(ui.RoleGroup)
+	thumb := func(name, mark, event string, v int) {
+		b := round(name, mark).Style(voting).Checked(func() bool { return voted.Get() == v })
+		b.OnClick(func() {
+			vote(voted, v)
+			root.SetChanged()
+			sound.Play(sound.Pop)
+			kit.Log("AnswerActions", event, "vote", voted.Peek())
+		})
+	}
+	return root.Children(func() {
+		button.CopyButton(o.Copy, answer, button.CopyButtonOptions{OnCopy: o.OnCopy})
+		kit.OnClick(round(o.Retry, "rotate-cw"), sound.Pop, func() {
+			kit.Log("AnswerActions", "retry")
+			if o.OnRetry != nil {
+				o.OnRetry()
+			}
+		})
+		thumb(o.Like, "thumbs-up", "like", 1)
+		thumb(o.Dislike, "thumbs-down", "dislike", -1)
 	})
-	if retry.Clicked() {
-		root.SetChanged()
-		sound.Play(sound.Pop)
-		kit.Log("AnswerActions", "retry")
-	}
-	pick := func(v int, name string) {
-		if *vote == v {
-			*vote = 0
-		} else {
-			*vote = v
-		}
-		root.SetChanged()
-		sound.Play(sound.Pop)
-		kit.Log("AnswerActions", name, "vote", *vote)
-	}
-	if like.Clicked() {
-		pick(1, "like")
-	}
-	if dislike.Clicked() {
-		pick(-1, "dislike")
-	}
-	up, down := t.TextMuted, t.TextMuted
-	if *vote == 1 {
-		up = t.Accent
-	}
-	if *vote == -1 {
-		down = t.Accent
-	}
-	like.TextColor(like.AnimateColor("ink", up, ui.Snappy))
-	dislike.TextColor(dislike.AnimateColor("ink", down, ui.Snappy))
-	return root, copy, retry
 }

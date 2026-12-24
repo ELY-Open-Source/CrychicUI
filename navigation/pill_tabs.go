@@ -2,37 +2,26 @@ package navigation
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	pillsBase = s.Of(line, s.Gap(2), s.Padding(2))
+	pillFace  = s.Of(across, s.Padding(6, 16))
+	pillThumb = s.Of(cover, round, s.Background(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: kit.Shade(0.12)}))
+)
+
 // PillTabs are tabs whose pill slides to the chosen one.
-func PillTabs(c *ui.Context, label string, names []string, active *int) ui.Element {
+func PillTabs(label string, names []string, active *ui.Signal[string]) ui.Element {
 	tabs("PillTabs", label, names, active)
-	t := c.Theme()
-	shown := *active
-	parts := ui.TabsBase(c, active, len(names))
-	root := parts.List.Label(label).AlignSelf(ui.Start).Gap(t.Space(0.5)).Padding(t.Space(0.5)).Radius(999).Background(t.Surface)
-	id := root.ID()
-	root.Children(func() {
-		for i, name := range names {
-			c.Key(i)
-			tab := parts.Tab(i).Radius(999)
-			fg := t.TextMuted
-			if i == shown || tab.Hovered() {
-				fg = t.Text
-			}
-			tab.TextColor(tab.AnimateColor("fg", fg, ui.Snappy)).Children(func() {
-				stack(c, i == shown, func() ui.Element {
-					return ui.Box(c).Radius(999).Background(t.Background).Shadow(0, 1, 2, 0, kit.Shade(0.12)).Transition(glide(id))
-				}, func() ui.Element {
-					return ui.Box(c).Padding(t.Space(1.5), t.Space(4)).Children(func() { ui.Text(c, name).SingleLine() })
-				})
+	parts, slide := tabRow("PillTabs", label, names, active), slides()
+	return parts.List.BaseStyle(pillsBase).Style(start, round, s.Background(s.Palette.Surface)).Children(func() {
+		for _, name := range names {
+			parts.Tab().Label(name).BaseStyle(line).Style(snappy, fgLook, round).Children(func() {
+				ui.Show(func() bool { return active.Get() == name }, func() { ui.Box().Style(pillThumb, slide) })
+				ui.Row().BaseStyle(pillFace).Children(func() { ui.Text(name).Style(single) })
 			})
 		}
 	})
-	if kit.Changed(root, sound.Select) {
-		kit.Log("PillTabs", "picked", "index", *active)
-	}
-	return root
 }

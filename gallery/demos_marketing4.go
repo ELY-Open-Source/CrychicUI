@@ -1,116 +1,108 @@
-//go:build demos_marketing
-
 package gallery
 
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/marketing"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func demoMarketingCookieBanner(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	consent := ui.Local(root, "consent", func() marketing.Consent { return marketing.Consent{} })
-	open := boolState(root, "open", false)
-	root.Children(func() {
-		was := *open
-		if marketing.CookieBanner(c, consent, marketing.CookieBannerOptions{Open: open}).Changed() {
-			if *open && !was {
+func demoMarketingCookieBanner(log func(string)) {
+	consent, open, was := ui.NewSignal(marketing.Consent{}), ui.NewSignal(false), false
+	ui.Column().Style(s.Width(480)).Children(func() {
+		marketing.CookieBanner(consent, marketing.CookieBannerOptions{Open: open}).OnChange(func() {
+			if open.Peek() && !was {
 				log("settings open")
 			}
-			log(fmt.Sprintf("decided %v, analytics %v, marketing %v", consent.Decided, consent.Analytics, consent.Marketing))
-		}
+			was = open.Peek()
+			now := consent.Peek()
+			log(fmt.Sprintf("decided %v, analytics %v, marketing %v", now.Decided, now.Analytics, now.Marketing))
+		})
 	})
 }
 
-func demoMarketingContactSection(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	form := ui.Local(root, "form", func() marketing.ContactForm { return marketing.ContactForm{} })
-	sent := boolState(root, "sent", false)
-	root.Children(func() {
-		r, _ := marketing.ContactSection(c, []marketing.ContactInfo{
-			{Icon: "mail", Label: "Email", Value: "hello@glaze.example"},
-			{Icon: "phone", Label: "Phone", Value: "+1 503 555 0142"},
-			{Icon: "map-pin", Label: "Studio", Value: "1820 SE Division St, Portland"},
-		}, form, sent, marketing.ContactSectionOptions{Text: "Questions about plans, co-ops or moving off a spreadsheet? Write to us."})
-		if r.Changed() && *sent {
-			log("message sent")
-		} else if r.Changed() {
-			log(fmt.Sprintf("form %d runes", len([]rune(form.Name+form.Email+form.Text))))
-		}
+func demoMarketingContactSection(log func(string)) {
+	form := marketing.ContactForm{Name: ui.NewSignal(""), Email: ui.NewSignal(""), Text: ui.NewSignal("")}
+	sent := ui.NewSignal(false)
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.ContactSection([]marketing.ContactInfo{
+			{ID: "email", Icon: "mail", Label: "Email", Value: "hello@glaze.example"},
+			{ID: "phone", Icon: "phone", Label: "Phone", Value: "+1 503 555 0142"},
+			{ID: "studio", Icon: "map-pin", Label: "Studio", Value: "1820 SE Division St, Portland"},
+		}, form, sent, func() { log("message sent") }, marketing.ContactSectionOptions{
+			Text: "Questions about plans, co-ops or moving off a spreadsheet? Write to us."}).OnChange(func() {
+			if !sent.Peek() {
+				log(fmt.Sprintf("form %d runes", utf8.RuneCountInString(form.Name.Peek()+form.Email.Peek()+form.Text.Peek())))
+			}
+		})
 	})
 }
 
-func demoMarketingSocialProof(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(440).Children(func() {
-		marketing.SocialProof(c, []marketing.Face{{Name: "Maya Chen"}, {Name: "Daniel Okafor"}, {Name: "Priya Nair"},
-			{Name: "Lucas Martin"}, {Name: "Sofia Rossi"}}, 1240, marketing.SocialProofOptions{Rating: 4.9})
+func demoMarketingSocialProof(log func(string)) {
+	ui.Column().Style(s.Width(440)).Children(func() {
+		marketing.SocialProof([]marketing.Face{{ID: "maya-chen", Name: "Maya Chen"}, {ID: "daniel-okafor", Name: "Daniel Okafor"}, {ID: "priya-nair", Name: "Priya Nair"},
+			{ID: "lucas-martin", Name: "Lucas Martin"}, {ID: "sofia-rossi", Name: "Sofia Rossi"}}, func() int { return 1240 }, marketing.SocialProofOptions{Rating: 4.9})
 	})
 }
 
-func demoMarketingAppRating(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(440).Children(func() {
-		marketing.AppRating(c, 4.8, [5]int{1820, 240, 61, 18, 27}, marketing.AppRatingOptions{})
+func demoMarketingAppRating(log func(string)) {
+	ui.Column().Style(s.Width(440)).Children(func() {
+		marketing.AppRating(4.8, func() [5]int { return [5]int{1820, 240, 61, 18, 27} }, marketing.AppRatingOptions{})
 	})
 }
 
-func demoMarketingDownload(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	opened := textState(root, "opened", "")
-	root.Children(func() {
-		r := marketing.Download(c, []marketing.Platform{
-			{Name: "macOS", Icon: "laptop", Note: "Version 3.2, 84 MB", URL: "https://glaze.example/download/mac"},
-			{Name: "Windows", Icon: "monitor", Note: "Version 3.2, 91 MB", URL: "https://glaze.example/download/windows"},
-			{Name: "iPhone and iPad", Icon: "tablet-smartphone", Note: "iOS 17 or later", URL: "https://glaze.example/download/ios"},
-			{Name: "Android", Icon: "smartphone", Note: "Android 11 or later", URL: "https://glaze.example/download/android"},
-		}, marketing.DownloadOptions{Title: "Get Glaze on every device", Opened: opened})
-		if r.Changed() {
-			log("download " + *opened)
-		}
+func demoMarketingDownload(log func(string)) {
+	opened := ui.NewSignal("")
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.Download([]marketing.Platform{
+			{ID: "macos", Name: "macOS", Icon: "laptop", Note: "Version 3.2, 84 MB", URL: "https://glaze.example/download/mac"},
+			{ID: "windows", Name: "Windows", Icon: "monitor", Note: "Version 3.2, 91 MB", URL: "https://glaze.example/download/windows"},
+			{ID: "iphone-and-ipad", Name: "iPhone and iPad", Icon: "tablet-smartphone", Note: "iOS 17 or later", URL: "https://glaze.example/download/ios"},
+			{ID: "android", Name: "Android", Icon: "smartphone", Note: "Android 11 or later", URL: "https://glaze.example/download/android"},
+		}, marketing.DownloadOptions{Title: func() string { return "Get Glaze on every device" },
+			Opened: opened}).OnChange(func() { log("download " + opened.Peek()) })
 	})
 }
 
-func demoMarketingPromoBanner(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		_, copy := marketing.PromoBanner(c, "Spring sale: 20% off any yearly plan until May 31.", "SPRING20", marketing.PromoBannerOptions{})
-		if copy.Clicked() {
-			log("copied code")
-		}
+func demoMarketingPromoBanner(log func(string)) {
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.PromoBanner("Spring sale: 20% off any yearly plan until May 31.", "SPRING20",
+			marketing.PromoBannerOptions{OnCopy: func() { log("copied code") }})
 	})
 }
 
-func demoMarketingLaunchCountdown(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	launch := ui.Local(root, "launch", func() time.Time { return c.Now().Add(3*24*time.Hour + 7*time.Hour + 12*time.Minute + 5*time.Second) })
-	root.Children(func() {
-		marketing.LaunchCountdown(c, *launch, marketing.LaunchCountdownOptions{Title: "Glaze for co-ops launches soon",
+func demoMarketingLaunchCountdown(log func(string)) {
+	launch := ui.Current().Now().Add(3*24*time.Hour + 7*time.Hour + 12*time.Minute + 5*time.Second)
+	ui.Column().Style(s.Width(480)).Children(func() {
+		marketing.LaunchCountdown(func() time.Time { return launch }, marketing.LaunchCountdownOptions{Title: "Glaze for co-ops launches soon",
 			Text: "Shared billing, member splits and one kiln calendar for every co-op studio."})
 	})
 }
 
-func demoMarketingAwards(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		marketing.Awards(c, []marketing.Award{
-			{Title: "Best studio software", Org: "Craft Business Awards", Year: "2025", Icon: "trophy"},
-			{Title: "Top rated", Org: "Maker Tools Review", Year: "2025", Icon: "star"},
-			{Title: "Small business pick", Org: "Indie Software Guide", Year: "2024"},
-			{Title: "Design finalist", Org: "Product Design Week", Year: "2024", Icon: "medal"},
+func demoMarketingAwards(log func(string)) {
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.Awards([]marketing.Award{
+			{ID: "best-studio-software", Title: "Best studio software", Org: "Craft Business Awards", Year: "2025", Icon: "trophy"},
+			{ID: "top-rated", Title: "Top rated", Org: "Maker Tools Review", Year: "2025", Icon: "star"},
+			{ID: "small-business-pick", Title: "Small business pick", Org: "Indie Software Guide", Year: "2024"},
+			{ID: "design-finalist", Title: "Design finalist", Org: "Product Design Week", Year: "2024", Icon: "medal"},
 		}, marketing.AwardsOptions{Title: "Recognised by makers"})
 	})
 }
 
-func demoMarketingPartners(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(520).Children(func() {
-		marketing.Partners(c, []marketing.PartnerTier{
-			{Name: "Gold partners", Partners: []marketing.Partner{
-				{Name: "Northfire Kilns", Icon: "flame", Text: "Electric kilns with Glaze sync built in."},
-				{Name: "Claymaker Supply", Icon: "package", Text: "Clay and glaze delivered to member shelves."}}},
-			{Name: "Silver partners", Partners: []marketing.Partner{
-				{Name: "Wheelhouse Tools", Icon: "wrench"}, {Name: "Studio Insure", Icon: "shield-check"}, {Name: "Potters Guild", Icon: "users"}}},
-			{Name: "Community", Partners: []marketing.Partner{
-				{Name: "Open Clay Forum", Icon: "message-square"}, {Name: "Kiln Safety Lab", Icon: "flask-conical"}}},
+func demoMarketingPartners(log func(string)) {
+	ui.Column().Style(s.Width(520)).Children(func() {
+		marketing.Partners([]marketing.PartnerTier{
+			{ID: "gold-partners", Name: "Gold partners", Partners: []marketing.Partner{
+				{ID: "northfire-kilns", Name: "Northfire Kilns", Icon: "flame", Text: "Electric kilns with Glaze sync built in."},
+				{ID: "claymaker-supply", Name: "Claymaker Supply", Icon: "package", Text: "Clay and glaze delivered to member shelves."}}},
+			{ID: "silver-partners", Name: "Silver partners", Partners: []marketing.Partner{
+				{ID: "wheelhouse-tools", Name: "Wheelhouse Tools", Icon: "wrench"}, {ID: "studio-insure", Name: "Studio Insure", Icon: "shield-check"}, {ID: "potters-guild", Name: "Potters Guild", Icon: "users"}}},
+			{ID: "community", Name: "Community", Partners: []marketing.Partner{
+				{ID: "open-clay-forum", Name: "Open Clay Forum", Icon: "message-square"}, {ID: "kiln-safety-lab", Name: "Kiln Safety Lab", Icon: "flask-conical"}}},
 		}, marketing.PartnersOptions{Title: "Partners", Text: "The suppliers and groups studios already trust."})
 	})
 }

@@ -6,72 +6,89 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // CallScreenOptions word the end button and status lines.
 type CallScreenOptions struct{ End, Live, Ended string }
 
+var (
+	callBase = s.Of(s.Gap(8), s.Align(s.Center), s.Padding(24, 16))
+	callLook = s.Of(filled, s.Background(s.Palette.Text), s.TextColor(s.Palette.Background))
+)
+
 // CallScreen shows caller and timer; end cues Close.
-func CallScreen(c *ui.Context, caller string, started time.Time, ended *bool, o CallScreenOptions) ui.Element {
+func CallScreen(caller string, started time.Time, ended *ui.Signal[bool], o CallScreenOptions) ui.Element {
+	c := ui.Current()
 	if caller == "" || started.IsZero() || started.After(c.Now()) || ended == nil {
 		panic(fmt.Sprintf("mail: CallScreen %q needs a past start and state", caller))
 	}
 	def(&o.End, "End")
 	def(&o.Live, "Connected")
 	def(&o.Ended, "Call ended")
-	t := c.Theme()
-	paper, ink := t.Text, t.Background
-	root := ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(6), t.Space(4)).Radius(t.Radius).
-		Background(paper).TextColor(ink).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	frozen := ui.Local(root, "elapsed", func() time.Duration { return c.Now().Sub(started).Truncate(time.Second) })
-	wasEnded := ui.Local(root, "wasEnded", func() bool { return *ended })
-	elapsed := c.Now().Sub(started).Truncate(time.Second)
-	if *ended && !*wasEnded {
-		*frozen = elapsed
-	}
-	*wasEnded = *ended
-	if *ended {
-		elapsed = *frozen
-	}
-	if !*ended {
-		c.After(time.Second - c.Now().Sub(started)%time.Second)
-	}
-	root.Children(func() {
-		halo := ui.Box(c).Size(t.Space(28), t.Space(28)).Center()
-		pulse := float32(0)
-		if !*ended {
-			pulse = halo.Loop("halo", 1600*time.Millisecond, ui.EaseOut)
-		}
-		halo.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			if *ended {
+	elapsed := callTimer(started, ended)
+	root := ui.Column().BaseStyle(callBase).Style(callLook, s.Radius(kit.Radius(1))).Role(ui.RoleGroup)
+	kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0)
+	return root.Children(func() {
+		callHalo(caller, ended)
+		text(caller, 1.1, bold)
+		bar(s.Gap(6)).Children(func() {
+			ui.Box().BaseStyle(s.Size(6)).Style(pill, s.Background(pick(ended.Get, s.Palette.Danger, s.Palette.Success)))
+			text(pick(ended.Get, o.Ended, o.Live), 0.78, s.TextColor(s.Palette.Background.Alpha(0.75))).
+				ContentTransition(ui.ContentTransition{})
+		})
+		kit.Numeric(func() string { return clock(elapsed.Get()) }).BaseStyle(s.Padding(4, 0, 12, 0)).
+			Style(s.FontSize(kit.Rem(1.4)), bold)
+		roundAction(o.End, always("phone-off"), paint(s.Palette.Danger, s.Palette.AccentText), func() {
+			if ended.Peek() {
 				return
 			}
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			rad := t.Space(10) + (r.W/2-t.Space(10))*pulse
-			p.Fill(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, t.Success.Alpha(0.35*(1-pulse)), rad)
-		}))
-		halo.Children(func() { avatar(c, caller, 20) })
-		ui.Text(c, caller).FontSize(t.Rem(1.1)).Bold()
-		status, mark := o.Live, t.Success
-		if *ended {
-			status, mark = o.Ended, t.Danger
-		}
-		ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Radius(999).Background(mark)
-			ui.Text(c, status).FontSize(t.Rem(0.78)).TextColor(ink.Alpha(0.75)).ContentTransition(ui.ContentTransition{})
-		})
-		kit.Numeric(c, clock(elapsed)).FontSize(t.Rem(1.4)).Bold().Padding(t.Space(1), 0, t.Space(3), 0)
-		end := roundAction(c, o.End, "phone-off", t.Danger, t.AccentText).Disabled(*ended)
-		if end.Clicked() && !*ended {
-			*ended = true
+			ended.Set(true)
 			root.SetChanged()
 			sound.Play(sound.Close)
-			kit.Log("CallScreen", "ended", "seconds", int64(elapsed.Seconds()))
-		}
+			kit.Log("CallScreen", "ended", "seconds", int64(c.Now().Sub(started).Seconds()))
+		}).Disabled(ended)
 	})
-	return root
+}
+
+// callTimer counts whole seconds until the call ends.
+func callTimer(started time.Time, ended *ui.Signal[bool]) *ui.Signal[time.Duration] {
+	c := ui.Current()
+	read := func() time.Duration { return c.Now().Sub(started).Truncate(time.Second) }
+	elapsed, stop := ui.NewSignal(read()), func() {}
+	var tick func()
+	tick = func() {
+		elapsed.Set(read())
+		stop = c.After(time.Second-c.Now().Sub(started)%time.Second, tick)
+	}
+	ui.Watch(ended.Get, func(done, _ bool) {
+		stop()
+		if done {
+			elapsed.Set(read())
+			return
+		}
+		tick()
+	})
+	ui.OnCleanup(func() { stop() })
+	return elapsed
+}
+
+// callHalo is the caller's avatar, pulsing while live.
+func callHalo(caller string, ended *ui.Signal[bool]) {
+	pulse := spin(pick(ended.Get, 0, 1600*time.Millisecond), ui.EaseOut)
+	halo := ui.Box().BaseStyle(middle, s.Size(112))
+	halo.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		if ended.Peek() {
+			return
+		}
+		cx, cy, inner := r.X+r.W/2, r.Y+r.H/2, r.W*10/28
+		rad := inner + (r.W/2-inner)*pulse.Peek()
+		p.Fill(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, s.Palette.Success.Alpha(0.35*(1-pulse.Peek())), rad)
+	}))
+	repaint(halo, pulse.Get)
+	repaint(halo, ended.Get)
+	halo.Children(func() { avatar(caller, 20) })
 }
 
 // clock formats a length as mm:ss or h:mm:ss.

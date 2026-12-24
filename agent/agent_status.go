@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,37 +27,42 @@ type AgentStatusOptions struct {
 	Idle, Working, Blocked, Done string
 }
 
-// AgentStatus shows a state dot and text.
-func AgentStatus(c *ui.Context, state RunState, o AgentStatusOptions) ui.Element {
-	if state >= runStateCount {
-		panic(fmt.Sprintf("agent: AgentStatus state %d unknown", state))
-	}
+// names are the states' words, defaults filled in.
+func (o AgentStatusOptions) names() [runStateCount]string {
 	def(&o.Idle, "Idle")
 	def(&o.Working, "Working")
 	def(&o.Blocked, "Blocked")
 	def(&o.Done, "Done")
-	t := c.Theme()
-	names := [4]string{o.Idle, o.Working, o.Blocked, o.Done}
-	inks := [4]ui.Color{t.TextMuted, t.Accent, t.Warning, t.Success}
-	name := names[state]
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(2)).
-		Radius(999).Role(ui.RoleStatus).Label(name)
-	ink := root.AnimateColor("ink", inks[state], ui.Snappy)
-	root.Background(ink.Alpha(0.12)).TextColor(ink)
-	halo := float32(0)
-	if state == Working {
-		halo = float32(root.Loop("pulse", 1400*time.Millisecond, ui.Linear))
-	}
+	return [runStateCount]string{o.Idle, o.Working, o.Blocked, o.Done}
+}
+
+var runInks = [runStateCount]s.Color{s.Palette.TextMuted, s.Palette.Accent, s.Palette.Warning, s.Palette.Success}
+
+// AgentStatus shows a state dot and text.
+func AgentStatus(state func() RunState, o AgentStatusOptions) ui.Element {
+	need("AgentStatus", "state", state)
+	now := valid(state, func(v RunState) bool { return v < runStateCount },
+		func(v RunState) string { return fmt.Sprintf("agent: AgentStatus state %d unknown", v) })
+	names := o.names()
+	name := func() string { return names[now.Get()] }
+	ink := ui.AnimateColorTo(func() s.Color { return runInks[now.Get()] }, ui.Snappy)
+	halo := looping(func() bool { return now.Get() == Working }, 1400*time.Millisecond)
+	root := ui.Row().BaseStyle(across, s.Gap(6), s.Padding(2, 8)).Style(hugged, pill, s.TextColor(ink.Get),
+		s.Background(func() s.Color { return ink.Get().Alpha(0.12) })).Role(ui.RoleStatus).Label(name)
 	return root.Children(func() {
-		dot := ui.Box(c).Size(t.Space(4), t.Space(4)).Shrink(0).Margin(-t.Space(1))
+		dot := ui.Box().BaseStyle(s.Size(16), s.Margin(-4)).Style(kept)
+		repaint(dot, func() {
+			ink.Get()
+			halo.Get()
+		})
 		dot.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			cx, cy, rad := r.X+r.W/2, r.Y+r.H/2, r.W/4
-			if halo > 0 {
-				grow := rad * (1 + float32(math.Sqrt(float64(halo))))
-				p.Fill(ui.Rect{X: cx - grow, Y: cy - grow, W: 2 * grow, H: 2 * grow}, ink.Alpha(0.4*(1-halo)), 999)
+			cx, cy, rad, col := r.X+r.W/2, r.Y+r.H/2, r.W/4, ink.Peek()
+			if at := halo.Peek(); at > 0 {
+				grow := rad * (1 + float32(math.Sqrt(float64(at))))
+				p.Fill(ui.Rect{X: cx - grow, Y: cy - grow, W: 2 * grow, H: 2 * grow}, col.Alpha(0.4*(1-at)), 999)
 			}
-			p.Fill(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, ink, 999)
+			p.Fill(ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}, col, 999)
 		}))
-		ui.Text(c, name).FontSize(t.Rem(0.8)).Bold().ContentTransition(ui.ContentTransition{})
+		ui.Text(name).Style(rem(0.8), bold).ContentTransition(ui.ContentTransition{})
 	})
 }

@@ -5,75 +5,88 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // UsersOptions word the card.
 type UsersOptions struct{ Title string }
 
+var (
+	usersBase = s.Of(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(4), s.Height(112))
+	readBase  = s.Of(across, s.Gap(8), s.Padding(8, 0, 0, 0))
+)
+
+// reading is the point a chart reads out.
+type reading struct{ value, label, change string }
+
 // Users charts active users as bars; hover shows a day.
-func Users(c *ui.Context, points []Point, o UsersOptions) ui.Element {
-	if len(points) < 2 || len(points) > 31 {
-		panic("dashboard: Users needs 2–31 points")
-	}
-	peak := 0.0
-	for _, point := range points {
-		if point.Label == "" || point.Value < 0 || !finite(point.Value) {
-			panic(fmt.Sprintf("dashboard: Users point %q needs a label and a count of zero or more", point.Label))
-		}
-		peak = max(peak, point.Value)
-	}
-	if peak == 0 {
-		peak = 1
-	}
+func Users[V ui.ListValue[Point]](points V, o UsersOptions) ui.Element {
 	def(&o.Title, "Active users")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "users", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			hover := -1
-			chart := ui.Row(c).FillWidth().Height(t.Space(28)).Gap(t.Space(1)).AlignItems(ui.Stretch)
-			grow := chart.Keyframes("crychic.grow", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			chart.Children(func() {
-				for i, point := range points {
-					c.Key(i)
-					col := ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight()
-					on := col.Hovered()
-					if on {
-						hover = i
-					}
-					h := col.AnimateTo("h", float32(point.Value/peak), ui.Smooth)
-					ink := col.AnimateColor("ink", t.Accent.Alpha(0.35+0.65*unit(on || i == len(points)-1)), ui.Snappy)
-					col.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-						bh := max(t.Space(0.5), r.H*h*grow)
-						p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - bh, W: r.W, H: bh}, ink, t.Space(0.75))
-					}))
-				}
-			})
-			ui.Row(c).FillWidth().Children(func() {
-				kit.Muted(c, points[0].Label).FontSize(t.Rem(0.7)).Grow(1)
-				kit.Muted(c, points[len(points)-1].Label).FontSize(t.Rem(0.7)).Shrink(0)
-			})
-			shown := len(points) - 1
-			if hover >= 0 {
-				shown = hover
+	type crowd struct {
+		points []Point
+		peak   float64
+	}
+	read := items[Point](points)
+	now := ui.NewMemoFunc(func() crowd {
+		v := crowd{points: read()}
+		if len(v.points) < 2 || len(v.points) > 31 {
+			panic("dashboard: Users needs 2–31 points")
+		}
+		for _, p := range v.points {
+			if p.Label == "" || p.Value < 0 || !finite(p.Value) {
+				panic(fmt.Sprintf("dashboard: Users point %q needs a label and a count of zero or more", p.Label))
 			}
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), 0, 0, 0).
-				BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-				kit.Numeric(c, number(c, points[shown].Value)).Bold().FontSize(t.Rem(1.5)).Shrink(0).
-					ContentTransition(ui.ContentTransition{Numeric: true})
-				kit.Muted(c, points[shown].Label).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine().
-					ContentTransition(ui.ContentTransition{})
-				if prev := points[max(shown-1, 0)].Value; shown > 0 && prev > 0 {
-					change := 100 * ((points[shown].Value - prev) / prev)
-					if !finite(change) {
-						panic("dashboard: Users change overflows")
-					}
-					deltaChip(c, fmt.Sprintf("%+.1f%%", change))
-				}
+			v.peak = max(v.peak, p.Value)
+		}
+		if v.peak == 0 {
+			v.peak = 1
+		}
+		return v
+	}, nil)
+	count := func() int { return len(now.Get().points) }
+	over := ui.NewSignal(picked[int]{})
+	number := numbers()
+	shown := ui.NewMemo(func() reading {
+		all, at := now.Get().points, count()-1
+		if v := over.Get(); v.on && v.key < at {
+			at = v.key
+		}
+		r := reading{value: number(all[at].Value), label: all[at].Label}
+		if prev := all[max(at-1, 0)].Value; at > 0 && prev > 0 {
+			change := 100 * ((all[at].Value - prev) / prev)
+			if !finite(change) {
+				panic("dashboard: Users change overflows")
+			}
+			r.change = fmt.Sprintf("%+.1f%%", change)
+		}
+		return r
+	})
+	return card().Children(func() {
+		kit.CardHead("users", o.Title, nil)
+		stack(tightBox).Children(func() {
+			rise := drawIn(700 * time.Millisecond)
+			ui.Box().BaseStyle(usersBase).Style(filled).Role(ui.RoleImage).Label(o.Title).Children(func() {
+				places(count, func(i int) {
+					bar(over, i, 28, func() float64 {
+						if i >= count() {
+							return 0
+						}
+						return now.Get().points[i].Value / now.Get().peak
+					}, func(on bool) s.Color {
+						if on || i == count()-1 {
+							return s.Palette.Accent
+						}
+						return s.Palette.Accent.Alpha(0.35)
+					}, rise)
+				})
+			})
+			ends(func() string { return now.Get().points[0].Label }, func() string { return now.Get().points[count()-1].Label })
+			ui.Box().BaseStyle(readBase).Style(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+				kit.Numeric(func() string { return shown.Get().value }).Style(rem(1.5), bold, kept)
+				kit.Muted(func() string { return shown.Get().label }).ContentTransition(ui.ContentTransition{}).Style(rem(0.8), restLine)
+				deltaChip(func() string { return shown.Get().change })
 			})
 		})
 	})
-	return root
 }

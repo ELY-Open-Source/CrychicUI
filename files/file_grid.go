@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,42 +14,30 @@ type FileGridOptions struct {
 	Folder string
 }
 
+var (
+	gridBase = s.Of(s.Gap(8))
+	gridLook = s.Of(filled, s.Columns(s.Repeat(3, s.Fr(1))))
+)
+
 // FileGrid shows files as selectable icon tiles; cue Select.
-func FileGrid(c *ui.Context, label string, list []FileItem, selected *int, o FileGridOptions) ui.Element {
-	validFiles("FileGrid", label, list)
-	unique("FileGrid", label, list)
-	if selected == nil || *selected < -1 || *selected >= len(list) {
-		panic(fmt.Sprintf("files: FileGrid %q needs a selection or -1", label))
-	}
+func FileGrid[V ui.ListValue[FileItem]](label string, list V, selected *ui.Signal[string], o FileGridOptions) ui.Element {
+	all := filed("FileGrid", label, list)
+	oneOf(all, selected, fmt.Sprintf("files: FileGrid %q needs a selection or -1", label))
 	def(&o.Folder, "Folder")
-	t := c.Theme()
-	root := ui.Grid(c).Columns(3).FillWidth().Gap(t.Space(2)).FocusGroup(ui.Horizontal).Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		for i, f := range list {
-			c.Key(fileKey(f))
-			on := i == *selected
-			tile := kit.Press(ui.ButtonBase(c).Label(f.Name).Column().Gap(t.Space(2)).AlignItems(ui.Center).
-				Padding(t.Space(3), t.Space(2)).Radius(t.Radius).Checked(on))
-			kit.Lift(tile)
-			kit.Stagger(c, root, tile, i)
-			tile.Background(tile.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(tile.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-			tile.Border(1, tile.AnimateColor("line", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-			tile.Children(func() {
-				fileTile(c, f, t.Space(12))
-				ui.Text(c, f.Name).FontSize(t.Rem(0.8)).Bold().TextAlign(ui.Center).FillWidth().SingleLine()
-				if f.Dir {
-					kit.Muted(c, o.Folder).FontSize(t.Rem(0.7))
-				} else {
-					sizeText(c, f.Size).FontSize(t.Rem(0.7))
-				}
+	root, stagger := ui.Box().BaseStyle(gridBase).Style(gridLook).FocusGroup(ui.Horizontal).Role(ui.RoleList).Label(label), kit.Stagger()
+	return root.Children(func() {
+		rows(all, func(id string, now *ui.Memo[FileItem]) {
+			name := func() string { return now.Get().Name }
+			tile := ui.ButtonBase().Label(name).Checked(is(selected, id)).
+				BaseStyle(middle, whole, s.Gap(8), s.Padding(12, 8)).Style(boxLook, s.MinWidth(0), s.Radius(kit.Radius(1)))
+			pick(root, tile, selected, id, sound.Select, func() { kit.Log("FileGrid", "selected", "index", all.Peek().place(id)) })
+			stagger(kit.Lift(kit.Press(tile))).Children(func() {
+				fileTile(now.Get, kit.Space(12))
+				text(name, 0.8, bold, filled, single, s.TextAlign(s.Center))
+				ui.Show(func() bool { return now.Get().Dir }, func() { muted(o.Folder, 0.7) }, func() {
+					sizeText(func() int64 { return now.Get().Size }, 0.7)
+				})
 			})
-			if tile.Clicked() && !on {
-				*selected = i
-				root.SetChanged()
-				sound.Play(sound.Select)
-				kit.Log("FileGrid", "selected", "index", i)
-			}
-		}
+		})
 	})
-	return root
 }

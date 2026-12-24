@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,38 +13,35 @@ type Badge struct {
 	ID, Name, Icon, Detail string
 }
 
+func badgeID(b Badge) string { return b.ID }
+
+var badgeInks = [...]s.Color{s.Palette.Accent, s.Palette.Warning, s.Palette.Success, s.Palette.Danger}
+
 // ProfileBadges shows badges earned by a profile.
-func ProfileBadges(c *ui.Context, badges []Badge) ui.Element {
-	if len(badges) == 0 {
-		panic("social: ProfileBadges needs badges")
-	}
-	ids := make([]string, len(badges))
-	for i, badge := range badges {
-		if badge.Name == "" || badge.Icon == "" {
-			panic(fmt.Sprintf("social: ProfileBadges badge %q needs a name and icon", badge.ID))
+func ProfileBadges[V ui.ListValue[Badge]](badges V) ui.Element {
+	all := listed(badges, badgeID, "social: ProfileBadges needs badges", func(all []Badge) {
+		for _, badge := range all {
+			if badge.Name == "" || badge.Icon == "" {
+				panic(fmt.Sprintf("social: ProfileBadges badge %q needs a name and icon", badge.ID))
+			}
 		}
-		ids[i] = badge.ID
-	}
-	unique("ProfileBadges", ids)
-	t := c.Theme()
-	inks := []ui.Color{t.Accent, t.Warning, t.Success, t.Danger}
-	root := ui.Grid(c).Columns(3).FillWidth().Gap(t.Space(2)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, badge := range badges {
-			ink := inks[i%len(inks)]
-			c.Key(badge.ID)
-			tile := ui.Column(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(2)).Radius(t.Radius).
-				Border(1, t.Border).Background(t.Background).MinWidth(0)
-			kit.Stagger(c, root, tile, i).Children(func() {
-				medal := ui.Box(c).Size(t.Space(11), t.Space(11)).Shrink(0).Center().Radius(999).Background(ink.Alpha(0.14)).TextColor(ink).
-					Border(1, ink.Alpha(0.35))
-				kit.Arrive(medal, ui.Pose{Scale: 0.5, Rotate: -20, Fade: 1}, 0).Children(func() { glyph(c, badge.Icon, 20) })
-				ui.Text(c, badge.Name).FontSize(t.Rem(0.78)).Bold().FillWidth().MinWidth(0).SingleLine().TextAlign(ui.Center)
-				if badge.Detail != "" {
-					kit.Muted(c, badge.Detail).FontSize(t.Rem(0.68)).FillWidth().MinWidth(0).SingleLine().TextAlign(ui.Center)
-				}
-			})
-		}
+		unique("ProfileBadges", column(all, badgeID))
 	})
-	return root
+	return ui.Box().BaseStyle(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(8)).Style(filled).Role(ui.RoleGroup).Children(func() {
+		arrive := kit.Stagger()
+		each(all, func(_ string, at func() spot[Badge]) {
+			ink := func() s.Color { return badgeInks[at().index%len(badgeInks)] }
+			tile := ui.Column().BaseStyle(s.Gap(6), s.Align(s.Center), s.Padding(12, 8)).
+				Style(edge, s.MinWidth(0), s.Radius(kit.Radius(1)), s.Background(s.Palette.Background))
+			arrive(tile).Children(func() {
+				medal := ui.Box().BaseStyle(centered, s.Size(44)).Style(kept, round, s.BorderWidth(1), s.TextColor(ink),
+					s.Background(func() s.Color { return ink().Alpha(0.14) }), s.BorderColor(func() s.Color { return ink().Alpha(0.35) }))
+				turn(medal, -20, 0.5, 1).Children(func() { glyph(func() string { return at().item.Icon }, 20) })
+				ui.Text(func() string { return at().item.Name }).Style(size(0.78), bold, fullLine, middle)
+				ui.Show(func() bool { return at().item.Detail != "" }, func() {
+					kit.Muted(func() string { return at().item.Detail }).Style(size(0.68), fullLine, middle)
+				})
+			})
+		})
+	})
 }

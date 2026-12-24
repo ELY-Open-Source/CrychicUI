@@ -2,6 +2,7 @@ package devtools
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,105 +25,125 @@ type BuildStep struct {
 // BuildLogOptions word the panel.
 type BuildLogOptions struct{ Title, Running, Passed, Failed string }
 
+// build is the steps with their total time.
+type build struct {
+	steps        []BuildStep
+	total        time.Duration
+	failed, busy bool
+}
+
 // BuildLog shows timed build steps; folds report changes; cue Toggle.
-func BuildLog(c *ui.Context, steps []BuildStep, o BuildLogOptions) ui.Element {
+func BuildLog[V ui.ListValue[BuildStep]](steps V, o BuildLogOptions) ui.Element {
 	def(&o.Title, "Build")
-	if len(steps) == 0 {
-		panic(fmt.Sprintf("devtools: BuildLog %q needs steps", o.Title))
-	}
-	names := make([]string, len(steps))
-	var total time.Duration
-	failed, busy := false, false
-	for i, s := range steps {
-		if s.State < StepPending || s.State > StepFailed || s.Duration < 0 {
-			panic(fmt.Sprintf("devtools: BuildLog %q needs a state and a non-negative time", s.Name))
+	read, name := listed[BuildStep](steps), func(b BuildStep) string { return b.Name }
+	now := checked(func() build {
+		v := build{steps: read()}
+		if len(v.steps) == 0 {
+			panic(fmt.Sprintf("devtools: BuildLog %q needs steps", o.Title))
 		}
-		if s.Duration > math.MaxInt64-total {
-			panic(fmt.Sprintf("devtools: BuildLog %q total time overflows", o.Title))
+		for _, b := range v.steps {
+			if b.State < StepPending || b.State > StepFailed || b.Duration < 0 {
+				panic(fmt.Sprintf("devtools: BuildLog %q needs a state and a non-negative time", b.Name))
+			}
+			if b.Duration > math.MaxInt64-v.total {
+				panic(fmt.Sprintf("devtools: BuildLog %q total time overflows", o.Title))
+			}
+			v.total += b.Duration
+			v.failed = v.failed || b.State == StepFailed
+			v.busy = v.busy || b.State == StepRunning || b.State == StepPending
 		}
-		total += s.Duration
-		failed = failed || s.State == StepFailed
-		busy = busy || s.State == StepRunning || s.State == StepPending
-		names[i] = s.Name
-	}
-	unique("BuildLog", names)
+		unique("BuildLog", column(v.steps, name))
+		return v
+	})
 	def(&o.Running, "Running")
 	def(&o.Passed, "Passed")
 	def(&o.Failed, "Failed")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	open := ui.Local(root, "open", func() map[string]bool { return map[string]bool{} })
-	root.Children(func() {
-		kit.CardHead(c, "hammer", o.Title, func() {
-			kit.Muted(c, took(total)).Font("monospace").FontSize(t.Rem(0.7)).Shrink(0)
-			switch {
-			case failed:
-				kit.Chip(c, o.Failed, t.Danger)
-			case busy:
-				kit.Chip(c, o.Running, t.Accent)
-			default:
-				kit.Chip(c, o.Passed, t.Success)
-			}
-		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, s := range steps {
-				shown, set := (*open)[s.Name]
-				if !set {
-					shown = s.State == StepFailed
+	all := func() []BuildStep { return now.Get().steps }
+	folds := ui.NewSignalFunc(map[string]bool{}, nil)
+	root := card(ui.RoleList)
+	return root.Children(func() {
+		kit.CardHead("hammer", o.Title, func() {
+			kit.Muted(func() string { return took(now.Get().total) }).Style(mono, rem(0.7), kept)
+			kit.Chip(func() string {
+				switch v := now.Get(); {
+				case v.failed:
+					return o.Failed
+				case v.busy:
+					return o.Running
 				}
-				shown = shown && len(s.Lines) > 0
-				c.Key(s.Name)
-				step := ui.Column(c).FillWidth()
-				kit.Stagger(c, list, step, i).Children(func() {
-					head := func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							chev := glyph(c, "chevron-right", 14).TextColor(t.TextMuted).Opacity(unit(len(s.Lines) > 0))
-							chev.Rotate(90 * chev.AnimateTo("turn", unit(shown), ui.Snappy))
-							stepMark(c, s.State)
-							ink := t.Text
-							if s.State == StepFailed {
-								ink = t.Danger
-							}
-							ui.Text(c, s.Name).FontSize(t.Rem(0.8)).Bold().TextColor(ink).Grow(1).MinWidth(0).SingleLine()
-							if s.State != StepPending {
-								kit.Numeric(c, took(s.Duration)).Font("monospace").FontSize(t.Rem(0.7)).TextColor(t.TextMuted).Shrink(0)
-							}
-						})
+				return o.Passed
+			}, func() s.Color {
+				switch v := now.Get(); {
+				case v.failed:
+					return s.Palette.Danger
+				case v.busy:
+					return s.Palette.Accent
+				}
+				return s.Palette.Success
+			})
+		})
+		ui.Column().BaseStyle(s.Padding(6)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(all, name, func(k string, step func() BuildStep) {
+				shown := func() bool {
+					open, set := folds.Get()[k]
+					if !set {
+						open = step().State == StepFailed
 					}
-					if len(s.Lines) == 0 {
-						ui.Column(c).FillWidth().Padding(t.Space(2)).Children(head)
-						return
-					}
-					b := kit.Press(ui.ButtonBase(c).Label(s.Name).FillWidth().Padding(t.Space(2)).Radius(t.Radius).Expanded(shown))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-					b.Children(head)
-					if b.Clicked() {
-						(*open)[s.Name] = !shown
+					return open && len(step().Lines) > 0
+				}
+				at := place(all, name, k)
+				arrive(ui.Column().Style(filled)).Children(func() {
+					buildStep(step, shown, func() {
+						open := !ui.Untrack(shown)
+						next := maps.Clone(folds.Peek())
+						next[k] = open
+						folds.Set(next)
 						root.SetChanged()
 						sound.Play(sound.Toggle)
-						kit.Log("BuildLog", "toggled", "index", i, "open", !shown)
-					}
-					layout.Collapse(c, shown, func() { buildLines(c, s.Lines) })
+						kit.Log("BuildLog", "toggled", "index", ui.Untrack(at), "open", open)
+					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// buildStep is a step; one with output folds.
+func buildStep(step func() BuildStep, shown func() bool, toggle func()) {
+	lines := func() []string { return step().Lines }
+	some := func() bool { return len(lines()) > 0 }
+	base := s.Of(across, s.Gap(8), s.Padding(8))
+	head := func() {
+		chevron(shown, some)
+		stepMark(func() StepState { return step().State })
+		ui.Text(func() string { return step().Name }).Style(rem(0.8), bold, restLine,
+			s.When(func() bool { return step().State == StepFailed }, s.TextColor(s.Palette.Danger)))
+		ui.Show(func() bool { return step().State != StepPending }, func() {
+			kit.Numeric(func() string { return took(step().Duration) }).Style(mono, rem(0.7), muted, kept)
+		})
+	}
+	ui.Show(some, func() {
+		kit.Press(ui.ButtonBase().BaseStyle(base).Style(rowLook, s.Radius(kit.Radius(1)))).
+			Label(func() string { return step().Name }).Expanded(shown).OnClick(toggle).Children(head)
+	}, func() {
+		ui.Box().BaseStyle(base).Style(filled).Children(head)
+	})
+	layout.Collapse(shown, func() { buildLines(lines) })
 }
 
 // buildLines is numbered build output.
-func buildLines(c *ui.Context, lines []string) {
-	t := c.Theme()
-	// Padding indents; a margin beside FillWidth overflows.
-	ui.Column(c).FillWidth().Padding(0, 0, t.Space(1.5), t.Space(7)).Children(func() {
-		ui.Column(c).FillWidth().Padding(t.Space(2), t.Space(2.5)).Radius(t.Radius).Background(t.SurfaceHover.Alpha(0.7)).Children(func() {
-			for i, l := range lines {
-				ui.Row(c).FillWidth().Gap(t.Space(2.5)).Children(func() {
-					kit.Muted(c, strconv.Itoa(i+1)).Font("monospace").FontSize(t.Rem(0.68)).Width(t.Space(6)).Shrink(0).TextAlign(ui.End)
-					ui.Text(c, l).Font("monospace").FontSize(t.Rem(0.7)).Grow(1).MinWidth(0).Wrap()
+func buildLines(lines func() []string) {
+	// Padding indents; a margin beside a full width overflows.
+	ui.Column().BaseStyle(s.Padding(0, 0, 6, 28)).Style(filled).Children(func() {
+		box := ui.Column().BaseStyle(s.Padding(8, 10)).Style(filled, s.Radius(kit.Radius(1)), s.Background(s.Palette.SurfaceHover.Alpha(0.7)))
+		box.Children(func() {
+			places(func() int { return len(lines()) }, func(i int) {
+				ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(10)).Style(filled).Children(func() {
+					kit.Muted(strconv.Itoa(i+1)).BaseStyle(s.Width(24)).Style(mono, rem(0.68), kept, s.TextAlign(s.End))
+					ui.Text(func() string { return nth(lines(), i) }).Style(mono, rem(0.7), flexible)
 				})
-			}
+			})
 		})
 	})
 }

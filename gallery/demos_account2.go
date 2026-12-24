@@ -1,12 +1,12 @@
-//go:build demos_account
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/account"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,153 +35,130 @@ var accountEntries2 = []Entry{
 
 func init() { register(accountEntries2...) }
 
-func demoAccountPaymentMethods(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	chosen := textState(root, "chosen", "visa")
+func demoAccountPaymentMethods(log func(string)) {
+	chosen := ui.NewSignal("visa")
 	cards := []account.Card{{ID: "visa", Brand: "Visa", Last4: "4242", Expiry: "08/28"},
 		{ID: "mastercard", Brand: "Mastercard", Last4: "5555", Expiry: "01/27"},
 		{ID: "amex", Brand: "Amex", Last4: "0005", Expiry: "11/29"}}
-	root.Children(func() {
-		if account.PaymentMethods(c, cards, chosen, account.PaymentMethodsOptions{}).Changed() {
-			log("default " + *chosen)
-		}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.PaymentMethods(cards, chosen, account.PaymentMethodsOptions{}).OnChange(func() { log("default " + chosen.Peek()) })
 	})
 }
 
-func demoAccountTeamMembers(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	members := ui.Local(root, "members", func() []account.Member {
-		return []account.Member{
-			{ID: "maya", Name: "Maya Chen", Email: "maya.chen@kiln.co", Role: "Owner", Owner: true},
-			{ID: "daniel", Name: "Daniel Okafor", Email: "daniel@kiln.co", Role: "Admin"},
-			{ID: "priya", Name: "Priya Nair", Email: "priya@kiln.co", Role: "Editor"},
-			{ID: "lucas", Name: "Lucas Martin", Email: "lucas@kiln.co", Role: "Viewer"},
-			{ID: "sofia", Name: "Sofia Rossi", Email: "sofia@kiln.co", Role: "Editor"},
-		}
-	})
-	root.Children(func() {
-		if account.TeamMembers(c, members, account.TeamMembersOptions{}).Changed() {
-			log("members " + fmt.Sprint(len(*members)))
-		}
+func demoAccountTeamMembers(log func(string)) {
+	members := ui.NewSignalFunc([]account.Member{
+		{ID: "maya", Name: "Maya Chen", Email: "maya.chen@kiln.co", Role: "Owner", Owner: true},
+		{ID: "daniel", Name: "Daniel Okafor", Email: "daniel@kiln.co", Role: "Admin"},
+		{ID: "priya", Name: "Priya Nair", Email: "priya@kiln.co", Role: "Editor"},
+		{ID: "lucas", Name: "Lucas Martin", Email: "lucas@kiln.co", Role: "Viewer"},
+		{ID: "sofia", Name: "Sofia Rossi", Email: "sofia@kiln.co", Role: "Editor"},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		account.TeamMembers(members, account.TeamMembersOptions{}).OnChange(func() { log("members " + fmt.Sprint(len(members.Peek()))) })
 	})
 }
 
-func demoAccountRoleSelect(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	chosen := textState(root, "role", "Editor")
-	roles := []account.Role{{Name: "Admin", Icon: "shield", Description: "Full access, including billing and team settings."},
-		{Name: "Editor", Icon: "pencil", Description: "Create and edit products, posts and pages."},
-		{Name: "Viewer", Icon: "eye", Description: "Read-only access to everything in the studio."}}
-	root.Children(func() {
-		if account.RoleSelect(c, "Role for Jonas Berg", roles, chosen).Changed() {
-			log("role " + *chosen)
-		}
+func demoAccountRoleSelect(log func(string)) {
+	chosen := ui.NewSignal("editor")
+	roles := []account.Role{{ID: "admin", Name: "Admin", Icon: "shield", Description: "Full access, including billing and team settings."},
+		{ID: "editor", Name: "Editor", Icon: "pencil", Description: "Create and edit products, posts and pages."},
+		{ID: "viewer", Name: "Viewer", Icon: "eye", Description: "Read-only access to everything in the studio."}}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.RoleSelect("Role for Jonas Berg", roles, chosen).OnChange(func() { log("role " + chosen.Peek()) })
 	})
 }
 
-func demoAccountPendingInvites(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	invites := ui.Local(root, "invites", func() []account.Invite {
-		return []account.Invite{{ID: "jonas", Email: "jonas@bergfurniture.se", Role: "Editor", Sent: "2 days ago"},
-			{ID: "ana", Email: "ana.lima@kiln.co", Role: "Viewer", Sent: "yesterday"},
-			{ID: "noah", Email: "noah.kim@kiln.co", Role: "Admin", Sent: "5 minutes ago"}}
-	})
-	root.Children(func() {
-		before := len(*invites)
-		if account.PendingInvites(c, invites, account.PendingInvitesOptions{}).Changed() {
-			if len(*invites) != before {
-				log("invites " + fmt.Sprint(len(*invites)))
+func demoAccountPendingInvites(log func(string)) {
+	invites := ui.NewSignalFunc([]account.Invite{{ID: "jonas", Email: "jonas@bergfurniture.se", Role: "Editor", Sent: "2 days ago"},
+		{ID: "ana", Email: "ana.lima@kiln.co", Role: "Viewer", Sent: "yesterday"},
+		{ID: "noah", Email: "noah.kim@kiln.co", Role: "Admin", Sent: "5 minutes ago"}}, slices.Equal)
+	left := len(invites.Peek())
+	ui.Column().Style(s.Width(460)).Children(func() {
+		account.PendingInvites(invites, account.PendingInvitesOptions{}).OnChange(func() {
+			if n := len(invites.Peek()); n != left {
+				left = n
+				log("invites " + fmt.Sprint(n))
 			} else {
 				log("resent")
 			}
-		}
+		})
 	})
 }
 
-func demoAccountOrgSwitcher(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(340)
-	current := textState(root, "org", "kiln")
+func demoAccountOrgSwitcher(log func(string)) {
+	current := ui.NewSignal("kiln")
 	orgs := []account.Org{{ID: "kiln", Name: "Kiln & Co.", Plan: "Studio plan · 5 seats"},
 		{ID: "berg", Name: "Berg Furniture", Plan: "Pro plan · 12 seats"},
 		{ID: "potters", Name: "Studio Potters", Plan: "Free plan"}}
-	root.Children(func() {
-		if account.OrgSwitcher(c, orgs, current, account.OrgSwitcherOptions{}).Changed() {
-			log("org " + *current)
-		}
+	ui.Column().Style(s.Width(340)).Children(func() {
+		account.OrgSwitcher(orgs, current, account.OrgSwitcherOptions{}).OnChange(func() { log("org " + current.Peek()) })
 	})
 }
 
-func demoAccountDangerZone(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	action := textState(root, "action", "")
-	root.Children(func() {
-		if account.DangerZone(c, "kiln-co", action, account.DangerZoneOptions{}).Changed() {
-			log("action " + *action)
-		}
+func demoAccountDangerZone(log func(string)) {
+	ui.Column().Style(s.Width(460)).Children(func() {
+		account.DangerZone("kiln-co", func(action string) { log("action " + action) }, account.DangerZoneOptions{})
 	})
 }
 
-func demoAccountDataExport(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	status := ui.Local(root, "status", func() account.ExportStatus { return account.ExportIdle })
-	started := ui.Local(root, "started", func() time.Time { return time.Time{} })
-	progress := 0.0
-	if *status == account.ExportPreparing {
-		progress = min(1, float64(c.Now().Sub(*started))/float64(4*time.Second))
-		if progress >= 1 {
-			*status = account.ExportReady
-		} else {
-			c.After(100 * time.Millisecond)
+func demoAccountDataExport(log func(string)) {
+	status, progress := ui.NewSignal(account.ExportIdle), ui.NewSignal(0.0)
+	c, stop := ui.Current(), func() {}
+	ui.OnCleanup(func() { stop() })
+	var started time.Time
+	var tick func()
+	tick = func() {
+		progress.Set(min(1, float64(c.Now().Sub(started))/float64(4*time.Second)))
+		if progress.Peek() >= 1 {
+			status.Set(account.ExportReady)
+			return
 		}
+		stop = c.After(100*time.Millisecond, tick)
 	}
-	root.Children(func() {
-		opts := account.DataExportOptions{URL: "https://kiln.co/exports/maya-chen-2026-10-25.zip"}
-		if account.DataExport(c, status, progress, opts).Changed() {
-			if *status == account.ExportPreparing {
-				*started = c.Now()
-			}
-			log("status " + fmt.Sprint(int(*status)))
-		}
+	report := func() { log("status " + fmt.Sprint(int(status.Peek()))) }
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.DataExport(status, progress, account.DataExportOptions{
+			URL:        func() string { return "https://kiln.co/exports/maya-chen-2026-10-25.zip" },
+			OnDownload: report,
+		}).OnChange(func() {
+			started = c.Now()
+			tick()
+			report()
+		})
 	})
 }
 
-func demoAccountPrivacy(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	settings := ui.Local(root, "settings", func() []account.Setting {
-		return []account.Setting{
-			{ID: "search", Title: "Show profile in search", Detail: "Search engines can list your public shop.", Icon: "globe", On: true},
-			{ID: "online", Title: "Show online status", Detail: "Teammates see when you are active.", Icon: "eye", On: true},
-			{ID: "usage", Title: "Share usage data", Detail: "Help improve Kiln & Co. with anonymous stats.", Icon: "activity"},
-			{ID: "ads", Title: "Personalized offers", Detail: "Tailor partner offers to your shop.", Icon: "megaphone"},
-		}
-	})
-	root.Children(func() {
-		if account.Privacy(c, settings, account.PrivacyOptions{}).Changed() {
+func demoAccountPrivacy(log func(string)) {
+	settings := ui.NewSignalFunc([]account.Setting{
+		{ID: "search", Title: "Show profile in search", Detail: "Search engines can list your public shop.", Icon: "globe", On: true},
+		{ID: "online", Title: "Show online status", Detail: "Teammates see when you are active.", Icon: "eye", On: true},
+		{ID: "usage", Title: "Share usage data", Detail: "Help improve Kiln & Co. with anonymous stats.", Icon: "activity"},
+		{ID: "ads", Title: "Personalized offers", Detail: "Tailor partner offers to your shop.", Icon: "megaphone"},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		account.Privacy(settings, account.PrivacyOptions{}).OnChange(func() {
 			on := 0
-			for _, s := range *settings {
-				if s.On {
+			for _, it := range settings.Peek() {
+				if it.On {
 					on++
 				}
 			}
 			log("on " + fmt.Sprint(on))
-		}
+		})
 	})
 }
 
-func demoAccountNotifyPrefs(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	topics := ui.Local(root, "topics", func() []account.Topic {
-		return []account.Topic{
-			{ID: "orders", Name: "Orders", Detail: "New orders and refunds", Email: true, Push: true},
-			{ID: "comments", Name: "Comments", Detail: "Replies and mentions", Push: true},
-			{ID: "updates", Name: "Product updates", Detail: "Release notes, once a month", Email: true},
-			{ID: "security", Name: "Security alerts", Detail: "Sign-ins and password changes", Email: true, Push: true, SMS: true},
-		}
-	})
-	root.Children(func() {
-		if account.NotifyPrefs(c, topics, account.NotifyPrefsOptions{}).Changed() {
+func demoAccountNotifyPrefs(log func(string)) {
+	topics := ui.NewSignalFunc([]account.Topic{
+		{ID: "orders", Name: "Orders", Detail: "New orders and refunds", Email: true, Push: true},
+		{ID: "comments", Name: "Comments", Detail: "Replies and mentions", Push: true},
+		{ID: "updates", Name: "Product updates", Detail: "Release notes, once a month", Email: true},
+		{ID: "security", Name: "Security alerts", Detail: "Sign-ins and password changes", Email: true, Push: true, SMS: true},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		account.NotifyPrefs(topics, account.NotifyPrefsOptions{}).OnChange(func() {
 			n := 0
-			for _, tp := range *topics {
+			for _, tp := range topics.Peek() {
 				for _, on := range []bool{tp.Email, tp.Push, tp.SMS} {
 					if on {
 						n++
@@ -189,61 +166,53 @@ func demoAccountNotifyPrefs(c *ui.Context, log func(string)) {
 				}
 			}
 			log("channels " + fmt.Sprint(n))
-		}
+		})
 	})
 }
 
-func demoAccountAppearance(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	mode := ui.Local(root, "mode", func() account.ThemeMode { return account.ThemeSystem })
-	density := ui.Local(root, "density", func() account.Density { return account.DensityComfortable })
-	root.Children(func() {
-		if account.Appearance(c, mode, density, account.AppearanceOptions{}).Changed() {
-			log(fmt.Sprintf("theme %d density %d", *mode, *density))
-		}
+func demoAccountAppearance(log func(string)) {
+	mode, density := ui.NewSignal(account.ThemeSystem), ui.NewSignal(account.DensityComfortable)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		account.Appearance(mode, density, account.AppearanceOptions{}).OnChange(func() {
+			log(fmt.Sprintf("theme %d density %d", mode.Peek(), density.Peek()))
+		})
 	})
 }
 
-func demoAccountLanguagePrefs(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	lang, region := textState(root, "lang", "English (US)"), textState(root, "region", "United States")
+func demoAccountLanguagePrefs(log func(string)) {
+	lang, region := ui.NewSignal("English (US)"), ui.NewSignal("United States")
 	langs := []string{"English (US)", "English (UK)", "Deutsch", "Español", "Français", "日本語"}
 	regions := []string{"United States", "United Kingdom", "Germany", "Spain", "France", "Japan"}
-	root.Children(func() {
-		if account.LanguagePrefs(c, langs, lang, regions, region, account.LanguagePrefsOptions{}).Changed() {
-			log("language " + *lang + " region " + *region)
-		}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.LanguagePrefs(langs, lang, regions, region, account.LanguagePrefsOptions{}).OnChange(func() {
+			log("language " + lang.Peek() + " region " + region.Peek())
+		})
 	})
 }
 
-func demoAccountAccessibility(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	value := ui.Local(root, "a11y", func() account.A11y { return account.A11y{TextSize: 1} })
-	root.Children(func() {
-		if account.Accessibility(c, value, account.AccessibilityOptions{}).Changed() {
-			log(fmt.Sprintf("motion %v contrast %v size %d", value.ReduceMotion, value.HighContrast, value.TextSize))
-		}
+func demoAccountAccessibility(log func(string)) {
+	value := ui.NewSignal(account.A11y{TextSize: 1})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.Accessibility(value, account.AccessibilityOptions{}).OnChange(func() {
+			v := value.Peek()
+			log(fmt.Sprintf("motion %v contrast %v size %d", v.ReduceMotion, v.HighContrast, v.TextSize))
+		})
 	})
 }
 
-func demoAccountConnectedApps(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	apps := ui.Local(root, "apps", func() []account.App {
-		return []account.App{
-			{ID: "slack", Name: "Slack", Access: "Posts order alerts", Since: "Since Mar 2", Icon: "message-square"},
-			{ID: "drive", Name: "Google Drive", Access: "Reads and writes files", Since: "Since Jan 14", Icon: "hard-drive"},
-			{ID: "shopify", Name: "Shopify", Access: "Syncs products and stock", Since: "Since Sep 30", Icon: "shopping-bag"},
-			{ID: "figma", Name: "Figma", Access: "Views design files", Since: "Since Jun 8", Icon: "pen-tool"},
-		}
-	})
-	root.Children(func() {
-		if account.ConnectedApps(c, apps, account.ConnectedAppsOptions{}).Changed() {
-			log("apps " + fmt.Sprint(len(*apps)))
-		}
+func demoAccountConnectedApps(log func(string)) {
+	apps := ui.NewSignalFunc([]account.App{
+		{ID: "slack", Name: "Slack", Access: "Posts order alerts", Since: "Since Mar 2", Icon: "message-square"},
+		{ID: "drive", Name: "Google Drive", Access: "Reads and writes files", Since: "Since Jan 14", Icon: "hard-drive"},
+		{ID: "shopify", Name: "Shopify", Access: "Syncs products and stock", Since: "Since Sep 30", Icon: "shopping-bag"},
+		{ID: "figma", Name: "Figma", Access: "Views design files", Since: "Since Jun 8", Icon: "pen-tool"},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		account.ConnectedApps(apps, account.ConnectedAppsOptions{}).OnChange(func() { log("apps " + fmt.Sprint(len(apps.Peek()))) })
 	})
 }
 
-func demoAccountAuditLog(c *ui.Context, log func(string)) {
+func demoAccountAuditLog(log func(string)) {
 	events := []account.AuditEvent{
 		{ID: "e5", Actor: "Maya Chen", Action: "signed in from Portland, OR", Time: "Today, 09:12", Kind: account.AuditSignIn},
 		{ID: "e4", Actor: "Maya Chen", Action: "turned on two-step verification", Time: "Yesterday, 18:40", Kind: account.AuditSecurity},
@@ -251,80 +220,68 @@ func demoAccountAuditLog(c *ui.Context, log func(string)) {
 		{ID: "e2", Actor: "Maya Chen", Action: "upgraded to the Studio plan", Time: "Oct 12, 10:31", Kind: account.AuditBilling},
 		{ID: "e1", Actor: "Priya Nair", Action: "signed in from Seattle, WA", Time: "Oct 11, 08:57", Kind: account.AuditSignIn},
 	}
-	ui.Column(c).Width(440).Children(func() { account.AuditLog(c, events, account.AuditLogOptions{}) })
+	ui.Column().Style(s.Width(440)).Children(func() { account.AuditLog(events, account.AuditLogOptions{}) })
 }
 
-func demoAccountOnboarding(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	steps := ui.Local(root, "steps", func() []account.Step {
-		return []account.Step{
-			{ID: "logo", Title: "Add your logo", Detail: "Shown on receipts and your shop header.", Done: true},
-			{ID: "product", Title: "Create your first product", Done: true},
-			{ID: "payment", Title: "Connect a payment method", Detail: "Get paid out every Friday."},
-			{ID: "team", Title: "Invite your team"},
-			{ID: "publish", Title: "Publish your shop"},
-		}
-	})
-	root.Children(func() {
-		if account.Onboarding(c, steps, account.OnboardingOptions{}).Changed() {
+func demoAccountOnboarding(log func(string)) {
+	steps := ui.NewSignalFunc([]account.Step{
+		{ID: "logo", Title: "Add your logo", Detail: "Shown on receipts and your shop header.", Done: true},
+		{ID: "product", Title: "Create your first product", Done: true},
+		{ID: "payment", Title: "Connect a payment method", Detail: "Get paid out every Friday."},
+		{ID: "team", Title: "Invite your team"},
+		{ID: "publish", Title: "Publish your shop"},
+	}, slices.Equal)
+	ui.Column().Style(s.Width(420)).Children(func() {
+		account.Onboarding(steps, account.OnboardingOptions{}).OnChange(func() {
 			n := 0
-			for _, s := range *steps {
-				if s.Done {
+			for _, it := range steps.Peek() {
+				if it.Done {
 					n++
 				}
 			}
 			log("done " + fmt.Sprint(n))
-		}
+		})
 	})
 }
 
-func demoAccountWelcome(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	page := intState(root, "page", 0)
+func demoAccountWelcome(log func(string)) {
+	page := ui.NewSignal(0)
 	slides := []account.Slide{
 		{Icon: "sparkles", Title: "Welcome to Kiln & Co.", Text: "Your studio's shop, orders and team in one place."},
 		{Icon: "package", Title: "Add your products", Text: "Photos, prices and stock in a few taps."},
 		{Icon: "users", Title: "Bring your team", Text: "Invite makers and give each the right role."},
 	}
-	root.Children(func() {
-		if account.Welcome(c, slides, page, account.WelcomeOptions{}).Changed() {
-			log("page " + fmt.Sprint(*page))
-		}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		account.Welcome(slides, page, account.WelcomeOptions{}).OnChange(func() { log("page " + fmt.Sprint(page.Peek())) })
 	})
 }
 
-func demoAccountVerifyBanner(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	resent := intState(root, "resent", 0)
-	root.Children(func() {
-		if account.VerifyBanner(c, "maya.chen@kiln.co", resent, account.VerifyBannerOptions{}).Changed() {
-			log("resent " + fmt.Sprint(*resent))
-		}
+func demoAccountVerifyBanner(log func(string)) {
+	resent := ui.NewSignal(0)
+	ui.Column().Style(s.Width(460)).Children(func() {
+		account.VerifyBanner("maya.chen@kiln.co", resent, account.VerifyBannerOptions{}).OnChange(func() {
+			log("resent " + fmt.Sprint(resent.Peek()))
+		})
 	})
 }
 
-func demoAccountAccountMenu(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).AlignItems(ui.End)
-	chosen := textState(root, "chosen", "")
+func demoAccountAccountMenu(log func(string)) {
 	items := []account.MenuItem{{ID: "profile", Label: "Profile", Icon: "user-round"}, {ID: "settings", Label: "Settings", Icon: "settings"},
 		{ID: "billing", Label: "Billing", Icon: "credit-card"}, {ID: "shortcuts", Label: "Keyboard shortcuts", Icon: "keyboard"}}
-	root.Children(func() {
-		if account.AccountMenu(c, "Maya Chen", "maya.chen@kiln.co", items, chosen, account.AccountMenuOptions{}).Changed() {
-			log("chose " + *chosen)
-		}
+	ui.Column().Style(s.Width(360), s.Align(s.End)).Children(func() {
+		account.AccountMenu("Maya Chen", "maya.chen@kiln.co", items, func(id string) { log("chose " + id) }, account.AccountMenuOptions{})
 	})
 }
 
-func demoAccountLockout(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	from := ui.Local(root, "from", func() time.Time { return c.Now().Add(-time.Minute) })
-	root.Children(func() { account.Lockout(c, *from, from.Add(5*time.Minute), account.LockoutOptions{}) })
+func demoAccountLockout(log func(string)) {
+	from := ui.Untrack(ui.Current().Now).Add(-time.Minute)
+	ui.Column().Style(s.Width(380)).Children(func() {
+		account.Lockout(from, from.Add(5*time.Minute), account.LockoutOptions{})
+	})
 }
 
-func demoAccountSignOut(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(380).Children(func() {
-		if _, signIn := account.SignOut(c, "Maya", account.SignOutOptions{}); signIn.Changed() {
-			log("signin")
-		}
+func demoAccountSignOut(log func(string)) {
+	ui.Column().Style(s.Width(380)).Children(func() {
+		account.SignOut("Maya", func() { log("signin") }, account.SignOutOptions{})
 	})
 }

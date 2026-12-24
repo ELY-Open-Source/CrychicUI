@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,88 +16,77 @@ type ProposedDiffOptions struct {
 	Apply, Reject, Applied, Rejected string
 }
 
+var (
+	diffHead  = s.Of(across, s.Gap(8), s.Padding(8, 12))
+	lineBase  = s.Of(s.Direction(s.Horizontal), s.Gap(8), s.Padding(0, 12))
+	underline = s.Of(filled, s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border))
+	overline  = s.Of(filled, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+)
+
 // ProposedDiff shows a diff with Apply and Reject.
-func ProposedDiff(c *ui.Context, path, diff string, decision *Decision, o ProposedDiffOptions) (root, apply, reject ui.Element) {
-	if path == "" || diff == "" || decision == nil || *decision > Denied {
-		panic(fmt.Sprintf("agent: ProposedDiff %q needs a path, a diff and a decision", path))
+func ProposedDiff(path, diff string, decision *ui.Signal[Decision], o ProposedDiffOptions) ui.Element {
+	bad := fmt.Sprintf("agent: ProposedDiff %q needs a path, a diff and a decision", path)
+	if path == "" || diff == "" || decision == nil {
+		panic(bad)
 	}
+	known(decision, bad)
 	def(&o.Apply, "Apply")
 	def(&o.Reject, "Reject")
 	def(&o.Applied, "Applied")
 	def(&o.Rejected, "Rejected")
 	lines := strings.Split(strings.TrimRight(diff, "\n"), "\n")
 	kinds := diffKinds(lines)
-	added, removed := 0, 0
-	for _, k := range kinds {
-		switch k {
-		case '+':
-			added++
-		case '-':
-			removed++
+	added, removed := strings.Count(string(kinds), "+"), strings.Count(string(kinds), "-")
+	root := kit.Card().Style(filled, s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(path)
+	decide := func(d Decision, cue sound.Cue, event string, args ...any) func() {
+		return func() {
+			decision.Set(d)
+			root.SetChanged()
+			sound.Play(cue)
+			kit.Log("ProposedDiff", event, args...)
 		}
 	}
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Clip().Role(ui.RoleGroup).Label(path)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Icon(c, icon.Must("file-code")).Size(16, 16).TextColor(t.TextMuted)
-			ui.Text(c, path).Font("monospace").FontSize(t.Rem(0.85)).Bold().Grow(1).MinWidth(0).SingleLine()
-			kit.Numeric(c, "+"+strconv.Itoa(added)).FontSize(t.Rem(0.8)).TextColor(t.Success)
-			kit.Numeric(c, "−"+strconv.Itoa(removed)).FontSize(t.Rem(0.8)).TextColor(t.Danger)
+	return root.Children(func() {
+		ui.Row().BaseStyle(diffHead).Style(underline).Children(func() {
+			glyph("file-code").Style(muted)
+			ui.Text(path).Style(mono, rem(0.85), bold, restLine)
+			kit.Numeric("+"+strconv.Itoa(added)).Style(rem(0.8), s.TextColor(s.Palette.Success))
+			kit.Numeric("−"+strconv.Itoa(removed)).Style(rem(0.8), s.TextColor(s.Palette.Danger))
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(1), 0).Children(func() {
-			for i, line := range lines {
-				c.Key(i)
-				bg, ink := ui.Color{}, t.TextMuted
-				switch kinds[i] {
-				case '+':
-					bg, ink = t.Success.Alpha(0.1), t.Text
-				case '-':
-					bg, ink = t.Danger.Alpha(0.1), t.Text
-				}
-				ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(0, t.Space(3)).Background(bg).Children(func() {
-					kit.Numeric(c, strconv.Itoa(i+1)).Font("monospace").FontSize(t.Rem(0.75)).TextColor(t.TextMuted).
-						Width(t.Space(5)).Shrink(0)
-					ui.Text(c, line).Font("monospace").FontSize(t.Rem(0.8)).TextColor(ink).Grow(1).MinWidth(0).Wrap()
-				})
+		ui.Column().BaseStyle(s.Padding(4, 0)).Style(filled).Children(func() {
+			for i, text := range lines {
+				diffLine(i+1, text, kinds[i])
 			}
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Justify(ui.End).Padding(t.Space(2), t.Space(3)).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			if *decision != Undecided {
-				text, glyph, ink := o.Applied, "circle-check", t.Success
-				if *decision == Denied {
-					text, glyph, ink = o.Rejected, "circle-x", t.Danger
-				}
-				done := ui.Row(c).Key(*decision).Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(ink)
-				kit.Arrive(done, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() {
-					ui.Icon(c, icon.Must(glyph)).Size(16, 16)
-					ui.Text(c, text).Bold()
-				})
-				return
-			}
-			reject = kit.Press(ui.ButtonBase(c).Label(o.Reject).Padding(t.Space(1), t.Space(3)).Radius(t.Radius).Border(1, t.Border))
-			reject.Background(reject.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(reject.Hovered())), ui.Snappy)).
-				Children(func() { ui.Text(c, o.Reject).Shrink(0) })
-			apply = kit.Press(ui.ButtonBase(c).Label(o.Apply).Padding(t.Space(1), t.Space(3)).Radius(t.Radius))
-			apply.Background(apply.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(apply.Hovered())), ui.Snappy)).
-				TextColor(t.AccentText).Children(func() { ui.Text(c, o.Apply).Bold().Shrink(0) })
+		ui.Row().BaseStyle(diffHead, s.Justify(s.End)).Style(overline).Children(func() {
+			verdict(decision, o.Applied, o.Rejected, func() {
+				textButton(o.Reject, 4, 12, quiet, s.Attr{}).OnClick(decide(Denied, sound.Close, "rejected"))
+				textButton(o.Apply, 4, 12, solid, bold).OnClick(decide(Allowed, sound.Success, "applied", "added", added, "removed", removed))
+			})
 		})
 	})
-	switch {
-	case apply.Clicked():
-		*decision = Allowed
-		root.SetChanged()
-		sound.Play(sound.Success)
-		kit.Log("ProposedDiff", "applied", "added", added, "removed", removed)
-	case reject.Clicked():
-		*decision = Denied
-		root.SetChanged()
-		sound.Play(sound.Close)
-		kit.Log("ProposedDiff", "rejected")
+}
+
+// diffLine is a numbered line, tinted if added or removed.
+func diffLine(n int, text string, kind byte) {
+	row, ink := ui.Row().BaseStyle(lineBase).Style(filled), s.Palette.Text
+	switch kind {
+	case '+':
+		row.Style(s.Background(s.Palette.Success.Alpha(0.1)))
+	case '-':
+		row.Style(s.Background(s.Palette.Danger.Alpha(0.1)))
+	default:
+		ink = s.Palette.TextMuted
 	}
-	return root, apply, reject
+	row.Children(func() {
+		lineNumber(n)
+		ui.Text(text).Style(mono, rem(0.8), flexible, s.TextColor(ink))
+	})
+}
+
+// lineNumber is a code line's number.
+func lineNumber(n int) {
+	kit.Numeric(strconv.Itoa(n)).BaseStyle(s.Width(20)).Style(mono, rem(0.75), muted, kept)
 }
 
 // diffKinds marks added and removed lines; file headers stay plain.

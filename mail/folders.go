@@ -1,10 +1,12 @@
 package mail
 
 import (
+	"cmp"
 	"fmt"
 
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,53 +17,38 @@ type Folder struct {
 }
 
 // Folders selects mail folders with counts; cue Select.
-func Folders(c *ui.Context, folders []Folder, selected *string) ui.Element {
-	if len(folders) == 0 || selected == nil {
-		panic("mail: Folders needs folders and selection")
+func Folders[V ui.ListValue[Folder]](folders V, selected *ui.Signal[string]) ui.Element {
+	const want = "mail: Folders needs folders and selection"
+	read, id := kit.List[Folder](folders), func(f Folder) string { return f.ID }
+	if read == nil || selected == nil {
+		panic(want)
 	}
-	ids := make([]string, len(folders))
-	for i, folder := range folders {
-		if folder.Name == "" || folder.Count < 0 {
-			panic(fmt.Sprintf("mail: Folders has an invalid folder %q", folder.ID))
+	list := listed(read, id, func(all []Folder) {
+		if len(all) == 0 {
+			panic(want)
 		}
-		ids[i] = folder.ID
-	}
-	unique("Folders", ids)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, folder := range folders {
-			c.Key(folder.ID)
-			on := *selected == folder.ID
-			mark := folder.Icon
-			if mark == "" {
-				mark = "folder"
+		for _, folder := range all {
+			if folder.Name == "" || folder.Count < 0 {
+				panic(fmt.Sprintf("mail: Folders has an invalid folder %q", folder.ID))
 			}
-			r := row(c, folder.Name, on)
-			r.TextColor(r.AnimateColor("ink", t.Text.Mix(t.Accent, unit(on)), ui.Snappy))
-			kit.Stagger(c, root, r, i).Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-					glyph(c, mark, 16)
-					name := ui.Text(c, folder.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-					if on {
-						name.Bold()
-					}
-					if folder.Count > 0 {
-						ink := t.TextMuted
-						if on {
-							ink = t.Accent
-						}
-						kit.Chip(c, fmt.Sprint(folder.Count), ink)
-					}
+		}
+		unique("Folders", column(all, id))
+	})
+	root := ui.Column().BaseStyle(s.Gap(2)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		stagger := kit.Stagger()
+		list.each(func(id string, folder func() Folder) {
+			name, on := func() string { return folder().Name }, func() bool { return selected.Get() == id }
+			r := row(name, on, choose(root, selected, id, func() { kit.Log("Folders", "selected", "index", list.index(id)) }))
+			stagger(r.Style(s.TextColor(s.Palette.Text), s.Checked(s.TextColor(s.Palette.Accent)))).Children(func() {
+				bar(s.Gap(10)).Style(filled).Children(func() {
+					ui.Icon(func() *ui.SVG { return icon.Must(cmp.Or(folder().Icon, "folder")) }).Style(s.Size(16), kept)
+					text(name, 0.85, rest, cut, s.When(on, bold))
+					ui.Show(func() bool { return folder().Count > 0 }, func() {
+						kit.Chip(func() string { return fmt.Sprint(folder().Count) }, pick(on, s.Palette.Accent, s.Palette.TextMuted))
+					})
 				})
 			})
-			if r.Clicked() && !on {
-				*selected = folder.ID
-				root.SetChanged()
-				sound.Play(sound.Select)
-				kit.Log("Folders", "selected", "index", i)
-			}
-		}
+		})
 	})
-	return root
 }

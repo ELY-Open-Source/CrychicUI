@@ -3,8 +3,8 @@ package agent
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/typography"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,30 +17,32 @@ type TokenCountOptions struct {
 }
 
 // TokenCount shows tokens used of a limit; digits roll.
-func TokenCount(c *ui.Context, used, limit int, o TokenCountOptions) ui.Element {
-	if used < 0 || limit <= 0 || used > exact || limit > exact {
-		panic(fmt.Sprintf("agent: TokenCount needs counts from 0 to 2^53, got %d of %d", used, limit))
-	}
+func TokenCount(used func() int, limit int, o TokenCountOptions) ui.Element {
+	need("TokenCount", "used", used)
+	now := valid(used, func(n int) bool { return n >= 0 && limit > 0 && n <= exact && limit <= exact }, func(n int) string {
+		return fmt.Sprintf("agent: TokenCount needs counts from 0 to 2^53, got %d of %d", n, limit)
+	})
 	def(&o.Label, "Tokens")
 	def(&o.Left, "%d left")
 	def(&o.Over, "%d over")
-	t := c.Theme()
-	share := float64(used) / float64(limit)
-	ink := meterInk(c, share)
-	root := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Role(ui.RoleMeter).Label(o.Label).Range(0, float64(limit), float64(min(used, limit)))
+	share := func() float64 { return float64(now.Get()) / float64(limit) }
+	ink := meterInk(share)
+	root := ui.Column().BaseStyle(s.Gap(6)).Style(filled).Role(ui.RoleMeter).Label(o.Label).
+		Range(0, float64(limit), func() float64 { return float64(min(now.Get(), limit)) })
 	return root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-			kit.Muted(c, o.Label).FontSize(t.Rem(0.8)).Grow(1)
-			n := typography.Number(c, float64(used)).Bold()
-			n.TextColor(n.AnimateColor("ink", t.Text.Mix(t.Danger, unit(used > limit)), ui.Snappy))
-			kit.Muted(c, "/").FontSize(t.Rem(0.8))
-			typography.Number(c, float64(limit)).TextColor(t.TextMuted).FontSize(t.Rem(0.8))
+		ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(4)).Style(filled).Children(func() {
+			note(o.Label, 0.8).Style(s.Grow(1))
+			typography.Number(func() float64 { return float64(now.Get()) }).Style(bold, s.TextColor(s.Palette.Text), snappy,
+				s.When(func() bool { return now.Get() > limit }, s.TextColor(s.Palette.Danger)))
+			note("/", 0.8)
+			typography.Number(limit).Style(muted, rem(0.8))
 		})
-		bar(c, "used", share, ink)
-		note := fmt.Sprintf(o.Left, limit-used)
-		if used > limit {
-			note = fmt.Sprintf(o.Over, used-limit)
-		}
-		kit.Numeric(c, note).FontSize(t.Rem(0.75)).TextColor(ink).ContentTransition(ui.ContentTransition{})
+		bar(share, ui.AnimateColorTo(ink, ui.Snappy).Get)
+		ui.Text(func() string {
+			if n := now.Get(); n > limit {
+				return fmt.Sprintf(o.Over, n-limit)
+			}
+			return fmt.Sprintf(o.Left, limit-now.Get())
+		}).Style(rem(0.75), s.TextColor(ink)).ContentTransition(ui.ContentTransition{})
 	})
 }

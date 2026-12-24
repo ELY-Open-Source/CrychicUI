@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,10 +18,11 @@ type PasswordChange struct {
 type ChangePasswordOptions struct{ Title, Current, New, Submit, Long, Different, Changed string }
 
 // ChangePassword changes the current password; cue Success.
-func ChangePassword(c *ui.Context, value *PasswordChange, o ChangePasswordOptions) (root, submit ui.Element) {
+func ChangePassword(value *ui.Signal[PasswordChange], onSubmit func(value PasswordChange), o ChangePasswordOptions) ui.Element {
 	if value == nil {
 		panic("account: ChangePassword needs a value")
 	}
+	needs("ChangePassword", "onSubmit", onSubmit)
 	def(&o.Title, "Change password")
 	def(&o.Current, "Current password")
 	def(&o.New, "New password")
@@ -28,52 +30,35 @@ func ChangePassword(c *ui.Context, value *PasswordChange, o ChangePasswordOption
 	def(&o.Long, "At least 8 characters")
 	def(&o.Different, "Different from the current one")
 	def(&o.Changed, "Password updated")
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	done := ui.Local(root, "done", func() bool { return false })
-	root.Children(func() {
-		head(c, "lock-keyhole", o.Title, "")
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			current := field(c, o.Current, "lock", &value.Current, true)
-			newPassword := field(c, o.New, "lock-keyhole", &value.New, true)
-			if current.Changed() || newPassword.Changed() {
-				*done = false
+	c := ui.Current()
+	done := ui.NewSignal(false)
+	long := func() bool { return utf8.RuneCountInString(value.Get().New) >= 8 }
+	different := func() bool {
+		v := value.Get()
+		return v.New != "" && v.New != v.Current
+	}
+	root := card(formBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		head("lock-keyhole", o.Title, "")
+		var current ui.Element
+		ui.Column().BaseStyle(s.Gap(12)).Style(filled).Children(func() {
+			edited := func() {
+				done.Set(false)
 				root.SetChanged()
 			}
+			current = partField(o.Current, "lock", value, func(v *PasswordChange) *string { return &v.Current }, true, edited)
+			partField(o.New, "lock-keyhole", value, func(v *PasswordChange) *string { return &v.New }, true, edited)
 		})
-		long := utf8.RuneCountInString(value.New) >= 8
-		different := value.New != "" && value.New != value.Current
-		ui.Column(c).FillWidth().Gap(t.Space(1.5)).Children(func() {
-			for i, rule := range []struct {
-				text string
-				ok   bool
-			}{{o.Long, long}, {o.Different, different}} {
-				c.Key(i)
-				row := ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center)
-				row.TextColor(row.AnimateColor("ink", t.TextMuted.Mix(t.Success, unit(rule.ok)), ui.Snappy)).Children(func() {
-					c.Key(rule.ok)
-					mark := "circle"
-					if rule.ok {
-						mark = "circle-check"
-					}
-					kit.Arrive(glyph(c, mark, 14), ui.Pose{Scale: 0.5, Fade: 1}, 0)
-					ui.Text(c, rule.text).FontSize(t.Rem(0.78)).Wrap()
-				})
-			}
+		ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+			met(o.Long, 0.78, long)
+			met(o.Different, 0.78, different)
 		})
-		valid := value.Current != "" && long && different
-		submit = primary(c, o.Submit, "").FillWidth().Disabled(!valid)
-		if *done {
-			c.Key("done")
-			note(c, "circle-check", o.Changed, t.Success)
-		}
-		if submit.Clicked() && valid {
-			*done = true
-			submit.SetChanged()
-			root.SetChanged()
-			sound.Play(sound.Success)
+		submits(o.Submit, "", current, func() bool { return value.Get().Current != "" && long() && different() }, sound.Success, func() {
+			done.Set(true)
+			c.Announce(o.Changed)
 			kit.Log("ChangePassword", "changed")
-		}
+			onSubmit(value.Peek())
+		}).Style(filled)
+		ui.Show(done, func() { note("circle-check", o.Changed, s.Palette.Success) })
 	})
-	return root, submit
 }

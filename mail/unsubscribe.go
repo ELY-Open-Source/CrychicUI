@@ -1,81 +1,87 @@
 package mail
 
 import (
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // UnsubscribeOptions word the form and the done note.
 type UnsubscribeOptions struct{ Title, Confirm, Done string }
 
+var (
+	radioBase = s.Of(middle, s.Size(18))
+	radioLook = s.Of(kept, pill, eased, s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	radioDot  = s.Of(pill, s.Background(s.Palette.Accent), s.Scale(0), ui.Animate(&ui.Transition{Animation: ui.Bouncy}))
+	doneBase  = s.Of(across, s.Gap(8), s.Padding(8, 10))
+	doneLook  = s.Of(filled, s.Background(s.Palette.Success.Alpha(0.12)), s.TextColor(s.Palette.Success))
+)
+
 // Unsubscribe confirms a selected reason; cue Success.
-func Unsubscribe(c *ui.Context, reasons []string, reason *string, confirmed *bool, o UnsubscribeOptions) (root, confirm ui.Element) {
-	if len(reasons) == 0 || reason == nil || confirmed == nil {
-		panic("mail: Unsubscribe needs reasons and state")
+func Unsubscribe[V ui.ListValue[string]](reasons V, reason *ui.Signal[string], confirmed *ui.Signal[bool], o UnsubscribeOptions) ui.Element {
+	const want = "mail: Unsubscribe needs reasons and state"
+	read := kit.List[string](reasons)
+	if read == nil || reason == nil || confirmed == nil {
+		panic(want)
 	}
-	unique("Unsubscribe", reasons)
 	def(&o.Title, "Why are you leaving?")
 	def(&o.Confirm, "Unsubscribe")
 	def(&o.Done, "You are unsubscribed")
-	t := c.Theme()
-	root = card(c)
-	validReason := false
-	for _, item := range reasons {
-		validReason = validReason || *reason == item
-	}
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(3), t.Space(1), t.Space(3)).Children(func() {
-			tile(c, "mail-x", t.Danger)
-			ui.Text(c, o.Title).FontSize(t.Rem(0.9)).Bold().Grow(1).MinWidth(0).Wrap()
+	list := listed(read, same, func(all []string) {
+		if len(all) == 0 {
+			panic(want)
+		}
+		unique("Unsubscribe", all)
+	})
+	ready := ui.NewMemo(func() bool { return slices.Contains(list.all.Get(), reason.Get()) && !confirmed.Get() })
+	root := card()
+	return root.Children(func() {
+		bar(s.Gap(10), s.Padding(12, 12, 4, 12)).Style(filled).Children(func() {
+			tile("mail-x", always(s.Palette.Danger))
+			text(o.Title, 0.9, bold, rest)
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, item := range reasons {
-				c.Key(item)
-				on := *reason == item
-				b := row(c, item, on).Disabled(*confirmed)
-				kit.Stagger(c, list, b, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-						ring := ui.Box(c).Size(t.Space(4.5), t.Space(4.5)).Shrink(0).Center().Radius(999)
-						ring.Border(1, ring.AnimateColor("ring", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-						dot := ring.AnimateTo("dot", unit(on), ui.Bouncy)
-						ring.Children(func() {
-							ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Radius(999).Background(t.Accent).Scale(dot, dot)
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(6)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(item string, _ func() string) {
+				on := func() bool { return reason.Get() == item }
+				pickIt := choose(root, reason, item, func() { kit.Log("Unsubscribe", "reason", "index", list.index(item)) })
+				b := row(item, on, func() {
+					if !confirmed.Peek() {
+						pickIt()
+					}
+				}).Disabled(confirmed)
+				stagger(b).Children(func() {
+					bar(s.Gap(10)).Style(filled).Children(func() {
+						ui.Box().BaseStyle(radioBase).Style(radioLook, s.When(on, s.BorderColor(s.Palette.Accent))).Children(func() {
+							ui.Box().BaseStyle(s.Size(10)).Style(radioDot, s.When(on, s.Scale(1)))
 						})
-						ui.Text(c, item).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
+						text(item, 0.85, rest)
 					})
 				})
-				if b.Clicked() && !*confirmed && !on {
-					*reason = item
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("Unsubscribe", "reason", "index", i)
-				}
-			}
+			})
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(3), t.Space(3)).Children(func() {
-			if *confirmed {
-				note := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(2.5)).Radius(t.Radius).
-					Background(t.Success.Alpha(0.12)).TextColor(t.Success)
-				kit.Arrive(note, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() {
-					glyph(c, "circle-check", 16)
-					ui.Text(c, o.Done).FontSize(t.Rem(0.85)).Bold().Grow(1).MinWidth(0).Wrap()
+		ui.Column().BaseStyle(s.Padding(4, 12, 12, 12)).Style(filled).Children(func() {
+			ui.Show(confirmed, func() {
+				note := ui.Box().BaseStyle(doneBase).Style(doneLook, s.Radius(kit.Radius(1)))
+				kit.Arrive(note, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+					glyph("circle-check", 16)
+					text(o.Done, 0.85, bold, rest)
 				})
-			}
-			c.Key("confirm")
-			confirm = kit.Press(ui.ButtonBase(c).Label(o.Confirm).FillWidth().Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-				TextColor(t.AccentText).Disabled(!validReason || *confirmed))
-			confirm.Background(confirm.AnimateColor("bg", t.Danger.Mix(t.Text, 0.12*unit(confirm.Hovered())), ui.Snappy))
-			confirm.Children(func() { ui.Text(c, o.Confirm).FontSize(t.Rem(0.85)).Bold() })
+			})
+			confirm := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(8, 12)).Style(filled, s.Radius(kit.Radius(1)),
+				s.TextColor(s.Palette.AccentText), shade(s.Hover, always(s.Palette.Danger), s.Palette.Text, 0.12)).Label(o.Confirm))
+			confirm.Disabled(func() bool { return !ready.Get() }).OnClick(func() {
+				if !ready.Peek() {
+					return
+				}
+				confirmed.Set(true)
+				root.SetChanged()
+				sound.Play(sound.Success)
+				kit.Log("Unsubscribe", "confirmed")
+			}).Children(func() { text(o.Confirm, 0.85, bold) })
 		})
 	})
-	if confirm.Clicked() && validReason && !*confirmed {
-		*confirmed = true
-		confirm.SetChanged()
-		root.SetChanged()
-		sound.Play(sound.Success)
-		kit.Log("Unsubscribe", "confirmed")
-	}
-	return root, confirm
 }

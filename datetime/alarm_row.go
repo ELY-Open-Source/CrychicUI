@@ -1,12 +1,13 @@
 package datetime
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,29 +17,31 @@ type AlarmRowOptions struct {
 	Days choice.DayTogglesOptions
 }
 
+var alarmBase = s.Of(line, s.Gap(16), s.Padding(12, 16))
+
 // AlarmRow shows time, days and a switch; off dims it.
-func AlarmRow(c *ui.Context, label string, at time.Time, days *[7]bool, on *bool, o AlarmRowOptions) ui.Element {
+func AlarmRow(label string, at func() time.Time, days *ui.Signal[[7]bool], on *ui.Signal[bool], o AlarmRowOptions) ui.Element {
 	if label == "" || days == nil || on == nil {
 		panic("datetime: AlarmRow needs a label, days and a switch")
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).
-		Radius(t.Radius).Border(1, t.Border)
+	if at == nil {
+		panic(fmt.Sprintf("datetime: AlarmRow %q requires non-nil at", label))
+	}
+	where := regional()
+	root := ui.Row().BaseStyle(alarmBase).
+		Style(wide, s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	return root.Children(func() {
-		info := ui.Column(c).Grow(1).Gap(t.Space(2))
-		info.Opacity(info.AnimateTo("lit", 0.45+0.55*unit(*on), ui.Smooth)).Children(func() {
-			ui.Column(c).Children(func() {
-				ui.Text(c, i18n.FormatDate(locale(c), at, i18n.DateOptions{Skeleton: "jm"})).FontSize(t.Rem(1.75)).FontWeight(600)
-				kit.Muted(c, label)
+		lit := ui.AnimateTo(func() float32 { return 0.45 + 0.55*unit(on.Get()) }, ui.Smooth)
+		ui.Column().BaseStyle(s.Gap(8)).Style(s.Grow(1), ui.LiveOpacity(lit)).Children(func() {
+			ui.Column().Children(func() {
+				ui.Text(func() string { return where().write(at(), "jm") }).Style(s.FontSize(kit.Rem(1.75)), s.FontWeight(600))
+				kit.Muted(label)
 			})
-			if choice.DayToggles(c, label, days, o.Days).Changed() {
+			choice.DayToggles(label, days, o.Days).OnChange(func() {
 				root.SetChanged()
 				kit.Log("AlarmRow", "days")
-			}
+			})
 		})
-		if kit.Changed(ui.Switch(c, on).Label(label), sound.Toggle) {
-			root.SetChanged()
-			kit.Log("AlarmRow", "switched", "on", *on)
-		}
+		forward(ui.Switch(on, "").Label(label), root, sound.Toggle, func() { kit.Log("AlarmRow", "switched", "on", on.Peek()) })
 	})
 }

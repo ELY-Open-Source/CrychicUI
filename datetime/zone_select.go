@@ -21,15 +21,15 @@ type ZoneSelectOptions struct {
 }
 
 // ZoneSelect picks a time zone from a filtered list.
-func ZoneSelect(c *ui.Context, label string, zone *string, o ZoneSelectOptions) ui.Element {
+func ZoneSelect(label string, zone *ui.Signal[string], o ZoneSelectOptions) ui.Element {
 	if o.Zones == nil {
 		o.Zones = zones
 	}
-	root := kit.Arrive(ui.Column(c).AlignSelf(ui.Start), ui.Pose{Y: c.Theme().Space(2), Fade: 1}, 0)
+	root := kit.Arrive(ui.Column().Style(start), kit.From{Y: 8, Fade: 1}, 0)
 	return root.Children(func() {
-		if choice.SearchDropdown(c, label, o.Zones, zone, o.Search).Changed() {
+		choice.SearchDropdown(label, o.Zones, zone, o.Search).OnChange(func() {
 			root.SetChanged()
 			kit.Log("ZoneSelect", "picked")
-		}
+		})
 	})
 }

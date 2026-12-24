@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,102 +25,106 @@ type HealthOptions struct {
 }
 
 // Health lists endpoints with their recent checks.
-func Health(c *ui.Context, checks []Check, o HealthOptions) ui.Element {
+func Health[V ui.ListValue[Check]](checks V, o HealthOptions) ui.Element {
 	def(&o.Title, "Health checks")
-	if len(checks) == 0 {
-		panic(fmt.Sprintf("devtools: Health %q needs checks", o.Title))
-	}
-	names := make([]string, len(checks))
-	up, down := 0, 0
-	for i, k := range checks {
-		validHealth("Health", k.Endpoint, k.State)
-		if k.Latency < 0 || len(k.History) > 60 {
-			panic(fmt.Sprintf("devtools: Health %q needs a non-negative latency and at most 60 checks", k.Endpoint))
+	read, name := listed[Check](checks), func(k Check) string { return k.Endpoint }
+	now := checked(func() []Check {
+		all := read()
+		if len(all) == 0 {
+			panic(fmt.Sprintf("devtools: Health %q needs checks", o.Title))
 		}
-		names[i] = k.Endpoint
-		switch k.State {
-		case HealthUp:
-			up++
-		case HealthDown:
-			down++
+		for _, k := range all {
+			validHealth("Health", k.Endpoint, k.State)
+			if k.Latency < 0 || len(k.History) > 60 {
+				panic(fmt.Sprintf("devtools: Health %q needs a non-negative latency and at most 60 checks", k.Endpoint))
+			}
 		}
-	}
-	unique("Health", names)
+		unique("Health", column(all, name))
+		return all
+	})
 	def(&o.Healthy, "All healthy")
 	def(&o.Count, "%d of %d healthy")
 	def(&o.Passed, "%s%% passed")
 	for i, name := range [...]string{"Healthy", "Degraded", "Down"} {
 		def(&o.States[i], name)
 	}
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "heart-pulse", o.Title, func() {
-			switch {
-			case up == len(checks):
-				kit.Chip(c, o.Healthy, t.Success)
-			case down > 0:
-				kit.Chip(c, fmt.Sprintf(o.Count, up, len(checks)), t.Danger)
-			default:
-				kit.Chip(c, fmt.Sprintf(o.Count, up, len(checks)), t.Warning)
+	count := func(state HealthState) (n int) {
+		for _, k := range now.Get() {
+			if k.State == state {
+				n++
 			}
+		}
+		return n
+	}
+	return card(ui.RoleList).Children(func() {
+		kit.CardHead("heart-pulse", o.Title, func() {
+			kit.Chip(func() string {
+				if up := count(HealthUp); up < len(now.Get()) {
+					return fmt.Sprintf(o.Count, up, len(now.Get()))
+				}
+				return o.Healthy
+			}, func() s.Color {
+				switch {
+				case count(HealthUp) == len(now.Get()):
+					return s.Palette.Success
+				case count(HealthDown) > 0:
+					return s.Palette.Danger
+				}
+				return s.Palette.Warning
+			})
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, k := range checks {
-				ink := healthInk(t, k.State)
-				c.Key(k.Endpoint)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					d := ui.Box(c).Size(t.Space(2.5), t.Space(2.5)).Shrink(0).Radius(999)
-					d.Background(d.AnimateColor("ink", ink, ui.Snappy))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, k.Endpoint).Font("monospace").FontSize(t.Rem(0.78)).Bold().FillWidth().MinWidth(0).SingleLine()
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, o.States[k.State]).FontSize(t.Rem(0.7)).Bold().TextColor(ink).Shrink(0)
-							dot(c)
-							kit.Numeric(c, took(k.Latency)).Font("monospace").FontSize(t.Rem(0.7)).TextColor(t.TextMuted).Shrink(0)
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, name, func(k string, check func() Check) {
+				arrive(hoverRow(rowBase)).Children(func() {
+					ink := func() s.Color { return healthInk(check().State) }
+					light(ink, 2.5)
+					ui.Column().BaseStyle(wordBase).Style(flexible).Children(func() {
+						ui.Text(k).Style(mono, rem(0.78), bold, fullLine)
+						ui.Box().BaseStyle(metaBase).Style(filled).Children(func() {
+							ui.Text(func() string { return o.States[check().State] }).Style(rem(0.7), bold, kept, s.TextColor(ink))
+							dot()
+							kit.Numeric(func() string { return took(check().Latency) }).Style(mono, rem(0.7), muted, kept)
 						})
 					})
-					if len(k.History) > 0 {
-						history(c, k.History, o.Passed)
-					}
+					runs := func() []bool { return check().History }
+					ui.Show(func() bool { return len(runs()) > 0 }, func() { history(runs, o.Passed) })
 				})
-			}
+			})
 		})
 	})
-	return root
 }
 
 // history is pass and fail ticks with a pass rate.
-func history(c *ui.Context, runs []bool, format string) {
-	t := c.Theme()
-	passed := 0
-	for _, ok := range runs {
-		if ok {
-			passed++
+func history(runs func() []bool, format string) {
+	text := func() string {
+		passed := 0
+		for _, ok := range runs() {
+			if ok {
+				passed++
+			}
 		}
+		// At most 60 runs, so one fail shows below 100%.
+		return fmt.Sprintf(format, strconv.FormatFloat(part(float64(passed), float64(len(runs())))*100, 'f', 1, 64))
 	}
-	// At most 60 runs, so one fail shows below 100%.
-	rate := float64(passed) / float64(len(runs)) * 100
-	ui.Column(c).Width(t.Space(30)).Shrink(0).Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-		strip := ui.Box(c).FillWidth().Height(t.Space(4))
-		reveal := strip.Keyframes("reveal", []ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-		strip.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			w := r.W / float32(len(runs))
-			gap := min(t.Space(0.5), w/3)
-			for i, ok := range runs {
-				if float32(i+1) > reveal*float32(len(runs))+0.999 {
+	ui.Column().BaseStyle(s.Width(120), s.Gap(4), s.Align(s.End)).Style(kept).Children(func() {
+		strip := ui.Box().BaseStyle(s.Height(16)).Style(filled).Role(ui.RoleImage).Label(text)
+		reveal := drawIn(600 * time.Millisecond)
+		paints(strip, 0, func() { runs(); reveal.Get() }, func(p *ui.Painter, r ui.Rect) {
+			all := ui.Untrack(runs)
+			w := r.W / float32(len(all))
+			gap := min(r.H/8, w/3)
+			for i, ok := range all {
+				if float32(i+1) > reveal.Peek()*float32(len(all))+0.999 {
 					break
 				}
-				ink := t.Success
+				ink := s.Palette.Success
 				if !ok {
-					ink = t.Danger
+					ink = s.Palette.Danger
 				}
-				p.Fill(ui.Rect{X: r.X + float32(i)*w, Y: r.Y, W: w - gap, H: r.H}, ink.Alpha(0.8), t.Space(0.25))
+				p.Fill(ui.Rect{X: r.X + float32(i)*w, Y: r.Y, W: w - gap, H: r.H}, ink.Alpha(0.8), r.H/16)
 			}
-		}))
-		kit.Muted(c, fmt.Sprintf(format, strconv.FormatFloat(rate, 'f', 1, 64))).FontSize(t.Rem(0.65)).Shrink(0)
+		})
+		kit.Muted(text).Style(rem(0.65), kept)
 	})
 }

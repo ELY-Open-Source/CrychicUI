@@ -1,57 +1,63 @@
 package datetime
 
 import (
-	"slices"
+	"hash/fnv"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
+// open shows a component and counts its OnChange.
+func open(t *testing.T, w, h float32, view func() ui.Element) (*ui.Tester, *int) {
 	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
-	}
-	return r
+	changes := new(int)
+	return uitest.Open(t, func() { view().OnChange(func() { *changes++ }) }, w, h), changes
 }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
+// show opens a view that nobody edits.
+func show(t *testing.T, w, h float32, view func()) *ui.Tester {
 	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
+	return uitest.Open(t, view, w, h)
+}
+
+func changed(t *testing.T, got *int, want int) {
+	t.Helper()
+	if *got != want {
+		t.Errorf("%d changes, want %d", *got, want)
 	}
+}
+
+func find(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+	t.Helper()
+	return uitest.Find(t, tt, name)
+}
+
+func click(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	uitest.Click(t, tt, name)
 	tt.Frame()
 }
 
-// typeInto focuses the field labeled s and types text.
-func typeInto(t *testing.T, tt *ui.Tester, s, text string) {
+// panics checks the whole message of a view that panics.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	click(t, tt, s)
-	tt.Type(text)
-	tt.Frame()
+	uitest.Panics(t, want, func() { ui.NewTester(view, 400, 600).Close() })
 }
 
-func panics(t *testing.T, what string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
-}
-
-func render(view func(c *ui.Context)) { ui.Render(view, 400, 600, 1) }
+func moving(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
 
 func settles(t *testing.T, tt *ui.Tester, what string) {
 	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
+	uitest.Rests(t, tt, what)
+}
+
+// outside sets sig as the app does.
+func outside[T any](tt *ui.Tester, sig *ui.Signal[T], v T) {
+	sig.Set(v)
+	tt.Frame()
 }
 
 // onMinute steps tt just past the next whole minute.
@@ -60,26 +66,35 @@ func onMinute(tt *ui.Tester) {
 	tt.Advance(time.Minute - time.Duration(n.Second())*time.Second - time.Duration(n.Nanosecond()) + 10*time.Millisecond)
 }
 
-// baseline fills Recent with Swipe, which datetime never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Swipe)
-	}
-	return sound.Recent()
+// fixed is a time that never changes.
+func fixed(at time.Time) func() time.Time { return func() time.Time { return at } }
+
+// shot hashes the last frame.
+func shot(tt *ui.Tester) uint64 {
+	h := fnv.New64a()
+	h.Write(tt.Image().Pix)
+	return h.Sum64()
 }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Swipe {
-			i++
+func abs(v int) int { return max(v, -v) }
+
+// tally counts pixels near col in r, or everywhere.
+func tally(tt *ui.Tester, r ui.Rect, col s.Color) int {
+	img, n := tt.Image(), 0
+	b := img.Bounds()
+	if r == (ui.Rect{}) {
+		r = ui.Rect{W: float32(b.Dx()), H: float32(b.Dy())}
+	}
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			p := img.RGBAAt(x, y)
+			if abs(int(p.R)-int(col.R)) < 12 && abs(int(p.G)-int(col.G)) < 12 && abs(int(p.B)-int(col.B)) < 12 {
+				n++
+			}
 		}
-		got = after[i:]
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+	return n
 }
+
+// middleOf is a 4 DIP square around a point.
+func middleOf(x, y float32) ui.Rect { return ui.Rect{X: x - 2, Y: y - 2, W: 4, H: 4} }

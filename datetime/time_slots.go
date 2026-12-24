@@ -7,63 +7,78 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// instant is a moment, whatever its zone.
+type instant struct {
+	sec  int64
+	nano int
+}
+
+func instantOf(t time.Time) instant { return instant{t.Unix(), t.Nanosecond()} }
+
+var (
+	slotRow  = s.Of(side, s.Wrap(true), s.Gap(8))
+	slotBase = s.Of(line, s.Padding(6, 12))
+	slotLook = s.Of(rigid, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.TextColor(s.Palette.Text), hovered, s.Checked(chosen, s.BorderColor(s.Palette.Accent)))
+)
+
 // TimeSlots picks one of a day's slots; taken ones dim.
-func TimeSlots(c *ui.Context, label string, slots, taken []time.Time, selected *time.Time) ui.Element {
-	if label == "" || len(slots) == 0 || selected == nil {
-		panic("datetime: TimeSlots needs a label, slots and a selection")
+func TimeSlots[S, T ui.ListValue[time.Time]](label string, slots S, taken T, selected *ui.Signal[time.Time]) ui.Element {
+	const bad = "datetime: TimeSlots needs a label, slots and a selection"
+	all, gone := kit.List[time.Time](slots), kit.List[time.Time](taken)
+	if label == "" || all == nil || selected == nil {
+		panic(bad)
 	}
-	busy := make([]bool, len(slots))
-	for i, s := range slots {
-		if slices.ContainsFunc(slots[:i], s.Equal) {
-			panic(fmt.Sprintf("datetime: TimeSlots slot %d repeats an earlier one", i))
+	if gone == nil {
+		panic(fmt.Sprintf("datetime: TimeSlots %q requires non-nil taken", label))
+	}
+	list := ui.NewMemoFunc(func() []time.Time {
+		now := all()
+		if len(now) == 0 {
+			panic(bad)
 		}
-		busy[i] = slices.ContainsFunc(taken, s.Equal)
-	}
-	for i, s := range taken {
-		if !slices.ContainsFunc(slots, s.Equal) {
-			panic(fmt.Sprintf("datetime: TimeSlots taken %d is not a slot", i))
-		}
-	}
-	pick := -1
-	if !selected.IsZero() {
-		if pick = slices.IndexFunc(slots, selected.Equal); pick < 0 || busy[pick] {
-			panic("datetime: TimeSlots selection must be a free slot")
-		}
-	}
-	t := c.Theme()
-	loc := locale(c)
-	shown, changed := pick, false
-	root := ui.RadioGroup(c, func() {
-		for i, s := range slots {
-			name := i18n.FormatDate(loc, s, i18n.DateOptions{Skeleton: "jm"})
-			c.Key(i)
-			b := ui.RadioBase(c, &pick, i).Label(name).Disabled(busy[i]).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius)
-			bg, edge, fg := t.Background, t.Border, t.Text
-			switch {
-			case i == shown:
-				bg, edge, fg = t.Accent, t.Accent, t.AccentText
-			case !busy[i] && b.Hovered():
-				bg = t.SurfaceHover
+		for i, at := range now {
+			if slices.ContainsFunc(now[:i], at.Equal) {
+				panic(fmt.Sprintf("datetime: TimeSlots slot %d repeats an earlier one", i))
 			}
-			b.Background(b.AnimateColor("bg", bg, ui.Snappy)).Border(1, b.AnimateColor("edge", edge, ui.Snappy)).
-				TextColor(b.AnimateColor("fg", fg, ui.Snappy))
-			kit.Press(b).Children(func() {
-				text := kit.Numeric(c, name)
-				if busy[i] {
-					text.Strikethrough()
-				}
-			})
-			changed = kit.Changed(b, sound.Select) || changed
 		}
-	}).Label(label).Row().Wrap().Gap(t.Space(2))
-	if changed {
-		*selected = slots[pick]
-		root.SetChanged()
-		kit.Log("TimeSlots", "picked", "index", pick)
-	}
+		return now
+	}, nil)
+	// Not an Effect: fixed slots give it nothing to follow.
+	held := ui.NewMemoFunc(func() []time.Time {
+		now := gone()
+		for i, at := range now {
+			if !slices.ContainsFunc(list.Get(), at.Equal) {
+				panic(fmt.Sprintf("datetime: TimeSlots taken %d is not a slot", i))
+			}
+		}
+		return now
+	}, nil)
+	busy := func(at time.Time) bool { return slices.ContainsFunc(held.Get(), at.Equal) }
+	always(func() bool {
+		at := selected.Get()
+		return at.IsZero() || slices.ContainsFunc(list.Get(), at.Equal) && !busy(at)
+	}, says("datetime: TimeSlots selection must be a free slot"))
+	where := regional()
+	picked, sync := mirror(func() instant { return instantOf(selected.Get()) })
+	var root ui.Element
+	root = ui.RadioGroup(func() {
+		ui.For(list, instantOf, func(at time.Time) {
+			name := func() string { return where().write(at, "jm") }
+			off := func() bool { return busy(at) }
+			b := ui.RadioBase(picked, instantOf(at)).Label(name).Disabled(off).BaseStyle(slotBase)
+			kit.Press(b).Style(slotLook, s.Radius(kit.Radius(1)), s.When(off, s.Hover(s.Background(s.Palette.Background)))).
+				Children(func() { kit.Numeric(name).Style(s.Strikethrough(off)) })
+			kit.OnChange(b, sound.Select).OnChange(func() {
+				set(root, selected, at)
+				sync()
+				kit.Log("TimeSlots", "picked", "index", slices.IndexFunc(list.Peek(), at.Equal))
+			})
+		})
+	}).Label(label).BaseStyle(slotRow)
 	return root
 }

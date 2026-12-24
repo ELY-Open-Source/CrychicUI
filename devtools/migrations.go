@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,79 +19,92 @@ type Migration struct {
 type MigrationsOptions struct{ Title, Applied, Pending, Next string }
 
 // Migrations shows applied and pending schema changes.
-func Migrations(c *ui.Context, migrations []Migration, o MigrationsOptions) ui.Element {
+func Migrations[V ui.ListValue[Migration]](migrations V, o MigrationsOptions) ui.Element {
 	def(&o.Title, "Migrations")
-	if len(migrations) == 0 {
-		panic(fmt.Sprintf("devtools: Migrations %q needs migrations", o.Title))
+	read, id := listed[Migration](migrations), func(m Migration) string { return m.ID }
+	count := func(all []Migration) (n int) {
+		for _, m := range all {
+			if m.Applied {
+				n++
+			}
+		}
+		return n
 	}
-	ids := make([]string, len(migrations))
-	applied := 0
-	for i, m := range migrations {
-		if m.Name == "" || m.Applied && m.At == "" {
-			panic(fmt.Sprintf("devtools: Migrations %q needs a name, and a time once applied", m.ID))
+	now := checked(func() []Migration {
+		all := read()
+		if len(all) == 0 {
+			panic(fmt.Sprintf("devtools: Migrations %q needs migrations", o.Title))
 		}
-		if m.Applied && i > applied {
-			panic(fmt.Sprintf("devtools: Migrations %q is applied after a pending one", m.ID))
+		for i, m := range all {
+			if m.Name == "" || m.Applied && m.At == "" {
+				panic(fmt.Sprintf("devtools: Migrations %q needs a name, and a time once applied", m.ID))
+			}
+			if m.Applied && i > count(all[:i]) {
+				panic(fmt.Sprintf("devtools: Migrations %q is applied after a pending one", m.ID))
+			}
 		}
-		if m.Applied {
-			applied++
-		}
-		ids[i] = m.ID
-	}
-	unique("Migrations", ids)
+		unique("Migrations", column(all, id))
+		return all
+	})
 	def(&o.Applied, "%d applied")
 	def(&o.Pending, "%d pending")
 	def(&o.Next, "Next")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "layers", o.Title, func() {
-			kit.Chip(c, fmt.Sprintf(o.Applied, applied), t.Success)
-			if applied < len(migrations) {
-				kit.Chip(c, fmt.Sprintf(o.Pending, len(migrations)-applied), t.Warning)
-			}
+	applied := func() int { return count(now.Get()) }
+	pending := func() int { return len(now.Get()) - applied() }
+	return card(ui.RoleList).Children(func() {
+		kit.CardHead("layers", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Applied, applied()) }, s.Palette.Success)
+			ui.Show(func() bool { return pending() > 0 }, func() {
+				kit.Chip(func() string { return fmt.Sprintf(o.Pending, pending()) }, s.Palette.Warning)
+			})
 		})
-		list := ui.Column(c).FillWidth().Padding(t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, m := range migrations {
-				last := i == len(migrations)-1
-				c.Key(m.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Column(c).Width(t.Space(5)).Shrink(0).AlignItems(ui.Center).Children(func() {
-						c.Key(m.Applied)
-						if m.Applied {
-							kit.Arrive(glyph(c, "circle-check", 18).TextColor(t.Success), ui.Pose{Scale: 0.5, Fade: 1},
-								time.Duration(i)*60*time.Millisecond)
-						} else {
-							glyph(c, "circle-dashed", 18).TextColor(t.Warning)
-						}
-						if !last {
-							line := t.Border
-							if m.Applied && migrations[i+1].Applied {
-								line = t.Success.Alpha(0.5)
-							}
-							ui.Box(c).Width(1).Grow(1).MinHeight(t.Space(3)).Background(line)
-						}
-					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Padding(0, 0, t.Space(3), 0).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, m.Name).FontSize(t.Rem(0.82)).Bold().Grow(1).MinWidth(0).SingleLine()
-							if !m.Applied && i == applied {
-								kit.Chip(c, o.Next, t.Warning)
-							}
-						})
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							kit.Muted(c, m.ID).Font("monospace").FontSize(t.Rem(0.68)).MinWidth(0).SingleLine()
-							if m.Applied {
-								dot(c)
-								kit.Muted(c, m.At).FontSize(t.Rem(0.68)).Shrink(0)
-							}
-						})
-					})
+		ui.Column().BaseStyle(s.Padding(8, 12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(k string, m func() Migration) {
+				at := place(now.Get, id, k)
+				row := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(12)).Style(filled)
+				arrive(row).Children(func() {
+					migrationRail(m, at, now.Get)
+					migrationWords(k, m, func() bool { return !m().Applied && at() == applied() }, o)
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// migrationRail is a mark and the line below it.
+func migrationRail(m func() Migration, at func() int, all func() []Migration) {
+	ui.Column().BaseStyle(s.Width(20), s.Align(s.Center)).Style(kept).Children(func() {
+		ui.Show(func() bool { return m().Applied }, func() {
+			kit.Arrive(glyph("circle-check", 18).Style(s.TextColor(s.Palette.Success)), kit.From{Scale: 0.5, Fade: 1},
+				time.Duration(max(0, ui.Untrack(at)))*60*time.Millisecond)
+		}, func() {
+			glyph("circle-dashed", 18).Style(s.TextColor(s.Palette.Warning))
+		})
+		ui.Show(func() bool { return at() < len(all())-1 }, func() {
+			ui.Box().BaseStyle(s.MinHeight(12)).Style(s.Width(1), s.Grow(1), s.Background(func() s.Color {
+				if m().Applied && nth(all(), at()+1).Applied {
+					return s.Palette.Success.Alpha(0.5)
+				}
+				return s.Palette.Border
+			}))
+		})
+	})
+}
+
+// migrationWords is a migration's name, ID and time.
+func migrationWords(id string, m func() Migration, next func() bool, o MigrationsOptions) {
+	ui.Column().BaseStyle(wordBase, s.Padding(0, 0, 12, 0)).Style(flexible).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			ui.Text(func() string { return m().Name }).Style(rem(0.82), bold, restLine)
+			ui.Show(next, func() { kit.Chip(o.Next, s.Palette.Warning) })
+		})
+		ui.Box().BaseStyle(metaBase).Style(filled).Children(func() {
+			kit.Muted(id).Style(mono, rem(0.68), thin)
+			ui.Show(func() bool { return m().Applied }, func() {
+				dot()
+				kit.Muted(func() string { return m().At }).Style(rem(0.68), kept)
+			})
+		})
+	})
 }

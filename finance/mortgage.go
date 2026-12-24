@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,59 +14,62 @@ import (
 type MortgageOptions struct{ Title, Payment, Year, Principal, Interest string }
 
 // Mortgage charts principal against interest each year.
-func Mortgage(c *ui.Context, principal, annualRate float64, years int, currency string, o MortgageOptions) ui.Element {
-	if principal <= 0 || annualRate < 0 || years <= 0 || years > 50 || !finite(principal) || !finite(annualRate) || currency == "" {
-		panic("finance: Mortgage needs a positive principal, a rate and 1–50 years")
-	}
+func Mortgage[P, R ui.FloatValue, Y s.IntValue](principal P, annualRate R, years Y, currency string, o MortgageOptions) ui.Element {
+	now := terms(principal, annualRate, years, currency, "finance: Mortgage needs a positive principal, a rate and 1–50 years", func(l loan) {
+		if !finite(l.interest) || !finite(l.peak()) {
+			panic("finance: Mortgage yearly totals overflow")
+		}
+	})
 	def(&o.Title, "Mortgage")
 	def(&o.Payment, "Monthly payment")
 	def(&o.Year, "Year %d")
 	def(&o.Principal, "Principal")
 	def(&o.Interest, "Interest")
-	payment := loanPayment(principal, annualRate, years)
-	plan := amortize(payment, annualRate, years)
-	interest, peak := 0.0, 0.0
-	for _, s := range plan {
-		interest += s.interest
-		peak = max(peak, s.principal+s.interest)
-	}
-	if !finite(interest) || !finite(peak) {
-		panic("finance: Mortgage yearly totals overflow")
-	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "house", o.Title, nil)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3)).Children(func() {
-			ui.Column(c).Gap(t.Space(0.5)).Children(func() {
-				kit.Muted(c, o.Payment).FontSize(t.Rem(0.8))
-				money(c, payment, currency).Bold().FontSize(t.Rem(1.6)).Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+	return card(8).Children(func() {
+		kit.CardHead("house", o.Title, nil)
+		ui.Column().BaseStyle(bodyBase).Style(filled).Children(func() {
+			ui.Column().BaseStyle(s.Gap(2)).Children(func() {
+				word(o.Payment, 0.8).Style(muted)
+				money(func() float64 { return now.Get().payment }, currency, 1.6).Style(bold, kept)
 			})
-			chart := ui.Box(c).FillWidth().Height(t.Space(30))
-			grow := chart.Keyframes("crychic.grow", []ui.Keyframe{{Value: 0}, {At: 800 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-				slot := r.W / float32(years)
-				w := max(1, slot*0.7)
-				for y, s := range plan {
-					x := r.X + slot*float32(y) + (slot-w)/2
-					hp := r.H * float32(s.principal/peak) * grow
-					hi := r.H * float32(s.interest/peak) * grow
-					p.Fill(ui.Rect{X: x, Y: r.Y + r.H - hp, W: w, H: hp}, palette(t, 0), 0)
-					p.Fill(ui.Rect{X: x, Y: r.Y + r.H - hp - hi, W: w, H: hi}, palette(t, 1), 0)
-				}
-				p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, t.Border, 0)
-			}))
-			ui.Row(c).FillWidth().Children(func() {
-				kit.Muted(c, fmt.Sprintf(o.Year, 1)).FontSize(t.Rem(0.7)).Grow(1)
-				if years > 1 {
-					kit.Muted(c, fmt.Sprintf(o.Year, years)).FontSize(t.Rem(0.7)).Shrink(0)
-				}
+			loanChart(now).Label(o.Title)
+			row(0, func() {
+				ui.Text(fmt.Sprintf(o.Year, 1)).Style(rem(0.7), muted, s.Grow(1))
+				ui.Show(func() bool { return now.Get().years > 1 }, func() {
+					word(func() string { return fmt.Sprintf(o.Year, now.Get().years) }, 0.7).Style(muted)
+				})
 			})
-			split(c, []float64{principal, interest}, []string{o.Principal, o.Interest}, currency)
+			loanSplit(now, o.Principal, o.Interest, currency)
 		})
 	})
-	return root
+}
+
+// peak is the most repaid in a year.
+func (l loan) peak() float64 {
+	peak := 0.0
+	for _, y := range l.plan {
+		peak = max(peak, y.principal+y.interest)
+	}
+	return peak
+}
+
+func loanChart(now *ui.Memo[loan]) ui.Element {
+	chart := ui.Box().BaseStyle(s.Height(120)).Style(filled).Role(ui.RoleImage)
+	grow := drawIn(800 * time.Millisecond)
+	repaint(chart, now.Get)
+	repaint(chart, grow.Get)
+	return chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		l, k := now.Peek(), grow.Peek()
+		peak, slot := l.peak(), r.W/float32(l.years)
+		w := max(1, slot*0.7)
+		for i, y := range l.plan {
+			x := r.X + slot*float32(i) + (slot-w)/2
+			hp, hi := r.H*float32(y.principal/peak)*k, r.H*float32(y.interest/peak)*k
+			p.Fill(ui.Rect{X: x, Y: r.Y + r.H - hp, W: w, H: hp}, palette(p.Theme(), 0), 0)
+			p.Fill(ui.Rect{X: x, Y: r.Y + r.H - hp - hi, W: w, H: hi}, palette(p.Theme(), 1), 0)
+		}
+		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, s.Palette.Border, 0)
+	}))
 }
 
 type year struct{ principal, interest float64 }

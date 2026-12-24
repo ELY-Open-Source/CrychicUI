@@ -9,8 +9,8 @@ import (
 )
 
 // FileNav is a folder tree with icons by file kind.
-func FileNav(c *ui.Context, label string, list []Node, chosen *string, open map[string]bool) ui.Element {
-	return tree(c, "FileNav", label, list, chosen, open, fileIcon, sound.Select)
+func FileNav[V ui.ListValue[Node]](label string, list V, chosen *ui.Signal[string], open *ui.Set[string]) ui.Element {
+	return tree("FileNav", label, list, chosen, open, fileIcon, sound.Select)
 }
 
 // fileIcon picks an icon by folder or extension.

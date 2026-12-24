@@ -11,7 +11,7 @@ import (
 // handles are types a component may take by pointer.
 var handles = map[string]bool{
 	"ui.Signal": true, "ui.Memo": true, "ui.Store": true, "ui.Set": true, "ui.Bitmap": true,
-	"ui.ScrollState": true, "ui.Router": true, "editor.State": true, "editor.DiffState": true, "richtext.Document": true,
+	"ui.ScrollState": true, "ui.Router": true, "ui.Route": true, "editor.State": true, "editor.DiffState": true, "richtext.Document": true,
 	"time.Location": true,
 }
 

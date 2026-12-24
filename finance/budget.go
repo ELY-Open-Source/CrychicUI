@@ -2,76 +2,68 @@ package finance
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // BudgetItem is one category budget.
 type BudgetItem struct {
-	Category    string
-	Used, Limit float64
+	ID, Category string
+	Used, Limit  float64
 }
 
 // BudgetOptions word the card; Of takes used and limit.
 type BudgetOptions struct{ Title, Left, Over, Of string }
 
 // Budget shows category budgets with bars warming as they fill.
-func Budget(c *ui.Context, rows []BudgetItem, currency string, o BudgetOptions) ui.Element {
-	if len(rows) == 0 || currency == "" {
-		panic("finance: Budget needs rows and a currency")
-	}
-	for _, row := range rows {
-		if row.Category == "" || row.Used < 0 || row.Limit <= 0 || !finite(row.Used) || !finite(row.Limit) {
-			panic(fmt.Sprintf("finance: Budget row %q needs used of zero or more and a positive limit", row.Category))
-		}
-	}
+func Budget[V ui.ListValue[BudgetItem]](rows V, currency string, o BudgetOptions) ui.Element {
 	def(&o.Title, "Budgets")
+	list := listed(rows, func(b BudgetItem) string { return b.ID }, fmt.Sprintf("finance: Budget %q", o.Title), func(all []BudgetItem) {
+		if len(all) == 0 || currency == "" {
+			panic("finance: Budget needs rows and a currency")
+		}
+		for _, b := range all {
+			if b.Category == "" || b.Used < 0 || b.Limit <= 0 || !finite(b.Used) || !finite(b.Limit) {
+				panic(fmt.Sprintf("finance: Budget row %q needs used of zero or more and a positive limit", b.Category))
+			}
+		}
+	})
 	def(&o.Left, "%s left")
 	def(&o.Over, "%s over")
 	def(&o.Of, "%s of %s")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "piggy-bank", o.Title, nil)
-		list := ui.Column(c).FillWidth().Gap(t.Space(3.5)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, row := range rows {
-				c.Key(i)
-				used := row.Used / row.Limit
-				ink := t.Accent
-				switch {
-				case used > 1:
-					ink = t.Danger
-				case used >= 0.8:
-					ink = t.Warning
-				}
-				line := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				kit.Stagger(c, list, line, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-							ui.Text(c, row.Category).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-							kit.Muted(c, fmt.Sprintf(o.Of, moneyText(c, row.Used, currency), moneyText(c, row.Limit, currency))).
-								FontSize(t.Rem(0.75)).FillWidth().SingleLine()
+	text := moneyText(currency)
+	return card(8).Children(func() {
+		kit.CardHead("piggy-bank", o.Title, nil)
+		ui.Column().BaseStyle(s.Gap(14), s.Padding(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, item func() BudgetItem, _ func() int) {
+				used := func() float64 { return item().Used / item().Limit }
+				over := func() bool { return used() > 1 }
+				category := func() string { return item().Category }
+				arrive(ui.Column().BaseStyle(s.Gap(6)).Style(filled)).Children(func() {
+					row(8, func() {
+						stack(1, func() {
+							line(category, 0.85).Style(bold, filled)
+							line(func() string { return fmt.Sprintf(o.Of, text(item().Used), text(item().Limit)) }, 0.75).Style(muted, filled)
 						})
-						text, chip := o.Left, t.Success
-						if used > 1 {
-							text, chip = o.Over, t.Danger
-						}
-						kit.Chip(c, fmt.Sprintf(text, moneyText(c, abs(row.Limit-row.Used), currency)), chip)
+						kit.Chip(func() string {
+							return fmt.Sprintf(pick(over, o.Over, o.Left)(), text(math.Abs(item().Limit-item().Used)))
+						}, pick(over, s.Palette.Danger, s.Palette.Success))
 					})
-					bar := ui.Box(c).FillWidth().Height(t.Space(2)).Radius(999).Background(t.Surface)
-					fill := bar.AnimateTo("used", float32(min(1, used)), ui.Smooth)
-					tint := bar.AnimateColor("ink", ink, ui.Snappy)
-					bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-						if fill > 0 {
-							p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*fill), H: r.H}, tint, 999)
+					level(category, used, func() s.Color {
+						switch v := used(); {
+						case v > 1:
+							return s.Palette.Danger
+						case v >= 0.8:
+							return s.Palette.Warning
 						}
-					}))
+						return s.Palette.Accent
+					}, 2)
 				})
-			}
+			})
 		})
 	})
-	return root
 }

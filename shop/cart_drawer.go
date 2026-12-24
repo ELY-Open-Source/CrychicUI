@@ -5,9 +5,9 @@ import (
 	"math/big"
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,80 +16,96 @@ type CartDrawerOptions struct {
 	Title, Empty, Subtotal, Checkout, Note string
 }
 
+var (
+	drawerRow = s.Of(row, s.Gap(10), s.Padding(4))
+	emptyBase = s.Of(s.Gap(6), s.Align(s.Center), s.Padding(20))
+	nudged    = s.Of(eased, s.GroupHover(s.X(4)))
+)
+
 // CartDrawer shows cart items, the subtotal and checkout; cue Open.
-func CartDrawer(c *ui.Context, items []CartItem, currency string, checkout *bool, o CartDrawerOptions) (root, send ui.Element) {
-	if checkout == nil || currency == "" {
+func CartDrawer[V ui.ListValue[CartItem]](items V, currency string, onCheckout func(), o CartDrawerOptions) ui.Element {
+	read := kit.List[CartItem](items)
+	if read == nil || onCheckout == nil || currency == "" {
 		panic("shop: CartDrawer needs a currency and checkout state")
-	}
-	// Quantities may sum past int, so count wide.
-	total, count := 0.0, new(big.Int)
-	for _, item := range items {
-		validProduct("CartDrawer", item.Product)
-		if item.Quantity <= 0 || item.Quantity > item.Product.Stock {
-			panic(fmt.Sprintf("shop: CartDrawer %q needs a quantity within stock", item.Product.Name))
-		}
-		total += item.Product.Price * float64(item.Quantity)
-		count.Add(count, big.NewInt(int64(item.Quantity)))
 	}
 	def(&o.Title, "Your cart")
 	def(&o.Empty, "Your cart is empty")
 	def(&o.Subtotal, "Subtotal")
 	def(&o.Checkout, "Checkout")
 	def(&o.Note, "Shipping and taxes are added at checkout")
-	t := c.Theme()
-	root = kit.Card(c).FillWidth().Role(ui.RoleDialog).Label(o.Title)
-	kit.Arrive(root, ui.Pose{X: t.Space(4), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "shopping-bag", o.Title, func() {
-			kit.Chip(c, count.String(), t.Accent)
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2)).Children(func() {
-			if len(items) == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(5)).Transition(kit.Enter).Children(func() {
-					ui.Icon(c, icon.Must("shopping-bag")).Size(22, 22).TextColor(t.TextMuted)
-					kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-				})
+	list := listed(read, cartID, fmt.Sprintf("shop: CartDrawer %q", o.Title), func(all []CartItem) {
+		for _, item := range all {
+			validProduct("CartDrawer", item.Product)
+			if item.Quantity <= 0 || item.Quantity > item.Product.Stock {
+				panic(fmt.Sprintf("shop: CartDrawer %q needs a quantity within stock", item.Product.Name))
 			}
-			for i, item := range items {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1))
-				kit.Stagger(c, root, row, i).Children(func() {
-					if item.Product.Image != nil {
-						ui.Image(c, item.Product.Image).Size(t.Space(12), t.Space(12)).Shrink(0).Fit(ui.Cover).Radius(t.Radius)
-					}
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, item.Product.Name).FontSize(t.Rem(0.85)).Bold().FillWidth().SingleLine()
-						ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-							kit.Numeric(c, strconv.Itoa(item.Quantity)+" ×").FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-							money(c, item.Product.Price, currency).FontSize(t.Rem(0.75)).TextColor(t.TextMuted)
-						})
-					})
-					money(c, item.Product.Price*float64(item.Quantity), currency).FontSize(t.Rem(0.85)).Bold()
-				})
-			}
+		}
+	})
+	root := kit.Card().Style(filled).Role(ui.RoleDialog).Label(o.Title)
+	return kit.Arrive(root, kit.From{X: 16, Fade: 1}, 0).Children(func() {
+		kit.CardHead("shopping-bag", o.Title, func() {
+			kit.Chip(func() string { return quantity(list.all.Get()).String() }, s.Palette.Accent)
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Background(t.Surface).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, o.Subtotal).Bold().Grow(1)
-				money(c, total, currency).Bold().FontSize(t.Rem(1.05)).ContentTransition(ui.ContentTransition{Numeric: true})
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(8)).Style(filled).Children(func() {
+			ui.Show(list.none, func() {
+				ui.Column().BaseStyle(emptyBase).Style(filled, kit.Enter).Children(func() {
+					glyph("shopping-bag", 22).Style(muted)
+					kit.Muted(o.Empty).Style(size(0.85))
+				})
 			})
-			kit.Muted(c, o.Note).FontSize(t.Rem(0.75))
-			c.Key("checkout")
-			send = kit.Press(ui.ButtonBase(c).Label(o.Checkout).FillWidth().Padding(t.Space(2), t.Space(3)).Radius(t.Radius)).Disabled(len(items) == 0)
-			send.Background(send.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(send.Hovered())), ui.Snappy)).TextColor(t.AccentText).Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, o.Checkout).Bold().Shrink(0)
-					arrow := ui.Icon(c, icon.Must("arrow-right")).Size(14, 14)
-					arrow.Translate(arrow.AnimateTo("nudge", t.Space(1)*unit(send.Hovered()), ui.Snappy), 0)
+			stagger := kit.Stagger()
+			list.each(func(_ string, item func() CartItem) {
+				stagger(ui.Row().BaseStyle(drawerRow).Style(filled)).Children(func() { drawerLine(item, currency) })
+			})
+		})
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(filled, above, s.Background(s.Palette.Surface)).Children(func() {
+			ui.Row().Style(filled).Children(func() {
+				ui.Text(o.Subtotal).Style(bold, s.Grow(1))
+				money(func() float64 { return total(list.all.Get()) }, currency).Style(bold, size(1.05))
+			})
+			kit.Muted(o.Note).Style(size(0.75))
+			send := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(8, 12)).Label(o.Checkout).Disabled(list.none).Group().
+				Style(filled, round(), solid))
+			kit.OnClick(send, sound.Open, func() {
+				kit.Log("CartDrawer", "checkout", "items", len(list.all.Peek()))
+				onCheckout()
+			}).Children(func() {
+				ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+					ui.Text(o.Checkout).Style(bold, kept)
+					glyph("arrow-right", 14).Style(nudged)
 				})
 			})
 		})
 	})
-	if send.Clicked() && len(items) > 0 {
-		*checkout = true
-		root.SetChanged()
-		sound.Play(sound.Open)
-		kit.Log("CartDrawer", "checkout", "items", len(items))
+}
+
+// drawerLine is an item's image, name, count and sum.
+func drawerLine(item func() CartItem, currency string) {
+	img := func() *ui.Bitmap { return item().Product.Image }
+	ui.Show(func() bool { return img() != nil }, func() { square(img, 12) })
+	ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+		ui.Text(func() string { return item().Product.Name }).Style(size(0.85), bold, line)
+		ui.Row().BaseStyle(row, s.Gap(4)).Children(func() {
+			kit.Numeric(func() string { return strconv.Itoa(item().Quantity) + " ×" }).Style(size(0.75), muted)
+			money(func() float64 { return item().Product.Price }, currency).Style(size(0.75), muted)
+		})
+	})
+	money(func() float64 { return item().sum() }, currency).Style(size(0.85), bold)
+}
+
+// quantity counts wide, as quantities may sum past int.
+func quantity(items []CartItem) *big.Int {
+	n := new(big.Int)
+	for _, it := range items {
+		n.Add(n, big.NewInt(int64(it.Quantity)))
 	}
-	return root, send
+	return n
+}
+
+func total(items []CartItem) float64 {
+	var v float64
+	for _, it := range items {
+		v += it.sum()
+	}
+	return v
 }

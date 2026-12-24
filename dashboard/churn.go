@@ -4,47 +4,53 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ChurnOptions word the card; Change takes the point change.
-type ChurnOptions struct{ Title, Change, Note string }
+type ChurnOptions struct {
+	Title, Change string
+	// Note follows; nil or empty shows none.
+	Note func() string
+}
 
 // Churn shows the rate and trend; a rise reads red.
-func Churn(c *ui.Context, rate float64, points []Point, o ChurnOptions) ui.Element {
-	if rate < 0 || rate > 100 || !finite(rate) || len(points) < 2 {
-		panic("dashboard: Churn needs a rate in [0,100] and two points")
-	}
-	for _, point := range points {
-		if point.Value < 0 || point.Value > 100 {
-			panic(fmt.Sprintf("dashboard: Churn point %q must be in [0,100]", point.Label))
-		}
-	}
+func Churn[R ui.FloatValue, V ui.ListValue[Point]](rate R, points V, o ChurnOptions) ui.Element {
 	def(&o.Title, "Churn rate")
 	def(&o.Change, "%+.1f pts")
-	t := c.Theme()
-	change := points[len(points)-1].Value - points[len(points)-2].Value
-	ink, glyph := t.Success, "trending-down"
-	if change > 0 {
-		ink, glyph = t.Danger, "trending-up"
+	type loss struct {
+		rate   float64
+		points []Point
 	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "user-minus", o.Title, func() { tone(c, fmt.Sprintf(o.Change, change), ink, glyph) })
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			ui.Column(c).Gap(t.Space(0.5)).Children(func() {
-				kit.Numeric(c, fmt.Sprintf("%.1f%%", rate)).Bold().FontSize(t.Rem(1.8)).Shrink(0).
-					ContentTransition(ui.ContentTransition{Numeric: true})
-				if o.Note != "" {
-					kit.Muted(c, o.Note).FontSize(t.Rem(0.75)).Shrink(0)
-				}
+	readRate, readPoints := num(rate), items[Point](points)
+	now := ui.NewMemoFunc(func() loss {
+		v := loss{readRate(), readPoints()}
+		if v.rate < 0 || v.rate > 100 || !finite(v.rate) || len(v.points) < 2 {
+			panic("dashboard: Churn needs a rate in [0,100] and two points")
+		}
+		for _, p := range v.points {
+			if p.Value < 0 || p.Value > 100 {
+				panic(fmt.Sprintf("dashboard: Churn point %q must be in [0,100]", p.Label))
+			}
+		}
+		return v
+	}, nil)
+	all := func() []Point { return now.Get().points }
+	change := func() float64 { return all()[len(all())-1].Value - all()[len(all())-2].Value }
+	rising := func() bool { return change() > 0 }
+	return card().Children(func() {
+		kit.CardHead("user-minus", o.Title, func() {
+			tone(func() string { return fmt.Sprintf(o.Change, change()) }, either(rising, s.Palette.Danger, s.Palette.Success),
+				either(rising, "trending-up", "trending-down"))
+		})
+		stack(tightBox).Children(func() {
+			ui.Column().BaseStyle(s.Gap(2)).Children(func() {
+				kit.Numeric(func() string { return fmt.Sprintf("%.1f%%", now.Get().rate) }).Style(rem(1.8), bold, kept)
+				note(optional(o.Note), 0.75)
 			})
-			series(c, "Churn", points, t.Danger).Height(t.Space(20))
-			ui.Row(c).FillWidth().Children(func() {
-				kit.Muted(c, points[0].Label).FontSize(t.Rem(0.7)).Grow(1)
-				kit.Muted(c, points[len(points)-1].Label).FontSize(t.Rem(0.7)).Shrink(0)
-			})
+			series(always("Churn"), always(o.Title), all, ui.NewAnimatedColor(s.Palette.Danger, ui.Snappy), 20)
+			ends(func() string { return all()[0].Label }, func() string { return all()[len(all())-1].Label })
 		})
 	})
-	return root
 }

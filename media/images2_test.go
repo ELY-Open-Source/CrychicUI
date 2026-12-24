@@ -5,88 +5,78 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPhotoGrid(t *testing.T) {
-	imgs := []*ui.Bitmap{red, green, green, green, green, green, green}
-	tt := ui.NewTester(padded(func(c *ui.Context) { PhotoGrid(c, "Wall", imgs, PhotoGridOptions{}) }), 480, 700)
+	imgs := shots(red, green, green, green, green, green, green)
+	tt := uitest.Open(t, uitest.Padded(func() { PhotoGrid("Wall", imgs, PhotoGridOptions{}) }), 480, 700)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("tiles do not arrive")
-	}
-	settles(t, tt, "grid")
-	r := find(t, tt, "Wall")
+	uitest.Settles(t, tt, "grid")
+	r := uitest.Find(t, tt, "Wall")
 	if !at(tt, r.X+r.W*0.33, r.Y+r.W*0.33, redInk) {
 		t.Error("first tile does not span two columns and two rows")
 	}
 	if !at(tt, r.X+r.W*0.85, r.Y+r.W*0.15, greenInk) {
 		t.Error("second tile not beside the first")
 	}
-	tt.Move(r.X+r.W*0.33, r.Y+r.W*0.33)
+	tt.MoveTo(ui.Point{X: r.X + r.W*0.33, Y: r.Y + r.W*0.33})
 	tt.Frame()
-	if !tt.FramePending() {
+	if !stirs(tt) {
 		t.Error("tile does not lift on hover")
 	}
-	panics(t, "negative columns", func() { render(func(c *ui.Context) { PhotoGrid(c, "x", imgs, PhotoGridOptions{Columns: -1}) }) })
+	rejects(t, `media: PhotoGrid "x" columns must not be negative`, func() { PhotoGrid("x", imgs, PhotoGridOptions{Columns: -1}) })
 }
 
 func TestAlbumCard(t *testing.T) {
-	playing, changed := false, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if AlbumCard(c, "Blue", "Joni", red, &playing, AlbumCardOptions{}).Changed() {
-			changed++
-		}
+	playing, changed := ui.NewSignal(false), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		AlbumCard("Blue", "Joni", red, playing, AlbumCardOptions{}).OnChange(func() { changed++ })
 	}), 400, 400)
 	tt.Frame()
-	settles(t, tt, "card")
-	p := find(t, tt, "Play")
+	uitest.Rests(t, tt, "card")
+	p := uitest.Find(t, tt, "Play")
 	hidden := tt.Image().RGBAAt(int(p.X+p.W/2), int(p.Y+p.H/2))
-	r := find(t, tt, "Blue")
-	tt.Move(r.X+r.W/2, r.Y+r.W/2)
+	r := uitest.Find(t, tt, "Blue")
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.W/2})
 	tt.Frame()
-	settles(t, tt, "play rising")
+	uitest.Rests(t, tt, "play rising")
 	if shown := tt.Image().RGBAAt(int(p.X+p.W/2), int(p.Y+p.H/2)); shown == hidden {
 		t.Error("play does not rise on hover")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Play")
-	if !playing || changed != 1 {
-		t.Errorf("playing %v changed %d after Play", playing, changed)
+	if !playing.Peek() || changed != 1 {
+		t.Errorf("playing %v changed %d after Play", playing.Peek(), changed)
 	}
-	cues(t, before, sound.Toggle)
-	panics(t, "no title", func() {
-		on := false
-		render(func(c *ui.Context) { AlbumCard(c, "", "", nil, &on, AlbumCardOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Toggle)
+	rejects(t, `media: AlbumCard "" needs a title and state`, func() { AlbumCard("", "", nil, ui.NewSignal(false), AlbumCardOptions{}) })
 }
 
 func TestCoverFlow(t *testing.T) {
-	at0, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if CoverFlow(c, "Shelf", []*ui.Bitmap{red, green, blue}, &at0, CoverFlowOptions{}).Changed() {
-			changed++
-		}
+	front, changed := ui.NewSignal("1"), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		CoverFlow("Shelf", shots(red, green, blue), front, CoverFlowOptions{}).OnChange(func() { changed++ })
 	}), 600, 400)
 	tt.Frame()
-	settles(t, tt, "covers")
-	r := find(t, tt, "Shelf")
+	uitest.Rests(t, tt, "covers")
+	r := uitest.Find(t, tt, "Shelf")
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	if !at(tt, cx, cy, redInk) {
 		t.Fatal("first cover not in front")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	settles(t, tt, "turn")
-	if at0 != 1 || !at(tt, cx, cy, greenInk) {
-		t.Errorf("at %d after Right, want the second cover in front", at0)
+	uitest.Rests(t, tt, "turn")
+	if front.Peek() != "2" || !at(tt, cx, cy, greenInk) {
+		t.Errorf("at %q after Right, want the second cover in front", front.Peek())
 	}
 	if !at(tt, cx-100, cy, redInk) || !at(tt, cx+100, cy, blueInk) {
 		t.Error("side covers do not show beside the front one")
@@ -94,182 +84,153 @@ func TestCoverFlow(t *testing.T) {
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	settles(t, tt, "end")
-	tt.ClickAt(cx-66, cy)
+	uitest.Rests(t, tt, "end")
+	tt.ClickAt(ui.Point{X: cx - 66, Y: cy})
 	tt.Frame()
-	if at0 != 2 {
-		t.Errorf("at %d after a click on the front cover's edge, want 2", at0)
+	if front.Peek() != "3" {
+		t.Errorf("at %q after a click on the front cover's edge, want 3", front.Peek())
 	}
-	tt.ClickAt(cx-90, cy)
+	tt.ClickAt(ui.Point{X: cx - 90, Y: cy})
 	tt.Frame()
-	if at0 != 1 || changed != 3 {
-		t.Errorf("at %d changed %d after a click on the left cover", at0, changed)
+	if front.Peek() != "2" || changed != 3 {
+		t.Errorf("at %q changed %d after a click on the left cover", front.Peek(), changed)
 	}
-	cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe)
+	uitest.Cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe)
 	tt.SetDirection(ui.RightToLeft)
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if at0 != 0 {
-		t.Errorf("at %d after Right in right-to-left, want 0", at0)
+	if front.Peek() != "1" {
+		t.Errorf("at %q after Right in right-to-left, want 1", front.Peek())
 	}
-	panics(t, "at past covers", func() {
-		a := 3
-		render(func(c *ui.Context) { CoverFlow(c, "x", []*ui.Bitmap{red}, &a, CoverFlowOptions{}) })
-	})
+	rejects(t, `media: CoverFlow "x" needs a choice from 0 to 0`, func() { CoverFlow("x", shots(red), ui.NewSignal("4"), CoverFlowOptions{}) })
 }
 
 func TestCollage(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) { Collage(c, "Mood", []*ui.Bitmap{red, green, blue}, CollageOptions{}) }), 500, 400)
+	tt := uitest.Open(t, uitest.Padded(func() { Collage("Mood", shots(red, green, blue), CollageOptions{}) }), 500, 400)
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("images do not arrive")
-	}
-	settles(t, tt, "collage")
-	r := find(t, tt, "Mood")
+	uitest.Settles(t, tt, "collage")
+	r := uitest.Find(t, tt, "Mood")
 	if !at(tt, r.X+r.W*0.3, r.Y+r.H/2, redInk) || !at(tt, r.X+r.W*0.85, r.Y+r.H/4, greenInk) ||
 		!at(tt, r.X+r.W*0.85, r.Y+r.H*3/4, blueInk) {
 		t.Error("collage is not one large image beside a column")
 	}
-	panics(t, "nil image", func() { render(func(c *ui.Context) { Collage(c, "x", []*ui.Bitmap{nil}, CollageOptions{}) }) })
+	rejects(t, `media: Collage "x" images must not be nil`, func() { Collage("x", shots(nil), CollageOptions{}) })
 }
 
 func TestPolaroids(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		Polaroids(c, "Prints", []*ui.Bitmap{red, green}, []string{"Beach", "Hills"}, PolaroidsOptions{})
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Polaroids("Prints", []Print{{"b", red, "Beach"}, {"h", green, "Hills"}}, PolaroidsOptions{})
 	}), 500, 500)
 	tt.Frame()
-	settles(t, tt, "prints")
-	if !slices.Contains(tt.Texts(), "Beach") || !slices.Contains(tt.Texts(), "Hills") {
+	uitest.Rests(t, tt, "prints")
+	if !shows(tt, "Beach") || !shows(tt, "Hills") {
 		t.Errorf("texts %q, want both captions", tt.Texts())
 	}
-	r := find(t, tt, "Prints")
+	r := uitest.Find(t, tt, "Prints")
 	tilted := bytes.Clone(tt.Image().Pix)
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
-	settles(t, tt, "lift")
+	uitest.Rests(t, tt, "lift")
 	if bytes.Equal(tilted, tt.Image().Pix) {
 		t.Error("top print does not lift on hover")
 	}
-	panics(t, "a caption short", func() {
-		render(func(c *ui.Context) { Polaroids(c, "x", []*ui.Bitmap{red, green}, []string{"a"}, PolaroidsOptions{}) })
+	rejects(t, `media: Polaroids "x" images must not be nil`, func() {
+		Polaroids("x", []Print{{"a", red, "a"}, {ID: "b", Caption: "b"}}, PolaroidsOptions{})
 	})
 }
 
 func TestMediaGrid(t *testing.T) {
-	items := []MediaItem{{"Dunes", red, 0}, {"Trailer", blue, 42 * time.Second}}
-	picked, changed := -1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if MediaGrid(c, "Library", items, &picked, MediaGridOptions{}).Changed() {
-			changed++
-		}
+	items := []MediaItem{{"d", "Dunes", red, 0}, {"t", "Trailer", blue, 42 * time.Second}}
+	picked, changed := ui.NewSignal(""), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		MediaGrid("Library", items, picked, MediaGridOptions{}).OnChange(func() { changed++ })
 	}), 500, 400)
 	tt.Frame()
-	if !slices.Contains(tt.Texts(), "0:42") || !slices.Contains(tt.Texts(), "Photo") {
+	if !shows(tt, "0:42") || !shows(tt, "Photo") {
 		t.Errorf("texts %q, want the clip length and the photo badge", tt.Texts())
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Trailer, Video")
 	click(t, tt, "Trailer, Video")
-	if picked != 1 || changed != 1 {
-		t.Errorf("picked %d changed %d", picked, changed)
+	if picked.Peek() != "t" || changed != 1 {
+		t.Errorf("picked %q changed %d", picked.Peek(), changed)
 	}
-	cues(t, before, sound.Tap)
-	panics(t, "same name twice", func() {
-		p := -1
-		render(func(c *ui.Context) {
-			MediaGrid(c, "x", []MediaItem{{"a", red, 0}, {"a", blue, 0}}, &p, MediaGridOptions{})
-		})
+	uitest.Cues(t, before, sound.Tap)
+	rejects(t, `media: MediaGrid "x" items need distinct names, images and lengths not negative`, func() {
+		MediaGrid("x", []MediaItem{{"1", "a", red, 0}, {"2", "a", blue, 0}}, ui.NewSignal(""), MediaGridOptions{})
 	})
 }
 
 func TestImageStack(t *testing.T) {
-	top, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if ImageStack(c, "Stack", []*ui.Bitmap{red, green, blue}, &top, ImageStackOptions{}).Changed() {
-			changed++
-		}
+	top, changed := ui.NewSignal("1"), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		ImageStack("Stack", shots(red, green, blue), top, ImageStackOptions{}).OnChange(func() { changed++ })
 	}), 500, 400)
 	tt.Frame()
-	settles(t, tt, "stack")
-	r := find(t, tt, "Stack")
+	uitest.Rests(t, tt, "stack")
+	r := uitest.Find(t, tt, "Stack")
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	if !at(tt, cx, cy, redInk) {
 		t.Fatal("first image not in front")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Stack")
-	if !tt.FramePending() {
-		t.Error("cards do not fan to their new places")
+	uitest.Settles(t, tt, "cycle")
+	if top.Peek() != "2" || changed != 1 || !at(tt, cx, cy, greenInk) {
+		t.Errorf("top %q changed %d, want the second image in front", top.Peek(), changed)
 	}
-	settles(t, tt, "cycle")
-	if top != 1 || changed != 1 || !at(tt, cx, cy, greenInk) {
-		t.Errorf("top %d changed %d, want the second image in front", top, changed)
-	}
-	cues(t, before, sound.Swipe)
-	panics(t, "top past images", func() {
-		k := 3
-		render(func(c *ui.Context) { ImageStack(c, "x", []*ui.Bitmap{red}, &k, ImageStackOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Swipe)
+	rejects(t, `media: ImageStack "x" needs a choice from 0 to 0`, func() { ImageStack("x", shots(red), ui.NewSignal("4"), ImageStackOptions{}) })
+}
+
+// panX moves a framing's pan sideways from outside.
+func panX(f *ui.Signal[Framing], x float64) {
+	k := f.Peek()
+	k.X = x
+	f.Set(k)
 }
 
 func TestAvatarUpload(t *testing.T) {
-	f, saved, changed := Framing{Zoom: 2, X: 1}, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, save := AvatarUpload(c, "Avatar", halves(), &f, AvatarUploadOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if save.Clicked() {
-			saved++
-		}
+	f, saved, changed := ui.NewSignal(Framing{Zoom: 2, X: 1}), 0, 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		AvatarUpload("Avatar", halves(), f, AvatarUploadOptions{OnSave: func() { saved++ }}).OnChange(func() { changed++ })
 	}), 500, 500)
 	tt.Frame()
-	settles(t, tt, "avatar")
-	v := find(t, tt, "Position")
+	uitest.Rests(t, tt, "avatar")
+	v := uitest.Find(t, tt, "Position")
 	cx, cy := v.X+v.W/2, v.Y+v.H/2
 	if !at(tt, cx, cy, redInk) {
 		t.Error("pan right should show the left half in the circle")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if f.X != 1 || changed != 2 {
-		t.Errorf("x %v changed %d; the edge press must change nothing", f.X, changed)
+	if f.Peek().X != 1 || changed != 2 {
+		t.Errorf("x %v changed %d; the edge press must change nothing", f.Peek().X, changed)
 	}
-	f.X = -1
+	panX(f, -1)
 	tt.Frame()
-	settles(t, tt, "pan")
+	uitest.Rests(t, tt, "pan")
 	if !at(tt, cx, cy, blueInk) {
 		t.Error("pan left should show the right half")
 	}
-	tt.Press(cx, cy)
-	for i := range 6 {
-		tt.Move(cx+float32(i+1)*5, cy)
-		tt.Frame()
-	}
-	tt.Release(cx+30, cy)
-	tt.Frame()
+	pull(tt, cx, cy, 5, 10, 15, 20, 25, 30)
 	want := -1 + 30/(float64(v.W)*(2*64.0/48-1)/2)
-	if math.Abs(f.X-want) > 0.05 {
-		t.Errorf("x %v after a 30 DIP drag, want %v", f.X, want)
+	if math.Abs(f.Peek().X-want) > 0.05 {
+		t.Errorf("x %v after a 30 DIP drag, want %v", f.Peek().X, want)
 	}
 	click(t, tt, "Save")
 	if saved != 1 {
 		t.Errorf("saved %d", saved)
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Success)
-	panics(t, "max at 1", func() {
-		g := Framing{Zoom: 1}
-		render(func(c *ui.Context) { AvatarUpload(c, "x", red, &g, AvatarUploadOptions{Max: 1}) })
-	})
-	panics(t, "zoom past max", func() {
-		g := Framing{Zoom: 5}
-		render(func(c *ui.Context) { AvatarUpload(c, "x", red, &g, AvatarUploadOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Success)
+	bad := `media: AvatarUpload "x" needs a max above 1 and a framing within it`
+	rejects(t, bad, func() { AvatarUpload("x", red, ui.NewSignal(Framing{Zoom: 1}), AvatarUploadOptions{Max: 1}) })
+	rejects(t, bad, func() { AvatarUpload("x", red, ui.NewSignal(Framing{Zoom: 5}), AvatarUploadOptions{}) })
 }
 
 func thirds() *ui.Bitmap {
@@ -283,21 +244,20 @@ func thirds() *ui.Bitmap {
 }
 
 func TestAvatarUploadWide(t *testing.T) {
-	f := Framing{Zoom: 2, X: 1}
-	pic := thirds()
-	tt := ui.NewTester(padded(func(c *ui.Context) { AvatarUpload(c, "Avatar", pic, &f, AvatarUploadOptions{}) }), 500, 500)
+	f, pic := ui.NewSignal(Framing{Zoom: 2, X: 1}), thirds()
+	tt := uitest.Open(t, uitest.Padded(func() { AvatarUpload("Avatar", pic, f, AvatarUploadOptions{}) }), 500, 500)
 	tt.Frame()
-	settles(t, tt, "avatar")
-	v := find(t, tt, "Position")
+	uitest.Rests(t, tt, "avatar")
+	v := uitest.Find(t, tt, "Position")
 	cx, cy := v.X+v.W/2, v.Y+v.H/2
 	for _, k := range []struct {
 		x    float64
 		ink  color.RGBA
 		part string
 	}{{1, redInk, "left"}, {0, greenInk, "middle"}, {-1, blueInk, "right"}} {
-		f.X = k.x
+		panX(f, k.x)
 		tt.Frame()
-		settles(t, tt, "pan")
+		uitest.Rests(t, tt, "pan")
 		if !at(tt, cx, cy, k.ink) {
 			t.Errorf("x %v does not show the %s third", k.x, k.part)
 		}
@@ -305,20 +265,18 @@ func TestAvatarUploadWide(t *testing.T) {
 }
 
 func TestCoverFlowSkipsHidden(t *testing.T) {
-	at0, changed := 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if CoverFlow(c, "Shelf", []*ui.Bitmap{red, green, blue, red, green}, &at0, CoverFlowOptions{}).Changed() {
-			changed++
-		}
+	front, changed := ui.NewSignal("1"), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		CoverFlow("Shelf", shots(red, green, blue, red, green), front, CoverFlowOptions{}).OnChange(func() { changed++ })
 	}), 600, 400)
 	tt.Frame()
-	settles(t, tt, "covers")
-	r := find(t, tt, "Shelf")
-	before := baseline()
-	tt.ClickAt(r.X+r.W/2+220, r.Y+r.H/2)
+	uitest.Rests(t, tt, "covers")
+	r := uitest.Find(t, tt, "Shelf")
+	before := uitest.Baseline()
+	tt.ClickAt(ui.Point{X: r.X + r.W/2 + 220, Y: r.Y + r.H/2})
 	tt.Frame()
-	if at0 != 0 || changed != 0 {
-		t.Errorf("at %d changed %d after a click on blank space", at0, changed)
+	if front.Peek() != "1" || changed != 0 {
+		t.Errorf("at %q changed %d after a click on blank space", front.Peek(), changed)
 	}
-	cues(t, before)
+	uitest.Cues(t, before)
 }

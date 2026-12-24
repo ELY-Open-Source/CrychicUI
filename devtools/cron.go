@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,67 +21,75 @@ type CronJob struct {
 type CronOptions struct{ Title, Next, Due, Paused, Failed string }
 
 // Cron lists scheduled jobs counting down to their next run.
-func Cron(c *ui.Context, jobs []CronJob, o CronOptions) ui.Element {
+func Cron[V ui.ListValue[CronJob]](jobs V, o CronOptions) ui.Element {
 	def(&o.Title, "Scheduled jobs")
-	if len(jobs) == 0 {
-		panic(fmt.Sprintf("devtools: Cron %q needs jobs", o.Title))
-	}
-	names := make([]string, len(jobs))
-	for i, j := range jobs {
-		if strings.TrimSpace(j.Schedule) == "" || !j.Paused && j.Next.IsZero() {
-			panic(fmt.Sprintf("devtools: Cron %q needs a schedule, and a next run unless paused", j.Name))
+	read, name := listed[CronJob](jobs), func(j CronJob) string { return j.Name }
+	now := checked(func() []CronJob {
+		all := read()
+		if len(all) == 0 {
+			panic(fmt.Sprintf("devtools: Cron %q needs jobs", o.Title))
 		}
-		names[i] = j.Name
-	}
-	unique("Cron", names)
+		for _, j := range all {
+			if strings.TrimSpace(j.Schedule) == "" || !j.Paused && j.Next.IsZero() {
+				panic(fmt.Sprintf("devtools: Cron %q needs a schedule, and a next run unless paused", j.Name))
+			}
+		}
+		unique("Cron", column(all, name))
+		return all
+	})
 	def(&o.Next, "in %s")
 	def(&o.Due, "Due now")
 	def(&o.Paused, "Paused")
 	def(&o.Failed, "Last run failed")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "calendar-clock", o.Title, func() { kit.Chip(c, fmt.Sprint(len(jobs)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, j := range jobs {
-				ink := t.Accent
-				switch {
-				case j.Paused:
-					ink = t.TextMuted
-				case j.Failed:
-					ink = t.Danger
-				}
-				c.Key(j.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					tile(c, "clock", ink, t.Space(8))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, j.Name).Font("monospace").FontSize(t.Rem(0.8)).Bold().FillWidth().MinWidth(0).SingleLine()
-						ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							kit.Muted(c, j.Schedule).Font("monospace").FontSize(t.Rem(0.68)).Shrink(0).MaxWidth(t.Space(28)).SingleLine()
-							if j.Failed {
-								dot(c)
-								ui.Text(c, o.Failed).FontSize(t.Rem(0.68)).TextColor(t.Danger).MinWidth(0).SingleLine()
-							}
-						})
-					})
-					if j.Paused {
-						kit.Chip(c, o.Paused, t.TextMuted)
-						return
-					}
-					left := countdown(c, j.Next)
-					text, tone := fmt.Sprintf(o.Next, span(left)), t.Text
-					if left == 0 {
-						text, tone = o.Due, t.Warning
-					}
-					n := kit.Numeric(c, text).Font("monospace").FontSize(t.Rem(0.75)).Bold().Shrink(0).
-						ContentTransition(ui.ContentTransition{Numeric: true})
-					n.TextColor(n.AnimateColor("ink", tone, ui.Snappy))
-				})
-			}
+	return card(ui.RoleList).Children(func() {
+		kit.CardHead("calendar-clock", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get())) }, s.Palette.Accent)
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, name, func(_ string, job func() CronJob) {
+				arrive(hoverRow(rowBase)).Children(func() { cronRow(job, o) })
+			})
 		})
 	})
-	return root
+}
+
+// cronRow is a job's tile, schedule and time left.
+func cronRow(job func() CronJob, o CronOptions) {
+	tile("clock", func() s.Color {
+		switch j := job(); {
+		case j.Paused:
+			return s.Palette.TextMuted
+		case j.Failed:
+			return s.Palette.Danger
+		}
+		return s.Palette.Accent
+	}, 8)
+	ui.Column().BaseStyle(wordBase).Style(flexible).Children(func() {
+		ui.Text(func() string { return job().Name }).Style(mono, rem(0.8), bold, fullLine)
+		ui.Box().BaseStyle(metaBase).Style(filled).Children(func() {
+			kit.Muted(func() string { return job().Schedule }).BaseStyle(s.MaxWidth(112)).Style(mono, rem(0.68), kept, s.SingleLine(true))
+			ui.Show(func() bool { return job().Failed }, func() {
+				dot()
+				ui.Text(o.Failed).Style(rem(0.68), thin, s.TextColor(s.Palette.Danger))
+			})
+		})
+	})
+	ui.Show(func() bool { return job().Paused }, func() {
+		kit.Chip(o.Paused, s.Palette.TextMuted)
+	}, func() {
+		left := countdown(func() time.Time { return job().Next })
+		tone := ui.AnimateColorTo(func() s.Color {
+			if left.Get() == 0 {
+				return s.Palette.Warning
+			}
+			return s.Palette.Text
+		}, ui.Snappy)
+		kit.Numeric(func() string {
+			if left.Get() == 0 {
+				return o.Due
+			}
+			return fmt.Sprintf(o.Next, span(left.Get()))
+		}).Style(mono, rem(0.75), bold, kept, s.TextColor(tone.Get))
+	})
 }

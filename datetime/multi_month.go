@@ -3,9 +3,7 @@ package datetime
 import (
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,48 +14,38 @@ type MultiMonthOptions struct {
 }
 
 // MultiMonth picks a day from two months side by side.
-func MultiMonth(c *ui.Context, date *time.Time, o MultiMonthOptions) ui.Element {
+func MultiMonth(date *ui.Signal[time.Time], o MultiMonthOptions) ui.Element {
 	if date == nil {
 		panic("datetime: MultiMonth needs a date")
 	}
 	def(&o.Previous, "Previous month")
 	def(&o.Next, "Next month")
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2)).AlignSelf(ui.Start)
-	cursor := ui.Local(root, "cursor", func() time.Time { return *date })
-	first := ui.Local(root, "first", func() time.Time { return monthOf(*date) })
+	where, cursor := regional(), ui.NewSignal(date.Peek())
+	first := ui.NewSignal(monthIndex(date.Peek()))
+	// Keys moving past the two months bring the view along.
+	ui.Watch(func() int { return monthIndex(cursor.Get()) }, func(at, _ int) {
+		first.Set(max(at-1, min(at, first.Peek())))
+	})
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(start)
 	return root.Children(func() {
-		loc := locale(c)
-		title := i18n.FormatDate(loc, *first, i18n.DateOptions{Skeleton: "yMMMM"}) + " – " +
-			i18n.FormatDate(loc, addMonths(*first, 1), i18n.DateOptions{Skeleton: "yMMMM"})
-		back, ahead := head(c, title, o.Previous, o.Next)
-		if back.Clicked() {
-			*first = addMonths(*first, -1)
-			*cursor = *first
-		}
-		if ahead.Clicked() {
-			*first = addMonths(*first, 1)
-			*cursor = *first
-		}
-		ui.Row(c).Gap(t.Space(4)).Children(func() {
+		head(func() string {
+			r, at := where(), first.Get()
+			return r.write(monthAt(at, time.UTC), "yMMMM") + " – " + r.write(monthAt(at+1, time.UTC), "yMMMM")
+		}, o.Previous, o.Next, func(by int) {
+			first.Set(first.Peek() + by)
+			cursor.Set(monthAt(first.Peek(), cursor.Peek().Location()))
+		})
+		ui.Row().BaseStyle(side, s.Gap(16)).Children(func() {
 			for i := range 2 {
-				m := addMonths(*first, i)
-				day, _ := grid(c, m, cursor, false, func(d time.Time) look {
-					return look{chosen: sameDay(d, *date) && d.Month() == m.Month()}
+				grid(sheet{
+					month:  func() int { return first.Get() + i },
+					cursor: cursor,
+					look: func(day, m time.Time) look {
+						return look{chosen: sameDay(day, date.Get()) && day.Month() == m.Month()}
+					},
+					pick: func(day time.Time) { pick(root, date, onDay(day, date.Peek()), "MultiMonth", "day", day.Day()) },
 				})
-				if !day.IsZero() {
-					*date = onDay(day, *date)
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("MultiMonth", "picked", "day", day.Day())
-				}
 			}
 		})
-		// Keys moving past the two months bring the view along.
-		if at := monthIndex(*cursor); at < monthIndex(*first) {
-			*first = monthOf(*cursor)
-		} else if at > monthIndex(*first)+1 {
-			*first = addMonths(monthOf(*cursor), -1)
-		}
 	})
 }

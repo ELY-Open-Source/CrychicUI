@@ -5,16 +5,17 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ZipEntry is one archived file and its compressed size.
 type ZipEntry struct {
-	Name             string
+	// ID stays the same for the life of an entry.
+	ID, Name         string
 	Size, Compressed int64
 }
 
@@ -23,11 +24,77 @@ type ZipListOptions struct {
 	Compressed, Original string
 }
 
+var zipOpen = s.Of(s.Background(s.Palette.Accent.Alpha(0.1)), s.Hover(s.Background(s.Palette.Accent.Alpha(0.1))))
+
 // ZipList lists archive entries; one opens its sizes; cue Toggle.
-func ZipList(c *ui.Context, label string, entries []ZipEntry, opened *int, o ZipListOptions) ui.Element {
-	if label == "" || len(entries) == 0 || opened == nil || *opened < -1 || *opened >= len(entries) {
-		panic(fmt.Sprintf("files: ZipList %q needs entries and an open index or -1", label))
+func ZipList[V ui.ListValue[ZipEntry]](label string, entries V, opened *ui.Signal[string], o ZipListOptions) ui.Element {
+	bad := fmt.Sprintf("files: ZipList %q needs entries and an open index or -1", label)
+	all := follow("ZipList", label, bad, entries, func(e ZipEntry) string { return e.ID }, func(now []ZipEntry) { validEntries(label, now) })
+	oneOf(all, opened, bad)
+	def(&o.Compressed, "Compressed")
+	def(&o.Original, "Original")
+	sums := func() (total, packed int64) {
+		for _, e := range all.Get().at {
+			total, packed = total+e.Size, packed+e.Compressed
+		}
+		return total, packed
 	}
+	root, stagger := card().Role(ui.RoleList).Label(label), kit.Stagger()
+	return root.Children(func() {
+		kit.CardHead("archive", label, func() {
+			sizeText(func() int64 { _, packed := sums(); return packed }, 0.75)
+			kit.Chip(func() string { return ratio(sums()) }, s.Palette.Success)
+		})
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			rows(all, func(id string, now *ui.Memo[ZipEntry]) {
+				on, name := is(opened, id), func() string { return now.Get().Name }
+				stagger(ui.Column().Style(filled)).Children(func() {
+					row := ui.ButtonBase().Label(name).Expanded(on).BaseStyle(line, s.Gap(8), s.Padding(5, 8)).
+						Style(rowLook, s.Radius(kit.Radius(1)), s.When(on, zipOpen))
+					kit.Press(row).OnClick(func() {
+						next := id
+						if opened.Peek() == id {
+							next = ""
+						}
+						opened.Set(next)
+						root.SetChanged()
+						sound.Play(sound.Toggle)
+						kit.Log("ZipList", "toggled", "index", all.Peek().place(next))
+					}).Children(func() {
+						mark("chevron-right", 14, snappy, s.TextColor(s.Palette.TextMuted), s.When(on, s.Rotate(90)))
+						fileTile(func() FileItem { return FileItem{Name: name()} }, kit.Space(6))
+						text(name, 0.85, grown, single)
+						sizeText(func() int64 { return now.Get().Size }, 0.8)
+					})
+					layout.Collapse(on, func() { zipSizes(now, o) })
+				})
+			})
+		})
+	})
+}
+
+// zipSizes compares an entry's two sizes as bars.
+func zipSizes(now *ui.Memo[ZipEntry], o ZipListOptions) {
+	ui.Column().BaseStyle(s.Gap(6), s.Padding(6, 12, 8, 48)).Style(filled).Children(func() {
+		detail := func(name string, bytes func() int64, share func() float64, ink s.Color) {
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+				muted(name, 0.75, whole).BaseStyle(s.Width(80))
+				ui.Box().Style(s.Grow(1)).Children(func() { progressBar(fixed(name), share, fixed(ink)) })
+				sizeText(bytes, 0.75, whole).BaseStyle(s.Width(56))
+			})
+		}
+		detail(o.Original, func() int64 { return now.Get().Size }, fixed(1.0), s.Palette.Border)
+		detail(o.Compressed, func() int64 { return now.Get().Compressed }, func() float64 {
+			e := now.Get()
+			if e.Size == 0 {
+				return 0
+			}
+			return min(1, float64(e.Compressed)/float64(e.Size))
+		}, s.Palette.Success)
+	})
+}
+
+func validEntries(label string, entries []ZipEntry) {
 	var total, packed int64
 	seen := map[string]bool{}
 	for _, e := range entries {
@@ -40,64 +107,6 @@ func ZipList(c *ui.Context, label string, entries []ZipEntry, opened *int, o Zip
 		seen[e.Name] = true
 		total, packed = total+e.Size, packed+e.Compressed
 	}
-	def(&o.Compressed, "Compressed")
-	def(&o.Original, "Original")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		kit.CardHead(c, "archive", label, func() {
-			sizeText(c, packed).FontSize(t.Rem(0.75))
-			kit.Chip(c, ratio(total, packed), t.Success)
-		})
-		ui.Column(c).FillWidth().Padding(t.Space(1)).Children(func() {
-			for i, e := range entries {
-				c.Key(e.Name)
-				on := i == *opened
-				col := ui.Column(c).FillWidth()
-				kit.Stagger(c, root, col, i).Children(func() {
-					row := kit.Press(ui.ButtonBase(c).Label(e.Name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1.25), t.Space(2)).
-						Radius(t.Radius).Expanded(on))
-					row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())).Mix(t.Accent.Alpha(0.1), unit(on)), ui.Snappy))
-					row.Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ch := ui.Icon(c, icon.Must("chevron-right")).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
-							ch.Rotate(90 * ch.AnimateTo("turn", unit(on), ui.Snappy))
-							fileTile(c, FileItem{Name: e.Name}, t.Space(6))
-							ui.Text(c, e.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							sizeText(c, e.Size)
-						})
-					})
-					layout.Collapse(c, on, func() {
-						ui.Column(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(1.5), t.Space(3), t.Space(2), t.Space(12)).Children(func() {
-							detail := func(name string, bytes int64, share float64, ink ui.Color) {
-								ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-									kit.Muted(c, name).FontSize(t.Rem(0.75)).Width(t.Space(20)).Shrink(0)
-									ui.Box(c).Grow(1).Children(func() { progressBar(c, share, ink) })
-									sizeText(c, bytes).FontSize(t.Rem(0.75)).Width(t.Space(14)).Shrink(0)
-								})
-							}
-							share := 0.0
-							if e.Size > 0 {
-								share = min(1, float64(e.Compressed)/float64(e.Size))
-							}
-							detail(o.Original, e.Size, 1, t.Border)
-							detail(o.Compressed, e.Compressed, share, t.Success)
-						})
-					})
-					if row.Clicked() {
-						*opened = i
-						if on {
-							*opened = -1
-						}
-						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("ZipList", "toggled", "index", *opened)
-					}
-				})
-			}
-		})
-	})
-	return root
 }
 
 // ratio words how much packed shrank, as "−62%".

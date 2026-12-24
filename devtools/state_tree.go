@@ -2,12 +2,14 @@ package devtools
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,91 +22,135 @@ type StateNode struct {
 // StateTreeOptions word the panel; Count takes a child count.
 type StateTreeOptions struct{ Title, Count string }
 
+// leaf is a node; nil kids make it a value.
+type leaf struct {
+	key, value string
+	kids       []string
+}
+
+// leaves checks nodes and gives each its path.
+func leaves(out map[string]leaf, n StateNode, path string) {
+	if n.Key == "" {
+		panic(fmt.Sprintf("devtools: StateTree node under %q needs a key", path))
+	}
+	unique("StateTree", column(n.Children, func(k StateNode) string { return k.Key }))
+	v := leaf{key: n.Key, value: n.Value}
+	for _, k := range n.Children {
+		v.kids = append(v.kids, path+"/"+strconv.Quote(k.Key))
+		leaves(out, k, v.kids[len(v.kids)-1])
+	}
+	out[path] = v
+}
+
 // StateTree shows app state; changed values flash; cue Toggle.
-func StateTree(c *ui.Context, root StateNode, o StateTreeOptions) ui.Element {
+func StateTree(root func() StateNode, o StateTreeOptions) ui.Element {
 	def(&o.Title, "State")
 	def(&o.Count, "{%d}")
-	t := c.Theme()
-	box := card(c).Role(ui.RoleTree)
-	open := ui.Local(box, "open", func() map[string]bool { return map[string]bool{strconv.Quote(root.Key): true} })
-	seen := ui.Local(box, "seen", func() map[string]string { return map[string]string{} })
-	flash := ui.Local(box, "flash", func() map[string]time.Time { return map[string]time.Time{} })
-	now := c.Now()
-	box.Children(func() {
-		kit.CardHead(c, "braces", o.Title, nil)
-		list := ui.Column(c).FillWidth().Padding(t.Space(2))
-		list.Children(func() {
-			var walk func(n StateNode, path string, depth int)
-			walk = func(n StateNode, path string, depth int) {
-				if n.Key == "" {
-					panic(fmt.Sprintf("devtools: StateTree node under %q needs a key", path))
-				}
-				keys := make([]string, len(n.Children))
-				for i, k := range n.Children {
-					keys[i] = k.Key
-				}
-				if len(keys) > 0 {
-					unique("StateTree", keys)
-				}
-				branch := len(n.Children) > 0
-				if !branch {
-					if last, ok := (*seen)[path]; ok && last != n.Value {
-						(*flash)[path] = now
-					}
-					(*seen)[path] = n.Value
-				}
-				lit := now.Sub((*flash)[path]) < 150*time.Millisecond
-				if lit {
-					c.After(150*time.Millisecond - now.Sub((*flash)[path]))
-				}
-				c.Key(path)
-				row := kit.Press(ui.ButtonBase(c).Label(n.Key).FillWidth().Padding(t.Space(1), t.Space(2), t.Space(1),
-					t.Space(2)+t.Space(4)*float32(depth)).Radius(t.Radius).Expanded(branch && (*open)[path]))
-				glow := row.AnimateTo("flash", unit(lit), ui.Smooth)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy).Mix(t.Warning.Alpha(0.3), glow))
-				row.Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						chev := glyph(c, "chevron-right", 14).TextColor(t.TextMuted).Opacity(unit(branch))
-						chev.Rotate(90 * chev.AnimateTo("turn", unit(branch && (*open)[path]), ui.Snappy))
-						ui.Text(c, n.Key).Font("monospace").FontSize(t.Rem(0.78)).TextColor(t.Accent).Shrink(0).MaxWidth(t.Space(36)).SingleLine()
-						if branch {
-							kit.Muted(c, fmt.Sprintf(o.Count, len(n.Children))).Font("monospace").FontSize(t.Rem(0.72)).Shrink(0)
-							return
+	read := orZero(root)
+	top := func() string { return strconv.Quote(read().Key) }
+	now := checked(func() map[string]leaf {
+		out := map[string]leaf{}
+		leaves(out, read(), top())
+		return out
+	})
+	open, at, seen := ui.NewSet(ui.Untrack(top)), ui.NewSignal(""), map[string]string{}
+	box := card(ui.RoleGroup)
+	made := false
+	ui.Watch(func() string {
+		all := slices.Clone(open.Keys())
+		slices.Sort(all)
+		return strings.Join(all, "\n")
+	}, func(string, string) {
+		if !made {
+			made = true
+			return
+		}
+		box.SetChanged()
+		sound.Play(sound.Toggle)
+		kit.Log("StateTree", "toggled", "open", open.PeekLen())
+	})
+	toggle := func(path string) {
+		if now.Peek()[path].kids != nil {
+			open.Toggle(path)
+		}
+	}
+	return box.Children(func() {
+		kit.CardHead("braces", o.Title, nil)
+		ui.Column().BaseStyle(s.Padding(8)).Style(filled).Children(func() {
+			t := ui.TreeBase(func() []string { return []string{top()} }, func(path string) string { return path },
+				func(path string) []string { return now.Get()[path].kids }, func(path string, h ui.TreeRow) {
+					last := now.Peek()[path]
+					v := func() leaf {
+						if n, ok := now.Get()[path]; ok {
+							last = n
 						}
-						v := ui.Text(c, n.Value).Font("monospace").FontSize(t.Rem(0.78)).Grow(1).MinWidth(0).SingleLine()
-						v.TextColor(valueInk(t, n.Value))
-					})
-				})
-				if branch && row.Clicked() {
-					(*open)[path] = !(*open)[path]
-					box.SetChanged()
-					sound.Play(sound.Toggle)
-					kit.Log("StateTree", "toggled", "depth", depth, "open", (*open)[path])
-				}
-				if branch && (*open)[path] {
-					for _, k := range n.Children {
-						walk(k, path+"/"+strconv.Quote(k.Key), depth+1)
+						return last
 					}
+					stateRow(path, v, h, seen, o).OnClick(func() { toggle(path) })
+				})
+			t.Expanded(open).Select(at).RowLabel(func(path string) string { return now.Peek()[path].key })
+			t.Label(o.Title).Style(filled).OnKey(func(k ui.KeyEvent) bool {
+				if k.Mods != 0 || k.Key != ui.KeyEnter && k.Key != ui.KeySpace {
+					return false
 				}
-			}
-			walk(root, strconv.Quote(root.Key), 0)
+				toggle(at.Peek())
+				return true
+			})
 		})
 	})
-	return box
+}
+
+// stateRow is a key with its child count or value.
+func stateRow(path string, v func() leaf, h ui.TreeRow, seen map[string]string, o StateTreeOptions) ui.Element {
+	row := hoverRow(across, s.Gap(6), s.Padding(4, 8, 4, 8+16*float32(h.Depth())))
+	branch := func() bool { return v().kids != nil }
+	flash(row, path, v, seen)
+	return kit.Press(row).Label(func() string { return v().key }).Children(func() {
+		chevron(h.Expanded, branch)
+		ui.Text(func() string { return v().key }).BaseStyle(s.MaxWidth(144)).
+			Style(mono, rem(0.78), kept, s.SingleLine(true), s.TextColor(s.Palette.Accent))
+		ui.Show(branch, func() {
+			kit.Muted(func() string { return fmt.Sprintf(o.Count, len(v().kids)) }).Style(mono, rem(0.72), kept)
+		}, func() {
+			ui.Text(func() string { return v().value }).Style(mono, rem(0.78), restLine, s.TextColor(func() s.Color { return valueInk(v().value) }))
+		})
+	})
+}
+
+// flash lights row as its value changes.
+func flash(row ui.Element, path string, v func() leaf, seen map[string]string) {
+	c, lit, stop := ui.Current(), ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	ui.WatchFunc(v, func(n, _ leaf) {
+		if n.kids != nil {
+			return
+		}
+		now := n.value
+		if last, ok := seen[path]; ok && last != now {
+			stop()
+			lit.Set(true)
+			stop = c.After(150*time.Millisecond, func() { lit.Set(false) })
+		}
+		seen[path] = now
+	}, nil)
+	glow, corner := ui.AnimateTo(func() float32 { return unit(lit.Get()) }, ui.Smooth), kit.Radius(1)
+	paints(row, 0, func() { glow.Get(); corner() }, func(p *ui.Painter, r ui.Rect) {
+		p.Fill(r, s.Palette.Warning.Alpha(0.3*max(0, min(1, glow.Peek()))), ui.Untrack(corner))
+	})
 }
 
 // valueInk colors a value by its look.
-func valueInk(t *ui.Theme, v string) ui.Color {
+func valueInk(v string) s.Color {
 	switch {
 	case strings.HasPrefix(v, `"`):
-		return t.Success
+		return s.Palette.Success
 	case v == "true" || v == "false":
-		return t.Warning
+		return s.Palette.Warning
 	case v == "null" || v == "":
-		return t.TextMuted
+		return s.Palette.TextMuted
 	}
 	if _, err := strconv.ParseFloat(v, 64); err == nil {
-		return t.Accent
+		return s.Palette.Accent
 	}
-	return t.Text
+	return s.Palette.Text
 }

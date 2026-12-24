@@ -4,10 +4,11 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strconv"
 	"testing"
-	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,66 +29,40 @@ var (
 	blue  = photo(40, 70, 220, 64, 48)
 )
 
-func find(t *testing.T, tt *ui.Tester, s string) ui.Rect {
-	t.Helper()
-	r, ok := tt.Find(s)
-	if !ok {
-		t.Fatalf("%q not shown in %q", s, tt.Texts())
+// shots gives each image its place from 1 as ID.
+func shots(images ...*ui.Bitmap) []Photo {
+	out := make([]Photo, len(images))
+	for i, b := range images {
+		out[i] = Photo{strconv.Itoa(i + 1), b}
 	}
-	return r
+	return out
 }
 
-func click(t *testing.T, tt *ui.Tester, s string) {
+func self(i int) int { return i }
+
+func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	if err := tt.Click(s); err != nil {
-		t.Fatalf("click %q: %v", s, err)
-	}
+	uitest.Click(t, tt, name)
 	tt.Frame()
 }
 
-func panics(t *testing.T, what string, fn func()) {
+// rejects checks that building view panics with want.
+func rejects(t *testing.T, want string, view func()) {
 	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
-		}
-	}()
-	fn()
+	uitest.Panics(t, want, func() { ui.Render(view, 500, 400, 1) })
 }
 
-func render(view func(c *ui.Context)) { ui.Render(view, 500, 400, 1) }
+// stirs reports whether a frame is still due.
+func stirs(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
 
-func settles(t *testing.T, tt *ui.Tester, what string) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Errorf("%s still moving", what)
-	}
+func shows(tt *ui.Tester, text string) bool { return slices.Contains(tt.Texts(), text) }
+
+func rgba(c s.Color) color.RGBA {
+	c = ui.LightTheme().Resolve(c)
+	return color.RGBA{c.R, c.G, c.B, 255}
 }
 
-// baseline fills Recent with Error, which media never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Error)
-	}
-	return sound.Recent()
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Error {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
-}
+func accent() color.RGBA { return rgba(ui.LightTheme().Accent) }
 
 func near(a, b uint8) bool { return a-b < 24 || b-a < 24 }
 
@@ -97,6 +72,27 @@ func absDiff(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
 func at(tt *ui.Tester, x, y float32, c color.RGBA) bool {
 	p := tt.Image().RGBAAt(int(x), int(y))
 	return near(p.R, c.R) && near(p.G, c.G) && near(p.B, c.B)
+}
+
+// inkNear finds c within 3 DIP of x.
+func inkNear(tt *ui.Tester, x, y float32, c color.RGBA) bool {
+	for dx := float32(-3); dx <= 3; dx++ {
+		if at(tt, x+dx, y, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// pull drags right from (x, y) through each offset.
+func pull(tt *ui.Tester, x, y float32, offsets ...float32) {
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	for _, dx := range offsets {
+		tt.MoveTo(ui.Point{X: x + dx, Y: y})
+		tt.Frame()
+	}
+	tt.Release(ui.Point{X: x + offsets[len(offsets)-1], Y: y})
+	tt.Frame()
 }
 
 var (

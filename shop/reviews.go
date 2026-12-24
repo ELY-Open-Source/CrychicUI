@@ -5,13 +5,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Review is one customer review; Title is optional.
 type Review struct {
+	ID            string
 	Rating        int
 	Author, Title string
 	Text          string
@@ -28,65 +29,77 @@ func validReview(component string, r Review) {
 }
 
 // Reviews shows the average, bars per star and the reviews.
-func Reviews(c *ui.Context, reviews []Review, o ReviewsOptions) ui.Element {
-	if len(reviews) == 0 {
-		panic("shop: Reviews needs reviews")
-	}
-	total, counts := 0, [5]int{}
-	for _, r := range reviews {
-		validReview("Reviews", r)
-		total += r.Rating
-		counts[r.Rating-1]++
+func Reviews[V ui.ListValue[Review]](reviews V, o ReviewsOptions) ui.Element {
+	const text = "shop: Reviews needs reviews"
+	read := kit.List[Review](reviews)
+	if read == nil {
+		panic(text)
 	}
 	def(&o.Count, "%d reviews")
-	mean := float64(total) / float64(len(reviews))
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(fmt.Sprintf("%.1f", mean))
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(5)).Padding(t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Column(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				kit.Numeric(c, fmt.Sprintf("%.1f", mean)).FontSize(t.Rem(2.2)).Bold()
-				stars(c, mean, t.Space(3.5))
-				kit.Muted(c, fmt.Sprintf(o.Count, len(reviews))).FontSize(t.Rem(0.75))
+	list := listed(read, func(r Review) string { return r.ID }, "shop: Reviews", func(all []Review) {
+		if len(all) == 0 {
+			panic(text)
+		}
+		for _, r := range all {
+			validReview("Reviews", r)
+		}
+	})
+	mean := func() float64 {
+		sum := 0
+		for _, r := range list.all.Get() {
+			sum += r.Rating
+		}
+		return float64(sum) / float64(list.count())
+	}
+	average := func() string { return fmt.Sprintf("%.1f", mean()) }
+	return kit.Card().Style(filled).Role(ui.RoleGroup).Label(average).Children(func() {
+		ui.Row().BaseStyle(s.Direction(s.Horizontal), s.Gap(20), s.Padding(12)).Style(filled, below).Children(func() {
+			ui.Column().BaseStyle(s.Gap(4), s.Align(s.Center), s.Justify(s.Center)).Style(kept).Children(func() {
+				kit.Numeric(average).Style(size(2.2), bold)
+				stars(mean, 3.5)
+				kit.Muted(func() string { return fmt.Sprintf(o.Count, list.count()) }).Style(size(0.75))
 			})
-			g := root.Keyframes("crychic.grow", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1.5)).Justify(ui.Center).Children(func() {
+			ui.Column().BaseStyle(s.Gap(6), s.Justify(s.Center)).Style(rest).Children(func() {
 				for n := 5; n >= 1; n-- {
-					c.Key(n)
-					share := float32(counts[n-1]) / float32(len(reviews))
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						kit.Numeric(c, strconv.Itoa(n)).FontSize(t.Rem(0.75)).Width(t.Space(3)).Shrink(0)
-						bar := ui.Box(c).Grow(1).Height(t.Space(2)).Radius(999).Background(t.Surface)
-						w := bar.AnimateTo("share", share, ui.Smooth) * g
-						bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-							if w > 0 {
-								p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(r.H, r.W*w), H: r.H}, t.Warning, 999)
-							}
-						}))
-						kit.Numeric(c, strconv.Itoa(counts[n-1])).FontSize(t.Rem(0.75)).TextColor(t.TextMuted).Width(t.Space(6)).Shrink(0).TextAlign(ui.End)
-					})
+					reviewBar(n, func() int {
+						k := 0
+						for _, r := range list.all.Get() {
+							k += int(unit(r.Rating == n))
+						}
+						return k
+					}, list.count)
 				}
 			})
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(2), t.Space(3)).Children(func() {
-			for i, r := range reviews {
-				c.Key(i)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(2), 0).BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(reviews)-1)))
-				kit.Stagger(c, root, row, i).Children(func() {
-					display.Avatar(c, r.Author, nil).Size(t.Space(8), t.Space(8)).FontSize(t.Rem(0.7)).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.75)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, r.Author).Bold().FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							stars(c, float64(r.Rating), t.Space(3))
-						})
-						if r.Title != "" {
-							ui.Text(c, r.Title).Bold().FontSize(t.Rem(0.85)).Wrap()
-						}
-						ui.Text(c, r.Text).FontSize(t.Rem(0.85)).TextColor(t.TextMuted).Wrap()
-					})
-				})
-			}
+		ui.Column().BaseStyle(s.Padding(4, 12, 8, 12)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			list.each(func(id string, r func() Review) {
+				line := ui.Row().BaseStyle(topRow, s.Gap(10), s.Padding(8, 0)).Style(filled, below, lastEdge(list.last(id)))
+				stagger(line).Children(func() { reviewLine(r) })
+			})
 		})
 	})
-	return root
+}
+
+// reviewBar is one rating's share of all reviews.
+func reviewBar(stars int, n, all func() int) {
+	ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+		kit.Numeric(strconv.Itoa(stars)).BaseStyle(s.Width(12)).Style(size(0.75), kept)
+		at := grow(700*time.Millisecond, func() float32 { return float32(n()) / float32(all()) })
+		fills(ui.Box().BaseStyle(s.Height(8)).Style(s.Grow(1), pill, s.Background(s.Palette.Surface)), at, true, inked(s.Palette.Warning))
+		kit.Numeric(func() string { return strconv.Itoa(n()) }).BaseStyle(s.Width(24)).Style(size(0.75), muted, kept, s.TextAlign(s.End))
+	})
+}
+
+func reviewLine(r func() Review) {
+	author, title := func() string { return r().Author }, func() string { return r().Title }
+	avatar(author, nil, 8).Style(size(0.7))
+	ui.Column().BaseStyle(s.Gap(3)).Style(rest).Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+			ui.Text(author).Style(bold, size(0.85), rest, s.SingleLine(true))
+			stars(func() float64 { return float64(r().Rating) }, 3)
+		})
+		when(title, func() { ui.Text(title).Style(bold, size(0.85)) })
+		ui.Text(func() string { return r().Text }).Style(size(0.85), muted)
+	})
 }

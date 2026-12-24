@@ -4,44 +4,55 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // TransactionRow shows one transaction; it fades in.
-func TransactionRow(c *ui.Context, row Transaction, currency string) ui.Element {
-	return kit.Arrive(txRow(c, row, currency), ui.Pose{Y: c.Theme().Space(1), Fade: 1}, 0)
+func TransactionRow(tx Transaction, currency string) ui.Element {
+	return kit.Arrive(txRow(always(tx), currency), kit.From{Y: 4, Fade: 1}, 0)
+}
+
+// checkTx panics on a transaction no row can show.
+func checkTx(tx Transaction, currency string) {
+	if tx.Merchant == "" || tx.Category == "" || !finite(tx.Amount) || currency == "" {
+		panic(fmt.Sprintf("finance: TransactionRow %q needs a category, a finite amount and a currency", tx.Merchant))
+	}
 }
 
 // txRow builds a transaction row without its arrival.
-func txRow(c *ui.Context, row Transaction, currency string) ui.Element {
-	if row.Merchant == "" || row.Category == "" || !finite(row.Amount) || currency == "" {
-		panic(fmt.Sprintf("finance: TransactionRow %q needs a category, a finite amount and a currency", row.Merchant))
-	}
-	t := c.Theme()
-	glyph, ink := row.Icon, palette(t, len(row.Category)+int(row.Category[0]))
-	switch {
-	case row.Amount > 0:
-		ink = t.Success
-		if glyph == "" {
-			glyph = "arrow-down-left"
-		}
-	case glyph == "":
-		glyph = "shopping-bag"
-	}
-	root := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2), 0)
-	return root.Children(func() {
-		tile(c, glyph, ink)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			ui.Text(c, row.Merchant).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-			meta := row.Category
-			if row.When != "" {
-				meta += " · " + row.When
+func txRow(read func() Transaction, currency string) ui.Element {
+	now := checked(func() Transaction {
+		tx := read()
+		checkTx(tx, currency)
+		return tx
+	})
+	in := func() bool { return now.Get().Amount > 0 }
+	tint := hue(func() int { return len(now.Get().Category) + int(now.Get().Category[0]) })
+	return ui.Row().BaseStyle(entryBase).Style(filled).Children(func() {
+		tile(func() string {
+			switch mark := now.Get().Icon; {
+			case mark != "":
+				return mark
+			case in():
+				return "arrow-down-left"
 			}
-			kit.Muted(c, meta).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
+			return "shopping-bag"
+		}, func() s.Color {
+			if in() {
+				return s.Palette.Success
+			}
+			return tint()
+		}, 10)
+		stack(2, func() {
+			line(func() string { return now.Get().Merchant }, 0.9).Style(bold, filled)
+			line(func() string {
+				if tx := now.Get(); tx.When != "" {
+					return tx.Category + " · " + tx.When
+				}
+				return now.Get().Category
+			}, 0.75).Style(muted, filled)
 		})
-		amount := money(c, row.Amount, currency).Bold().Shrink(0)
-		if row.Amount > 0 {
-			amount.TextColor(t.Success)
-		}
+		money(func() float64 { return now.Get().Amount }, currency, 1).Style(bold, kept, s.When(in, s.TextColor(s.Palette.Success)))
 	})
 }

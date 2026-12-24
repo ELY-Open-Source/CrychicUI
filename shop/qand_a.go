@@ -2,25 +2,31 @@ package shop
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Question is one customer question and its answer, if any.
 type Question struct {
-	Text, Answer string
+	ID, Text, Answer string
 }
 
 // QandAOptions word the list; Q and A mark each pair.
 type QandAOptions struct{ Placeholder, Ask, Empty, None, Q, A string }
 
+var (
+	markLetter = s.Of(s.Width(20), s.Padding(2, 0))
+	pairBase   = s.Of(topRow, s.Gap(8))
+)
+
 // QandA lists answered questions and asks new ones; cue Send.
-func QandA(c *ui.Context, questions *[]Question, draft *string, o QandAOptions) (root, ask ui.Element) {
+func QandA(questions *ui.Signal[[]Question], draft *ui.Signal[string], o QandAOptions) ui.Element {
 	if questions == nil || draft == nil {
 		panic("shop: QandA needs questions and a draft")
 	}
@@ -30,85 +36,85 @@ func QandA(c *ui.Context, questions *[]Question, draft *string, o QandAOptions) 
 	def(&o.None, "No questions yet. Be the first to ask.")
 	def(&o.Q, "Q")
 	def(&o.A, "A")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(3)).Role(ui.RoleGroup)
-	pending := ui.Local(root, "pending", func() string { return "" })
-	mark := func(letter string, ink ui.Color) {
-		ui.Text(c, letter).FontSize(t.Rem(0.7)).Bold().TextColor(ink).TextAlign(ui.Center).Width(t.Space(5)).Shrink(0).
-			Padding(t.Space(0.5), 0).Radius(t.Space(1)).Background(ink.Alpha(0.12))
+	list := listed(questions.Get, func(q Question) string { return q.ID }, "shop: QandA", func(all []Question) {
+		for _, q := range all {
+			if strings.TrimSpace(q.Text) == "" {
+				panic("shop: QandA questions need text")
+			}
+		}
+	})
+	root := ui.Column().BaseStyle(s.Gap(12)).Style(filled).Role(ui.RoleGroup)
+	send := func() {
+		text := strings.TrimSpace(draft.Peek())
+		if text == "" {
+			return
+		}
+		questions.Set(append(slices.Clone(questions.Peek()), Question{ID: freshID(list), Text: text}))
+		draft.Set("")
+		root.SetChanged()
+		sound.Play(sound.Send)
+		kit.Log("QandA", "asked", "runes", utf8.RuneCountInString(text))
 	}
-	var in ui.Element
-	root.Children(func() {
-		list := ui.Column(c).Key("list").FillWidth()
-		list.Children(func() {
-			if len(*questions) == 0 {
-				ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3), 0).TextColor(t.TextMuted).Children(func() {
-					ui.Icon(c, icon.Must("message-square-text")).Size(16, 16)
-					ui.Text(c, o.None).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).Wrap()
+	return root.Children(func() {
+		ui.Column().Style(filled).Children(func() {
+			ui.Show(list.none, func() {
+				ui.Row().BaseStyle(row, s.Gap(8), s.Padding(12, 0)).Style(filled, muted).Children(func() {
+					glyph("message-square-text", 16)
+					ui.Text(o.None).Style(size(0.85), rest)
 				})
-			}
-			seen := map[string]int{}
-			for i, q := range *questions {
-				if strings.TrimSpace(q.Text) == "" {
-					panic("shop: QandA questions need text")
-				}
-				c.Key(fmt.Sprintf("%q#%d", q.Text, seen[q.Text]))
-				seen[q.Text]++
-				row := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(2.5), 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(unit(i < len(*questions)-1)))
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Start).Children(func() {
-						mark(o.Q, t.Accent)
-						ui.Text(c, q.Text).Bold().FontSize(t.Rem(0.9)).Grow(1).MinWidth(0).Wrap()
-					})
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Start).Children(func() {
-						mark(o.A, t.TextMuted)
-						if q.Answer == "" {
-							kit.Muted(c, o.Empty).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0)
-						} else {
-							ui.Text(c, q.Answer).FontSize(t.Rem(0.85)).LineHeight(1.5).Grow(1).MinWidth(0).Wrap()
-						}
-					})
-				})
-			}
-		})
-		c.Key("ask-form")
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			in = ui.TextInput(c, draft).Label(o.Placeholder).Placeholder(o.Placeholder).Grow(1)
-			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter || strings.TrimSpace(k.Text()) == "" {
-					return false
-				}
-				*pending = strings.TrimSpace(k.Text())
-				k.SetText("")
-				return true
 			})
-			ask = addButton(c, o.Ask).Disabled(strings.TrimSpace(*draft) == "")
-			ask.Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon.Must("send-horizontal")).Size(14, 14)
-					ui.Text(c, o.Ask).Bold().Shrink(0)
+			stagger := kit.Stagger()
+			list.each(func(id string, q func() Question) {
+				line := ui.Column().BaseStyle(s.Gap(6), s.Padding(10, 0)).Style(filled, below, lastEdge(list.last(id)))
+				stagger(line).Children(func() { questionPair(q, o) })
+			})
+		})
+		ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+			in := ui.TextInput(draft).Placeholder(o.Placeholder).OnSubmit(send).OnChange(func() { root.SetChanged() }).
+				Label(o.Placeholder).Style(s.Grow(1))
+			ask := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(6, 12)).Label(o.Ask).Style(kept, round(), solid).
+				Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }))
+			ask.OnClick(func() {
+				// Ask turns off under its focus once sent.
+				if ask.Focused() {
+					in.Focus()
+				}
+				send()
+			}).Children(func() {
+				ui.Row().BaseStyle(row, s.Gap(6)).Children(func() {
+					glyph("send-horizontal", 14)
+					ui.Text(o.Ask).Style(bold, kept)
 				})
 			})
 		})
 	})
-	if in.Changed() {
-		root.SetChanged()
-	}
-	if *pending != "" || ask.Clicked() {
-		text := *pending
-		if text == "" {
-			text = strings.TrimSpace(*draft)
+}
+
+// freshID names a new question as no other is named.
+func freshID(list rows[Question]) string {
+	for n := len(list.all.Peek()) + 1; ; n++ {
+		if id := fmt.Sprintf("asked-%d", n); list.at(id) < 0 {
+			return id
 		}
-		if text != "" {
-			*questions = append(*questions, Question{Text: text})
-			*draft = ""
-			ask.SetChanged()
-			root.SetChanged()
-			sound.Play(sound.Send)
-			kit.Log("QandA", "asked", "runes", utf8.RuneCountInString(text))
-		}
-		*pending = ""
 	}
-	return root, ask
+}
+
+// lastEdge clears the edge under the last row.
+func lastEdge(last func() bool) s.Attr { return s.When(last, s.BorderColor(s.Palette.Border.Alpha(0))) }
+
+func questionPair(q func() Question, o QandAOptions) {
+	mark := func(letter string, ink s.Color) {
+		ui.Text(letter).BaseStyle(markLetter).Style(size(0.7), bold, kept, s.TextColor(ink), s.TextAlign(s.Center),
+			s.Radius(kit.Space(1)), s.Background(ink.Alpha(0.12)))
+	}
+	ui.Row().BaseStyle(pairBase).Style(filled).Children(func() {
+		mark(o.Q, s.Palette.Accent)
+		ui.Text(func() string { return q().Text }).Style(bold, size(0.9), rest)
+	})
+	ui.Row().BaseStyle(pairBase).Style(filled).Children(func() {
+		mark(o.A, s.Palette.TextMuted)
+		ui.Show(func() bool { return q().Answer == "" }, func() { kit.Muted(o.Empty).Style(size(0.85), rest) }, func() {
+			ui.Text(func() string { return q().Answer }).Style(size(0.85), s.LineHeight(1.5), rest)
+		})
+	})
 }

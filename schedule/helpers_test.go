@@ -1,67 +1,118 @@
 package schedule
 
 import (
-	"slices"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// epoch is the time a Tester starts at.
+var epoch = time.Unix(1_000_000, 0).UTC()
+
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	return uitest.Open(t, uitest.Padded(view), width, height)
 }
 
 func settles(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Error("animation did not settle")
+	uitest.Rests(t, tt, "schedule")
+}
+
+// clicked clicks name and checks the cues it plays.
+func clicked(t *testing.T, tt *ui.Tester, name string, want ...sound.Cue) {
+	t.Helper()
+	before := uitest.Baseline()
+	uitest.Click(t, tt, name)
+	uitest.Cues(t, before, want...)
+}
+
+func texts(t *testing.T, tt *ui.Tester, want ...string) {
+	t.Helper()
+	for _, s := range want {
+		if !tt.HasText(s) {
+			t.Errorf("no %q in %q", s, tt.Texts())
+		}
 	}
 }
 
-func click(t *testing.T, tt *ui.Tester, name string) {
+func hides(t *testing.T, tt *ui.Tester, gone ...string) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
+	for _, s := range gone {
+		if tt.HasText(s) {
+			t.Errorf("%q in %q", s, tt.Texts())
+		}
 	}
+}
+
+func holds[T comparable](t *testing.T, what string, v *ui.Signal[T], want T) {
+	t.Helper()
+	if got := v.Peek(); got != want {
+		t.Errorf("%s: %v, want %v", what, got, want)
+	}
+}
+
+// panics wants a panic whose message holds want.
+func panics(t *testing.T, want string, view func()) {
+	t.Helper()
+	defer func() {
+		t.Helper()
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
+			t.Errorf("panic %v, want %q", r, want)
+		}
+	}()
+	ui.Render(view, 500, 400, 1)
+}
+
+// drag presses name's box at down, then moves dy.
+func drag(t *testing.T, tt *ui.Tester, name string, down, dy float32) {
+	t.Helper()
+	r := uitest.Find(t, tt, name)
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + down}
+	tt.Press(at, 0)
+	at.Y += dy
+	tt.MoveTo(at)
+	tt.Release(at)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
+func lists[T any](v ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(v, nil) }
+
+// counted counts the edits root reports.
+func counted(n *int, root ui.Element) { root.OnChange(func() { *n++ }) }
+
+func at(day, hour, minute int) time.Time {
+	return time.Date(2026, 10, day, hour, minute, 0, 0, time.UTC)
 }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+func ev(id string, start, end time.Time) Event {
+	return Event{ID: id, Title: id, Start: start, End: end}
 }
 
 func testEvent() Event {
-	return Event{ID: "e1", Title: "Design review", Place: "Room A",
-		Start: time.Date(2026, 10, 23, 10, 0, 0, 0, time.UTC),
-		End:   time.Date(2026, 10, 23, 11, 0, 0, 0, time.UTC)}
+	return Event{ID: "e1", Title: "Design review", Place: "Room A", Start: at(23, 10, 0), End: at(23, 11, 0)}
 }
 
-func testDays() []time.Time {
+func testDays() []time.Time { return daysIn(time.UTC) }
+
+func daysIn(loc *time.Location) []time.Time {
 	days := make([]time.Time, 7)
 	for i := range days {
-		days[i] = time.Date(2026, 10, 19+i, 0, 0, 0, 0, time.UTC)
+		days[i] = time.Date(2026, 10, 19+i, 0, 0, 0, 0, loc)
 	}
 	return days
+}
+
+func newYork(t *testing.T) *time.Location {
+	t.Helper()
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ny
 }

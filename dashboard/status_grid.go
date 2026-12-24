@@ -3,15 +3,15 @@ package dashboard
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Service is one service and status; Detail is a reading.
 type Service struct {
-	Name, Detail string
-	Status       Status
+	ID, Name, Detail string
+	Status           Status
 }
 
 // StatusGridOptions word the card; States name each status.
@@ -20,63 +20,73 @@ type StatusGridOptions struct {
 	States                      [3]string
 }
 
+var (
+	servicesBase = s.Of(halves, s.Gap(8), s.Padding(12))
+	serviceBase  = s.Of(across, s.Gap(10), s.Padding(10))
+)
+
 // StatusGrid shows services as colored cells under an overall state.
-func StatusGrid(c *ui.Context, services []Service, o StatusGridOptions) ui.Element {
-	if len(services) == 0 {
-		panic("dashboard: StatusGrid needs services")
-	}
-	names, issues := make([]string, len(services)), 0
-	for i, service := range services {
-		if service.Status > Down {
-			panic(fmt.Sprintf("dashboard: StatusGrid service %q has an unknown status", service.Name))
-		}
-		names[i] = service.Name
-		if service.Status != Up {
-			issues++
-		}
-	}
-	unique("StatusGrid", names)
+func StatusGrid[V ui.ListValue[Service]](services V, o StatusGridOptions) ui.Element {
 	def(&o.Title, "Services")
 	def(&o.AllUp, "All systems operational")
 	def(&o.Issue, "%d issue")
 	def(&o.Issues, "%d issues")
-	for i, name := range [...]string{"Operational", "Degraded", "Outage"} {
-		def(&o.States[i], name)
-	}
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "server", o.Title, func() {
-			switch {
-			case issues == 0:
-				kit.Chip(c, o.AllUp, t.Success)
-			case issues == 1:
-				kit.Chip(c, fmt.Sprintf(o.Issue, issues), t.Warning)
-			default:
-				kit.Chip(c, fmt.Sprintf(o.Issues, issues), t.Danger)
+	nameStates(&o.States)
+	list := listed(items[Service](services), func(v Service) string { return v.ID }, fmt.Sprintf("dashboard: StatusGrid %q", o.Title), func(all []Service) {
+		if len(all) == 0 {
+			panic("dashboard: StatusGrid needs services")
+		}
+		for _, v := range all {
+			if v.Status > Down {
+				panic(fmt.Sprintf("dashboard: StatusGrid service %q has an unknown status", v.Name))
 			}
+		}
+		unique("StatusGrid", column(all, func(v Service) string { return v.Name }))
+	})
+	issues := ui.NewMemo(func() int {
+		n := 0
+		for _, v := range list.all.Get() {
+			if v.Status != Up {
+				n++
+			}
+		}
+		return n
+	})
+	return card().Children(func() {
+		kit.CardHead("server", o.Title, func() {
+			kit.Chip(func() string {
+				switch n := issues.Get(); n {
+				case 0:
+					return o.AllUp
+				case 1:
+					return fmt.Sprintf(o.Issue, n)
+				default:
+					return fmt.Sprintf(o.Issues, n)
+				}
+			}, func() s.Color { return statusInk(Status(min(issues.Get(), 2))) })
 		})
-		grid := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2)).Padding(t.Space(3))
-		grid.Children(func() {
-			for i, service := range services {
-				c.Key(service.Name)
-				ink := statusInk(t, service.Status)
-				cell := ui.Row(c).Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2.5)).Radius(t.Radius).MinWidth(0)
-				cell.Background(cell.AnimateColor("bg", ink.Alpha(0.08+0.06*unit(cell.Hovered())), ui.Snappy))
-				kit.Stagger(c, grid, cell, i).Children(func() {
-					ui.Icon(c, icon.Must(statusGlyph(service.Status))).Size(16, 16).Shrink(0).TextColor(ink).
-						ContentTransition(ui.ContentTransition{})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-						ui.Text(c, service.Name).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						meta := o.States[service.Status]
-						if service.Detail != "" {
-							meta += " · " + service.Detail
-						}
-						kit.Muted(c, meta).FontSize(t.Rem(0.75)).FillWidth().SingleLine().ContentTransition(ui.ContentTransition{})
+		ui.Box().BaseStyle(servicesBase).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, service func() Service, _ func() int) {
+				ink := func() s.Color { return statusInk(service().Status) }
+				cell := ui.Box().BaseStyle(serviceBase).Style(s.MinWidth(0), s.Radius(kit.Radius(1)), eased, s.Dynamic(func() s.Attr {
+					return s.Of(s.Background(ink().Alpha(0.08)), s.Hover(s.Background(ink().Alpha(0.14))))
+				}))
+				arrive(cell).Children(func() {
+					glyph(func() string { return statusGlyph(service().Status) }, 16).ContentTransition(ui.ContentTransition{}).
+						Style(s.TextColor(ink))
+					ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+						ui.Text(func() string { return service().Name }).Style(rem(0.85), bold, fullLine)
+						kit.Muted(func() string {
+							v := service()
+							if v.Detail == "" {
+								return o.States[v.Status]
+							}
+							return o.States[v.Status] + " · " + v.Detail
+						}).ContentTransition(ui.ContentTransition{}).Style(rem(0.75), fullLine)
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
 }

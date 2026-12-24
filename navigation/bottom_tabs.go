@@ -1,41 +1,33 @@
 package navigation
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	bottomBase = s.Of(across, s.Padding(6, 8))
+	bottomItem = s.Of(s.Direction(s.Vertical), s.Align(s.Center), s.Gap(4), s.Padding(6, 0))
+	bottomLook = s.Of(s.Grow(1), s.Basis(0), muted, s.Checked(accent))
+	bouncy     = ui.Animate(&ui.Transition{Animation: ui.Bouncy})
+	lifted     = s.Of(s.Y(-2), s.Scale(1.15))
+)
+
 // BottomTabs are mobile tabs; the active icon bounces.
-func BottomTabs(c *ui.Context, label string, list []NavItem, active *int) ui.Element {
+func BottomTabs(label string, list []NavItem, active *ui.Signal[string]) ui.Element {
 	items("BottomTabs", label, list, active)
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Padding(t.Space(1.5), t.Space(2)).Background(t.Background).Border(1, t.Border).
-		FocusGroup(ui.Horizontal).Label(label)
-	shown := *active
-	root.Children(func() {
+	size := kit.Rem(0.75)
+	root := ui.Row().BaseStyle(bottomBase).Style(fill, framed, s.Background(s.Palette.Background)).FocusGroup(ui.Horizontal).Label(label)
+	return root.Children(func() {
 		for i, it := range list {
-			c.Key(i)
-			b := kit.Press(ui.ButtonBase(c).Label(it.Label).Grow(1).Basis(0).Padding(t.Space(1.5), 0).Checked(i == shown))
-			fg := t.TextMuted
-			if i == shown {
-				fg = t.Accent
-			}
-			b.TextColor(b.AnimateColor("fg", fg, ui.Snappy)).Children(func() {
-				ui.Column(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-					ic := ui.Icon(c, icon.Must(it.Icon)).Size(16, 16)
-					k := ic.AnimateTo("lift", unit(i == shown), ui.Bouncy)
-					ic.Translate(0, -t.Space(0.5)*k).Scale(1+0.15*k, 1+0.15*k)
-					ui.Text(c, it.Label).FontSize(t.Rem(0.75)).SingleLine()
-				})
+			on := func() bool { return active.Get() == it.ID }
+			b := kit.Press(ui.ButtonBase().Label(it.Label).Checked(on).BaseStyle(bottomItem).Style(bottomLook))
+			kit.OnClick(b, sound.Select, choose(root, "BottomTabs", active, it.ID, i)).Children(func() {
+				glyph(it.Icon).Style(bouncy, s.When(on, lifted))
+				ui.Text(it.Label).Style(single, s.FontSize(size))
 			})
-			if kit.Clicked(b, sound.Select) && i != *active {
-				*active = i
-				root.SetChanged()
-				kit.Log("BottomTabs", "picked", "index", i)
-			}
 		}
 	})
-	return root
 }

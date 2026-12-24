@@ -3,6 +3,7 @@ package account
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,20 +12,19 @@ type Credentials struct {
 	Email, Password string
 }
 
-// SignInOptions word the form; Error shows a failed attempt.
+// SignInOptions word the form.
 type SignInOptions struct {
 	Title, Subtitle, Email, Password, Forgot, Submit, Or, Continue string
-	Error                                                          string
+	// Error follows a failed attempt; nil is none.
+	Error func() string
 }
 
 // SignIn signs in with providers and forgot; cue Tap, Error.
-func SignIn(c *ui.Context, value *Credentials, providers []string, action *string, o SignInOptions) (root, submit ui.Element) {
-	if value == nil || action == nil {
+func SignIn(value *ui.Signal[Credentials], providers []string, action *ui.Signal[string], onAction func(action string), o SignInOptions) ui.Element {
+	if value == nil || action == nil || onAction == nil {
 		panic("account: SignIn needs value and action")
 	}
-	if len(providers) > 0 {
-		unique("SignIn", providers)
-	}
+	unique("SignIn", providers)
 	def(&o.Title, "Welcome back")
 	def(&o.Subtitle, "Sign in to your account")
 	def(&o.Email, "Email")
@@ -33,70 +33,82 @@ func SignIn(c *ui.Context, value *Credentials, providers []string, action *strin
 	def(&o.Submit, "Sign in")
 	def(&o.Or, "or")
 	def(&o.Continue, "Continue with %s")
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(5))
-	shown := ui.Local(root, "error", func() string { return o.Error })
-	if o.Error != *shown {
-		if *shown = o.Error; o.Error != "" {
-			sound.Play(sound.Error)
-			kit.Log("SignIn", "error")
+	failed := ui.NewMemo(func() string {
+		if o.Error == nil {
+			return ""
 		}
-	}
-	valid := false
-	root.Children(func() {
-		head(c, "log-in", o.Title, o.Subtitle)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			email := field(c, o.Email, "mail", &value.Email, false)
-			password := field(c, o.Password, "lock", &value.Password, true)
-			if email.Changed() || password.Changed() {
-				*action = ""
-				root.SetChanged()
+		return o.Error()
+	})
+	if o.Error != nil {
+		shown := ui.Untrack(failed.Get)
+		ui.Watch(failed.Get, func(text, _ string) {
+			if text != shown && text != "" {
+				sound.Play(sound.Error)
+				kit.Log("SignIn", "error")
 			}
-			forgot := kit.Press(ui.ButtonBase(c).Label(o.Forgot).AlignSelf(ui.End).Padding(t.Space(0.5), t.Space(1)).Radius(t.Radius))
-			forgot.TextColor(forgot.AnimateColor("ink", t.Accent.Mix(t.AccentHover, unit(forgot.Hovered())), ui.Snappy))
-			forgot.Children(func() { ui.Text(c, o.Forgot).FontSize(t.Rem(0.78)).Bold().Shrink(0) })
-			if forgot.Clicked() {
-				*action = "forgot"
-				root.SetChanged()
-				sound.Play(sound.Tap)
-				kit.Log("SignIn", "forgot")
-			}
-			if o.Error != "" {
-				c.Key(o.Error)
-				note(c, "circle-alert", o.Error, t.Danger)
-			}
+			shown = text
 		})
-		valid = validEmail(value.Email) && value.Password != ""
-		submit = primary(c, o.Submit, "").FillWidth().Disabled(!valid)
+	}
+	root := card(formBase)
+	// act reports "signin", "forgot" or a provider.
+	act := func(name string) {
+		if action.Peek() != name {
+			action.Set(name)
+			root.SetChanged()
+		}
+		onAction(name)
+	}
+	return root.Children(func() {
+		head("log-in", o.Title, o.Subtitle)
+		var email ui.Element
+		ui.Column().BaseStyle(s.Gap(12)).Style(filled).Children(func() {
+			edited := func() {
+				action.Set("")
+				root.SetChanged()
+			}
+			email = partField(o.Email, "mail", value, func(v *Credentials) *string { return &v.Email }, false, edited)
+			partField(o.Password, "lock", value, func(v *Credentials) *string { return &v.Password }, true, edited)
+			forgot := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(2, 4)).Label(o.Forgot).Style(s.AlignSelf(s.End),
+				rounded(1), s.TextColor(s.Palette.Accent), s.Hover(s.TextColor(s.Palette.AccentHover))))
+			kit.OnClick(forgot, sound.Tap, func() {
+				kit.Log("SignIn", "forgot")
+				act("forgot")
+			}).Children(func() { ui.Text(o.Forgot).Style(size(0.78), bold, kept) })
+			ui.DynamicOn(failed.Get, func(text string) {
+				if text != "" {
+					note("circle-alert", text, s.Palette.Danger)
+				}
+			})
+		})
+		submits(o.Submit, "", email, func() bool {
+			v := value.Get()
+			return validEmail(v.Email) && v.Password != ""
+		}, sound.Tap, func() {
+			kit.Log("SignIn", "submit")
+			act("signin")
+		}).Style(filled)
 		if len(providers) == 0 {
 			return
 		}
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Height(1).Background(t.Border)
-			kit.Muted(c, o.Or).FontSize(t.Rem(0.75)).Shrink(0)
-			ui.Box(c).Grow(1).Height(1).Background(t.Border)
+		ui.Row().BaseStyle(row, s.Gap(12)).Style(filled).Children(func() {
+			rule().Style(s.Grow(1))
+			kit.Muted(o.Or).Style(size(0.75), kept)
+			rule().Style(s.Grow(1))
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(2))
-		list.Children(func() {
+		ui.Column().BaseStyle(s.Gap(8)).Style(filled).Children(func() {
+			stagger := kit.Stagger()
 			for i, provider := range providers {
-				c.Key(provider)
-				b := providerButton(c, provider, o.Continue, *action == provider)
-				kit.Stagger(c, list, b, i)
-				if b.Clicked() {
-					*action = provider
-					root.SetChanged()
-					sound.Play(sound.Tap)
+				b := stagger(providerButton(provider, o.Continue, func() bool { return action.Get() == provider }))
+				kit.OnClick(b, sound.Tap, func() {
 					kit.Log("SignIn", "provider", "index", i)
-				}
+					act(provider)
+				})
 			}
 		})
 	})
-	if submit.Clicked() && valid {
-		*action = "signin"
-		submit.SetChanged()
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("SignIn", "submit")
-	}
-	return root, submit
+}
+
+// rule is a hairline.
+func rule() ui.Element {
+	return ui.Box().Style(s.Height(1), s.Background(s.Palette.Border))
 }

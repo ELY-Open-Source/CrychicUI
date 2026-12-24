@@ -8,87 +8,103 @@ import (
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/input"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Payee is one saved payee; Detail is an account hint.
-type Payee struct{ Name, Detail string }
+type Payee struct{ ID, Name, Detail string }
 
 // PayeesOptions word the card.
 type PayeesOptions struct{ Title, Placeholder, Empty string }
 
-// Payees filters saved payees and picks one; cue Select.
-func Payees(c *ui.Context, payees []Payee, query *string, selected *int, o PayeesOptions) ui.Element {
-	if len(payees) == 0 || query == nil || selected == nil || *selected < -1 || *selected >= len(payees) {
-		panic("finance: Payees needs payees, a query and a selection")
-	}
-	for i, p := range payees {
-		if p.Name == "" || slices.IndexFunc(payees, func(x Payee) bool { return x.Name == p.Name }) != i {
-			panic(fmt.Sprintf("finance: Payees name %q must be unique and not empty", p.Name))
-		}
+// Payees filters payees and picks an ID; cue Select.
+func Payees[V ui.ListValue[Payee]](payees V, query, selected *ui.Signal[string], o PayeesOptions) ui.Element {
+	const short = "finance: Payees needs payees, a query and a selection"
+	if query == nil || selected == nil {
+		panic(short)
 	}
 	def(&o.Title, "Payees")
+	name := func(p Payee) string { return p.Name }
+	list := listed(payees, func(p Payee) string { return p.ID }, fmt.Sprintf("finance: Payees %q", o.Title), func(all []Payee) {
+		if len(all) == 0 {
+			panic(short)
+		}
+		for i, p := range all {
+			if p.ID == "" || p.Name == "" || twins(all, i, name) {
+				panic(fmt.Sprintf("finance: Payees name %q must be unique and not empty", p.Name))
+			}
+		}
+	})
+	ui.Effect(func() {
+		if at := selected.Get(); at != "" && !list.has(at) {
+			panic(short)
+		}
+	})
 	def(&o.Placeholder, "Search payees")
 	def(&o.Empty, "No payees match")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "users", o.Title, func() { kit.Chip(c, strconv.Itoa(len(payees)), t.TextMuted) })
-		ui.Row(c).FillWidth().Padding(t.Space(2), t.Space(2), 0, t.Space(2)).Children(func() {
-			if input.SearchInput(c, query, input.SearchInputOptions{Placeholder: o.Placeholder}).Grow(1).Changed() {
-				root.SetChanged()
-				kit.Log("Payees", "query", "runes", utf8.RuneCountInString(*query))
+	hits := ui.NewMemoFunc(func() []string {
+		q := strings.TrimSpace(query.Get())
+		var ids []string
+		for _, p := range list.all.Get() {
+			if lo, _ := kit.IndexFold(p.Name, q); q == "" || lo >= 0 {
+				ids = append(ids, p.ID)
 			}
+		}
+		return ids
+	}, slices.Equal)
+	root := card(8)
+	return root.Children(func() {
+		kit.CardHead("users", o.Title, func() {
+			kit.Chip(func() string { return strconv.Itoa(list.count()) }, s.Palette.TextMuted)
 		})
-		q := strings.TrimSpace(*query)
-		hits := 0
-		list := ui.Column(c).FillWidth().Padding(t.Space(1.5)).FocusGroup(ui.Vertical).Role(ui.RoleList)
-		list.Children(func() {
-			for i, p := range payees {
-				lo, hi := kit.IndexFold(p.Name, q)
-				if q != "" && lo < 0 {
-					continue
-				}
-				c.Key(p.Name)
-				on := i == *selected
-				row := kit.Press(ui.ButtonBase(c).Label(p.Name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1.5), t.Space(2)).
-					Radius(t.Radius).Checked(on))
-				kit.Stagger(c, list, row, hits)
-				hits++
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())).Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-				row.Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-						display.Avatar(c, p.Name, nil)
-						ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-							ui.RichText(c, kit.Marked(t, p.Name, lo, hi)...).Bold().FontSize(t.Rem(0.9)).FillWidth().SingleLine()
-							if p.Detail != "" {
-								kit.Muted(c, p.Detail).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-							}
-						})
-						check := ui.Icon(c, icon.Must("circle-check")).Size(18, 18).Shrink(0).TextColor(t.Accent)
-						check.Opacity(check.AnimateTo("on", unit(on), ui.Snappy))
-					})
-				})
-				if row.Clicked() && !on {
-					*selected = i
+		ui.Row().BaseStyle(across, s.Padding(8, 8, 0, 8)).Style(filled).Children(func() {
+			input.SearchInput(query, input.SearchInputOptions{Placeholder: o.Placeholder}).Style(s.Grow(1)).OnChange(func() {
+				root.SetChanged()
+				kit.Log("Payees", "query", "runes", utf8.RuneCountInString(query.Peek()))
+			})
+		})
+		ui.Column().BaseStyle(s.Padding(6)).Style(filled).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(o.Title).Children(func() {
+			arrive := kit.Stagger()
+			ui.For(hits, func(id string) string { return id }, func(id string) {
+				payee, _ := list.follow(id)
+				on := func() bool { return selected.Get() == id }
+				b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Gap(12), s.Padding(6, 8)).
+					Style(filled, corners(), lit, s.Checked(s.Background(s.Palette.Accent.Alpha(0.12))))).
+					Label(func() string { return payee().Name }).Checked(on).OnClick(func() {
+					if selected.Peek() == id {
+						return
+					}
+					selected.Set(id)
 					root.SetChanged()
 					sound.Play(sound.Select)
-					kit.Log("Payees", "selected", "index", i)
-				}
-			}
-			if hits == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(4)).Transition(kit.Enter).
-					Children(func() {
-						ui.Icon(c, icon.Must("search-x")).Size(20, 20).TextColor(t.TextMuted)
-						kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-					})
-			}
+					kit.Log("Payees", "selected", "index", list.index(id))
+				})
+				arrive(b).Children(func() { payeeRow(payee, query.Get, on) })
+			})
+			ui.Show(func() bool { return len(hits.Get()) == 0 }, func() {
+				ui.Column().BaseStyle(s.Align(s.Center), s.Gap(6), s.Padding(16)).Style(filled, kit.Enter).Children(func() {
+					glyph("search-x", 20).Style(muted)
+					ui.Text(o.Empty).Style(muted, rem(0.85))
+				})
+			})
 		})
 	})
-	return root
+}
+
+// payeeRow is a payee's face, marked name and check.
+func payeeRow(payee func() Payee, query func() string, on func() bool) {
+	display.Avatar(func() string { return payee().Name }, nil)
+	stack(2, func() {
+		ui.Spans(func() []ui.Span {
+			lo, hi := kit.IndexFold(payee().Name, strings.TrimSpace(query()))
+			return kit.Marked(payee().Name, lo, hi)
+		}).Style(bold, rem(0.9), filled, s.MinWidth(0), s.SingleLine(true))
+		optional(func() string { return payee().Detail }, 0.75)
+	})
+	glyph("circle-check", 18).Style(s.TextColor(s.Palette.Accent), eased,
+		s.Opacity(func() float32 { return unit(on()) }))
 }

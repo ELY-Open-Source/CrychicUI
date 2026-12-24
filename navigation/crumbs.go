@@ -3,11 +3,14 @@ package navigation
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+// Crumb is a step of a path, keyed by ID.
+type Crumb struct{ ID, Label string }
 
 // CrumbsOptions tune Crumbs.
 type CrumbsOptions struct {
@@ -17,63 +20,83 @@ type CrumbsOptions struct {
 	More string
 }
 
+var (
+	crumbsBase = s.Of(across, s.Gap(4))
+	crumbBase  = s.Of(line, s.Padding(0, 4))
+	crumbMore  = s.Of(line, s.Padding(0, 6))
+)
+
+// step is a crumb, or the menu of those hidden.
+type step struct {
+	Crumb
+	menu bool
+}
+
+func stepKey(p step) step { return step{Crumb{ID: p.ID}, p.menu} }
+
 // Crumbs is a path; its middle folds away.
-func Crumbs(c *ui.Context, label string, path []string, chosen *int, o CrumbsOptions) ui.Element {
+func Crumbs[V ui.ListValue[Crumb]](label string, path V, onPick func(id string), o CrumbsOptions) ui.Element {
 	if o.Max == 0 {
 		o.Max = 4
 	}
-	if label == "" || len(path) == 0 || chosen == nil || *chosen < -1 || *chosen >= len(path) || o.Max < 3 {
-		panic(fmt.Sprintf("navigation: Crumbs %q needs a path, a chosen index or -1, and Max >= 3", label))
+	bad := fmt.Sprintf("navigation: Crumbs %q needs a path, a chosen index or -1, and Max >= 3", label)
+	read := kit.List[Crumb](path)
+	if label == "" || read == nil || onPick == nil || o.Max < 3 {
+		panic(bad)
 	}
 	def(&o.More, "More")
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(t.Space(1)).Role(ui.RoleGroup).Label(label)
-	pick := func(i int) {
-		*chosen = i
-		root.SetChanged()
+	all := func() []Crumb {
+		now := read()
+		if len(now) == 0 {
+			panic(bad)
+		}
+		kit.Unique(now, func(p Crumb) string { return p.ID }, who("Crumbs", label))
+		return now
+	}
+	hidden := func(now []Crumb) []Crumb {
+		if len(now) <= o.Max {
+			return nil
+		}
+		return now[1 : len(now)-(o.Max-2)]
+	}
+	pick := func(id string) {
 		sound.Play(sound.Tap)
-		kit.Log("Crumbs", "picked", "index", i)
+		onPick(id)
+		kit.Log("Crumbs", "picked")
 	}
-	shown := make([]int, 0, len(path))
-	for i := range path {
-		if len(path) <= o.Max || i == 0 || i >= len(path)-(o.Max-2) {
-			shown = append(shown, i)
-		}
-	}
-	root.Children(func() {
-		for n, i := range shown {
-			c.Key(i)
-			if n > 0 {
-				ui.Icon(c, icon.Must("chevron-right")).Size(16, 16).TextColor(t.TextMuted)
+	return ui.Row().BaseStyle(crumbsBase).Style(start).Role(ui.RoleGroup).Label(label).Children(func() {
+		ui.For(func() []step {
+			now := all()
+			folded := len(hidden(now))
+			var out []step
+			for i, p := range now[:len(now)-1] {
+				switch {
+				case i == 0 || i > folded:
+					out = append(out, step{p, false})
+				case i == 1:
+					out = append(out, step{menu: true})
+				}
 			}
-			if n == 1 && i > 1 {
-				more := kit.Press(ui.ButtonBase(c).Label(o.More).Tooltip(o.More).Padding(0, t.Space(1.5)).Radius(t.Radius))
-				more.Background(more.AnimateColor("bg", t.SurfaceHover.Alpha(unit(more.Hovered())), ui.Snappy)).Children(func() {
-					ui.Text(c, "…")
-				})
-				more.Menu(func(m *ui.Menu) {
-					for j := 1; j < i; j++ {
-						if m.Item(path[j]).Chosen() {
-							pick(j)
+			return out
+		}, stepKey, func(p step) {
+			ui.Row().BaseStyle(crumbsBase).Children(func() {
+				if p.menu {
+					more := ui.ButtonBase().Label(o.More).Tooltip(o.More).BaseStyle(crumbMore).Style(hovers, s.Radius(kit.Radius(1)))
+					kit.Press(more).Menu(func(m *ui.Menu) {
+						for _, h := range hidden(ui.Untrack(all)) {
+							m.Item(h.Label).OnClick(func() { pick(h.ID) })
 						}
-					}
-				})
-				ui.Icon(c, icon.Must("chevron-right")).Size(16, 16).TextColor(t.TextMuted)
-			}
-			if i == len(path)-1 {
-				ui.Text(c, path[i]).Bold().SingleLine().ContentTransition(ui.ContentTransition{})
-				continue
-			}
-			b := kit.Press(ui.ButtonBase(c).Label(path[i]).Padding(0, t.Space(1)).Radius(t.Radius))
-			fg := t.TextMuted
-			if b.Hovered() {
-				fg = t.Accent
-			}
-			b.TextColor(b.AnimateColor("fg", fg, ui.Snappy)).Children(func() { ui.Text(c, path[i]).SingleLine() })
-			if b.Clicked() {
-				pick(i)
-			}
-		}
+					}).Children(func() { ui.Text("…") })
+				} else {
+					b := ui.ButtonBase().Label(p.Label).BaseStyle(crumbBase).Style(muted, s.Hover(accent), s.Radius(kit.Radius(1)))
+					kit.Press(b).OnClick(func() { pick(p.ID) }).Children(func() { ui.Text(p.Label).Style(single) })
+				}
+				glyph("chevron-right").Style(muted)
+			})
+		})
+		ui.Text(func() string {
+			now := all()
+			return now[len(now)-1].Label
+		}).Style(bold, single).ContentTransition(ui.ContentTransition{})
 	})
-	return root
 }

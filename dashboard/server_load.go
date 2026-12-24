@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,52 +12,52 @@ import (
 type ServerLoadOptions struct{ Title, CPU, Memory, Host string }
 
 // ServerLoad shows CPU and memory bars that warm with load.
-func ServerLoad(c *ui.Context, cpu, memory float64, o ServerLoadOptions) ui.Element {
-	if cpu < 0 || cpu > 100 || memory < 0 || memory > 100 || !finite(cpu) || !finite(memory) {
-		panic("dashboard: ServerLoad needs CPU and memory in [0,100]")
-	}
+func ServerLoad[C, M ui.FloatValue](cpu C, memory M, o ServerLoadOptions) ui.Element {
 	def(&o.Title, "Server load")
 	def(&o.CPU, "CPU")
 	def(&o.Memory, "Memory")
-	t := c.Theme()
-	heat := func(v float64) ui.Color {
-		switch {
-		case v >= 90:
-			return t.Danger
-		case v >= 70:
-			return t.Warning
+	reads := [2]func() float64{num(cpu), num(memory)}
+	loads := ui.NewMemo(func() (v [2]float64) {
+		for i, read := range reads {
+			v[i] = read()
+			if v[i] < 0 || v[i] > 100 || !finite(v[i]) {
+				panic("dashboard: ServerLoad needs CPU and memory in [0,100]")
+			}
 		}
-		return t.Accent
-	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "server", o.Title, func() {
+		return v
+	})
+	return card().Children(func() {
+		kit.CardHead("server", o.Title, func() {
 			if o.Host != "" {
-				kit.Chip(c, o.Host, t.TextMuted)
+				kit.Chip(o.Host, s.Palette.TextMuted)
 			}
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, row := range []struct {
-				name, glyph string
-				value       float64
-			}{{o.CPU, "cpu", cpu}, {o.Memory, "memory-stick", memory}} {
-				c.Key(i)
-				ink := heat(row.value)
-				line := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center)
-				kit.Stagger(c, list, line, i).Children(func() {
-					tile(c, row.glyph, ink)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1.5)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-							ui.Text(c, row.name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							kit.Numeric(c, fmt.Sprintf("%.0f%%", row.value)).Bold().FontSize(t.Rem(0.85)).TextColor(ink).Shrink(0).
-								ContentTransition(ui.ContentTransition{Numeric: true})
+		stack(bodyBase).Children(func() {
+			arrive := kit.Stagger()
+			for i, row := range [...]struct{ name, mark string }{{o.CPU, "cpu"}, {o.Memory, "memory-stick"}} {
+				ink := func() s.Color { return heat(loads.Get()[i]) }
+				arrive(line(s.Gap(12))).Children(func() {
+					tile(always(row.mark), ink)
+					ui.Column().BaseStyle(s.Gap(6)).Style(flexible).Children(func() {
+						line().Children(func() {
+							ui.Text(row.name).Style(rem(0.85), restLine)
+							kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", loads.Get()[i]) }).Style(rem(0.85), bold, kept, s.TextColor(ink))
 						})
-						progress(c, row.value/100, ink)
+						progress(always(row.name), func() float64 { return loads.Get()[i] / 100 }, ui.AnimateColorTo(ink, ui.Snappy))
 					})
 				})
 			}
 		})
 	})
-	return root
+}
+
+// heat colors a load in percent.
+func heat(v float64) s.Color {
+	switch {
+	case v >= 90:
+		return s.Palette.Danger
+	case v >= 70:
+		return s.Palette.Warning
+	}
+	return s.Palette.Accent
 }

@@ -1,63 +1,32 @@
 package account
 
 import (
-	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
-func exact(tt *ui.Tester, s string) bool { return slices.Contains(tt.Texts(), s) }
-
-func panics(t *testing.T, want string, view func(c *ui.Context)) {
-	t.Helper()
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
-			t.Errorf("panic %v, want %q", r, want)
-		}
-	}()
-	ui.Render(view, 600, 600, 1)
-}
-
-// swapUnderPress presses name, reorders, then releases there.
-func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
-	t.Helper()
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("%q missing: %q", name, tt.Texts())
-	}
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	reorder()
-	tt.Frame()
-	tt.Release(x, y)
-	tt.Frame()
-}
-
 func TestAccountListsKeepIdentity(t *testing.T) {
-	providers, chosen := []string{"Google", "Apple"}, ""
-	tt := ui.NewTester(padded(func(c *ui.Context) { Providers(c, providers, &chosen, ProvidersOptions{}) }), 500, 300)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Apple", func() { providers[0], providers[1] = providers[1], providers[0] })
-	if chosen == "Google" {
+	providers, chosen := state("Google", "Apple"), ui.NewSignal("")
+	tt := show(t, func() { Providers(providers, chosen, func(string) {}, ProvidersOptions{}) }, 500, 300)
+	swapUnderPress(t, tt, "Apple", flip(providers))
+	if chosen.Peek() == "Google" {
 		t.Error("Providers chose the row that slid in")
 	}
 
-	sessions := []Session{{ID: "a", Device: "iPhone 15", Last: "now"}, {ID: "b", Device: "iPad Air", Last: "now"}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { Sessions(c, &sessions, SessionsOptions{}) }), 500, 400)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Sign out iPad Air", func() { sessions[0], sessions[1] = sessions[1], sessions[0] })
-	if len(sessions) == 1 && sessions[0].ID == "b" {
-		t.Errorf("Sessions signed out the row that slid in: %v", sessions)
+	sessions := state(Session{ID: "a", Device: "iPhone 15", Last: "now"}, Session{ID: "b", Device: "iPad Air", Last: "now"})
+	tt = show(t, func() { Sessions(sessions, SessionsOptions{}) }, 500, 400)
+	swapUnderPress(t, tt, "Sign out iPad Air", flip(sessions))
+	if left := sessions.Peek(); len(left) == 1 && left[0].ID == "b" {
+		t.Errorf("Sessions signed out the row that slid in: %v", left)
 	}
 
-	keys := []APIKey{{ID: "p", Name: "Production", Prefix: "ck_", Secret: "1"}, {ID: "s", Name: "Staging", Prefix: "ck_", Secret: "2"}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { APIKeys(c, &keys, APIKeysOptions{}) }), 500, 400)
-	settles(t, tt)
-	swapUnderPress(t, tt, "Revoke Staging", func() { keys[0], keys[1] = keys[1], keys[0] })
-	for _, k := range keys {
+	keys := state(APIKey{ID: "p", Name: "Production", Prefix: "ck_", Secret: "1"}, APIKey{ID: "s", Name: "Staging", Prefix: "ck_", Secret: "2"})
+	tt = show(t, func() { APIKeys(keys, APIKeysOptions{}) }, 500, 400)
+	swapUnderPress(t, tt, "Revoke Staging", flip(keys))
+	for _, k := range keys.Peek() {
 		if k.ID == "p" && k.Revoked {
 			t.Error("APIKeys revoked the row that slid in")
 		}
@@ -65,80 +34,70 @@ func TestAccountListsKeepIdentity(t *testing.T) {
 }
 
 func TestAccountRepeatsPanic(t *testing.T) {
-	cases := map[string]func(c *ui.Context){
-		"Providers": func(c *ui.Context) { Providers(c, []string{"Google", "Google"}, new(string), ProvidersOptions{}) },
-		"SignIn": func(c *ui.Context) {
-			SignIn(c, &Credentials{}, []string{"Apple", "Apple"}, new(string), SignInOptions{})
-		},
-		"Sessions": func(c *ui.Context) {
-			s := []Session{{ID: "a", Device: "Mac", Last: "now"}, {ID: "a", Device: "PC", Last: "now"}}
-			Sessions(c, &s, SessionsOptions{})
-		},
-		"DevicesList": func(c *ui.Context) {
-			d := []Device{{ID: "a", Name: "Mac", Last: "now"}, {ID: "a", Name: "PC", Last: "now"}}
-			DevicesList(c, &d, DevicesListOptions{})
-		},
-		"APIKeys": func(c *ui.Context) {
-			k := []APIKey{{ID: "a", Name: "A", Prefix: "p", Secret: "1"}, {ID: "a", Name: "B", Prefix: "p", Secret: "2"}}
-			APIKeys(c, &k, APIKeysOptions{})
-		},
-		"Usage": func(c *ui.Context) {
-			r := Resource{Name: "Storage", Unit: "GB", Used: 1, Limit: 2}
-			Usage(c, []Resource{r, r}, UsageOptions{})
-		},
-		"InvoiceList": func(c *ui.Context) {
-			i := Invoice{ID: "a", Number: "INV-1", Date: "Oct 1", Amount: "$1", URL: "https://a"}
-			InvoiceList(c, []Invoice{i, i}, new(string), InvoiceListOptions{})
-		},
+	invoice := Invoice{ID: "a", Number: "INV-1", Date: "Oct 1", Amount: "$1", URL: "https://a"}
+	r := Resource{ID: "a", Name: "Storage", Unit: "GB", Used: 1, Limit: 2}
+	named, twin := r, r
+	named.ID, twin.Name = "b", "Seats"
+	for _, tc := range []struct {
+		name, item string
+		view       func()
+	}{
+		{"Providers", "Google", func() {
+			Providers([]string{"Google", "Google"}, ui.NewSignal(""), func(string) {}, ProvidersOptions{})
+		}},
+		{"SignIn", "Apple", func() {
+			SignIn(ui.NewSignal(Credentials{}), []string{"Apple", "Apple"}, ui.NewSignal(""), func(string) {}, SignInOptions{})
+		}},
+		{"Sessions", "a", func() {
+			Sessions(state(Session{ID: "a", Device: "Mac", Last: "now"}, Session{ID: "a", Device: "PC", Last: "now"}), SessionsOptions{})
+		}},
+		{"DevicesList", "a", func() {
+			DevicesList(state(Device{ID: "a", Name: "Mac", Last: "now"}, Device{ID: "a", Name: "PC", Last: "now"}), DevicesListOptions{})
+		}},
+		{"APIKeys", "a", func() {
+			APIKeys(state(APIKey{ID: "a", Name: "A", Prefix: "p", Secret: "1"}, APIKey{ID: "a", Name: "B", Prefix: "p", Secret: "2"}), APIKeysOptions{})
+		}},
+		{"Usage", "Storage", func() { Usage([]Resource{r, r}, UsageOptions{}) }},
+		{"Usage", "a", func() { Usage([]Resource{r, twin}, UsageOptions{}) }},
+		{"Usage", "Storage", func() { Usage([]Resource{r, named}, UsageOptions{}) }},
+		{"InvoiceList", "a", func() { InvoiceList([]Invoice{invoice, invoice}, ui.NewSignal(""), InvoiceListOptions{}) }},
+	} {
+		t.Run(tc.name+" "+tc.item, func(t *testing.T) { repeats(t, tc.name, tc.item, tc.view) })
 	}
-	for name, view := range cases {
-		t.Run(name, func(t *testing.T) { panics(t, "account: "+name, view) })
-	}
+}
+
+// repeats checks the panic for a repeated item.
+func repeats(t *testing.T, component, item string, view func()) {
+	t.Helper()
+	panics(t, "account: "+component+` item "`+item+`" is blank or repeated`, view)
 }
 
 func TestSessionsCurrentAndEmpty(t *testing.T) {
-	sessions := []Session{{ID: "a", Device: "MacBook Pro", Last: "now", Current: true}, {ID: "b", Device: "iPad Air", Last: "now"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Sessions(c, &sessions, SessionsOptions{}) }), 500, 400)
-	settles(t, tt)
-	if !exact(tt, "This device") || tt.HasText("Sign out MacBook Pro") {
+	sessions := state(Session{ID: "a", Device: "MacBook Pro", Last: "now", Current: true}, Session{ID: "b", Device: "iPad Air", Last: "now"})
+	tt := show(t, func() { Sessions(sessions, SessionsOptions{}) }, 500, 400)
+	if !tt.HasExactText("This device") || tt.HasText("Sign out MacBook Pro") {
 		t.Errorf("current session: %q", tt.Texts())
 	}
-	devices := []Device{{ID: "d", Name: "Pixel 8", Last: "Oct 19"}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { DevicesList(c, &devices, DevicesListOptions{}) }), 500, 400)
-	settles(t, tt)
-	if !exact(tt, "Last seen Oct 19") {
+	devices := state(Device{ID: "d", Name: "Pixel 8", Last: "Oct 19"})
+	tt = show(t, func() { DevicesList(devices, DevicesListOptions{}) }, 500, 400)
+	if !tt.HasExactText("Last seen Oct 19") {
 		t.Errorf("seen: %q", tt.Texts())
 	}
-	click(t, tt, "Remove Pixel 8")
-	settles(t, tt)
-	if len(devices) != 0 || !exact(tt, "No remembered devices") {
-		t.Errorf("empty: %v %q", devices, tt.Texts())
+	uitest.Click(t, tt, "Remove Pixel 8")
+	uitest.Settles(t, tt, "row exit")
+	if len(devices.Peek()) != 0 || !tt.HasExactText("No remembered devices") {
+		t.Errorf("empty: %v %q", devices.Peek(), tt.Texts())
 	}
 }
 
-func TestNotesClearOnEdit(t *testing.T) {
-	email := "maya.chen@kiln.co"
-	tt := ui.NewTester(padded(func(c *ui.Context) { ForgotPassword(c, &email, ForgotPasswordOptions{}) }), 500, 400)
-	settles(t, tt)
-	click(t, tt, "Send link")
-	if !exact(tt, "Link sent. Check your inbox.") {
+func TestNoteClearsForAnotherAddress(t *testing.T) {
+	next := ui.NewSignal("maya@kiln.studio")
+	tt := show(t, func() { ChangeEmail(next, func(string) {}, ChangeEmailOptions{}) }, 500, 400)
+	uitest.Click(t, tt, "Verify")
+	if !tt.HasExactText("We sent a confirmation link to maya@kiln.studio.") {
 		t.Fatalf("no sent note: %q", tt.Texts())
 	}
-	click(t, tt, "Email")
-	tt.Type("x")
-	tt.Frame()
-	if exact(tt, "Link sent. Check your inbox.") {
-		t.Error("ForgotPassword kept its note after an edit")
-	}
-
-	next := "maya@kiln.studio"
-	tt = ui.NewTester(padded(func(c *ui.Context) { ChangeEmail(c, &next, ChangeEmailOptions{}) }), 500, 400)
-	settles(t, tt)
-	click(t, tt, "Verify")
-	if !exact(tt, "We sent a confirmation link to maya@kiln.studio.") {
-		t.Fatalf("no sent note: %q", tt.Texts())
-	}
-	next = "maya@kiln.shop"
+	next.Set("maya@kiln.shop")
 	tt.Frame()
 	if tt.HasText("We sent a confirmation link") {
 		t.Error("ChangeEmail kept its note for another address")
@@ -146,97 +105,79 @@ func TestNotesClearOnEdit(t *testing.T) {
 }
 
 func TestResetMismatchAndTwoFactorVerified(t *testing.T) {
-	value := ResetValue{Password: "Cone6&Oxide", Confirm: "Cone6&Oxid"}
-	tt := ui.NewTester(padded(func(c *ui.Context) { ResetPassword(c, &value, ResetPasswordOptions{}) }), 500, 500)
-	settles(t, tt)
-	if !exact(tt, "Passwords do not match") || !exact(tt, "Strong") {
+	value := ui.NewSignal(ResetValue{Password: "Cone6&Oxide", Confirm: "Cone6&Oxid"})
+	tt := show(t, func() { ResetPassword(value, func(string) {}, ResetPasswordOptions{}) }, 500, 500)
+	if !tt.HasExactText("Passwords do not match") || !tt.HasExactText("Strong") {
 		t.Errorf("reset: %q", tt.Texts())
 	}
-	code, resent, verified := "482915", 0, false
-	tt = ui.NewTester(padded(func(c *ui.Context) { TwoFactor(c, &code, &resent, &verified, TwoFactorOptions{}) }), 500, 400)
-	settles(t, tt)
-	click(t, tt, "Verify")
-	if !exact(tt, "Verified") {
+	tt = show(t, func() {
+		TwoFactor(ui.NewSignal("482915"), ui.NewSignal(0), ui.NewSignal(false), func(string) {}, TwoFactorOptions{})
+	}, 500, 400)
+	uitest.Click(t, tt, "Verify")
+	if !tt.HasExactText("Verified") {
 		t.Errorf("two factor: %q", tt.Texts())
 	}
 }
 
 func TestProfileBioLimit(t *testing.T) {
-	profile := Profile{Name: "Maya Chen", Handle: "@mayachen", Bio: strings.Repeat("a", 161)}
-	saved := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, save := ProfileSettings(c, &profile, ProfileSettingsOptions{})
-		saved = saved || save.Changed()
-	}), 500, 600)
-	settles(t, tt)
-	if err := tt.Click("Save"); err != nil {
-		t.Fatal(err)
+	profile := ui.NewSignal(Profile{Name: "Maya Chen", Handle: "@mayachen", Bio: strings.Repeat("a", 161)})
+	saves := 0
+	tt := show(t, func() { ProfileSettings(profile, func(Profile) { saves++ }, ProfileSettingsOptions{}) }, 500, 600)
+	uitest.Click(t, tt, "Save")
+	if saves != 0 || !tt.HasExactText("161/160") {
+		t.Errorf("over-limit bio saved %d times: %q", saves, tt.Texts())
 	}
+	profile.Set(Profile{Name: "Maya Chen", Handle: "@mayachen", Bio: "Potter"})
 	tt.Frame()
-	if saved || !exact(tt, "161/160") {
-		t.Errorf("over-limit bio saved %v: %q", saved, tt.Texts())
-	}
-	profile.Bio = "Potter"
-	tt.Frame()
-	click(t, tt, "Save")
-	if !saved || !exact(tt, "Profile saved") {
-		t.Errorf("save: %v %q", saved, tt.Texts())
+	uitest.Click(t, tt, "Save")
+	if saves != 1 || !tt.HasExactText("Profile saved") {
+		t.Errorf("save: %d %q", saves, tt.Texts())
 	}
 }
 
 func TestSecurityBands(t *testing.T) {
-	steps := []SecurityStep{{Title: "Strong password", Done: true}, {Title: "Add a passkey"}}
+	steps := []SecurityStep{{ID: "a", Title: "Strong password", Done: true}, {ID: "b", Title: "Add a passkey"}}
 	for score, want := range map[int]string{49: "At risk", 50: "Fair", 79: "Fair", 80: "Strong"} {
-		tt := ui.NewTester(padded(func(c *ui.Context) { SecurityScore(c, score, steps, SecurityScoreOptions{}) }), 500, 400)
-		settles(t, tt)
-		if !exact(tt, want) || !exact(tt, "1 of 2 done") {
+		tt := show(t, func() { SecurityScore(always(score), steps, SecurityScoreOptions{}) }, 500, 400)
+		if !tt.HasExactText(want) || !tt.HasExactText("1 of 2 done") {
 			t.Errorf("score %d: %q", score, tt.Texts())
 		}
 	}
 }
 
 func TestUsagePercents(t *testing.T) {
-	cases := []struct {
+	for _, tc := range []struct {
 		used, limit float64
 		want        string
 		over        bool
-	}{{0.29, 1, "29%", false}, {0.996, 1, "99%", false}, {5, 5, "100%", false}, {6, 5, "120%", true}}
-	for _, tc := range cases {
-		r := []Resource{{Name: "Storage", Unit: "GB", Used: tc.used, Limit: tc.limit}}
-		tt := ui.NewTester(padded(func(c *ui.Context) { Usage(c, r, UsageOptions{}) }), 500, 300)
-		settles(t, tt)
-		if !exact(tt, tc.want) || exact(tt, "Over limit") != tc.over {
+	}{{0.29, 1, "29%", false}, {0.996, 1, "99%", false}, {5, 5, "100%", false}, {6, 5, "120%", true}} {
+		r := []Resource{{ID: "s", Name: "Storage", Unit: "GB", Used: tc.used, Limit: tc.limit}}
+		tt := show(t, func() { Usage(r, UsageOptions{}) }, 500, 300)
+		if !tt.HasExactText(tc.want) || tt.HasExactText("Over limit") != tc.over {
 			t.Errorf("%v of %v: %q", tc.used, tc.limit, tt.Texts())
 		}
 	}
-	panics(t, `Usage "Storage" share overflows`, func(c *ui.Context) {
-		Usage(c, []Resource{{Name: "Storage", Unit: "GB", Used: 1e308, Limit: 1e-308}}, UsageOptions{})
+	panics(t, `account: Usage "Storage" share overflows`, func() {
+		Usage([]Resource{{ID: "s", Name: "Storage", Unit: "GB", Used: 1e308, Limit: 1e-308}}, UsageOptions{})
 	})
 }
 
 func TestCopiedAndResentNotes(t *testing.T) {
-	copied := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		BackupCodes(c, []string{"7KQ2-M9XD", "P4WT-8LNC"}, &copied, BackupCodesOptions{})
-	}), 500, 400)
-	settles(t, tt)
-	click(t, tt, "P4WT-8LNC")
-	if !exact(tt, "Code 02 copied") {
+	codes := []BackupCode{{"a", "7KQ2-M9XD"}, {"b", "P4WT-8LNC"}}
+	tt := show(t, func() { BackupCodes(codes, ui.NewSignal(""), BackupCodesOptions{}) }, 500, 400)
+	uitest.Click(t, tt, "P4WT-8LNC")
+	if !tt.HasExactText("Code 02 copied") {
 		t.Errorf("backup: %q", tt.Texts())
 	}
-	resent := 0
-	tt = ui.NewTester(padded(func(c *ui.Context) { MagicLink(c, "maya.chen@kiln.co", &resent, MagicLinkOptions{}) }), 500, 500)
-	settles(t, tt)
-	click(t, tt, "Resend")
-	if !exact(tt, "Sent again ×1") {
+	tt = show(t, func() { MagicLink("maya.chen@kiln.co", ui.NewSignal(0), MagicLinkOptions{}) }, 500, 500)
+	uitest.Click(t, tt, "Resend")
+	if !tt.HasExactText("Sent again ×1") {
 		t.Errorf("magic link: %q", tt.Texts())
 	}
-	downloaded := ""
 	invoices := []Invoice{{ID: "a", Number: "INV-1", Date: "Oct 1", Amount: "$24.00", URL: "https://a"},
 		{ID: "b", Number: "INV-2", Date: "Sep 1", Amount: "$24.00", URL: "https://b", Paid: true}}
-	tt = ui.NewTester(padded(func(c *ui.Context) { InvoiceList(c, invoices, &downloaded, InvoiceListOptions{}) }), 500, 400)
-	settles(t, tt)
-	if !exact(tt, "Due") || !exact(tt, "Paid") {
+	tt = show(t, func() { InvoiceList(invoices, ui.NewSignal(""), InvoiceListOptions{}) }, 500, 400)
+	if !tt.HasExactText("Due") || !tt.HasExactText("Paid") {
 		t.Errorf("invoice status: %q", tt.Texts())
 	}
 }

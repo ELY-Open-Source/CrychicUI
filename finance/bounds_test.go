@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestWalletSendKeepsFocus(t *testing.T) {
-	coins, sent := []Coin{{Symbol: "BTC", Value: 1}}, -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { Wallet(c, coins, "USD", &sent, WalletOptions{}) }), 500, 300)
+	coins, sent := []Coin{{ID: "BTC", Symbol: "BTC", Value: 1}}, ui.NewSignal("")
+	tt := show(t, func() { Wallet(coins, "USD", sent, WalletOptions{}) }, 500, 300)
 	settles(t, tt)
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
@@ -25,8 +26,8 @@ func TestWalletSendKeepsFocus(t *testing.T) {
 	before := baseline()
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if sent != 0 || !tt.Focused("Send BTC") {
-		t.Fatalf("sent %d, focus kept %v", sent, tt.Focused("Send BTC"))
+	if sent.Peek() != "BTC" || !tt.Focused("Send BTC") {
+		t.Fatalf("sent %q, focus kept %v", sent.Peek(), tt.Focused("Send BTC"))
 	}
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
@@ -34,10 +35,10 @@ func TestWalletSendKeepsFocus(t *testing.T) {
 }
 
 func TestPnLRollsAcrossZero(t *testing.T) {
-	value := -50.0
-	tt := ui.NewTester(padded(func(c *ui.Context) { PnL(c, value, "USD", PnLOptions{}) }), 500, 300)
+	value := ui.NewSignal(-50.0)
+	tt := show(t, func() { PnL(value, "USD", PnLOptions{}) }, 500, 300)
 	settles(t, tt)
-	value = 125
+	value.Set(125)
 	tt.Frame()
 	tt.Advance(60 * time.Millisecond)
 	mid := tt.Image()
@@ -78,32 +79,28 @@ func TestInterestStableAtTinyRates(t *testing.T) {
 	if got, want := plan[0].interest, 1e14*(1e-15/12)*13/2; math.Abs(got-want) > want*1e-6 {
 		t.Errorf("interest %v, want %v", got, want)
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		LoanCalc(c, 1e14, 1e-15, 1, "USD", LoanCalcOptions{})
-		Mortgage(c, 1e14, 1e-15, 1, "USD", MortgageOptions{})
-	}), 500, 900)
+	tt := show(t, func() {
+		LoanCalc(1e14, 1e-15, 1, "USD", LoanCalcOptions{})
+		Mortgage(1e14, 1e-15, 1, "USD", MortgageOptions{})
+	}, 500, 900)
 	settles(t, tt)
 	if count(tt, "USD 0.05") != 2 || tt.HasText("USD 0.06") || count(tt, "Year 1") != 1 {
 		t.Errorf("shown interest %q", tt.Texts())
 	}
-	panics(t, func() {
-		ui.Render(func(c *ui.Context) { LoanCalc(c, 1000, 0.05, 51, "USD", LoanCalcOptions{}) }, 500, 300, 1)
-	})
+	panics(t, "finance: LoanCalc needs a positive principal, a rate, 1–50 years and a currency", func() { LoanCalc(1000, 0.05, 51, "USD", LoanCalcOptions{}) })
 }
 
 func TestMortgageYearOverflow(t *testing.T) {
-	panics(t, func() {
-		ui.Render(func(c *ui.Context) { Mortgage(c, math.MaxFloat64, 0, 1, "USD", MortgageOptions{}) }, 500, 600, 1)
-	})
+	panics(t, "finance: Mortgage yearly totals overflow", func() { Mortgage(math.MaxFloat64, 0, 1, "USD", MortgageOptions{}) })
 }
 
 func TestCategorizeLongChipFits(t *testing.T) {
 	long := "Professional development and conference travel reimbursements"
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ui.Column(c).Width(320).Children(func() {
-			Categorize(c, testTransaction(), []string{"Dining", long}, new(int), "USD", CategorizeOptions{})
+	tt := show(t, func() {
+		ui.Column().Style(s.Width(320)).Children(func() {
+			Categorize(testTransaction(), categories("Dining", long), ui.NewSignal("Dining"), "USD", CategorizeOptions{})
 		})
-	}), 500, 400)
+	}, 500, 400)
 	settles(t, tt)
 	chip, card := rectOf(t, tt, long), rectOf(t, tt, "Bookstore")
 	if chip.X+chip.W > 10+320+0.5 || chip.W <= 0 {
@@ -114,14 +111,15 @@ func TestCategorizeLongChipFits(t *testing.T) {
 func TestMarketStatusFarCountdown(t *testing.T) {
 	next := time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
 	var want string
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		s := next.Unix() - c.Now().Unix()
-		if c.Now().Nanosecond() < next.Nanosecond() {
-			s++
+	tt := show(t, func() {
+		now := ui.Current().Now()
+		left := next.Unix() - now.Unix()
+		if now.Nanosecond() < next.Nanosecond() {
+			left++
 		}
-		want = fmt.Sprintf("%02d:%02d:%02d", s/3600, s/60%60, s%60)
-		MarketStatus(c, false, next, MarketStatusOptions{})
-	}), 500, 300)
+		want = fmt.Sprintf("%02d:%02d:%02d", left/3600, left/60%60, left%60)
+		MarketStatus(always(false), always(next), MarketStatusOptions{})
+	}, 500, 300)
 	tt.Frame()
 	if !tt.HasText(want) || tt.HasText("2562047:") {
 		t.Errorf("want %q in %q", want, tt.Texts())
@@ -129,15 +127,11 @@ func TestMarketStatusFarCountdown(t *testing.T) {
 }
 
 func TestLoanCalcRateOverflow(t *testing.T) {
-	panics(t, func() {
-		ui.Render(func(c *ui.Context) { LoanCalc(c, 1e-306, 1e307, 1, "USD", LoanCalcOptions{}) }, 500, 300, 1)
-	})
+	panics(t, "finance: LoanCalc rate overflows", func() { LoanCalc(1e-306, 1e307, 1, "USD", LoanCalcOptions{}) })
 }
 
 func TestExchangeRateOneSlash(t *testing.T) {
-	panics(t, func() {
-		ui.Render(func(c *ui.Context) { ExchangeRate(c, "USD/EUR/JPY", 1, 0, ExchangeRateOptions{}) }, 500, 300, 1)
-	})
+	panics(t, badPair("USD/EUR/JPY"), func() { ExchangeRate("USD/EUR/JPY", 1, 0, ExchangeRateOptions{}) })
 }
 
 func TestEditsLogCounts(t *testing.T) {
@@ -145,21 +139,21 @@ func TestEditsLogCounts(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	amount, done, query, sel := "", false, "", -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { Transfer(c, "Checking", "Savings", &amount, "USD", &done, TransferOptions{}) }), 500, 500)
+	amount, done, query, sel := ui.NewSignal(""), ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal("")
+	tt := show(t, func() { Transfer("Checking", "Savings", amount, "USD", done, TransferOptions{}) }, 500, 500)
 	settles(t, tt)
 	click(t, tt, "Amount")
 	tt.Type("42")
 	tt.Frame()
-	pt := ui.NewTester(padded(func(c *ui.Context) { Payees(c, []Payee{{Name: "Ana"}}, &query, &sel, PayeesOptions{}) }), 500, 500)
+	pt := show(t, func() { Payees([]Payee{{ID: "Ana", Name: "Ana"}}, query, sel, PayeesOptions{}) }, 500, 500)
 	settles(t, pt)
 	pt.Key(0, ui.KeyTab)
 	pt.Type("an")
 	pt.Frame()
-	s := buf.String()
+	logged := buf.String()
 	for _, want := range []string{`msg="crychic: Transfer edited" runes=2`, `msg="crychic: Payees query" runes=2`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("missing %s in %s", want, s)
+		if !strings.Contains(logged, want) {
+			t.Errorf("missing %s in %s", want, logged)
 		}
 	}
 }

@@ -4,59 +4,67 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // SLAOptions word the card; Budget takes the error budget left.
 type SLAOptions struct{ Title, Actual, Target, Met, Missed, Budget string }
 
+// level is a service level against its target.
+type level struct {
+	actual, target, left float64
+	met                  bool
+}
+
+var figureBase = s.Of(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(8))
+
 // SLA shows met percent against target and error budget.
-func SLA(c *ui.Context, actual, target float64, o SLAOptions) ui.Element {
-	if actual < 0 || actual > 100 || target <= 0 || target > 100 || !finite(actual) || !finite(target) {
-		panic("dashboard: SLA needs actual in [0,100] and target in (0,100]")
-	}
+func SLA[A, T ui.FloatValue](actual A, target T, o SLAOptions) ui.Element {
 	def(&o.Title, "SLA")
 	def(&o.Actual, "%.2f%%")
 	def(&o.Target, "Target %.2f%%")
 	def(&o.Met, "Met")
 	def(&o.Missed, "Missed")
 	def(&o.Budget, "%s of error budget left")
-	met := actual >= target
-	left := 0.0
-	switch {
-	case target == 100 && actual == 100:
-		left = 1
-	case target < 100:
-		left = max(0, 1-(100-actual)/(100-target))
+	readActual, readTarget := num(actual), num(target)
+	now := ui.NewMemo(func() level {
+		v := level{actual: readActual(), target: readTarget()}
+		if v.actual < 0 || v.actual > 100 || v.target <= 0 || v.target > 100 || !finite(v.actual) || !finite(v.target) {
+			panic("dashboard: SLA needs actual in [0,100] and target in (0,100]")
+		}
+		v.met = v.actual >= v.target
+		switch {
+		case v.target == 100 && v.actual == 100:
+			v.left = 1
+		case v.target < 100:
+			v.left = max(0, 1-(100-v.actual)/(100-v.target))
+		}
+		return v
+	})
+	met := func() bool { return now.Get().met }
+	ink := func() s.Color {
+		switch v := now.Get(); {
+		case !v.met:
+			return s.Palette.Danger
+		case v.left < 0.25:
+			return s.Palette.Warning
+		}
+		return s.Palette.Success
 	}
-	t := c.Theme()
-	ink := t.Success
-	switch {
-	case !met:
-		ink = t.Danger
-	case left < 0.25:
-		ink = t.Warning
-	}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "shield-check", o.Title, func() {
-			if met {
-				kit.Chip(c, o.Met, t.Success)
-			} else {
-				kit.Chip(c, o.Missed, t.Danger)
-			}
+	return card().Children(func() {
+		kit.CardHead("shield-check", o.Title, func() {
+			kit.Chip(either(met, o.Met, o.Missed), either(met, s.Palette.Success, s.Palette.Danger))
 		})
-		ui.Column(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(3)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.End).Children(func() {
-				kit.Numeric(c, fmt.Sprintf(o.Actual, actual)).Bold().FontSize(t.Rem(1.8)).TextColor(ink).Shrink(0).
-					ContentTransition(ui.ContentTransition{Numeric: true})
-				kit.Muted(c, fmt.Sprintf(o.Target, target)).FontSize(t.Rem(0.8)).Padding(0, 0, t.Space(1), 0).Grow(1).MinWidth(0).
-					TextAlign(ui.End).SingleLine()
+		stack(s.Gap(10), s.Padding(12)).Children(func() {
+			ui.Box().BaseStyle(figureBase).Style(filled).Children(func() {
+				kit.Numeric(func() string { return fmt.Sprintf(o.Actual, now.Get().actual) }).Style(rem(1.8), bold, kept, s.TextColor(ink))
+				kit.Muted(func() string { return fmt.Sprintf(o.Target, now.Get().target) }).BaseStyle(s.Padding(0, 0, 4, 0)).
+					Style(rem(0.8), restLine, s.TextAlign(s.End))
 			})
-			progress(c, left, ink)
-			kit.Muted(c, fmt.Sprintf(o.Budget, fmt.Sprintf("%.0f%%", 100*left))).FontSize(t.Rem(0.75)).Shrink(0).
-				ContentTransition(ui.ContentTransition{Numeric: true})
+			progress(always(o.Title), func() float64 { return now.Get().left }, ui.AnimateColorTo(ink, ui.Snappy))
+			kit.Muted(func() string { return fmt.Sprintf(o.Budget, percent(now.Get().left)) }).
+				ContentTransition(ui.ContentTransition{Numeric: true}).Style(rem(0.75), kept)
 		})
 	})
-	return root
 }

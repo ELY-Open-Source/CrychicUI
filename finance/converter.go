@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,43 +15,53 @@ import (
 type ConverterOptions struct{ Invalid, Rate string }
 
 // Converter turns an amount into another currency; cue Tick.
-func Converter(c *ui.Context, amount *string, rate float64, from, to string, o ConverterOptions) ui.Element {
-	if amount == nil || rate <= 0 || !finite(rate) || from == "" || to == "" {
-		panic(fmt.Sprintf("finance: Converter %s to %s needs a positive rate and bound text, got %v", from, to, rate))
-	}
+func Converter[V ui.FloatValue](amount *ui.Signal[string], rate V, from, to string, o ConverterOptions) ui.Element {
+	read := num(rate)
+	per := checked(func() float64 {
+		v := read()
+		if amount == nil || !(v > 0) || !finite(v) || from == "" || to == "" {
+			panic(fmt.Sprintf("finance: Converter %s to %s needs a positive rate and bound text, got %v", from, to, v))
+		}
+		return v
+	})
 	def(&o.Invalid, "Enter a number")
 	def(&o.Rate, "1 %s = %s %s")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	field := func() ui.Element {
-		return ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).Background(t.Surface)
+	convert := func() (float64, bool) {
+		value, err := strconv.ParseFloat(strings.TrimSpace(amount.Get()), 64)
+		converted := value * per.Get()
+		return converted, err == nil && value >= 0 && finite(value) && finite(converted)
 	}
-	root.Children(func() {
-		field().Children(func() {
-			in := ui.TextInputBase(c, amount).Label(from).Grow(1).MinWidth(0)
-			if in.Changed() {
+	// The amount keeps its last good value as it leaves.
+	var last float64
+	converted := func() float64 {
+		if v, ok := convert(); ok {
+			last = v
+		}
+		return last
+	}
+	root := card(4, s.Gap(8), s.Padding(12))
+	field := func(content func()) {
+		ui.Row().BaseStyle(noteBase).Style(filled, corners(), surface).Children(content)
+	}
+	return root.Children(func() {
+		field(func() {
+			ui.TextInputBase(amount).OnChange(func() {
 				root.SetChanged()
 				sound.Play(sound.Tick)
 				kit.Log("Converter", "edited")
-			}
-			ui.Text(c, from).Bold().FontSize(t.Rem(0.85)).Shrink(0)
+			}).Label(from).Style(rest)
+			word(from, 0.85).Style(bold)
 		})
-		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			ui.Box(c).Size(t.Space(8), t.Space(8)).Center().Radius(999).Border(1, t.Border).Background(t.Background).TextColor(t.TextMuted).
-				Children(func() { ui.Icon(c, icon.Must("arrow-down")).Size(14, 14) })
+		ui.Box().BaseStyle(centered, s.Size(32)).Style(kept, pill, outlined, muted, s.AlignSelf(s.Center), s.Background(s.Palette.Background)).
+			Children(func() { glyph("arrow-down", 14) })
+		field(func() {
+			ui.Show(func() bool { _, ok := convert(); return ok }, func() {
+				money(converted, to, 1.3).Style(bold, rest)
+			}, func() {
+				glyph("triangle-alert", 14).Style(s.TextColor(s.Palette.Danger))
+				ui.Text(o.Invalid).Style(rem(0.85), s.TextColor(s.Palette.Danger), rest)
+			})
 		})
-		value, err := strconv.ParseFloat(strings.TrimSpace(*amount), 64)
-		converted := value * rate
-		field().Children(func() {
-			if err != nil || value < 0 || !finite(value) || !finite(converted) {
-				ui.Icon(c, icon.Must("triangle-alert")).Size(14, 14).TextColor(t.Danger)
-				ui.Text(c, o.Invalid).FontSize(t.Rem(0.85)).TextColor(t.Danger).Grow(1).MinWidth(0)
-				return
-			}
-			money(c, converted, to).Bold().FontSize(t.Rem(1.3)).Grow(1).MinWidth(0).ContentTransition(ui.ContentTransition{Numeric: true})
-		})
-		kit.Muted(c, fmt.Sprintf(o.Rate, from, strconv.FormatFloat(rate, 'f', 4, 64), to)).FontSize(t.Rem(0.75)).Shrink(0)
+		word(func() string { return fmt.Sprintf(o.Rate, from, strconv.FormatFloat(per.Get(), 'f', 4, 64), to) }, 0.75).Style(muted)
 	})
-	return root
 }

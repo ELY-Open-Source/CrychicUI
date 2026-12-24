@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,10 +20,11 @@ type SignUpValue struct {
 type SignUpOptions struct{ Title, Subtitle, Name, Email, Password, Rule, Terms, Submit string }
 
 // SignUp registers with terms; cue Success.
-func SignUp(c *ui.Context, value *SignUpValue, o SignUpOptions) (root, submit ui.Element) {
+func SignUp(value *ui.Signal[SignUpValue], onSubmit func(value SignUpValue), o SignUpOptions) ui.Element {
 	if value == nil {
 		panic("account: SignUp needs a value")
 	}
+	needs("SignUp", "onSubmit", onSubmit)
 	def(&o.Title, "Create your account")
 	def(&o.Subtitle, "Start your 14-day free trial")
 	def(&o.Name, "Name")
@@ -31,50 +33,46 @@ func SignUp(c *ui.Context, value *SignUpValue, o SignUpOptions) (root, submit ui
 	def(&o.Rule, "At least 8 characters")
 	def(&o.Terms, "Accept terms")
 	def(&o.Submit, "Create account")
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		head(c, "user-plus", o.Title, o.Subtitle)
-		ui.Column(c).FillWidth().Gap(t.Space(3)).Children(func() {
-			name := field(c, o.Name, "user", &value.Name, false)
-			email := field(c, o.Email, "mail", &value.Email, false)
-			password := field(c, o.Password, "lock", &value.Password, true)
-			if name.Changed() || email.Changed() || password.Changed() {
-				root.SetChanged()
-			}
-			long := utf8.RuneCountInString(value.Password) >= 8
-			rule := ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center)
-			rule.TextColor(rule.AnimateColor("ink", t.TextMuted.Mix(t.Success, unit(long)), ui.Snappy)).Children(func() {
-				c.Key(long)
-				mark := "circle"
-				if long {
-					mark = "circle-check"
-				}
-				kit.Arrive(glyph(c, mark, 14), ui.Pose{Scale: 0.5, Fade: 1}, 0)
-				ui.Text(c, o.Rule).FontSize(t.Rem(0.75)).Shrink(0)
-			})
+	long := func() bool { return utf8.RuneCountInString(value.Get().Password) >= 8 }
+	root := card(formBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		head("user-plus", o.Title, o.Subtitle)
+		var name ui.Element
+		ui.Column().BaseStyle(s.Gap(12)).Style(filled).Children(func() {
+			edited := func() { root.SetChanged() }
+			name = partField(o.Name, "user", value, func(v *SignUpValue) *string { return &v.Name }, false, edited)
+			partField(o.Email, "mail", value, func(v *SignUpValue) *string { return &v.Email }, false, edited)
+			partField(o.Password, "lock", value, func(v *SignUpValue) *string { return &v.Password }, true, edited)
+			met(o.Rule, 0.75, long)
 		})
-		terms := kit.Press(ui.ButtonBase(c).Label(o.Terms).AlignSelf(ui.Start).Padding(t.Space(1), 0).Radius(t.Radius).Checked(value.Terms))
-		terms.Children(func() {
-			ui.Row(c).Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-				tick(c, value.Terms, terms.Hovered())
-				ui.Text(c, o.Terms).FontSize(t.Rem(0.82)).Shrink(0)
-			})
+		agreed := func() bool { return value.Get().Terms }
+		terms := kit.Press(ui.ButtonBase().BaseStyle(row, s.Gap(10), s.Padding(4, 0)).Label(o.Terms).
+			Role(ui.RoleCheckBox).Checked(agreed).Group().Style(s.AlignSelf(s.Start), rounded(1)))
+		kit.OnClick(terms, sound.Toggle, func() {
+			v := value.Peek()
+			v.Terms = !v.Terms
+			value.Set(v)
+			root.SetChanged()
+			kit.Log("SignUp", "terms", "on", v.Terms)
+		}).Children(func() {
+			tick(agreed)
+			ui.Text(o.Terms).Style(size(0.82), kept)
 		})
-		if terms.Clicked() {
-			value.Terms = !value.Terms
-			root.SetChanged()
-			sound.Play(sound.Toggle)
-			kit.Log("SignUp", "terms", value.Terms)
-		}
-		valid := strings.TrimSpace(value.Name) != "" && validEmail(value.Email) && utf8.RuneCountInString(value.Password) >= 8 && value.Terms
-		submit = primary(c, o.Submit, "").FillWidth().Disabled(!valid)
-		if submit.Clicked() && valid {
-			submit.SetChanged()
-			root.SetChanged()
-			sound.Play(sound.Success)
+		submits(o.Submit, "", name, func() bool {
+			v := value.Get()
+			return strings.TrimSpace(v.Name) != "" && validEmail(v.Email) && long() && v.Terms
+		}, sound.Success, func() {
 			kit.Log("SignUp", "created")
-		}
+			onSubmit(value.Peek())
+		}).Style(filled)
 	})
-	return root, submit
+}
+
+// met is a rule, green once it is met.
+func met(text string, n float32, ok func() bool) {
+	line := ui.Row().BaseStyle(row, s.Gap(6)).Style(eased, muted, s.When(ok, s.TextColor(s.Palette.Success)))
+	line.Children(func() {
+		swap(pick(ok, "circle-check", "circle"), 14, kit.From{Scale: 0.5, Fade: 1})
+		ui.Text(text).Style(size(n), s.MinWidth(0))
+	})
 }

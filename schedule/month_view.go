@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,93 +14,101 @@ import (
 type MonthViewOptions struct {
 	Format, More string
 	Weekdays     [7]string
-	Now          time.Time
+	Now          func() time.Time
 }
 
+var (
+	dateBase = s.Of(s.Height(76), s.Gap(2), s.Padding(4))
+	numBase  = s.Of(centered, s.AlignSelf(s.Start), s.Size(20))
+	markBase = s.Of(across, s.Gap(4), s.Padding(1, 4))
+)
+
 // MonthView shows month cells with event chips; cue Select.
-func MonthView(c *ui.Context, month time.Time, events []Event, selected *string, o MonthViewOptions) ui.Element {
+func MonthView[V ui.ListValue[Event]](month func() time.Time, events V, selected *ui.Signal[string], o MonthViewOptions) ui.Element {
 	if selected == nil {
 		panic("schedule: MonthView needs selection")
 	}
-	validEvents("MonthView", events)
+	need(month, "MonthView", "month")
+	read := followEvents("MonthView", events)
 	def(&o.Format, "January 2006")
 	def(&o.More, "+%d more")
 	if o.Weekdays == [7]string{} {
 		o.Weekdays = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 	}
-	now := o.Now
-	if now.IsZero() {
-		now = c.Now()
-	}
-	t := c.Theme()
-	first := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, month.Location())
-	start := first.AddDate(0, 0, -int(first.Weekday()))
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "calendar", month.Format(o.Format), nil)
-		ui.Grid(c).Columns(7).FillWidth().Padding(t.Space(1), t.Space(2), 0, t.Space(2)).Children(func() {
+	now := clock(o.Now, nextDay)
+	root := card()
+	return root.Children(func() {
+		kit.CardHead("calendar", func() string { return month().Format(o.Format) }, nil)
+		ui.Box().BaseStyle(s.Padding(4, 8, 0, 8)).Style(filled, seven).Children(func() {
 			for _, name := range o.Weekdays {
-				kit.Muted(c, name).FontSize(t.Rem(0.65)).Bold().Padding(0, t.Space(1))
+				kit.Muted(name).BaseStyle(s.Padding(0, 4)).Style(rem(0.65), bold)
 			}
 		})
-		grid := ui.Grid(c).Columns(7).FillWidth().Padding(t.Space(1), t.Space(2), t.Space(2), t.Space(2))
-		grid.Children(func() {
+		ui.Box().BaseStyle(s.Padding(4, 8, 8, 8)).Style(filled, seven).Children(func() {
+			arrive := wave()
 			for i := range 42 {
-				day := start.AddDate(0, 0, i)
-				inside := day.Month() == month.Month()
-				var list []Event
-				for _, lane := range lanes(events, day, 0) {
-					list = append(list, lane...)
-				}
-				c.Key(i)
-				cell := ui.Column(c).MinWidth(0).Height(t.Space(19)).Gap(t.Space(0.5)).Padding(t.Space(1)).Clip().
-					BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
-				cell.Background(cell.AnimateColor("bg", t.SurfaceHover.Alpha(0.6*unit(cell.Hovered())), ui.Snappy))
-				kit.Stagger(c, grid, cell, i/7).Children(func() {
-					today := sameDate(now, day)
-					num := ui.Box(c).Size(t.Space(5), t.Space(5)).Center().Radius(999).Background(t.Accent.Alpha(unit(today)))
-					num.Children(func() {
-						ink := t.Text
-						if !inside {
-							ink = t.TextMuted.Alpha(0.6)
-						}
-						if today {
-							ink = t.AccentText
-						}
-						ui.Text(c, fmt.Sprint(day.Day())).FontSize(t.Rem(0.7)).Bold().TextColor(ink)
-					})
-					for k, e := range list {
-						if k == 2 && len(list) > 3 {
-							kit.Muted(c, fmt.Sprintf(o.More, len(list)-2)).FontSize(t.Rem(0.6)).Padding(0, t.Space(1))
-							break
-						}
-						monthChip(c, root, e, selected)
-					}
+				day := ui.NewMemo(func() time.Time {
+					m := month()
+					first := time.Date(m.Year(), m.Month(), 1, 0, 0, 0, 0, m.Location())
+					return first.AddDate(0, 0, i-int(first.Weekday()))
+				}).Get
+				cell := ui.Column().BaseStyle(dateBase).Style(hovering, s.MinWidth(0), s.Overflow(s.Clip), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+				arrive(cell, i/7).Children(func() {
+					monthDate(day, func() bool { return day().Month() == month().Month() }, func() bool { return sameDate(now(), day()) })
+					monthChips(func() []Event { return lanesOf(read(), day()) }, o.More, selected, root)
 				})
 			}
 		})
 	})
-	return root
+}
+
+// monthDate is a cell's number, filled today.
+func monthDate(day func() time.Time, inside, today func() bool) {
+	ui.Box().BaseStyle(numBase).Style(round, s.When(today, s.Background(s.Palette.Accent))).Children(func() {
+		ui.Text(func() string { return fmt.Sprint(day().Day()) }).Style(rem(0.7), bold, s.TextColor(func() s.Color {
+			switch {
+			case today():
+				return s.Palette.AccentText
+			case !inside():
+				return s.Palette.TextMuted.Alpha(0.6)
+			}
+			return s.Palette.Text
+		}))
+	})
+}
+
+// monthChips are three events, or two and a count.
+func monthChips(events func() []Event, more string, selected *ui.Signal[string], root ui.Element) {
+	list := ui.NewMemoFunc(events, nil)
+	rows(func() []Event {
+		if all := list.Get(); len(all) > 3 {
+			return all[:2]
+		}
+		return list.Get()
+	}, eventID, func(id string, e func() Event) { monthChip(root, id, e, selected) })
+	ui.Show(func() bool { return len(list.Get()) > 3 }, func() {
+		kit.Muted(func() string { return fmt.Sprintf(more, len(list.Get())-2) }).BaseStyle(s.Padding(0, 4)).Style(rem(0.6))
+	})
 }
 
 // monthChip is one selectable event line in a cell.
-func monthChip(c *ui.Context, root ui.Element, e Event, selected *string) {
-	t := c.Theme()
-	ink := inks(t)[e.Tint]
-	on := *selected == e.ID
-	c.Key(e.ID)
-	b := kit.Press(ui.ButtonBase(c).Label(e.Title).FillWidth().MinWidth(0).Padding(t.Space(0.25), t.Space(1)).Radius(t.Space(1)).Checked(on))
-	b.Background(b.AnimateColor("bg", ink.Alpha(0.1).Mix(ink.Alpha(0.24), unit(on || b.Hovered())), ui.Snappy))
-	b.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Shrink(0).Radius(999).Background(ink)
-			ui.Text(c, e.Title).FontSize(t.Rem(0.6)).Bold().TextColor(ink.Mix(t.Text, 0.35)).SingleLine().Grow(1).MinWidth(0)
-		})
+func monthChip(root ui.Element, id string, e func() Event, selected *ui.Signal[string]) {
+	ink, title := tintOf(e), func() string { return e().Title }
+	b := ui.ButtonBase().BaseStyle(markBase).Label(title).Checked(func() bool { return selected.Get() == id })
+	kit.Press(b).Style(filled, s.MinWidth(0), s.Radius(kit.Space(1)), washed(ink, 0.1, 0.24)).
+		OnClick(func() { choose("MonthView", root, selected, id) }).Children(func() {
+		ui.Box().BaseStyle(s.Size(6)).Style(kept, round, s.Background(ink))
+		ui.Text(title).Style(rem(0.6), bold, restLine, s.TextColor(blend(ink, 0.35)))
 	})
-	if b.Clicked() && *selected != e.ID {
-		*selected = e.ID
-		root.SetChanged()
-		sound.Play(sound.Select)
-		kit.Log("MonthView", "selected", "event", e.ID)
+}
+
+// choose selects an event; choosing it again is no edit.
+func choose(component string, root ui.Element, selected *ui.Signal[string], id string) {
+	if selected.Peek() == id {
+		return
 	}
+	selected.Set(id)
+	root.SetChanged()
+	sound.Play(sound.Select)
+	kit.Log(component, "selected", "event", id)
 }

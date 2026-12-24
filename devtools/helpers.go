@@ -4,13 +4,15 @@ package devtools
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,73 +31,139 @@ func unit(v bool) float32 {
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-// glyph is a Lucide icon size DIP square.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+// part is n of total, or zero of nothing.
+func part(n, total float64) float64 {
+	if total <= 0 {
+		return 0
+	}
+	return n / total
 }
 
-// card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Radius(t.Radius*1.5).Border(1, t.Border).Background(t.Background).
-		Shadow(0, 1, 3, 0, t.Text.Alpha(0.06))
-	return kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+// checked follows read; a bad first value panics here.
+func checked[T any](read func() T) *ui.Memo[T] {
+	m := ui.NewMemoFunc(read, nil)
+	m.Peek()
+	return m
 }
 
-// tile is a tinted icon square.
-func tile(c *ui.Context, mark string, ink ui.Color, size float32) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).Size(size, size).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink)
-	return box.Children(func() { glyph(c, mark, size*0.5) })
+// orZero reads v, the zero value for a nil func.
+func orZero[T any](v func() T) func() T {
+	if v == nil {
+		return func() (zero T) { return zero }
+	}
+	return v
 }
 
-// empty is a centered empty-list state.
-func empty(c *ui.Context, mark, text string) {
-	t := c.Theme()
-	col := ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(6), t.Space(3))
-	kit.Arrive(col, ui.Pose{Scale: 0.9, Fade: 1}, 0).Children(func() {
-		tile(c, mark, t.TextMuted, t.Space(10))
-		kit.Muted(c, text).FontSize(t.Rem(0.85))
-	})
+// orBad reads v, -1 for a nil func.
+func orBad[T ~int | ~int64](v func() T) func() T {
+	if v == nil {
+		return func() T { return -1 }
+	}
+	return v
 }
 
-// meter is a bar filled to share in ink.
-func meter(c *ui.Context, share float32, ink ui.Color) ui.Element {
-	t := c.Theme()
-	bar := ui.Box(c).FillWidth().Height(t.Space(1.5)).Radius(999).Background(t.SurfaceHover)
-	grow := bar.Keyframes("grow", []ui.Keyframe{{Value: 0}, {At: 600 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-	w := grow * bar.AnimateTo("share", max(0, min(1, share)), ui.Smooth)
-	col := bar.AnimateColor("ink", ink, ui.Snappy)
-	return bar.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * w, H: r.H}, col, 999)
-	}))
+// listed reads any list value; a nil one is empty.
+func listed[T any, V ui.ListValue[T]](list V) func() []T {
+	if read := kit.List[T](list); read != nil {
+		return read
+	}
+	return func() []T { return nil }
 }
 
-// track is a switch drawing with a sliding knob.
-func track(c *ui.Context, on, hover bool) {
-	t := c.Theme()
-	b := ui.Box(c).Size(t.Space(9), t.Space(5)).Shrink(0).Radius(999)
-	b.Background(b.AnimateColor("track", t.SurfaceHover.Mix(t.Border, 0.6*unit(hover)).Mix(t.Accent, unit(on)), ui.Snappy))
-	x := b.AnimateTo("knob", unit(on), ui.Snappy)
-	pad := t.Space(0.5)
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		d := r.H - 2*pad
-		p.Fill(ui.Rect{X: r.X + pad + x*(r.W-r.H), Y: r.Y + pad, W: d, H: d}, t.Background, d/2)
-	})
+// words reads any text value; a nil one is empty.
+func words[V ui.StringValue](v V) func() string {
+	if kit.IsNil(v) {
+		return func() string { return "" }
+	}
+	switch x := any(v).(type) {
+	case func() string:
+		return x
+	case ui.Reader[string]:
+		return x.Get
+	}
+	fixed := reflect.ValueOf(v).String()
+	return func() string { return fixed }
 }
 
-// outline is a bordered action with an icon.
-func outline(c *ui.Context, label, text, mark string, ink ui.Color) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius).Shrink(0))
-	b.Background(b.AnimateColor("bg", t.Background.Mix(ink.Alpha(0.1), unit(b.Hovered())), ui.Snappy))
-	b.Border(1, b.AnimateColor("line", t.Border.Mix(ink, unit(b.Hovered())*0.6), ui.Snappy)).TextColor(ink)
-	return b.Children(func() {
-		ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-			glyph(c, mark, 14)
-			ui.Text(c, text).FontSize(t.Rem(0.78)).Bold().Shrink(0)
+// num reads any number value; a nil one is NaN.
+func num[V ui.FloatValue](v V) func() float64 {
+	if kit.IsNil(v) {
+		return math.NaN
+	}
+	switch x := any(v).(type) {
+	case func() float64:
+		return x
+	case ui.Reader[float64]:
+		return x.Get
+	}
+	n := reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float()
+	return func() float64 { return n }
+}
+
+// rows keeps a row per key; item follows its value.
+func rows[T any, K comparable](read func() []T, key func(T) K, row func(k K, item func() T)) {
+	byKey := ui.NewMemoFunc(func() map[K]T {
+		all := map[K]T{}
+		for _, it := range read() {
+			all[key(it)] = it
+		}
+		return all
+	}, nil)
+	ui.For(func() []K {
+		var keys []K
+		for _, it := range read() {
+			keys = append(keys, key(it))
+		}
+		return keys
+	}, func(k K) K { return k }, func(k K) {
+		var last T
+		row(k, func() T {
+			// A row on its way out keeps what it showed.
+			if it, ok := byKey.Get()[k]; ok {
+				last = it
+			}
+			return last
 		})
 	})
+}
+
+// places makes a row for each place below n.
+func places(n func() int, row func(i int)) {
+	ui.For(func() []int {
+		all := make([]int, n())
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	}, func(i int) int { return i }, row)
+}
+
+// nth is vs[i], or zero for a leaving row.
+func nth[T any](vs []T, i int) (v T) {
+	if i >= 0 && i < len(vs) {
+		v = vs[i]
+	}
+	return v
+}
+
+// unique panics when items repeat or are blank.
+func unique(component string, items []string) {
+	seen := map[string]bool{}
+	for _, s := range items {
+		if strings.TrimSpace(s) == "" || seen[s] {
+			panic(fmt.Sprintf("devtools: %s item %q is blank or repeated", component, s))
+		}
+		seen[s] = true
+	}
+}
+
+// column takes one text of each item.
+func column[T any](list []T, of func(T) string) []string {
+	out := make([]string, len(list))
+	for i, it := range list {
+		out[i] = of(it)
+	}
+	return out
 }
 
 // Stage is a deploy environment.
@@ -108,8 +176,8 @@ const (
 	StageProduction
 )
 
-func stageInk(t *ui.Theme, s Stage) ui.Color {
-	return [...]ui.Color{t.Success, t.Accent, t.Warning, t.Danger}[s]
+func stageInk(v Stage) s.Color {
+	return [...]s.Color{s.Palette.Success, s.Palette.Accent, s.Palette.Warning, s.Palette.Danger}[v]
 }
 
 func validStage(component string, s Stage) {
@@ -128,40 +196,6 @@ const (
 	StepFailed
 )
 
-// stepMark is a step's icon; running spins.
-func stepMark(c *ui.Context, s StepState) {
-	t := c.Theme()
-	c.Key(s)
-	switch s {
-	case StepRunning:
-		g := glyph(c, "loader-circle", 16).TextColor(t.Accent)
-		g.Rotate(360 * float32(g.Loop("spin", time.Second, ui.Linear)))
-	case StepDone:
-		kit.Arrive(glyph(c, "circle-check", 16).TextColor(t.Success), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-	case StepFailed:
-		kit.Arrive(glyph(c, "circle-x", 16).TextColor(t.Danger), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-	default:
-		glyph(c, "circle-dashed", 16).TextColor(t.TextMuted)
-	}
-}
-
-// dot joins two meta texts with a drawn dot.
-func dot(c *ui.Context) {
-	t := c.Theme()
-	ui.Box(c).Size(t.Space(0.75), t.Space(0.75)).Shrink(0).Radius(999).Background(t.TextMuted.Alpha(0.6))
-}
-
-// unique panics when items repeat or are blank.
-func unique(component string, items []string) {
-	seen := map[string]bool{}
-	for _, s := range items {
-		if strings.TrimSpace(s) == "" || seen[s] {
-			panic(fmt.Sprintf("devtools: %s item %q is blank or repeated", component, s))
-		}
-		seen[s] = true
-	}
-}
-
 // HealthState is how a service or endpoint is doing.
 type HealthState int
 
@@ -171,8 +205,8 @@ const (
 	HealthDown
 )
 
-func healthInk(t *ui.Theme, h HealthState) ui.Color {
-	return [...]ui.Color{t.Success, t.Warning, t.Danger}[h]
+func healthInk(h HealthState) s.Color {
+	return [...]s.Color{s.Palette.Success, s.Palette.Warning, s.Palette.Danger}[h]
 }
 
 func validHealth(component, label string, h HealthState) {
@@ -192,8 +226,8 @@ const (
 )
 
 // levelInk colors a level.
-func levelInk(t *ui.Theme, l Level) ui.Color {
-	return [...]ui.Color{t.TextMuted, t.Accent, t.Warning, t.Danger}[l]
+func levelInk(l Level) s.Color {
+	return [...]s.Color{s.Palette.TextMuted, s.Palette.Accent, s.Palette.Warning, s.Palette.Danger}[l]
 }
 
 func validLevel(component string, l Level) {
@@ -203,29 +237,40 @@ func validLevel(component string, l Level) {
 }
 
 // statusInk colors an HTTP status.
-func statusInk(t *ui.Theme, code int) ui.Color {
+func statusInk(code int) s.Color {
 	switch {
 	case code >= 500:
-		return t.Danger
+		return s.Palette.Danger
 	case code >= 400:
-		return t.Warning
+		return s.Palette.Warning
 	case code >= 300:
-		return t.Accent
+		return s.Palette.Accent
 	}
-	return t.Success
+	return s.Palette.Success
 }
 
 // methodInk colors an HTTP method.
-func methodInk(t *ui.Theme, method string) ui.Color {
+func methodInk(method string) s.Color {
 	switch method {
 	case "GET":
-		return t.Accent
+		return s.Palette.Accent
 	case "POST":
-		return t.Success
+		return s.Palette.Success
 	case "DELETE":
-		return t.Danger
+		return s.Palette.Danger
 	}
-	return t.Warning
+	return s.Palette.Warning
+}
+
+// loadInk warns from 0.7 and alarms from 0.9.
+func loadInk(v float64) s.Color {
+	switch {
+	case v >= 0.9:
+		return s.Palette.Danger
+	case v >= 0.7:
+		return s.Palette.Warning
+	}
+	return s.Palette.Accent
 }
 
 // took formats a duration as ms or s.
@@ -236,62 +281,45 @@ func took(d time.Duration) string {
 	return strconv.FormatFloat(math.Round(d.Seconds()*100)/100, 'f', -1, 64) + " s"
 }
 
-// spark is a line through values scaled into r.
-func spark(r ui.Rect, values []float64, lo, hi float64) *ui.Path {
-	var p ui.Path
-	span := hi - lo
-	if span <= 0 {
-		span = 1
+// numbers returns what groups an integer for the locale.
+func numbers() func(n int64) string {
+	c := ui.Current()
+	return func(n int64) string {
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
 	}
-	for i, v := range values {
-		x := r.X
-		if len(values) > 1 {
-			x += r.W * float32(i) / float32(len(values)-1)
-		}
-		y := r.Y + r.H - r.H*float32((v-lo)/span)
-		if i == 0 {
-			p.MoveTo(x, y)
-		} else {
-			p.LineTo(x, y)
-		}
-	}
-	return &p
 }
 
-// ring is a circle path starting at the top, clockwise.
-func ring(cx, cy, r float32) *ui.Path {
-	const k = 0.5522847498
-	var p ui.Path
-	p.MoveTo(cx, cy-r)
-	p.CubeTo(cx+r*k, cy-r, cx+r, cy-r*k, cx+r, cy)
-	p.CubeTo(cx+r, cy+r*k, cx+r*k, cy+r, cx, cy+r)
-	p.CubeTo(cx-r*k, cy+r, cx-r, cy+r*k, cx-r, cy)
-	p.CubeTo(cx-r, cy-r*k, cx-r*k, cy-r, cx, cy-r)
-	return p.Close()
-}
-
-// number groups an integer for the current locale.
-func number(c *ui.Context, n any) string {
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
-}
-
-// countdown is whole seconds left; it wakes each second.
-func countdown(c *ui.Context, until time.Time) int64 {
-	now := c.Now()
+// remaining is whole seconds left and when they change.
+func remaining(now, until time.Time) (secs int64, wake time.Duration) {
 	// Unix seconds: Sub saturates past 292 years.
-	secs := until.Unix() - now.Unix()
+	secs = until.Unix() - now.Unix()
 	if until.Nanosecond() > now.Nanosecond() {
 		secs++
 	}
-	if secs <= 0 {
-		return 0
+	wake = time.Duration((until.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
+	if wake == 0 {
+		wake = time.Second
 	}
-	frac := time.Duration((until.Nanosecond() - now.Nanosecond() + 1e9) % 1e9)
-	if frac == 0 {
-		frac = time.Second
+	return max(0, secs), wake + time.Millisecond
+}
+
+// countdown follows the whole seconds left; it wakes each second.
+func countdown(until func() time.Time) *ui.Signal[int64] {
+	c, at, stop := ui.Current(), ui.NewMemo(until), func() {}
+	first, _ := remaining(c.Now(), at.Peek())
+	left := ui.NewSignal(first)
+	ui.OnCleanup(func() { stop() })
+	var count func()
+	count = func() {
+		stop()
+		secs, wake := remaining(c.Now(), at.Peek())
+		left.Set(secs)
+		if secs > 0 {
+			stop = c.After(wake, count)
+		}
 	}
-	c.After(frac + time.Millisecond)
-	return secs
+	ui.Watch(at.Get, func(_, _ time.Time) { count() })
+	return left
 }
 
 // span formats seconds as its two largest units.
@@ -323,4 +351,9 @@ func bounds(component string, values []float64) (lo, hi float64) {
 		panic(fmt.Sprintf("devtools: %s range overflows", component))
 	}
 	return lo, hi
+}
+
+// place finds the item with key k, or -1.
+func place[T any, K comparable](read func() []T, key func(T) K, k K) func() int {
+	return func() int { return slices.IndexFunc(read(), func(it T) bool { return key(it) == k }) }
 }

@@ -4,70 +4,44 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 )
 
 func TestContactCardLocalizedAction(t *testing.T) {
-	action := ""
-	person := Contact{ID: "ana", Name: "Ana", Email: "ana@example.com"}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		ContactCard(c, person, &action, ContactCardOptions{Call: "呼叫"})
-	}), 500, 250)
-	settles(t, tt)
-	click(t, tt, "呼叫")
+	action, person := "", Contact{ID: "ana", Name: "Ana", Email: "ana@example.com"}
+	tt := open(t, func() { ContactCard(person, func(id string) { action = id }, ContactCardOptions{Call: "呼叫"}) }, 500, 250)
+	uitest.Click(t, tt, "呼叫")
 	if action != "call" {
 		t.Errorf("action %q", action)
 	}
 }
 
 func TestUnsubscribeRejectsUnknownReason(t *testing.T) {
-	reason := "stale"
-	confirmed, reported := false, false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, confirm := Unsubscribe(c, []string{"Too many"}, &reason, &confirmed, UnsubscribeOptions{})
-		reported = reported || confirm.Changed()
-	}), 500, 300)
-	settles(t, tt)
-	if err := tt.Click("Unsubscribe"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if confirmed || reported {
+	confirmed, reported := sig(false), false
+	tt := open(t, func() {
+		Unsubscribe([]string{"Too many"}, sig("stale"), confirmed, UnsubscribeOptions{}).OnChange(func() { reported = true })
+	}, 500, 300)
+	uitest.Click(t, tt, "Unsubscribe")
+	if confirmed.Peek() || reported {
 		t.Error("unknown reason confirmed")
 	}
 }
 
 func TestEndedCallsStopUpdating(t *testing.T) {
-	ended, accepted := true, true
-	call := ui.NewTester(padded(func(c *ui.Context) {
-		CallScreen(c, "Ana", c.Now().Add(-time.Minute), &ended, CallScreenOptions{})
-	}), 500, 250)
-	call.Advance(2 * time.Second)
-	if call.FramePending() {
-		t.Error("ended call timer still running")
+	call := open(t, func() { CallScreen("Ana", now().Add(-time.Minute), sig(true), CallScreenOptions{}) }, 500, 250)
+	still(t, call, "ended call")
+	if n := call.Timers(); n != 0 {
+		t.Errorf("ended call keeps %d timers", n)
 	}
-	incoming := ui.NewTester(padded(func(c *ui.Context) {
-		declined := false
-		IncomingCall(c, "Ana", &accepted, &declined, IncomingCallOptions{})
-	}), 500, 300)
-	incoming.Advance(2 * time.Second)
-	if incoming.FramePending() {
-		t.Error("answered call ring still running")
-	}
+	still(t, open(t, func() { IncomingCall("Ana", sig(true), sig(false), IncomingCallOptions{}) }, 500, 300), "answered call")
 }
 
 func TestSendLaterNextMonday(t *testing.T) {
-	var at time.Time
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if at.IsZero() {
-			at = c.Now()
-		}
-		SendLater(c, &at, SendLaterOptions{})
-	}), 500, 300)
-	settles(t, tt)
-	click(t, tt, "Monday morning")
-	if at.Weekday() != time.Monday || !at.After(tt.Now()) || at.Hour() != 9 {
-		t.Errorf("at %v", at)
+	at := sig(now())
+	tt := open(t, func() { SendLater(at, SendLaterOptions{}) }, 500, 300)
+	uitest.Click(t, tt, "Monday morning")
+	if got := at.Peek(); got.Weekday() != time.Monday || !got.After(tt.Now()) || got.Hour() != 9 {
+		t.Errorf("at %v", got)
 	}
 }
 

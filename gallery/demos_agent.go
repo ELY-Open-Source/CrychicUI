@@ -1,5 +1,3 @@
-//go:build demos_agent
-
 package gallery
 
 import (
@@ -10,6 +8,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/agent"
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,347 +46,308 @@ func agentSources() []agent.Source {
 	}
 }
 
-func demoPromptBox(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	draft := textState(root, "draft", "")
-	root.Children(func() {
-		box, _, attach := agent.PromptBox(c, draft, "Claude Opus 5.5", func(s string) {
-			log(fmt.Sprintf("sent %d runes", utf8.RuneCountInString(s)))
-		}, agent.PromptBoxOptions{Placeholder: "Ask about the launch plan"})
-		if box.Changed() {
-			log(fmt.Sprintf("draft %d runes", utf8.RuneCountInString(*draft)))
-		}
-		if attach.Clicked() {
-			log("attach")
-		}
+// agentColumn is a demo's column, width wide with gap between.
+func agentColumn(width, gap float32, content func()) {
+	ui.Column().Style(s.Width(width), s.Gap(gap)).Children(content)
+}
+
+// agentPrompt is a prompt box that logs its events.
+func agentPrompt(draft *ui.Signal[string], model string, log func(string), o agent.PromptBoxOptions) {
+	o.OnAttach = func() { log("attach") }
+	agent.PromptBox(draft, model, func(text string) {
+		log(fmt.Sprintf("sent %d runes", utf8.RuneCountInString(text)))
+	}, o).OnChange(func() { log(fmt.Sprintf("draft %d runes", utf8.RuneCountInString(draft.Peek()))) })
+}
+
+func demoPromptBox(log func(string)) {
+	draft := ui.NewSignal("")
+	agentColumn(480, 0, func() {
+		agentPrompt(draft, "Claude Opus 5.5", log, agent.PromptBoxOptions{Placeholder: "Ask about the launch plan"})
 	})
 }
 
-func demoStreamText(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	restart := intState(root, "restart", 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			ui.Box(c).Size(32, 32).Shrink(0).Center().Radius(999).Background(c.Theme().Accent).TextColor(c.Theme().AccentText).
-				Children(func() { ui.Text(c, "AI").FontSize(c.Theme().Rem(0.7)).Bold() })
-			ui.Column(c).Grow(1).Key(*restart).Children(func() {
-				agent.StreamText(c, "The deck is ready. It covers the launch, the risks and the next three milestones.", false)
+func demoStreamText(log func(string)) {
+	restart := ui.NewSignal(0)
+	agentColumn(420, 12, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			ui.Box().Style(s.Size(32), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(999),
+				s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).
+				Children(func() { ui.Text("AI").Style(s.FontSize(kit.Rem(0.7)), s.FontWeight(s.Bold)) })
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.DynamicOn(restart.Get, func(int) {
+					agent.StreamText("The deck is ready. It covers the launch, the risks and the next three milestones.", false)
+				})
 			})
 		})
-		if button.Outline(c, "Restart").Clicked() {
-			*restart++
+		button.Outline("Restart", func() {
+			restart.Set(restart.Peek() + 1)
 			log("restarted")
-		}
+		})
 	})
 }
 
-func demoThinking(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(12)
-	since := timeState(root, "since", c)
-	root.Children(func() {
-		kit.Muted(c, "Plan a three-day trip to Kyoto in April")
-		agent.Thinking(c, *since, agent.ThinkingOptions{})
+func demoThinking(log func(string)) {
+	agentColumn(360, 12, func() {
+		kit.Muted("Plan a three-day trip to Kyoto in April")
+		agent.Thinking(ui.Current().Now(), agent.ThinkingOptions{})
 	})
 }
 
-func demoReasoning(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(8)
-	open := boolState(root, "open", false)
-	root.Children(func() {
+func demoReasoning(log func(string)) {
+	open := ui.NewSignal(false)
+	agentColumn(420, 8, func() {
 		body := "Ana, Kai and Mei share a free hour at noon on Friday. Kai has a flight at 4 pm, so lunch must end by 1:30. " +
 			"The café on Pier 3 seats six and takes bookings, so I'll suggest it."
-		if agent.Reasoning(c, body, open, agent.ReasoningOptions{Took: 14 * time.Second}).Changed() {
-			log(fmt.Sprintf("open %v", *open))
-		}
-		ui.Text(c, "Let's meet at noon on Friday at the café on Pier 3.").Wrap()
+		agent.Reasoning(body, open, agent.ReasoningOptions{Took: func() time.Duration { return 14 * time.Second }}).
+			OnChange(func() { log(fmt.Sprintf("open %v", open.Peek())) })
+		ui.Text("Let's meet at noon on Friday at the café on Pier 3.")
 	})
 }
 
-func demoToolCall(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460).Gap(8)
-	done := boolState(root, "done", false)
-	open := ui.Local(root, "open", func() []bool { return []bool{false, false, true} })
-	calls := []struct{ name, args string }{
-		{"web_search", `{"query": "Kyoto cherry blossom forecast 2027"}`},
-		{"read_file", `{"path": "notes/trip.md"}`},
-		{"write_file", `{"path": "plans/kyoto.md", "lines": 64}`},
+func demoToolCall(log func(string)) {
+	done := ui.NewSignal(false)
+	calls := []struct {
+		name, args string
+		open       *ui.Signal[bool]
+	}{
+		{"web_search", `{"query": "Kyoto cherry blossom forecast 2027"}`, ui.NewSignal(false)},
+		{"read_file", `{"path": "notes/trip.md"}`, ui.NewSignal(false)},
+		{"write_file", `{"path": "plans/kyoto.md", "lines": 64}`, ui.NewSignal(true)},
 	}
-	root.Children(func() {
+	agentColumn(460, 8, func() {
 		for i, k := range calls {
-			state := agent.StepDone
-			if i == 2 && !*done {
-				state = agent.StepRunning
+			state := func() agent.StepState {
+				if i == 2 && !done.Get() {
+					return agent.StepRunning
+				}
+				return agent.StepDone
 			}
-			c.Key(k.name)
-			if agent.ToolCall(c, k.name, k.args, state, &(*open)[i], agent.ToolCallOptions{}).Changed() {
-				log(fmt.Sprintf("%s open %v", k.name, (*open)[i]))
+			agent.ToolCall(k.name, k.args, state, k.open, agent.ToolCallOptions{}).
+				OnChange(func() { log(fmt.Sprintf("%s open %v", k.name, k.open.Peek())) })
+		}
+		button.Outline(func() string {
+			if done.Get() {
+				return "Run again"
 			}
-		}
-		label := "Finish write"
-		if *done {
-			label = "Run again"
-		}
-		if button.Outline(c, label).Clicked() {
-			*done = !*done
-			log(fmt.Sprintf("done %v", *done))
-		}
+			return "Finish write"
+		}, func() {
+			done.Set(!done.Peek())
+			log(fmt.Sprintf("done %v", done.Peek()))
+		})
 	})
 }
 
-func demoToolResult(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	open := boolState(root, "open", true)
+func demoToolResult(log func(string)) {
+	open := ui.NewSignal(true)
 	body := "plans/kyoto.md        4.2 KB\nplans/osaka.md        2.9 KB\nnotes/trip.md         1.1 KB\nnotes/budget.csv      0.6 KB\nphotos/fushimi.jpg    2.4 MB\nphotos/arashiyama.jpg 3.1 MB"
-	root.Children(func() {
-		box, cp := agent.ToolResult(c, "list_files", body, open, agent.ToolResultOptions{})
-		if box.Changed() {
-			log(fmt.Sprintf("open %v", *open))
-		}
-		if cp.Clicked() {
-			log("copied 6 lines")
-		}
+	agentColumn(460, 0, func() {
+		agent.ToolResult("list_files", body, open, agent.ToolResultOptions{OnCopy: func() { log("copied 6 lines") }}).
+			OnChange(func() { log(fmt.Sprintf("open %v", open.Peek())) })
 	})
 }
 
-func demoPlan(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(12)
-	at := intState(root, "at", 1)
+func demoPlan(log func(string)) {
+	at := ui.NewSignal(1)
 	titles := []struct{ title, detail string }{
 		{"Read the brief", "Launch on 12 May, three markets"},
 		{"Research competitors", "4 sources so far"},
 		{"Draft the deck", "12 slides"},
 		{"Review with Ana", "Friday 10:00"},
 	}
-	root.Children(func() {
-		steps := make([]agent.PlanStep, len(titles))
-		for i, s := range titles {
-			steps[i] = agent.PlanStep{Title: s.title, Detail: s.detail}
-			switch {
-			case i < *at:
-				steps[i].State = agent.StepDone
-			case i == *at:
-				steps[i].State = agent.StepRunning
+	agentColumn(420, 12, func() {
+		agent.Plan("Launch deck", func() []agent.PlanStep {
+			steps := make([]agent.PlanStep, len(titles))
+			for i, t := range titles {
+				steps[i] = agent.PlanStep{ID: t.title, Title: t.title, Detail: t.detail}
+				switch {
+				case i < at.Get():
+					steps[i].State = agent.StepDone
+				case i == at.Get():
+					steps[i].State = agent.StepRunning
+				}
 			}
-		}
-		agent.Plan(c, "Launch deck", steps, agent.PlanOptions{})
-		if button.Outline(c, "Next step").Clicked() {
-			*at = min(*at+1, len(titles))
-			log(fmt.Sprintf("step %d", *at))
-		}
-	})
-}
-
-func demoTaskProgress(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400).Gap(12)
-	step := intState(root, "step", 2)
-	steps := []string{"Gathering notes", "Outlining", "Drafting slides", "Adding charts", "Polishing"}
-	root.Children(func() {
-		agent.TaskProgress(c, "Launch deck", steps, *step, agent.TaskProgressOptions{})
-		if button.Outline(c, "Advance").Clicked() {
-			*step = min(*step+1, len(steps))
-			log(fmt.Sprintf("step %d of %d", *step, len(steps)))
-		}
-	})
-}
-
-func demoCitation(c *ui.Context, log func(string)) {
-	src := agentSources()
-	ui.Column(c).Width(420).Gap(4).Children(func() {
-		ui.Row(c).FillWidth().Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Every element lays out its children in a row, a column or a grid")
-			if agent.Citation(c, 1, src[0]).Changed() {
-				log("opened 1")
-			}
-			ui.Text(c, "and Go now keeps map order")
-			if agent.Citation(c, 2, src[1]).Changed() {
-				log("opened 2")
-			}
+			return steps
+		}, agent.PlanOptions{})
+		button.Outline("Next step", func() {
+			at.Set(min(at.Peek()+1, len(titles)))
+			log(fmt.Sprintf("step %d", at.Peek()))
 		})
 	})
 }
 
-func demoSourceCard(c *ui.Context, log func(string)) {
+func demoTaskProgress(log func(string)) {
+	step := ui.NewSignal(2)
+	steps := []string{"Gathering notes", "Outlining", "Drafting slides", "Adding charts", "Polishing"}
+	agentColumn(400, 12, func() {
+		agent.TaskProgress("Launch deck", steps, step.Get, agent.TaskProgressOptions{})
+		button.Outline("Advance", func() {
+			step.Set(min(step.Peek()+1, len(steps)))
+			log(fmt.Sprintf("step %d of %d", step.Peek(), len(steps)))
+		})
+	})
+}
+
+func demoCitation(log func(string)) {
 	src := agentSources()
-	ui.Column(c).Width(440).Gap(12).Children(func() {
-		for i, s := range src {
-			c.Key(s.URL)
-			card := agent.SourceCard(c, i+1, s)
-			kit.Arrive(card, ui.Pose{Y: 8, Fade: 1}, time.Duration(i)*60*time.Millisecond)
-			if card.Changed() {
-				log(fmt.Sprintf("opened %d", i+1))
-			}
+	cite := func(n int) {
+		agent.Citation(n, src[n-1], agent.CitationOptions{OnOpen: func() { log(fmt.Sprintf("opened %d", n)) }})
+	}
+	agentColumn(420, 4, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(4), s.Align(s.Center)).Children(func() {
+			ui.Text("Every element lays out its children in a row, a column or a grid")
+			cite(1)
+			ui.Text("and Go now keeps map order")
+			cite(2)
+		})
+	})
+}
+
+func demoSourceCard(log func(string)) {
+	agentColumn(440, 12, func() {
+		for i, src := range agentSources() {
+			card := agent.SourceCard(i+1, src, agent.SourceCardOptions{OnOpen: func() { log(fmt.Sprintf("opened %d", i+1)) }})
+			kit.Arrive(card, kit.From{Y: 8, Fade: 1}, time.Duration(i)*60*time.Millisecond)
 		}
 	})
 }
 
-func demoModelPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	selected := intState(root, "selected", 0)
+func demoModelPicker(log func(string)) {
+	selected := ui.NewSignal("Opus 5.5")
 	models := []agent.Model{
-		{Name: "Opus 5.5", Description: "Deep reasoning for long tasks", Speed: "Steady", Cost: "$$$"},
-		{Name: "Sonnet 5.5", Description: "Balanced for everyday work", Speed: "Fast", Cost: "$$"},
-		{Name: "Haiku 5.5", Description: "Quick answers and drafts", Speed: "Fastest", Cost: "$"},
-		{Name: "Local 8B", Description: "Runs on this machine, offline", Speed: "Slow", Cost: "Free"},
+		{ID: "Opus 5.5", Name: "Opus 5.5", Description: "Deep reasoning for long tasks", Speed: "Steady", Cost: "$$$"},
+		{ID: "Sonnet 5.5", Name: "Sonnet 5.5", Description: "Balanced for everyday work", Speed: "Fast", Cost: "$$"},
+		{ID: "Haiku 5.5", Name: "Haiku 5.5", Description: "Quick answers and drafts", Speed: "Fastest", Cost: "$"},
+		{ID: "Local 8B", Name: "Local 8B", Description: "Runs on this machine, offline", Speed: "Slow", Cost: "Free"},
 	}
-	root.Children(func() {
-		if agent.ModelPicker(c, "Models", models, selected).Changed() {
-			log("selected " + models[*selected].Name)
-		}
+	agentColumn(420, 0, func() {
+		agent.ModelPicker("Models", models, selected).OnChange(func() { log("selected " + selected.Peek()) })
 	})
 }
 
-func demoTokenCount(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320).Gap(12)
-	used := intState(root, "used", 2848)
-	root.Children(func() {
-		agent.TokenCount(c, *used, 4096, agent.TokenCountOptions{})
-		if button.Outline(c, "Add 512").Clicked() {
-			*used += 512
-			log(fmt.Sprintf("%d tokens", *used))
-		}
+func demoTokenCount(log func(string)) {
+	used := ui.NewSignal(2848)
+	agentColumn(320, 12, func() {
+		agent.TokenCount(used.Get, 4096, agent.TokenCountOptions{})
+		button.Outline("Add 512", func() {
+			used.Set(used.Peek() + 512)
+			log(fmt.Sprintf("%d tokens", used.Peek()))
+		})
 	})
 }
 
-func demoContextMeter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360).Gap(12)
-	used := intState(root, "used", 96_000)
-	root.Children(func() {
-		agent.ContextMeter(c, *used, 200_000, agent.ContextMeterOptions{})
-		if button.Outline(c, "Add 20k tokens").Clicked() {
-			*used = min(*used+20_000, 200_000)
-			log(fmt.Sprintf("%d tokens", *used))
-		}
+func demoContextMeter(log func(string)) {
+	used := ui.NewSignal(96_000)
+	agentColumn(360, 12, func() {
+		agent.ContextMeter(used.Get, 200_000, agent.ContextMeterOptions{})
+		button.Outline("Add 20k tokens", func() {
+			used.Set(min(used.Peek()+20_000, 200_000))
+			log(fmt.Sprintf("%d tokens", used.Peek()))
+		})
 	})
 }
 
-func demoCostMeter(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(320).Gap(12)
-	amount := numberState(root, "amount", 31.6)
-	root.Children(func() {
-		agent.CostMeter(c, *amount, 50, "USD", agent.CostMeterOptions{})
-		if button.Outline(c, "Run a batch").Clicked() {
-			*amount += 4.8
-			log(fmt.Sprintf("USD %.2f", *amount))
-		}
+func demoCostMeter(log func(string)) {
+	amount := ui.NewSignal(31.6)
+	agentColumn(320, 12, func() {
+		agent.CostMeter(amount, 50, "USD", agent.CostMeterOptions{})
+		button.Outline("Run a batch", func() {
+			amount.Set(amount.Peek() + 4.8)
+			log(fmt.Sprintf("USD %.2f", amount.Peek()))
+		})
 	})
 }
 
-func demoSuggestions(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480).Gap(12)
-	draft := textState(root, "draft", "")
+func demoSuggestions(log func(string)) {
+	draft := ui.NewSignal("")
 	prompts := []agent.Suggestion{
-		{Text: "Summarize this thread", Icon: "list"},
-		{Text: "Draft a polite reply", Icon: "pen-line"},
-		{Text: "List next steps", Icon: "list-checks"},
-		{Text: "Explain the error", Icon: "bug"},
+		{ID: "summarize", Text: "Summarize this thread", Icon: "list"},
+		{ID: "reply", Text: "Draft a polite reply", Icon: "pen-line"},
+		{ID: "next", Text: "List next steps", Icon: "list-checks"},
+		{ID: "explain", Text: "Explain the error", Icon: "bug"},
 	}
-	root.Children(func() {
-		if agent.Suggestions(c, "Starters", prompts, draft).Changed() {
-			log("fill: " + *draft)
-		}
-		box, _, attach := agent.PromptBox(c, draft, "Sonnet 5.5", func(s string) {
-			log(fmt.Sprintf("sent %d runes", utf8.RuneCountInString(s)))
-		}, agent.PromptBoxOptions{})
-		if box.Changed() {
-			log(fmt.Sprintf("draft %d runes", utf8.RuneCountInString(*draft)))
-		}
-		if attach.Clicked() {
-			log("attach")
-		}
+	agentColumn(480, 12, func() {
+		agent.Suggestions("Starters", prompts, draft).OnChange(func() { log("fill: " + draft.Peek()) })
+		agentPrompt(draft, "Sonnet 5.5", log, agent.PromptBoxOptions{})
 	})
 }
 
-func demoPromptLibrary(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	query := textState(root, "query", "")
-	chosen := intState(root, "chosen", -1)
+func demoPromptLibrary(log func(string)) {
+	query, picked := ui.NewSignal(""), ui.NewSignal("")
 	prompts := []agent.SavedPrompt{
-		{Title: "Release note", Body: "Turn these commits into a release note for customers.", Tag: "Writing"},
-		{Title: "Code review", Body: "Review this pull request for bugs and missing tests.", Tag: "Engineering"},
-		{Title: "Sprint plan", Body: "Plan a two-week sprint from this backlog.", Tag: "Planning"},
-		{Title: "Interview recap", Body: "Summarize the interview and list risks.", Tag: "Hiring"},
-		{Title: "Bug triage", Body: "Sort these issues by severity and owner.", Tag: "Engineering"},
+		{ID: "Release note", Title: "Release note", Body: "Turn these commits into a release note for customers.", Tag: "Writing"},
+		{ID: "Code review", Title: "Code review", Body: "Review this pull request for bugs and missing tests.", Tag: "Engineering"},
+		{ID: "Sprint plan", Title: "Sprint plan", Body: "Plan a two-week sprint from this backlog.", Tag: "Planning"},
+		{ID: "Interview recap", Title: "Interview recap", Body: "Summarize the interview and list risks.", Tag: "Hiring"},
+		{ID: "Bug triage", Title: "Bug triage", Body: "Sort these issues by severity and owner.", Tag: "Engineering"},
 	}
-	root.Children(func() {
-		box, field := agent.PromptLibrary(c, "Library", prompts, query, chosen, agent.PromptLibraryOptions{})
-		if field.Changed() {
-			log(fmt.Sprintf("query %d runes", utf8.RuneCountInString(*query)))
-		}
-		if box.Changed() {
-			log("selected " + prompts[*chosen].Title)
-		}
+	agentColumn(440, 0, func() {
+		box, field := agent.PromptLibrary("Library", prompts, query, picked, agent.PromptLibraryOptions{})
+		field.OnChange(func() { log(fmt.Sprintf("query %d runes", utf8.RuneCountInString(query.Peek()))) })
+		box.OnChange(func() { log("selected " + picked.Peek()) })
 	})
 }
 
-func demoBranches(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(8)
-	current := intState(root, "current", 2)
+func demoBranches(log func(string)) {
+	current := ui.NewSignal(2)
 	answers := []string{
 		"Book the café on Pier 3 for noon on Friday.",
 		"Order in at the office at noon; Kai can leave early.",
 		"Move lunch to Thursday when everyone is free for two hours.",
 	}
-	root.Children(func() {
-		kit.Slide(c, *current, func() { ui.Text(c, answers[*current-1]).Wrap() })
-		_, back, forth := agent.Branches(c, current, len(answers), agent.BranchesOptions{})
-		if back.Clicked() || forth.Clicked() {
-			log(fmt.Sprintf("at %d of %d", *current, len(answers)))
-		}
+	agentColumn(420, 8, func() {
+		kit.Slide(current.Get, func(at int) { ui.Text(answers[at-1]) })
+		agent.Branches(current, func() int { return len(answers) }, agent.BranchesOptions{}).
+			OnChange(func() { log(fmt.Sprintf("at %d of %d", current.Peek(), len(answers))) })
 	})
 }
 
-func demoAnswerActions(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).Gap(8)
-	vote := intState(root, "vote", 0)
+func demoAnswerActions(log func(string)) {
+	vote := ui.NewSignal(0)
 	answer := "The deck is ready for review. I kept the risks slide and moved pricing to the appendix."
-	root.Children(func() {
-		ui.Text(c, answer).Wrap()
-		box, cp, retry := agent.AnswerActions(c, answer, vote, agent.AnswerActionsOptions{})
-		if box.Changed() {
-			log(fmt.Sprintf("vote %d", *vote))
-		}
-		if cp.Clicked() {
-			log(fmt.Sprintf("copied %d runes", utf8.RuneCountInString(answer)))
-		}
-		if retry.Clicked() {
-			log("retry")
-		}
+	agentColumn(420, 8, func() {
+		ui.Text(answer)
+		agent.AnswerActions(answer, vote, agent.AnswerActionsOptions{
+			OnCopy:  func() { log(fmt.Sprintf("copied %d runes", utf8.RuneCountInString(answer))) },
+			OnRetry: func() { log("retry") },
+		}).OnChange(func() { log(fmt.Sprintf("vote %d", vote.Peek())) })
 	})
 }
 
-func demoArtifact(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(400).Gap(12).Children(func() {
-		items := []struct {
+func demoArtifact(log func(string)) {
+	agentColumn(400, 12, func() {
+		for i, a := range []struct {
 			name string
 			kind agent.ArtifactKind
 			meta string
 		}{{"launch-deck.html", agent.Web, "Web page · 18 KB"}, {"budget.csv", agent.Sheet, "Sheet · 42 rows"},
-			{"kyoto-itinerary.md", agent.Document, "Document · 3 pages"}}
-		for i, a := range items {
-			c.Key(a.name)
-			card, open := agent.Artifact(c, a.name, a.kind, a.meta, agent.ArtifactOptions{})
-			kit.Arrive(card, ui.Pose{Y: 8, Fade: 1}, time.Duration(i)*60*time.Millisecond)
-			if open.Clicked() {
-				log("opened " + a.name)
-			}
+			{"kyoto-itinerary.md", agent.Document, "Document · 3 pages"}} {
+			card := agent.Artifact(a.name, a.kind, a.meta, func() { log("opened " + a.name) }, agent.ArtifactOptions{})
+			kit.Arrive(card, kit.From{Y: 8, Fade: 1}, time.Duration(i)*60*time.Millisecond)
 		}
 	})
 }
 
-func demoApproval(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440).Gap(12)
-	decision := ui.Local(root, "decision", func() agent.Decision { return agent.Undecided })
-	root.Children(func() {
-		_, allow, deny := agent.Approval(c, "shell", "git push --force origin main", "Rewrites 3 commits on the shared branch.", decision, agent.ApprovalOptions{})
-		if allow.Clicked() {
-			log("allowed")
+// agentDecided logs a decision and offers to ask again.
+func agentDecided(root ui.Element, decision *ui.Signal[agent.Decision], yes, no, again, reset string, log func(string)) {
+	root.OnChange(func() {
+		if decision.Peek() == agent.Allowed {
+			log(yes)
+		} else {
+			log(no)
 		}
-		if deny.Clicked() {
-			log("denied")
-		}
-		if *decision != agent.Undecided && button.Outline(c, "Ask again").Clicked() {
-			*decision = agent.Undecided
-			log("asked again")
-		}
+	})
+	ui.Show(func() bool { return decision.Get() != agent.Undecided }, func() {
+		button.Outline(again, func() {
+			decision.Set(agent.Undecided)
+			log(reset)
+		})
+	})
+}
+
+func demoApproval(log func(string)) {
+	decision := ui.NewSignal(agent.Undecided)
+	agentColumn(440, 12, func() {
+		ask := agent.Approval("shell", "git push --force origin main", "Rewrites 3 commits on the shared branch.", decision, agent.ApprovalOptions{})
+		agentDecided(ask, decision, "allowed", "denied", "Ask again", "asked again", log)
 	})
 }

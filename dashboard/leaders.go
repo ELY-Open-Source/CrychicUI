@@ -6,69 +6,82 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Leader is one performer; Detail is a team or role.
 type Leader struct {
-	Name, Detail string
-	Score        int
+	ID, Name, Detail string
+	Score            int
 }
 
 // LeadersOptions word the card.
 type LeadersOptions struct{ Title string }
 
+var leaderBase = s.Of(across, s.Gap(12), s.Padding(6, 8))
+
 // Leaders ranks performers by score; the top three wear medals.
-func Leaders(c *ui.Context, people []Leader, o LeadersOptions) ui.Element {
-	if len(people) == 0 {
-		panic("dashboard: Leaders needs people")
-	}
-	names := make([]string, len(people))
-	for i, person := range people {
-		if person.Score < 0 || i > 0 && person.Score > people[i-1].Score {
-			panic(fmt.Sprintf("dashboard: Leaders %q needs a score of zero or more, sorted high to low", person.Name))
-		}
-		names[i] = person.Name
-	}
-	unique("Leaders", names)
+func Leaders[V ui.ListValue[Leader]](people V, o LeadersOptions) ui.Element {
 	def(&o.Title, "Leaderboard")
-	peak := max(1, people[0].Score)
-	t := c.Theme()
-	medals := [...]ui.Color{t.Warning, t.TextMuted, t.Warning.Mix(t.Danger, 0.45)}
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "trophy", o.Title, nil)
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(2))
-		list.Children(func() {
-			for i, person := range people {
-				c.Key(person.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					rank := ui.Box(c).Size(t.Space(6), t.Space(6)).Shrink(0).Center().Radius(999)
-					ink := t.TextMuted
-					if i < len(medals) {
-						ink = medals[i]
-						rank.Background(ink.Alpha(0.18))
-					}
-					rank.Children(func() {
-						kit.Numeric(c, strconv.Itoa(i+1)).FontSize(t.Rem(0.75)).Bold().TextColor(ink).Shrink(0)
-					})
-					display.Avatar(c, person.Name, nil)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, person.Name).Bold().FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-							kit.Numeric(c, number(c, person.Score)).Bold().FontSize(t.Rem(0.85)).Shrink(0).
-								ContentTransition(ui.ContentTransition{Numeric: true})
+	list := listed(items[Leader](people), func(p Leader) string { return p.ID }, fmt.Sprintf("dashboard: Leaders %q", o.Title), func(all []Leader) {
+		if len(all) == 0 {
+			panic("dashboard: Leaders needs people")
+		}
+		for i, p := range all {
+			if p.Score < 0 || i > 0 && p.Score > all[i-1].Score {
+				panic(fmt.Sprintf("dashboard: Leaders %q needs a score of zero or more, sorted high to low", p.Name))
+			}
+		}
+		unique("Leaders", column(all, func(p Leader) string { return p.Name }))
+	})
+	number := numbers()
+	return card().Children(func() {
+		kit.CardHead("trophy", o.Title, nil)
+		stack(s.Gap(2), s.Padding(8)).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, person func() Leader, place func() int) {
+				name := func() string { return person().Name }
+				row := ui.Box().BaseStyle(leaderBase).Style(filled, s.Radius(kit.Radius(1)), lit)
+				arrive(row).Children(func() {
+					medal(place)
+					display.Avatar(name, nil)
+					ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+						line().Children(func() {
+							ui.Text(name).Style(rem(0.85), bold, restLine)
+							kit.Numeric(func() string { return number(person().Score) }).Style(rem(0.85), bold, kept)
 						})
-						if person.Detail != "" {
-							kit.Muted(c, person.Detail).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-						}
-						progress(c, float64(person.Score)/float64(peak), t.Accent)
+						kit.Muted(func() string { return person().Detail }).Style(rem(0.75), fullLine).
+							Hidden(func() bool { return person().Detail == "" })
+						progress(name, func() float64 {
+							return min(1, float64(person().Score)/float64(max(1, list.all.Get()[0].Score)))
+						}, ui.NewAnimatedColor(s.Palette.Accent, ui.Snappy))
 					})
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// medal is a rank; the top three get discs.
+func medal(place func() int) {
+	c := ui.Current()
+	ink := func() s.Color {
+		switch place() {
+		case 0:
+			return s.Palette.Warning
+		case 2:
+			return mixed(c.Theme(), s.Palette.Warning, s.Palette.Danger, 0.45)
+		}
+		return s.Palette.TextMuted
+	}
+	back := func() s.Color {
+		if place() > 2 {
+			return s.Transparent
+		}
+		return ink().Alpha(0.18)
+	}
+	ui.Box().BaseStyle(middle, s.Size(24)).Style(kept, pill, s.Background(back)).Children(func() {
+		kit.Numeric(func() string { return strconv.Itoa(place() + 1) }).Style(rem(0.75), bold, kept, s.TextColor(ink))
+	})
 }

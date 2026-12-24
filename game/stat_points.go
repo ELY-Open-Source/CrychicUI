@@ -3,9 +3,11 @@ package game
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,85 +15,87 @@ import (
 type StatPointsOptions struct{ Title, Points, Raise, Lower string }
 
 // StatPoints spends points, never below start values; cue Tick.
-func StatPoints(c *ui.Context, stats *[]Stat, points *int, o StatPointsOptions) ui.Element {
+func StatPoints(stats *ui.Signal[[]Stat], points *ui.Signal[int], o StatPointsOptions) ui.Element {
 	def(&o.Title, "Attributes")
-	if stats == nil || points == nil || len(*stats) == 0 || *points < 0 {
-		panic(fmt.Sprintf("game: StatPoints %q needs stats and points of at least 0", o.Title))
+	bad := fmt.Sprintf("game: StatPoints %q needs stats and points of at least 0", o.Title)
+	if stats == nil || points == nil {
+		panic(bad)
 	}
-	names := make([]string, len(*stats))
-	top := 1
-	for i, s := range *stats {
-		if s.Value < 0 {
-			panic(fmt.Sprintf("game: StatPoints %q value %d is negative", s.Name, s.Value))
+	id := func(k Stat) string { return k.ID }
+	now := checked(stats.Get, id, fmt.Sprintf("game: StatPoints %q", o.Title), func(all []Stat) {
+		if len(all) == 0 || points.Get() < 0 {
+			panic(bad)
 		}
-		names[i] = s.Name
-		top = max(top, s.Value)
-	}
-	unique("StatPoints", names)
+		for _, k := range all {
+			if k.Value < 0 {
+				panic(fmt.Sprintf("game: StatPoints %q value %d is negative", k.Name, k.Value))
+			}
+		}
+		unique("StatPoints", names(all, func(k Stat) string { return k.Name }))
+	})
 	def(&o.Points, "%d points")
 	def(&o.Raise, "Raise %s")
 	def(&o.Lower, "Lower %s")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	base := ui.Local(root, "base", func() map[string]int {
-		m := map[string]int{}
-		for _, s := range *stats {
-			m[s.Name] = s.Value
+	top := func() int {
+		n := 1
+		for _, k := range now.Get() {
+			n = max(n, k.Value)
 		}
-		return m
-	})
-	root.Children(func() {
-		kit.CardHead(c, "swords", o.Title, func() {
-			tone := t.TextMuted
-			if *points > 0 {
-				tone = t.Warning
-			}
-			kit.Chip(c, fmt.Sprintf(o.Points, *points), tone)
+		return n
+	}
+	root := card().Role(ui.RoleGroup).Label(o.Title)
+	spend := func(id string, delta int) {
+		all := slices.Clone(stats.Peek())
+		i := slices.IndexFunc(all, func(k Stat) bool { return k.ID == id })
+		all[i].Value += delta
+		stats.Set(all)
+		points.Set(points.Peek() - delta)
+		root.SetChanged()
+		sound.Play(sound.Tick)
+		kit.Log("StatPoints", "spent", "stat", i, "delta", delta, "left", points.Peek())
+	}
+	// base keeps each stat's first value, also once it left.
+	base := map[string]int{}
+	return root.Children(func() {
+		kit.CardHead("swords", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Points, points.Get()) },
+				either(func() bool { return points.Get() > 0 }, s.Palette.Warning, s.Palette.TextMuted))
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, s := range *stats {
-				floor, seen := (*base)[s.Name]
-				if !seen {
-					(*base)[s.Name] = s.Value
-					floor = s.Value
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(8, 12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(id string, _ func() int, stat func() Stat) {
+				floor, ok := base[id]
+				if !ok {
+					floor = ui.Untrack(stat).Value
+					base[id] = floor
 				}
-				c.Key(s.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1), 0)
-				kit.Stagger(c, list, row, i).Children(func() {
-					ui.Text(c, s.Name).FontSize(t.Rem(0.82)).Bold().Width(t.Space(22)).Shrink(0).SingleLine()
-					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						meter(c, float32(s.Value)/float32(top), t.Accent.Mix(t.Warning, unit(s.Value > floor))).Height(t.Space(1.5))
+				name := func() string { return stat().Name }
+				raised := func() bool { return stat().Value > floor }
+				refund := func() bool { return raised() && points.Get() < math.MaxInt }
+				can := func() bool { return points.Get() > 0 && stat().Value < math.MaxInt }
+				arrive(ui.Box().BaseStyle(across, s.Gap(10), s.Padding(4, 0)).Style(filled)).Children(func() {
+					ui.Text(name).BaseStyle(s.Width(88)).Style(rem(0.82), bold, kept, s.SingleLine(true))
+					ui.Box().Style(flexible).Children(func() {
+						meter(name, func() float64 { return float64(stat().Value) / float64(top()) },
+							ui.AnimateColorTo(either(raised, s.Palette.Warning, s.Palette.Accent), ui.Snappy), 1.5)
 					})
-					step := func(label, mark string, on bool) ui.Element {
-						b := kit.Press(ui.ButtonBase(c).Label(label).Size(t.Space(7), t.Space(7)).Center().Radius(999).Shrink(0).
-							Border(1, t.Border).Disabled(!on))
-						b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-						return b.Children(func() { glyph(c, mark, 14) })
-					}
-					refund := s.Value > floor && *points < math.MaxInt
-					down := step(fmt.Sprintf(o.Lower, s.Name), "minus", refund)
-					n := kit.Numeric(c, fmt.Sprint(s.Value)).FontSize(t.Rem(0.95)).Bold().Width(t.Space(8)).Shrink(0).TextAlign(ui.Center).
-						ContentTransition(ui.ContentTransition{Numeric: true})
-					n.TextColor(n.AnimateColor("ink", t.Text.Mix(t.Warning, unit(s.Value > floor)), ui.Snappy))
-					up := step(fmt.Sprintf(o.Raise, s.Name), "plus", *points > 0 && s.Value < math.MaxInt)
-					delta := 0
-					if down.Clicked() && refund {
-						delta = -1
-					}
-					if up.Clicked() && *points > 0 && s.Value < math.MaxInt {
-						delta = 1
-					}
-					if delta != 0 {
-						(*stats)[i].Value += delta
-						*points -= delta
-						root.SetChanged()
-						sound.Play(sound.Tick)
-						kit.Log("StatPoints", "spent", "stat", i, "delta", delta, "left", *points)
-					}
+					statStep("minus", func() string { return fmt.Sprintf(o.Lower, name()) }, refund, func() { spend(id, -1) })
+					kit.Numeric(func() string { return fmt.Sprint(stat().Value) }).BaseStyle(s.Width(32)).
+						Style(rem(0.95), bold, kept, eased, s.TextAlign(s.Center), s.TextColor(either(raised, s.Palette.Warning, s.Palette.Text)))
+					statStep("plus", func() string { return fmt.Sprintf(o.Raise, name()) }, can, func() { spend(id, 1) })
 				})
-			}
+			})
 		})
 	})
-	return root
+}
+
+// statStep is a round button that runs fn while on.
+func statStep(mark string, label func() string, on func() bool, fn func()) {
+	b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Size(28)).Style(quietLook)).
+		Label(label).Disabled(func() bool { return !on() })
+	b.OnClick(func() {
+		if ui.Untrack(on) {
+			fn()
+		}
+	}).Children(func() { glyph(mark, 14) })
 }

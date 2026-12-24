@@ -5,81 +5,99 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Player is one ranked player; Prev 0 means new.
 type Player struct {
-	Name  string
-	Score int64
-	Prev  int
+	ID, Name string
+	Score    int64
+	Prev     int
 }
 
 // LeaderboardOptions word the board.
 type LeaderboardOptions struct{ Title, New string }
 
 // Leaderboard ranks players by score with movement arrows.
-func Leaderboard(c *ui.Context, players []Player, o LeaderboardOptions) ui.Element {
+func Leaderboard[L ui.ListValue[Player]](players L, o LeaderboardOptions) ui.Element {
 	def(&o.Title, "Leaderboard")
-	if len(players) == 0 {
-		panic(fmt.Sprintf("game: Leaderboard %q needs players", o.Title))
+	bad := fmt.Sprintf("game: Leaderboard %q needs players", o.Title)
+	read, id := kit.List[Player](players), func(p Player) string { return p.ID }
+	if read == nil {
+		panic(bad)
 	}
-	names := make([]string, len(players))
-	for i, p := range players {
-		if p.Prev < 0 || i > 0 && p.Score > players[i-1].Score {
-			panic(fmt.Sprintf("game: Leaderboard %q needs scores high to low and a last rank of at least 0", p.Name))
+	now := checked(read, id, fmt.Sprintf("game: Leaderboard %q", o.Title), func(all []Player) {
+		if len(all) == 0 {
+			panic(bad)
 		}
-		names[i] = p.Name
-	}
-	unique("Leaderboard", names)
-	def(&o.New, "New")
-	t := c.Theme()
-	medals := []ui.Color{t.Warning, t.TextMuted, t.Warning.Mix(t.Danger, 0.45)}
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "trophy", o.Title, func() { kit.Chip(c, fmt.Sprint(len(players)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, p := range players {
-				rank := i + 1
-				c.Key(p.Name)
-				row := ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius).
-					Transition(ui.ElementTransition{Animation: &ui.Snappy, Position: true})
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					badge := ui.Box(c).Size(t.Space(7), t.Space(7)).Shrink(0).Center().Radius(999)
-					if i < 3 {
-						badge.Background(medals[i].Alpha(0.18)).TextColor(medals[i])
-					}
-					badge.Children(func() { kit.Numeric(c, fmt.Sprint(rank)).FontSize(t.Rem(0.8)).Bold().Shrink(0) })
-					display.Avatar(c, p.Name, nil).Size(t.Space(8), t.Space(8))
-					ui.Text(c, p.Name).FontSize(t.Rem(0.85)).Bold().Grow(1).MinWidth(0).SingleLine()
-					move(c, p.Prev, rank, o.New)
-					kit.Numeric(c, number(c, p.Score)).FontSize(t.Rem(0.85)).Bold().Shrink(0).MaxWidth(t.Space(28)).SingleLine().
-						ContentTransition(ui.ContentTransition{Numeric: true})
-				})
+		for i, p := range all {
+			if p.Prev < 0 || i > 0 && p.Score > all[i-1].Score {
+				panic(fmt.Sprintf("game: Leaderboard %q needs scores high to low and a last rank of at least 0", p.Name))
 			}
+		}
+		unique("Leaderboard", names(all, func(p Player) string { return p.Name }))
+	})
+	def(&o.New, "New")
+	number := grouped()
+	bronze := blend(s.Palette.Warning, s.Palette.Danger, 0.45)
+	root := card().Role(ui.RoleList).Label(o.Title)
+	return root.Children(func() {
+		kit.CardHead("trophy", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(len(now.Get())) }, s.Palette.Accent)
+		})
+		ui.Column().BaseStyle(s.Gap(2), s.Padding(6)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, id, func(_ string, at func() int, player func() Player) {
+				name := func() string { return player().Name }
+				row := ui.Box().BaseStyle(across, s.Gap(12), s.Padding(8)).Style(rowLook, s.Radius(kit.Radius(1)),
+					ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Position: true}))
+				arrive(row).Children(func() {
+					badge := ui.Box().BaseStyle(centered, s.Size(28)).Style(kept, pill, s.Dynamic(func() s.Attr {
+						if at() > 2 {
+							return s.Of()
+						}
+						ink := [...]s.Color{s.Palette.Warning, s.Palette.TextMuted, bronze()}[at()]
+						return s.Of(s.Background(ink.Alpha(0.18)), s.TextColor(ink))
+					}))
+					badge.Children(func() { kit.Numeric(func() string { return fmt.Sprint(at() + 1) }).Style(rem(0.8), bold, kept) })
+					display.Avatar(name, nil).Style(s.Size(kit.Space(8)))
+					ui.Text(name).Style(rem(0.85), bold, restLine)
+					move(func() int { return player().Prev }, func() int { return at() + 1 }, o.New)
+					kit.Numeric(func() string { return number(player().Score) }).BaseStyle(s.MaxWidth(112)).
+						Style(rem(0.85), bold, kept, s.SingleLine(true))
+				})
+			})
 		})
 	})
-	return root
 }
 
 // move shows how far a player climbed or fell.
-func move(c *ui.Context, prev, rank int, fresh string) {
-	t := c.Theme()
-	ui.Row(c).Width(t.Space(12)).Shrink(0).Gap(t.Space(0.5)).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-		c.Key(prev - rank)
-		switch {
-		case prev == 0:
-			kit.Arrive(kit.Chip(c, fresh, t.Accent), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-		case prev > rank:
-			kit.Arrive(glyph(c, "arrow-up", 14).TextColor(t.Success).Shrink(0), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-			ui.Text(c, fmt.Sprint(prev-rank)).FontSize(t.Rem(0.72)).Bold().TextColor(t.Success).MinWidth(0).SingleLine()
-		case prev < rank:
-			kit.Arrive(glyph(c, "arrow-down", 14).TextColor(t.Danger).Shrink(0), ui.Pose{Y: -t.Space(2), Fade: 1}, 0)
-			ui.Text(c, fmt.Sprint(rank-prev)).FontSize(t.Rem(0.72)).Bold().TextColor(t.Danger).MinWidth(0).SingleLine()
-		default:
-			ui.Box(c).Size(t.Space(2.5), t.Space(0.5)).Radius(999).Background(t.TextMuted)
-		}
+func move(prev, rank func() int, fresh string) {
+	type step struct {
+		fresh bool
+		up    int
+	}
+	ui.Box().BaseStyle(across, s.Justify(s.End), s.Gap(2), s.Width(48)).Style(kept).Children(func() {
+		ui.DynamicOn(func() step {
+			if prev() == 0 {
+				return step{fresh: true}
+			}
+			return step{up: prev() - rank()}
+		}, func(v step) {
+			mark, from, n, ink := "arrow-up", float32(8), v.up, s.Palette.Success
+			switch {
+			case v.fresh:
+				kit.Arrive(kit.Chip(fresh, s.Palette.Accent), popping, 0)
+				return
+			case v.up == 0:
+				ui.Box().BaseStyle(s.Size(10, 2)).Style(pill, s.Background(s.Palette.TextMuted))
+				return
+			case v.up < 0:
+				mark, from, n, ink = "arrow-down", -8, -v.up, s.Palette.Danger
+			}
+			kit.Arrive(glyph(mark, 14).Style(inked(ink)), kit.From{Y: from, Fade: 1}, 0)
+			ui.Text(fmt.Sprint(n)).Style(rem(0.72), bold, inked(ink), s.MinWidth(0), s.SingleLine(true))
+		})
 	})
 }

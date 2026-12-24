@@ -4,90 +4,60 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // WeekViewOptions are the week labels; Now overrides the clock.
 type WeekViewOptions struct {
 	DayFormat string
-	Now       time.Time
+	Now       func() time.Time
 }
 
+var weekHead = s.Of(across, s.Padding(8, 0))
+
 // WeekView shows days with hours and event blocks; cue Select.
-func WeekView(c *ui.Context, days []time.Time, events []Event, selected *string, o WeekViewOptions) ui.Element {
-	if len(days) != 7 || selected == nil {
+func WeekView[D ui.ListValue[time.Time], V ui.ListValue[Event]](days D, events V, selected *ui.Signal[string], o WeekViewOptions) ui.Element {
+	readDays := kit.List[time.Time](days)
+	if readDays == nil || selected == nil {
 		panic("schedule: WeekView needs seven days and selection")
 	}
+	week := ui.NewMemoFunc(func() []time.Time {
+		list := readDays()
+		if len(list) != 7 {
+			panic("schedule: WeekView needs seven days and selection")
+		}
+		return list
+	}, nil)
 	def(&o.DayFormat, "Mon 02")
-	validEvents("WeekView", events)
-	now := o.Now
-	if now.IsZero() {
-		now = c.Now()
-	}
-	t := c.Theme()
-	hourH := t.Space(10)
-	root := card(c)
-	scroll := ui.Local(root, "scroll", func() *ui.ScrollState { return &ui.ScrollState{Y: firstHour(days, events) * hourH} })
-	root.Children(func() {
-		ui.Row(c).FillWidth().Padding(t.Space(2), 0).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Box(c).Width(t.Space(11)).Shrink(0)
-			for _, day := range days {
-				today := sameDate(now, day)
-				label := day.Format(o.DayFormat)
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(0, t.Space(0.5)).Children(func() {
-					ui.Text(c, label).FontSize(t.Rem(0.75)).Bold().SingleLine().MinWidth(0).
-						TextColor(t.TextMuted.Mix(t.Accent, unit(today)))
+	read := followEvents("WeekView", events)
+	now := clock(o.Now, nextMinute)
+	scroll := opened(func() float32 { return firstHour(week.Get(), read()) })
+	root := card()
+	return root.Children(func() {
+		ui.Box().BaseStyle(weekHead).Style(filled, s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Box().BaseStyle(s.Width(44)).Style(kept)
+			for i := range 7 {
+				today := func() bool { return sameDate(now(), week.Get()[i]) }
+				ui.Column().BaseStyle(s.Padding(0, 2)).Style(share).Children(func() {
+					ui.Text(func() string { return week.Get()[i].Format(o.DayFormat) }).
+						Style(rem(0.75), bold, oneLine, s.TextColor(pick(today, s.Palette.Accent, s.Palette.TextMuted)))
 				})
 			}
 		})
-		ui.Scroll(c).TrackScroll(*scroll).FillWidth().Height(t.Space(90)).Children(func() {
-			ui.Row(c).FillWidth().Children(func() {
-				gutter(c, hourH)
-				for i, day := range days {
-					c.Key(i)
-					dayColumn(c, day, events, now, hourH, func(e Event, top, height float32) {
-						on := *selected == e.ID
-						b := ui.ButtonBase(c).Label(e.Title).Absolute().Left(t.Space(0.5)).Right(t.Space(0.5)).Top(top).Height(height).Checked(on)
-						kit.Press(eventBox(c, e, day.Location(), b, on))
-						if b.Clicked() && *selected != e.ID {
-							*selected = e.ID
-							root.SetChanged()
-							sound.Play(sound.Select)
-							kit.Log("WeekView", "selected", "event", e.ID)
-						}
+		ui.ScrollView().BaseStyle(s.Overflow(s.Scroll), s.Height(360)).Style(filled).TrackScroll(scroll).Children(func() {
+			ui.Row().Style(filled).Children(func() {
+				gutter()
+				for i := range 7 {
+					day := func() time.Time { return week.Get()[i] }
+					dayColumn(day, read, now, func(id string, e func() Event, top, height func() float32) {
+						b := ui.ButtonBase().Label(func() string { return e().Title }).Checked(func() bool { return selected.Get() == id })
+						b.Style(overlaid, s.Left(kit.Space(0.5)), s.Right(kit.Space(0.5)), s.Top(top), s.Height(height))
+						kit.Press(eventBox(b, e, func() *time.Location { return day().Location() })).
+							OnClick(func() { choose("WeekView", root, selected, id) })
 					})
 				}
 			})
 		})
 	})
-	return root
-}
-
-// gutter is the hour label column.
-func gutter(c *ui.Context, hourH float32) {
-	t := c.Theme()
-	ui.Column(c).Width(t.Space(11)).Shrink(0).Children(func() {
-		for h := range 24 {
-			ui.Box(c).Height(hourH).Padding(0, t.Space(1.5), 0, 0).Children(func() {
-				kit.Muted(c, time.Date(2000, 1, 1, h, 0, 0, 0, time.UTC).Format("15:04")).FontSize(t.Rem(0.65)).AlignSelf(ui.End)
-			})
-		}
-	})
-}
-
-// firstHour opens the grid at the earliest event, else 8.
-func firstHour(days []time.Time, events []Event) float32 {
-	first, found := float32(24), false
-	for _, day := range days {
-		for _, e := range events {
-			if from, _, ok := span(e, day); ok {
-				first, found = min(first, max(0, float32(int(hours(from, day)))-1)), true
-			}
-		}
-	}
-	if !found {
-		return 8
-	}
-	return first
 }

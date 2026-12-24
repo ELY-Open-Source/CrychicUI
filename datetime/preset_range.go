@@ -2,11 +2,13 @@ package datetime
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,8 +27,8 @@ type PresetRangeOptions struct {
 }
 
 // PresetRange picks a preset range, or custom dates.
-func PresetRange(c *ui.Context, label string, start, end *time.Time, o PresetRangeOptions) ui.Element {
-	if label == "" || start == nil || end == nil {
+func PresetRange(label string, from, to *ui.Signal[time.Time], o PresetRangeOptions) ui.Element {
+	if label == "" || from == nil || to == nil {
 		panic("datetime: PresetRange needs a label and dates")
 	}
 	if o.Presets == nil {
@@ -43,37 +45,45 @@ func PresetRange(c *ui.Context, label string, start, end *time.Time, o PresetRan
 	def(&o.From, "From")
 	def(&o.To, "To")
 	labels = append(labels, o.Custom)
-	t := c.Theme()
-	today := c.Now()
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(3))
-	custom := ui.Local(root, "custom", func() bool { return false })
-	pick := len(o.Presets)
-	for i, p := range o.Presets {
-		if !*custom && sameDay(*end, today) && sameDay(*start, today.AddDate(0, 0, 1-p.Days)) {
-			pick = i
-		}
-	}
-	return root.Children(func() {
-		if choice.Segments(c, label, labels, &pick).Changed() {
-			if *custom = pick == len(o.Presets); !*custom {
-				*start, *end = onDay(today.AddDate(0, 0, 1-o.Presets[pick].Days), *start), onDay(today, *end)
+	c, now, custom := ui.Current(), today(), ui.NewSignal(false)
+	picked, sync := mirror(func() string {
+		// Of two presets with the same days the last shows.
+		shown := o.Custom
+		for _, p := range o.Presets {
+			if !custom.Get() && sameDay(to.Get(), now()) && sameDay(from.Get(), now().AddDate(0, 0, 1-p.Days)) {
+				shown = p.Label
 			}
-			root.SetChanged()
-			kit.Log("PresetRange", "picked", "index", pick)
 		}
-		if pick == len(o.Presets) {
-			ui.Row(c).Key("custom").Gap(t.Space(2)).Transition(ui.ElementTransition{Enter: &ui.Motion{Y: -t.Space(2)},
-				Exit: &ui.Motion{Collapse: true}}).Children(func() {
-				from := ui.DateInput(c, start).Label(o.From)
-				to := ui.DateInput(c, end).Label(o.To)
-				if kit.Changed(from, sound.Select) || kit.Changed(to, sound.Select) {
-					if dayBefore(*end, *start) {
-						*start, *end = onDay(*end, *start), onDay(*start, *end)
-					}
-					root.SetChanged()
-					kit.Log("PresetRange", "custom")
+		return shown
+	})
+	root := ui.Column().BaseStyle(s.Gap(12)).Style(start)
+	log := func() { kit.Log("PresetRange", "custom") }
+	return root.Children(func() {
+		choice.Segments(label, labels, picked).OnChange(func() {
+			i := slices.Index(labels, picked.Peek())
+			custom.Set(i == len(o.Presets))
+			if !custom.Peek() {
+				at := c.Now()
+				setRange(root, from, to, onDay(at.AddDate(0, 0, 1-o.Presets[i].Days), from.Peek()), onDay(at, to.Peek()))
+			}
+			sync()
+			kit.Log("PresetRange", "picked", "index", i)
+		})
+		ui.Show(func() bool { return picked.Get() == o.Custom }, func() {
+			ui.Row().BaseStyle(side, s.Gap(8)).Style(fluid(ui.Animation{}), s.Enter(s.Y(-8)), s.Exit(s.Collapse(true))).Children(func() {
+				input := func(date *ui.Signal[time.Time], name string) {
+					in := ui.DateInput(date).Label(name)
+					in.OnChange(func() {
+						if lo, hi := from.Peek(), to.Peek(); dayBefore(hi, lo) {
+							from.Set(onDay(hi, lo))
+							to.Set(onDay(lo, hi))
+						}
+					})
+					forward(in, root, sound.Select, log)
 				}
+				input(from, o.From)
+				input(to, o.To)
 			})
-		}
+		})
 	})
 }

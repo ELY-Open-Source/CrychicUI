@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,60 +16,42 @@ type PlayingCardOptions struct {
 	Suits       [4]string
 }
 
+var playingLook = s.Of(kept, eased, s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.Palette.Text.Alpha(0.08)}),
+	s.Hover(s.Y(-6), s.Shadow(s.BoxShadow{Y: 4, Blur: 9, Color: s.Palette.Text.Alpha(0.14)})))
+
 // PlayingCard flips over on a click; cue Swipe.
-func PlayingCard(c *ui.Context, k Card, up *bool, o PlayingCardOptions) ui.Element {
+func PlayingCard(k Card, up *ui.Signal[bool], o PlayingCardOptions) ui.Element {
 	if up == nil {
 		panic(fmt.Sprintf("game: PlayingCard %q needs a side", k.Rank))
 	}
 	validCard("PlayingCard", k)
 	def(&o.Label, "%s of %s")
 	def(&o.Down, "Face-down card")
-	for i, name := range [...]string{"spades", "hearts", "diamonds", "clubs"} {
-		def(&o.Suits[i], name)
-	}
-	t := c.Theme()
-	w, h := t.Space(28), t.Space(40)
-	label := o.Down
-	if *up {
-		label = fmt.Sprintf(o.Label, k.Rank, o.Suits[k.Suit])
-	}
-	b := ui.ButtonBase(c).Label(label).Size(w, h).Radius(t.Radius * 1.2).Checked(*up)
-	flips := ui.Local(b, "flips", func() int { return 0 })
-	flipAt := ui.Local(b, "at", func() time.Time { return time.Time{} })
-	// Starting and ending full width, a replay cannot jump.
-	width := b.Keyframes("flip", []ui.Keyframe{{Value: 1}, {At: 210 * time.Millisecond, Value: 0, Ease: ui.EaseIn},
-		{At: 420 * time.Millisecond, Value: 1, Ease: ui.EaseOut}}, ui.KeyframeOptions{Run: uint64(*flips)})
-	if *flips == 0 {
-		width = 1
-	}
+	suitNames(&o.Suits)
+	const half = 210 * time.Millisecond
+	c, later := ui.Current(), timer()
+	width, side := ui.NewAnimated(1, ui.Animation{}), ui.NewSignal(up.Peek())
+	var flipped time.Time
 	// The shown face turns over once the card is edge-on.
-	shown := ui.Local(b, "shown", func() bool { return *up })
-	if *shown != *up {
-		gone := c.Now().Sub(*flipAt)
-		if gone >= 210*time.Millisecond || c.Preferences().ReduceMotion {
-			*shown = *up
-		} else {
-			c.After(210*time.Millisecond - gone)
+	ui.Watch(up.Get, func(to, _ bool) {
+		wait := half - c.Now().Sub(flipped)
+		if wait <= 0 || c.Preferences().ReduceMotion {
+			side.Set(to)
+			return
 		}
-	}
-	hover := b.AnimateTo("hover", unit(b.Hovered()), ui.Snappy)
-	b.Scale(max(0.03, width), 1).Translate(0, -t.Space(1.5)*hover)
-	b.Background(t.Background).Border(1, t.Border).Shadow(0, 1+3*hover, 3+6*hover, 0, t.Text.Alpha(0.08+0.06*hover))
-	b.Children(func() {
-		c.Key(*shown)
-		if *shown {
-			face(c, k, w)
-		} else {
-			back(c)
-		}
+		later(wait, func() { side.Set(up.Peek()) })
 	})
-	if b.Clicked() {
-		*up = !*up
-		*flips++
-		*flipAt = c.Now()
+	b := ui.ButtonBase().BaseStyle(s.Size(112, 160)).Style(playingLook, s.Radius(kit.Radius(1.2)),
+		ui.LivePose(func() s.Transform { return s.Transform{ScaleX: max(0.03, width.Get())} })).
+		Checked(up).Label(either(up.Get, fmt.Sprintf(o.Label, k.Rank, o.Suits[k.Suit]), o.Down))
+	b.OnClick(func() {
+		flipped = c.Now()
+		up.Set(!up.Peek())
+		width.Play([]ui.Keyframe{{Value: 1}, {At: half, Ease: ui.EaseIn}, {At: 2 * half, Value: 1, Ease: ui.EaseOut}})
 		b.SetChanged()
 		sound.Play(sound.Swipe)
-		kit.Log("PlayingCard", "flipped", "up", *up)
-	}
-	return b
+		kit.Log("PlayingCard", "flipped", "up", up.Peek())
+	})
+	return b.Children(func() { ui.Show(side, func() { face(always(k), 28) }, back) })
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,64 +18,93 @@ type TurnTimerOptions struct {
 }
 
 // TurnTimer drains a ring; nearing deadline plays Warning once.
-func TurnTimer(c *ui.Context, player string, deadline time.Time, total time.Duration, o TurnTimerOptions) ui.Element {
-	if strings.TrimSpace(player) == "" || total < time.Second || o.Warn < 0 || o.Warn > total {
-		panic(fmt.Sprintf("game: TurnTimer %q needs a player, a turn of a second or more and a warning within it", player))
+func TurnTimer[P ui.StringValue](player P, deadline func() time.Time, total time.Duration, o TurnTimerOptions) ui.Element {
+	const bad = "game: TurnTimer %q needs a player, a turn of a second or more and a warning within it"
+	name := words(player)
+	if name == nil {
+		panic(fmt.Sprintf(bad, ""))
 	}
+	if deadline == nil {
+		panic(fmt.Sprintf("game: TurnTimer %q requires non-nil deadline", ui.Untrack(name)))
+	}
+	who := ui.NewMemo(func() string {
+		n := name()
+		if strings.TrimSpace(n) == "" || total < time.Second || o.Warn < 0 || o.Warn > total {
+			panic(fmt.Sprintf(bad, n))
+		}
+		return n
+	})
 	def(&o.Turn, "%s's turn")
 	def(&o.Over, "Time's up")
 	if o.Warn == 0 {
 		o.Warn = min(10*time.Second, total)
 	}
-	t := c.Theme()
-	left := countdown(c, deadline)
-	share := float32(min(1, float64(left)/total.Seconds()))
-	warn := left > 0 && left <= int64(o.Warn/time.Second)
-	ink := t.Success
-	switch {
-	case left == 0:
-		ink = t.Danger
-	case warn:
-		ink = t.Warning
-	}
-	root := card(c).Row().Gap(t.Space(4)).AlignItems(ui.Center).Padding(t.Space(4)).Role(ui.RoleStatus).Label(fmt.Sprintf(o.Turn, player))
-	warned := ui.Local(root, "warned", func() time.Time { return time.Time{} })
-	if warn && !warned.Equal(deadline) {
-		*warned = deadline
-		sound.Play(sound.Warning)
-		kit.Log("TurnTimer", "warned", "left", left)
-	}
-	root.Children(func() {
-		size := t.Space(24)
-		dial := ui.Box(c).Size(size, size).Shrink(0).Center()
-		arc := dial.AnimateTo("left", share, ui.Smooth)
-		col := dial.AnimateColor("ink", ink, ui.Snappy)
-		if warn {
-			s := 1 + 0.06*float32(dial.Loop("pulse", time.Second, ui.EaseInOut))
-			dial.Scale(s, s)
+	turn := func() string { return fmt.Sprintf(o.Turn, who.Get()) }
+	root := card(across, s.Gap(16), s.Padding(16)).Role(ui.RoleStatus).Label(turn)
+	c, later, left := ui.Current(), timer(), ui.NewSignal(int64(0))
+	near := func(secs int64) bool { return secs > 0 && secs <= int64(o.Warn/time.Second) }
+	end := ui.NewMemo(deadline)
+	var warned time.Time
+	var tick func()
+	tick = func() {
+		until := end.Peek()
+		secs, wake := countdown(c.Now(), until)
+		left.Set(secs)
+		if secs > 0 {
+			later(wake, tick)
 		}
-		dial.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-			w := t.Space(2)
-			cx, cy, rr := r.X+r.W/2, r.Y+r.H/2, r.W/2-w/2
-			p.StrokePath(ring(cx, cy, rr), w, t.SurfaceHover)
-			if arc > 0 {
-				p.StrokePath(ring(cx, cy, rr).Trim(0, arc), w, col)
-			}
-		}))
-		dial.Children(func() {
-			n := kit.Numeric(c, clock(left)).Font("monospace").FontSize(t.Rem(1.05)).Bold().Shrink(0).
-				ContentTransition(ui.ContentTransition{Numeric: true})
-			n.TextColor(n.AnimateColor("ink", t.Text.Mix(ink, unit(left == 0 || warn)), ui.Snappy))
+		if near(secs) && !warned.Equal(until) {
+			warned = until
+			sound.Play(sound.Warning)
+			kit.Log("TurnTimer", "warned", "left", secs)
+		}
+	}
+	ui.Watch(end.Get, func(_, _ time.Time) { tick() })
+	over, warn := func() bool { return left.Get() == 0 }, func() bool { return near(left.Get()) }
+	ink := func() s.Color {
+		switch {
+		case over():
+			return s.Palette.Danger
+		case warn():
+			return s.Palette.Warning
+		}
+		return s.Palette.Success
+	}
+	return root.Children(func() {
+		turnDial(func() float32 { return float32(min(1, float64(left.Get())/total.Seconds())) }, ink, warn).Children(func() {
+			kit.Numeric(func() string { return clock(left.Get()) }).Style(mono, rem(1.05), bold, kept, eased,
+				s.TextColor(func() s.Color {
+					if over() || warn() {
+						return ink()
+					}
+					return s.Palette.Text
+				}))
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			ui.Text(c, fmt.Sprintf(o.Turn, player)).FontSize(t.Rem(0.95)).Bold().FillWidth().MinWidth(0).SingleLine()
-			c.Key(left == 0)
-			if left == 0 {
-				kit.Arrive(kit.Chip(c, o.Over, t.Danger), ui.Pose{Scale: 0.7, Fade: 1}, 0)
-			} else {
-				kit.Muted(c, clock(int64(total/time.Second))).Font("monospace").FontSize(t.Rem(0.72)).Shrink(0)
-			}
+		ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+			ui.Text(turn).Style(rem(0.95), bold, fullLine)
+			ui.Row().Children(func() {
+				ui.Show(over, func() { kit.Arrive(kit.Chip(o.Over, s.Palette.Danger), popping, 0) }, func() {
+					kit.Muted(clock(int64(total/time.Second))).Style(mono, rem(0.72), kept)
+				})
+			})
 		})
 	})
-	return root
+}
+
+// turnDial is a draining ring that pulses near its end.
+func turnDial(share func() float32, ink func() s.Color, warn func() bool) ui.Element {
+	arc, col := ui.AnimateTo(share, ui.Smooth), ui.AnimateColorTo(ink, ui.Snappy)
+	beat := pulse(warn, time.Second)
+	dial := ui.Box().BaseStyle(centered, s.Size(96)).
+		Style(kept, ui.LivePose(func() s.Transform { return s.Transform{Scale: 1 + 0.06*beat.Get()} }))
+	repaint(dial, arc.Get)
+	repaint(dial, col.Get)
+	return dial.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
+		w := p.Theme().Space(2)
+		cx, cy, rr := r.X+r.W/2, r.Y+r.H/2, r.W/2-w/2
+		p.StrokePath(ring(cx, cy, rr), w, s.Palette.SurfaceHover)
+		if arc.Peek() > 0 {
+			p.StrokePath(ring(cx, cy, rr).Trim(0, arc.Peek()), w, col.Peek())
+		}
+	}))
 }

@@ -2,53 +2,51 @@ package marketing
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// HeroOptions word the hero; Eyebrow shows above the title.
-type HeroOptions struct{ Eyebrow string }
+// HeroOptions word the hero.
+type HeroOptions struct {
+	// Eyebrow follows; it shows above the title.
+	Eyebrow func() string
+}
 
 // Hero is a headline with two actions; cue Tap.
-func Hero(c *ui.Context, title, text, primary, secondary string, o HeroOptions) (root, first, second ui.Element) {
-	if strings.TrimSpace(title) == "" || strings.TrimSpace(primary) == "" || strings.TrimSpace(secondary) == "" || primary == secondary {
+func Hero[V ui.StringValue](title string, text V, primary, secondary string, onPrimary, onSecondary func(), o HeroOptions) ui.Element {
+	if blank(title) || blank(primary) || blank(secondary) || primary == secondary || onPrimary == nil || onSecondary == nil {
 		panic(fmt.Sprintf("marketing: Hero %q needs a title and two different actions", title))
 	}
-	t := c.Theme()
-	root = card(c).Gap(t.Space(4)).Padding(t.Space(10), t.Space(6)).AlignItems(ui.Center).Background(t.Background.Mix(t.Accent, 0.05))
+	eyebrow, more := orZero(o.Eyebrow), str(text)
 	rise := func(e ui.Element, i int) ui.Element {
-		return kit.Arrive(e, ui.Pose{Y: t.Space(4), Fade: 1}, time.Duration(i)*90*time.Millisecond)
+		return kit.Arrive(e, kit.From{Y: 16, Fade: 1}, time.Duration(i)*90*time.Millisecond)
 	}
-	root.Children(func() {
-		if o.Eyebrow != "" {
-			pill := ui.Row(c).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(3)).Radius(999).
-				Background(t.Accent.Alpha(0.12)).TextColor(t.Accent)
-			rise(pill, 0).Children(func() {
-				glyph(c, "sparkles", 14)
-				ui.Text(c, o.Eyebrow).FontSize(t.Rem(0.74)).Bold().Shrink(0).MaxWidth(t.Space(70)).SingleLine()
+	press := func(b ui.Element, first bool, act func()) {
+		kit.OnClick(b, sound.Tap, func() {
+			kit.Log("Hero", "action", "primary", first)
+			act()
+		})
+	}
+	root := card(s.Gap(16), s.Padding(40, 24), s.Align(s.Center)).
+		Style(s.Background(mixed(s.Palette.Background, s.Palette.Accent, 0.05)))
+	return root.Children(func() {
+		ui.Show(func() bool { return eyebrow() != "" }, func() {
+			tag := ui.Box().BaseStyle(across, s.Gap(6), s.Padding(4, 12)).
+				Style(kept, pill, accented, s.Background(s.Palette.Accent.Alpha(0.12)))
+			rise(tag, 0).Children(func() {
+				glyph("sparkles", 14)
+				say(eyebrow, 0.74, bold, kept, line).BaseStyle(s.MaxWidth(280))
 			})
-		}
-		rise(ui.Text(c, title).FontSize(t.Rem(1.9)).Bold().FillWidth().TextAlign(ui.Center).Wrap(), 1)
-		if text != "" {
-			rise(kit.Muted(c, text).FontSize(t.Rem(0.95)).FillWidth().MaxWidth(t.Space(120)).TextAlign(ui.Center).Wrap(), 2)
-		}
-		c.Key("actions")
-		rise(ui.Row(c).Wrap().Gap(t.Space(2)).Justify(ui.Center).Padding(t.Space(2), 0, 0, 0), 3).Children(func() {
-			first = action(c, primary, "arrow-right", true, t.Space(60))
-			second = action(c, secondary, "", false, t.Space(60))
+		})
+		rise(say(title, 1.9, bold, midText), 1)
+		ui.Show(func() bool { return more() != "" }, func() { rise(mute(more, 0.95, midText).BaseStyle(s.MaxWidth(480)), 2) })
+		rise(ui.Box().BaseStyle(wrapping, s.Gap(8), s.Justify(s.Center), s.Padding(8, 0, 0, 0)), 3).Children(func() {
+			press(action(primary, "arrow-right", true, 60), true, onPrimary)
+			press(action(secondary, "", false, 60), false, onSecondary)
 		})
 	})
-	if first.Clicked() {
-		sound.Play(sound.Tap)
-		kit.Log("Hero", "action", "primary", true)
-	}
-	if second.Clicked() {
-		sound.Play(sound.Tap)
-		kit.Log("Hero", "action", "primary", false)
-	}
-	return root, first, second
 }

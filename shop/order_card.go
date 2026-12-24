@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,10 +19,13 @@ type OrderCardOptions struct {
 	Images     []*ui.Bitmap
 }
 
+var orderBase = s.Of(s.Gap(12), s.Align(s.Stretch), s.Padding(12))
+
 // OrderCard shows number, date, total and status; cue Tap.
-func OrderCard(c *ui.Context, number string, when time.Time, total float64, currency string, status OrderStage, opened *bool, o OrderCardOptions) ui.Element {
-	if number == "" || total < 0 || !finite(total) || currency == "" || status > Delivered || opened == nil {
-		panic(fmt.Sprintf("shop: OrderCard %q needs a total, currency, known status and bound state", number))
+func OrderCard(number string, when time.Time, total float64, currency string, status func() OrderStage, onOpen func(), o OrderCardOptions) ui.Element {
+	text := fmt.Sprintf("shop: OrderCard %q needs a total, currency, known status and bound state", number)
+	if number == "" || total < 0 || !finite(total) || currency == "" || status == nil || onOpen == nil {
+		panic(text)
 	}
 	for _, img := range o.Images {
 		if img == nil {
@@ -33,65 +36,67 @@ func OrderCard(c *ui.Context, number string, when time.Time, total float64, curr
 	def(&o.Date, "Jan 2, 2006")
 	def(&o.More, "+%d")
 	names := stageNames(&OrderStatusOptions{Placed: o.Placed, Packed: o.Packed, Shipped: o.Shipped, Delivered: o.Delivered})
-	t := c.Theme()
-	ink := stageInk(t, status)
-	root := kit.Lift(kit.Press(ui.ButtonBase(c).Label(o.Open).Column().FillWidth().Gap(t.Space(3)).AlignItems(ui.Stretch).
-		Padding(t.Space(3)).Radius(t.Radius).Shadow(0, 1, 3, 0, kit.Shade(0.06))))
-	root.Background(root.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, 0.6*unit(root.Hovered())), ui.Snappy))
-	root.Border(1, root.AnimateColor("line", t.Border.Mix(t.Accent, 0.5*unit(root.Hovered())), ui.Snappy))
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(t.Radius).Background(ink.Alpha(0.12)).TextColor(ink).
-				Children(func() { ui.Icon(c, icon.Must(stageGlyphs[status])).Size(18, 18) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, number).Bold().FillWidth().SingleLine()
-				kit.Muted(c, when.Format(o.Date)).FontSize(t.Rem(0.75))
+	now := valid(status, func(v OrderStage) {
+		if v > Delivered {
+			panic(text)
+		}
+	})
+	ink := func() s.Color { return stageInk(now()) }
+	root := kit.Lift(kit.Press(ui.ButtonBase().BaseStyle(orderBase).Label(o.Open).Group().Style(filled, round(), edge,
+		s.Background(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: kit.Shade(0.06)}),
+		mixed(func(mix func(a, b s.Color, k float32) s.Color) s.Attr {
+			return s.Hover(s.Background(mix(s.Palette.Background, s.Palette.SurfaceHover, 0.6)), s.BorderColor(mix(s.Palette.Border, s.Palette.Accent, 0.5)))
+		}))))
+	kit.OnClick(root, sound.Tap, func() {
+		kit.Log("OrderCard", "opened")
+		onOpen()
+	})
+	return kit.Arrive(root, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+		ui.Row().BaseStyle(row, s.Gap(10)).Style(filled).Children(func() {
+			tile(10, round(), s.TextColor(ink), s.Background(func() s.Color { return ink().Alpha(0.12) })).Children(func() {
+				ui.DynamicOn(now, func(v OrderStage) { glyph(stageGlyphs[v], 18) })
 			})
-			ui.Column(c).Shrink(0).Gap(t.Space(1)).AlignItems(ui.End).Children(func() {
-				money(c, total, currency).Bold()
-				kit.Chip(c, names[status], ink)
+			ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+				ui.Text(number).Style(bold, line)
+				kit.Muted(when.Format(o.Date)).Style(size(0.75))
+			})
+			ui.Column().BaseStyle(s.Gap(4), s.Align(s.End)).Style(kept).Children(func() {
+				money(always(total), currency).Style(bold)
+				kit.Chip(func() string { return names[now()] }, ink)
 			})
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				for i, img := range o.Images[:min(4, len(o.Images))] {
-					c.Key(i)
-					thumb(c, img, t.Space(10))
+		ui.Row().BaseStyle(row, s.Gap(8)).Style(filled).Children(func() {
+			ui.Row().BaseStyle(row, s.Gap(6)).Style(rest).Children(func() {
+				for _, img := range o.Images[:min(4, len(o.Images))] {
+					thumb(always(img), 10)
 				}
 				if n := len(o.Images) - 4; n > 0 {
-					ui.Box(c).Size(t.Space(10), t.Space(10)).Shrink(0).Center().Radius(t.Radius).Background(t.Surface).Children(func() {
-						kit.Numeric(c, fmt.Sprintf(o.More, n)).FontSize(t.Rem(0.75)).Bold().TextColor(t.TextMuted)
+					tile(10, round(), s.Background(s.Palette.Surface)).Children(func() {
+						kit.Numeric(fmt.Sprintf(o.More, n)).Style(size(0.75), bold, muted)
 					})
 				}
 				if len(o.Images) == 0 {
-					track(c, status)
+					track(now)
 				}
 			})
-			chev := ui.Icon(c, icon.Must("chevron-right")).Size(16, 16).TextColor(t.TextMuted)
-			chev.Translate(t.Space(1)*chev.AnimateTo("nudge", unit(root.Hovered()), ui.Snappy), 0)
+			glyph("chevron-right", 16).Style(muted, nudged)
 		})
 		if len(o.Images) > 0 {
-			track(c, status)
+			track(now)
 		}
 	})
-	if root.Clicked() && !*opened {
-		*opened = true
-		root.SetChanged()
-		sound.Play(sound.Tap)
-		kit.Log("OrderCard", "opened")
-	}
-	return root
 }
 
 // track is four segments, filled through the order's stage.
-func track(c *ui.Context, status OrderStage) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(1)).Children(func() {
+func track(now func() OrderStage) {
+	ui.Row().BaseStyle(row, s.Gap(4)).Style(filled).Children(func() {
 		for i := range 4 {
-			c.Key(i)
-			seg := ui.Box(c).Grow(1).Basis(0).Height(t.Space(1)).Radius(999)
-			seg.Background(seg.AnimateColor("fill", t.Border.Mix(stageInk(t, status), unit(OrderStage(i) <= status)), ui.Smooth))
+			ui.Box().BaseStyle(s.Height(4)).Style(s.Grow(1), s.Basis(0), pill, smooth, s.Background(func() s.Color {
+				if OrderStage(i) <= now() {
+					return stageInk(now())
+				}
+				return s.Palette.Border
+			}))
 		}
 	})
 }

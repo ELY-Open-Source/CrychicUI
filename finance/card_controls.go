@@ -3,6 +3,7 @@ package finance
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,10 +11,18 @@ import (
 type CardControlsOptions struct{ Title, Freeze, FreezeNote, Online, OnlineNote, Limit, Frozen string }
 
 // CardControls switches freeze and online, sets a limit; cue Toggle.
-func CardControls(c *ui.Context, frozen, online *bool, limit *float64, currency string, o CardControlsOptions) ui.Element {
-	if frozen == nil || online == nil || limit == nil || *limit < 0 || *limit > 10000 || !finite(*limit) || currency == "" {
-		panic("finance: CardControls needs states, a 0–10000 limit and a currency")
+func CardControls(frozen, online *ui.Signal[bool], limit *ui.Signal[float64], currency string, o CardControlsOptions) ui.Element {
+	const bad = "finance: CardControls needs states, a 0–10000 limit and a currency"
+	if frozen == nil || online == nil || limit == nil || currency == "" {
+		panic(bad)
 	}
+	most := checked(func() float64 {
+		v := limit.Get()
+		if !(v >= 0 && v <= 10000) {
+			panic(bad)
+		}
+		return v
+	})
 	def(&o.Title, "Card controls")
 	def(&o.Freeze, "Freeze card")
 	def(&o.FreezeNote, "Block all new payments")
@@ -21,65 +30,63 @@ func CardControls(c *ui.Context, frozen, online *bool, limit *float64, currency 
 	def(&o.OnlineNote, "Allow web and in-app purchases")
 	def(&o.Limit, "Spending limit")
 	def(&o.Frozen, "Frozen")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "credit-card", o.Title, func() {
-			if *frozen {
-				kit.Arrive(kit.Chip(c, o.Frozen, t.Accent), ui.Pose{Scale: 0.8, Fade: 1}, 0)
-			}
+	root := card(8)
+	return root.Children(func() {
+		kit.CardHead("credit-card", o.Title, func() {
+			ui.Show(frozen, func() { kit.Arrive(kit.Chip(o.Frozen, s.Palette.Accent), popping, 0) })
 		})
-		list := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2))
-		list.Children(func() {
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(8)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
 			for i, item := range []struct {
-				name, note, glyph string
-				value             *bool
+				name, note, mark string
+				value            *ui.Signal[bool]
 			}{{o.Freeze, o.FreezeNote, "snowflake", frozen}, {o.Online, o.OnlineNote, "globe", online}} {
-				c.Key(i)
-				row := kit.Press(ui.ButtonBase(c).Label(item.name).Row().FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).
-					Padding(t.Space(2)).Radius(t.Radius).Checked(*item.value))
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					tile(c, item.glyph, palette(t, i))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, item.name).Bold().FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						kit.Muted(c, item.note).FontSize(t.Rem(0.75)).FillWidth().SingleLine()
-					})
-					toggle(c, *item.value)
-				})
-				if row.Clicked() {
-					*item.value = !*item.value
+				b := kit.Press(ui.ButtonBase().BaseStyle(across, s.Gap(12), s.Padding(8)).Style(filled, corners(), lit)).
+					Label(item.name).Checked(item.value).OnClick(func() {
+					item.value.Set(!item.value.Peek())
 					root.SetChanged()
 					sound.Play(sound.Toggle)
-					kit.Log("CardControls", "toggled", "control", i, "value", *item.value)
-				}
-			}
-			ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(2)).Children(func() {
-				ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-					tile(c, "gauge", palette(t, 2))
-					ui.Text(c, o.Limit).Bold().FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-					money(c, *limit, currency).Bold().Shrink(0).ContentTransition(ui.ContentTransition{Numeric: true})
+					kit.Log("CardControls", "toggled", "control", i, "value", item.value.Peek())
 				})
-				slider := ui.Slider(c, limit, 0, 10000).Label(o.Limit).FillWidth()
-				if kit.Changed(slider, sound.Tick) {
+				arrive(b).Children(func() {
+					tile(item.mark, hue(always(i)), 10)
+					stack(2, func() {
+						line(item.name, 0.85).Style(bold, filled)
+						line(item.note, 0.75).Style(muted, filled)
+					})
+					toggle(item.value.Get)
+				})
+			}
+			ui.Column().BaseStyle(s.Gap(8), s.Padding(8)).Style(filled).Children(func() {
+				row(12, func() {
+					tile("gauge", hue(always(2)), 10)
+					line(o.Limit, 0.85).Style(bold, rest)
+					money(most.Get, currency, 1).Style(bold, kept)
+				})
+				kit.OnChange(ui.Slider(limit, 0, 10000).Label(o.Limit).Style(filled).OnChange(func() {
 					root.SetChanged()
-					kit.Log("CardControls", "limit", "value", *limit)
-				}
+					kit.Log("CardControls", "limit", "value", limit.Peek())
+				}), sound.Tick)
 			})
 		})
 	})
-	return root
 }
 
 // toggle draws a switch track whose knob slides.
-func toggle(c *ui.Context, on bool) {
-	t := c.Theme()
-	track := ui.Box(c).Size(t.Space(9), t.Space(5)).Shrink(0).Radius(999)
-	track.Background(track.AnimateColor("track", t.SurfaceHover.Mix(t.Accent, unit(on)), ui.Snappy))
-	x := track.AnimateTo("knob", unit(on), ui.Snappy)
+func toggle(on func() bool) {
+	c := ui.Current()
+	track := ui.Box().BaseStyle(s.Size(36, 20)).Style(kept, pill)
+	x := ui.AnimateTo(func() float32 { return unit(on()) }, ui.Snappy)
+	ink := ui.AnimateColorTo(func() s.Color {
+		t := c.Theme()
+		return t.Resolve(pick(on, t.Accent, t.SurfaceHover)())
+	}, ui.Snappy)
 	track.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-		d := r.H - t.Space(1)
-		p.Fill(ui.Rect{X: r.X + t.Space(0.5) + (r.W-d-t.Space(1))*x, Y: r.Y + t.Space(0.5), W: d, H: d}, t.Background, 999)
+		p.Fill(r, ink.Peek(), 999)
+		in := r.H / 10
+		d := r.H - 2*in
+		p.Fill(ui.Rect{X: r.X + in + (r.W-r.H)*x.Peek(), Y: r.Y + in, W: d, H: d}, s.Palette.Background, 999)
 	}))
+	repaint(track, x.Get)
+	repaint(track, ink.Get)
 }

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,13 +27,22 @@ type ConflictOptions struct {
 	FormatDate                            func(t time.Time) string
 }
 
+var (
+	copyLook = s.Of(snappy, s.Grow(1), s.Basis(0), s.MinWidth(0), edged, s.Background(s.Palette.Surface))
+	copyOn   = s.Of(s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.08)))
+	keepLook = s.Of(s.Grow(1), s.Basis(0), plainLook,
+		s.Checked(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+)
+
 // Conflict compares two copies, keeping one or both; cue Select.
-func Conflict(c *ui.Context, label string, mine, theirs FileItem, choice *ConflictChoice, o ConflictOptions) ui.Element {
+func Conflict(label string, mine, theirs FileItem, choice *ui.Signal[ConflictChoice], o ConflictOptions) ui.Element {
 	validFile("Conflict", mine)
 	validFile("Conflict", theirs)
-	if label == "" || choice == nil || *choice > KeepBoth {
-		panic(fmt.Sprintf("files: Conflict %q needs a label and a known choice", label))
+	bad := fmt.Sprintf("files: Conflict %q needs a label and a known choice", label)
+	if label == "" {
+		panic(bad)
 	}
+	known(choice, KeepBoth, bad)
 	def(&o.Yours, "Your copy")
 	def(&o.Theirs, "Their copy")
 	def(&o.Mine, "Keep mine")
@@ -42,60 +51,47 @@ func Conflict(c *ui.Context, label string, mine, theirs FileItem, choice *Confli
 	if o.FormatDate == nil {
 		o.FormatDate = func(t time.Time) string { return t.Format("Jan 2, 15:04") }
 	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	kit.Arrive(root, ui.Pose{Y: t.Space(1), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "git-compare", label, nil)
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			copyCard := func(key, name string, f FileItem, on bool) {
-				c.Key(key)
-				card := ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(t.Space(1.5)).Padding(t.Space(2.5)).Radius(t.Radius)
-				card.Background(card.AnimateColor("bg", t.Surface.Mix(t.Accent.Alpha(0.08), unit(on)), ui.Snappy))
-				card.Border(1, card.AnimateColor("line", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-				card.Children(func() {
-					kit.Muted(c, name).FontSize(t.Rem(0.7)).Bold()
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						fileTile(c, f, t.Space(7))
-						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-							ui.Text(c, f.Name).FontSize(t.Rem(0.8)).Bold().FillWidth().SingleLine()
-							ui.Row(c).Gap(t.Space(1)).Children(func() {
-								sizeText(c, f.Size).FontSize(t.Rem(0.7))
-								kit.Muted(c, "·").FontSize(t.Rem(0.7))
-								kit.Muted(c, o.FormatDate(f.Modified)).FontSize(t.Rem(0.7)).Shrink(0)
-							})
-						})
-					})
-				})
-			}
-			copyCard("mine", o.Yours, mine, *choice == KeepMine || *choice == KeepBoth)
-			copyCard("theirs", o.Theirs, theirs, *choice == KeepTheirs || *choice == KeepBoth)
+	root := kit.Arrive(card(), kit.From{Y: 4, Fade: 1}, 0).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		kit.CardHead("git-compare", label, nil)
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			copyCard(o.Yours, mine, KeepMine, choice, o)
+			copyCard(o.Theirs, theirs, KeepTheirs, choice, o)
 		})
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Padding(0, t.Space(3), t.Space(3), t.Space(3)).FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Children(func() {
+		keeps := ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(8), s.Padding(0, 12, 12, 12)).Style(filled)
+		keeps.FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Label(label).Children(func() {
 			for _, it := range []struct {
 				choice      ConflictChoice
 				name, glyph string
 			}{{KeepMine, o.Mine, "user"}, {KeepTheirs, o.KeepTheirs, "cloud"}, {KeepBoth, o.Both, "copy"}} {
-				c.Key(it.choice)
-				on := *choice == it.choice
-				b := kit.Press(ui.ButtonBase(c).Label(it.name).Grow(1).Basis(0).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).Checked(on).Role(ui.RoleRadio))
-				b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())).Mix(t.Accent, unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(on)), ui.Snappy))
-				b.Border(1, b.AnimateColor("line", t.Border.Mix(t.Accent, unit(on)), ui.Snappy))
-				b.Children(func() {
-					ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon.Must(it.glyph)).Size(14, 14).Shrink(0)
-						ui.Text(c, it.name).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-					})
-				})
-				if b.Clicked() && !on {
-					*choice = it.choice
-					root.SetChanged()
-					sound.Play(sound.Select)
+				b := ui.ButtonBase().Label(it.name).Checked(is(choice, it.choice)).Role(ui.RoleRadio).
+					BaseStyle(center, s.Gap(6), s.Padding(6, 8)).Style(keepLook, s.Radius(kit.Radius(1)))
+				pick(root, kit.Press(b), choice, it.choice, sound.Select, func() {
 					kit.Log("Conflict", "resolved", "choice", int(it.choice))
-				}
+				}).Children(func() {
+					mark(it.glyph, 14)
+					text(it.name, 0.8, bold, whole)
+				})
 			}
 		})
 	})
-	return root
+}
+
+// copyCard is one copy, accented while it is kept.
+func copyCard(name string, f FileItem, keep ConflictChoice, choice *ui.Signal[ConflictChoice], o ConflictOptions) {
+	on := func() bool { return choice.Get() == keep || choice.Get() == KeepBoth }
+	ui.Column().BaseStyle(s.Gap(6), s.Padding(10)).Style(copyLook, s.Radius(kit.Radius(1)), s.When(on, copyOn)).Children(func() {
+		muted(name, 0.7, bold)
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			fileTile(fixed(f), kit.Space(7))
+			ui.Column().Style(grown).Children(func() {
+				text(f.Name, 0.8, bold, filled, single)
+				ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Gap(4)).Children(func() {
+					sizeText(fixed(f.Size), 0.7)
+					between(0.7)
+					muted(o.FormatDate(f.Modified), 0.7, whole)
+				})
+			})
+		})
+	})
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,73 +18,76 @@ type Metric struct {
 	Lower      bool
 }
 
+// change is in percent; ok is false from zero.
+func (m Metric) change() (pct float64, ok bool) {
+	first := m.Points[0]
+	return (m.last() - first) / math.Abs(first) * 100, first != 0
+}
+
+func (m Metric) last() float64 { return m.Points[len(m.Points)-1] }
+
 // MetricsOptions format the change; Change takes a signed percent.
 type MetricsOptions struct{ Change string }
 
 // Metrics shows metric charts in a grid.
-func Metrics(c *ui.Context, metrics []Metric, o MetricsOptions) ui.Element {
-	if len(metrics) == 0 {
-		panic("devtools: Metrics needs metrics")
-	}
-	names := make([]string, len(metrics))
-	for i, m := range metrics {
-		if len(m.Points) < 2 {
-			panic(fmt.Sprintf("devtools: Metrics %q needs at least two points", m.Name))
+func Metrics[V ui.ListValue[Metric]](metrics V, o MetricsOptions) ui.Element {
+	read, name := listed[Metric](metrics), func(m Metric) string { return m.Name }
+	now := checked(func() []Metric {
+		all := read()
+		if len(all) == 0 {
+			panic("devtools: Metrics needs metrics")
 		}
-		bounds("Metrics "+m.Name, m.Points)
-		if first := m.Points[0]; first != 0 && !finite((m.Points[len(m.Points)-1]-first)/math.Abs(first)*100) {
-			panic(fmt.Sprintf("devtools: Metrics %q change overflows", m.Name))
+		for _, m := range all {
+			if len(m.Points) < 2 {
+				panic(fmt.Sprintf("devtools: Metrics %q needs at least two points", m.Name))
+			}
+			bounds("Metrics "+m.Name, m.Points)
+			if pct, ok := m.change(); ok && !finite(pct) {
+				panic(fmt.Sprintf("devtools: Metrics %q change overflows", m.Name))
+			}
 		}
-		names[i] = m.Name
-	}
-	unique("Metrics", names)
-	def(&o.Change, "%+.4g%%")
-	t := c.Theme()
-	inks := []ui.Color{t.Accent, t.Success, t.Warning, t.Danger}
-	root := ui.Grid(c).Columns(2).FillWidth().Gap(t.Space(2.5)).Role(ui.RoleGroup)
-	root.Children(func() {
-		for i, m := range metrics {
-			ink := inks[i%len(inks)]
-			lo, hi := bounds("Metrics "+m.Name, m.Points)
-			first, last := m.Points[0], m.Points[len(m.Points)-1]
-			c.Key(m.Name)
-			tileBox := ui.Column(c).MinWidth(0).Gap(t.Space(1.5)).Padding(t.Space(3)).Radius(t.Radius*1.5).
-				Border(1, t.Border).Background(t.Background)
-			kit.Stagger(c, root, tileBox, i).Children(func() {
-				kit.Muted(c, m.Name).FontSize(t.Rem(0.75)).Bold().FillWidth().MinWidth(0).SingleLine()
-				ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).AlignItems(ui.End).Children(func() {
-					kit.Numeric(c, strconv.FormatFloat(last, 'g', 4, 64)).FontSize(t.Rem(1.3)).Bold().Shrink(0).
-						ContentTransition(ui.ContentTransition{Numeric: true})
-					kit.Muted(c, m.Unit).FontSize(t.Rem(0.75)).Padding(0, 0, t.Space(0.5), 0).Grow(1).MinWidth(0).SingleLine()
-					if first != 0 {
-						pct := (last - first) / math.Abs(first) * 100
-						good, bad := t.Success, t.Danger
-						if m.Lower {
-							good, bad = bad, good
-						}
-						tone := t.TextMuted
-						if pct > 0 {
-							tone = good
-						} else if pct < 0 {
-							tone = bad
-						}
-						kit.Chip(c, fmt.Sprintf(o.Change, pct), tone)
-					}
-				})
-				chart := ui.Box(c).FillWidth().Height(t.Space(12))
-				draw := chart.Keyframes("draw", []ui.Keyframe{{Value: 0}, {At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseOut}})
-				chart.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) {
-					line := spark(r, m.Points, lo, hi)
-					area := spark(r, m.Points, lo, hi)
-					area.LineTo(r.X+r.W, r.Y+r.H)
-					area.LineTo(r.X, r.Y+r.H)
-					p.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W * draw, H: r.H}, 0, func() {
-						p.FillPath(area.Close(), ink.Alpha(0.12))
-					})
-					p.StrokePath(line.Trim(0, draw), t.Space(0.5), ink)
-				}))
-			})
-		}
+		unique("Metrics", column(all, name))
+		return all
 	})
-	return root
+	def(&o.Change, "%+.4g%%")
+	inks := [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+	root := ui.Box().BaseStyle(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(10)).Style(filled).Role(ui.RoleGroup)
+	return root.Children(func() {
+		arrive := kit.Stagger()
+		rows(now.Get, name, func(k string, m func() Metric) {
+			at := place(now.Get, name, k)
+			ink := func() s.Color { return inks[max(0, at())%len(inks)] }
+			box := ui.Column().BaseStyle(s.Gap(6), s.Padding(12)).Style(s.MinWidth(0), s.Radius(kit.Radius(1.5)),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Background))
+			arrive(box).Children(func() { metricCard(k, m, ink, o) })
+		})
+	})
+}
+
+// metricCard is one metric's value, change and line.
+func metricCard(name string, m func() Metric, ink func() s.Color, o MetricsOptions) {
+	kit.Muted(name).Style(rem(0.75), bold, fullLine)
+	ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.End), s.Gap(6)).Style(filled, s.Wrap(true)).Children(func() {
+		kit.Numeric(func() string { return strconv.FormatFloat(m().last(), 'g', 4, 64) }).Style(rem(1.3), bold, kept)
+		ui.Box().BaseStyle(s.Padding(0, 0, 2, 0)).Style(flexible).Children(func() {
+			of := func() string { return m().Unit }
+			given(of, func() { kit.Muted(of).Style(rem(0.75), fullLine) })
+		})
+		ui.Show(func() bool { _, ok := m().change(); return ok }, func() {
+			pct := func() float64 { v, _ := m().change(); return v }
+			kit.Chip(func() string { return fmt.Sprintf(o.Change, pct()) }, func() s.Color {
+				switch v := pct(); {
+				case v == 0:
+					return s.Palette.TextMuted
+				case v > 0 != m().Lower:
+					return s.Palette.Success
+				}
+				return s.Palette.Danger
+			})
+		})
+	})
+	chart(name, 48, 700*time.Millisecond, 1.0/24, 0.12, func() ([]float64, float64, float64) {
+		lo, hi := bounds("Metrics "+name, m().Points)
+		return m().Points, lo, hi
+	}, ink)
 }

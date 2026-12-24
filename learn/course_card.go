@@ -2,10 +2,10 @@ package learn
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,70 +20,87 @@ type Course struct {
 // CourseCardOptions word the card; Lessons and Time take counts.
 type CourseCardOptions struct{ Lessons, Lesson, Time, Short, Progress, Complete string }
 
+var (
+	bandLook = s.Of(filled, s.Overflow(s.Clip), s.Background(s.Palette.Accent.Alpha(0.16)))
+	fullBox  = s.Of(filled, s.Height(s.Fill))
+)
+
 // CourseCard shows a course with its cover and progress.
-func CourseCard(c *ui.Context, k Course, o CourseCardOptions) ui.Element {
-	if strings.TrimSpace(k.Title) == "" || strings.TrimSpace(k.Author) == "" || k.Lessons < 1 || k.Done < 0 || k.Done > k.Lessons || k.Minutes < 0 {
-		panic(fmt.Sprintf("learn: CourseCard %q needs an author, lessons and 0 <= done <= lessons", k.Title))
-	}
+func CourseCard(course func() Course, o CourseCardOptions) ui.Element {
+	now := ui.NewMemoFunc(func() (k Course) {
+		if course != nil {
+			k = course()
+		}
+		if blank(k.Title) || blank(k.Author) || k.Lessons < 1 || k.Done < 0 || k.Done > k.Lessons || k.Minutes < 0 {
+			panic(fmt.Sprintf("learn: CourseCard %q needs an author, lessons and 0 <= done <= lessons", k.Title))
+		}
+		return k
+	}, nil)
+	now.Peek()
 	def(&o.Lessons, "%d lessons")
 	def(&o.Lesson, "1 lesson")
 	def(&o.Time, "%dh %02dm")
 	def(&o.Short, "%d min")
 	def(&o.Progress, "%d%% complete")
 	def(&o.Complete, "Completed")
-	t := c.Theme()
-	done := k.Done == k.Lessons
-	root := card(c).Clip()
-	root.Children(func() {
-		band := ui.Box(c).FillWidth().Height(t.Space(28)).Clip().Background(t.Accent.Alpha(0.16))
-		band.Children(func() {
-			if k.Cover != nil {
-				ui.Image(c, k.Cover).Fill().Fit(ui.Cover)
-			} else {
-				ui.Box(c).Fill().Center().TextColor(t.Accent).Children(func() { glyph(c, "graduation-cap", 40) })
-			}
-			if k.Level != "" {
-				ui.Box(c).Absolute().Left(t.Space(3)).Top(t.Space(3)).Children(func() { kit.Chip(c, k.Level, t.Accent) })
-			}
-		})
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3.5)).Children(func() {
-			ui.Text(c, k.Title).FontSize(t.Rem(0.95)).Bold().FillWidth().Wrap()
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				display.Avatar(c, k.Author, nil).Size(t.Space(6), t.Space(6))
-				ui.Text(c, k.Author).FontSize(t.Rem(0.76)).Bold().MinWidth(0).SingleLine()
+	done := func() bool { return now.Get().Done == now.Get().Lessons }
+	title := func() string { return now.Get().Title }
+	return card().Style(s.Overflow(s.Clip)).Children(func() {
+		courseBand(now)
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(14)).Style(filled).Children(func() {
+			ui.Text(title).Style(rem(0.95), bold, filled)
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+				author := func() string { return now.Get().Author }
+				display.Avatar(author, nil).Style(s.Size(kit.Space(6)))
+				ui.Text(author).Style(rem(0.76), bold, s.MinWidth(0), s.SingleLine(true))
 			})
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-				glyph(c, "book-open", 14)
-				count := fmt.Sprintf(o.Lessons, k.Lessons)
-				if k.Lessons == 1 {
-					count = o.Lesson
-				}
-				ui.Text(c, count).FontSize(t.Rem(0.72)).Shrink(0)
-				dot(c)
-				glyph(c, "clock", 14)
-				span := fmt.Sprintf(o.Short, k.Minutes)
-				if k.Minutes >= 60 {
-					span = fmt.Sprintf(o.Time, k.Minutes/60, k.Minutes%60)
-				}
-				ui.Text(c, span).FontSize(t.Rem(0.72)).MinWidth(0).SingleLine()
+			ui.Box().BaseStyle(across, s.Gap(8)).Style(filled, muted).Children(func() {
+				glyph("book-open", 14)
+				ui.Text(func() string {
+					if n := now.Get().Lessons; n != 1 {
+						return fmt.Sprintf(o.Lessons, n)
+					}
+					return o.Lesson
+				}).Style(rem(0.72), kept)
+				ui.Box().BaseStyle(s.Size(3)).Style(kept, round, s.Background(s.Palette.TextMuted))
+				glyph("clock", 14)
+				ui.Text(func() string {
+					if m := now.Get().Minutes; m >= 60 {
+						return fmt.Sprintf(o.Time, m/60, m%60)
+					}
+					return fmt.Sprintf(o.Short, now.Get().Minutes)
+				}).Style(rem(0.72), s.MinWidth(0), s.SingleLine(true))
 			})
-			ink := t.Accent
-			if done {
-				ink = t.Success
-			}
-			meter(c, float32(float64(k.Done)/float64(k.Lessons)), ink)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				c.Key(done)
-				if done {
-					ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).TextColor(t.Success).Children(func() {
-						glyph(c, "circle-check", 14)
-						ui.Text(c, o.Complete).FontSize(t.Rem(0.74)).Bold().Shrink(0)
+			meter(title, func() float64 { return float64(now.Get().Done) / float64(now.Get().Lessons) },
+				either(done, s.Palette.Success, s.Palette.Accent))
+			ui.Box().BaseStyle(across).Style(filled).Children(func() {
+				ui.Show(done, func() {
+					ui.Box().BaseStyle(across, s.Gap(4)).Style(s.TextColor(s.Palette.Success)).Children(func() {
+						glyph("circle-check", 14)
+						ui.Text(o.Complete).Style(rem(0.74), bold, kept)
 					})
-				} else {
-					kit.Muted(c, fmt.Sprintf(o.Progress, percent(k.Done, k.Lessons))).FontSize(t.Rem(0.74)).Bold().Shrink(0)
-				}
+				}, func() {
+					kit.Muted(func() string { return fmt.Sprintf(o.Progress, percent(now.Get().Done, now.Get().Lessons)) }).
+						Style(rem(0.74), bold, kept)
+				})
 			})
 		})
 	})
-	return root
+}
+
+// courseBand is the cover, or a mark, and the level.
+func courseBand(now *ui.Memo[Course]) {
+	ui.Box().BaseStyle(s.Height(112)).Style(bandLook).Children(func() {
+		ui.Show(func() bool { return now.Get().Cover != nil }, func() {
+			ui.Image(func() ui.ImageSource { return now.Get().Cover }).Fit(ui.Cover).Style(fullBox)
+		}, func() {
+			ui.Box().BaseStyle(centered).Style(fullBox, s.TextColor(s.Palette.Accent)).
+				Children(func() { glyph("graduation-cap", 40) })
+		})
+		level := func() string { return now.Get().Level }
+		ui.Show(func() bool { return level() != "" }, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(kit.Space(3)), s.Top(kit.Space(3))).
+				Children(func() { kit.Chip(level, s.Palette.Accent) })
+		})
+	})
 }

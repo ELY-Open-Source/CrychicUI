@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,9 +16,14 @@ type DangerZoneOptions struct {
 	Forever, Cancel, Label                        string
 }
 
+var (
+	dangerBase = s.Of(row, s.Gap(12), s.Padding(12, 16))
+	dangerTint = s.Of(filled, s.Background(s.Palette.Danger.Alpha(0.05)))
+)
+
 // DangerZone transfers or deletes an account; cue Warning, Delete.
-func DangerZone(c *ui.Context, account string, action *string, o DangerZoneOptions) ui.Element {
-	if account == "" || action == nil {
+func DangerZone(account string, onAction func(action string), o DangerZoneOptions) ui.Element {
+	if account == "" || onAction == nil {
 		panic(fmt.Sprintf("account: DangerZone %q needs an account and action", account))
 	}
 	def(&o.Title, "Danger zone")
@@ -31,71 +37,61 @@ func DangerZone(c *ui.Context, account string, action *string, o DangerZoneOptio
 	def(&o.Forever, "Delete forever")
 	def(&o.Cancel, "Cancel")
 	def(&o.Label, "%s %s")
-	t := c.Theme()
-	root := card(c).Border(1, t.Danger.Alpha(0.5)).Role(ui.RoleGroup)
-	armed := ui.Local(root, "armed", func() bool { return false })
-	typed := ui.Local(root, "typed", func() string { return "" })
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Danger.Alpha(0.3)).Background(t.Danger.Alpha(0.05)).TextColor(t.Danger).
-			Children(func() {
-				glyph(c, "shield-alert", 16)
-				ui.Text(c, o.Title).FontSize(t.Rem(0.85)).Bold().Shrink(0)
-			})
-		row := func(title, note string, action func()) {
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(t.Space(40)).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, title).FontSize(t.Rem(0.88)).Bold().Wrap().FillWidth()
-					kit.Muted(c, note).FontSize(t.Rem(0.78)).Wrap().FillWidth()
-				})
-				action()
-			})
-		}
-		row(o.Transfer, o.TransferNote, func() {
-			b := outline(c, fmt.Sprintf(o.Label, o.TransferAction, account), o.TransferAction, "arrow-left-right", t.Text)
-			if b.Clicked() {
-				*action = "transfer"
-				root.SetChanged()
-				sound.Play(sound.Warning)
+	armed, typed := ui.NewSignal(false), ui.NewSignal("")
+	return card().Style(s.BorderColor(s.Palette.Danger.Alpha(0.5))).Role(ui.RoleGroup).Children(func() {
+		ui.Row().BaseStyle(dangerBase, s.Gap(8)).Style(dangerTint, s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(s.Palette.Danger.Alpha(0.3)), s.TextColor(s.Palette.Danger)).Children(func() {
+			glyph("shield-alert", 16)
+			ui.Text(o.Title).Style(size(0.85), bold, kept)
+		})
+		dangerRow(o.Transfer, o.TransferNote, func() {
+			b := outline(fmt.Sprintf(o.Label, o.TransferAction, account), o.TransferAction, "arrow-left-right", s.Palette.Text)
+			kit.OnClick(b, sound.Warning, func() {
 				kit.Log("DangerZone", "transfer")
-			}
+				onAction("transfer")
+			})
 		})
-		ui.Box(c).FillWidth().Height(1).Background(t.Border)
-		row(o.Delete, o.DeleteNote, func() {
-			b := outline(c, fmt.Sprintf(o.Label, o.DeleteAction, account), o.DeleteAction, "trash-2", t.Danger).Disabled(*armed)
-			if b.Clicked() && !*armed {
-				*armed, *typed = true, ""
-				sound.Play(sound.Warning)
+		rule().Style(filled)
+		dangerRow(o.Delete, o.DeleteNote, func() {
+			b := outline(fmt.Sprintf(o.Label, o.DeleteAction, account), o.DeleteAction, "trash-2", s.Palette.Danger)
+			kit.OnClick(b.Disabled(armed), sound.Warning, func() {
+				typed.Set("")
+				armed.Set(true)
 				kit.Log("DangerZone", "armed")
-			}
+			})
 		})
-		if !*armed {
-			return
-		}
-		c.Key("confirm")
-		panel := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3), t.Space(4), t.Space(4), t.Space(4)).
-			Background(t.Danger.Alpha(0.05))
-		kit.Arrive(panel, ui.Pose{Y: -t.Space(2), Fade: 1}, 0).Children(func() {
-			field(c, fmt.Sprintf(o.Confirm, account), "keyboard", typed, false)
-			ui.Row(c).FillWidth().Gap(t.Space(2)).Justify(ui.End).Children(func() {
-				cancel := outline(c, o.Cancel, o.Cancel, "", t.Text)
-				if cancel.Clicked() {
-					*armed, *typed = false, ""
-					sound.Play(sound.Close)
-					kit.Log("DangerZone", "cancelled")
-				}
-				ok := *typed == account
-				forever := kit.Press(ui.ButtonBase(c).Label(o.Forever).Padding(t.Space(2), t.Space(3.5)).Radius(t.Radius).Disabled(!ok))
-				forever.Background(forever.AnimateColor("bg", t.Danger.Mix(t.Text, 0.15*unit(forever.Hovered())), ui.Snappy)).
-					TextColor(t.AccentText).Children(func() { content(c, o.Forever, "trash-2") })
-				if forever.Clicked() && ok {
-					*action, *armed, *typed = "delete", false, ""
-					root.SetChanged()
-					sound.Play(sound.Delete)
-					kit.Log("DangerZone", "deleted")
-				}
+		ui.Show(armed, func() {
+			panel := ui.Column().BaseStyle(s.Gap(12), s.Padding(12, 16, 16, 16)).Style(dangerTint)
+			kit.Arrive(panel, kit.From{Y: -8, Fade: 1}, 0).Children(func() {
+				// Delete turned off under the focus.
+				field(fmt.Sprintf(o.Confirm, account), "keyboard", typed, false).AutoFocus()
+				ui.Row().BaseStyle(row, s.Gap(8), s.Justify(s.End)).Style(filled).Children(func() {
+					kit.OnClick(outline(o.Cancel, o.Cancel, "", s.Palette.Text), sound.Close, func() {
+						armed.Set(false)
+						kit.Log("DangerZone", "cancelled")
+					})
+					forever := kit.Press(ui.ButtonBase().BaseStyle(primaryBase).Label(o.Forever).Style(rounded(1),
+						s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText),
+						hoverMix(s.Background[s.Color], s.Palette.Danger, s.Palette.Text, 0.15)))
+					forever.Disabled(func() bool { return typed.Get() != account }).Children(func() { content(o.Forever, "trash-2") })
+					kit.OnClick(forever, sound.Delete, func() {
+						armed.Set(false)
+						kit.Log("DangerZone", "deleted")
+						onAction("delete")
+					})
+				})
 			})
 		})
 	})
-	return root
+}
+
+// dangerRow is a command's title and note beside its button.
+func dangerRow(title, note string, action func()) {
+	ui.Row().BaseStyle(dangerBase, s.Wrap(true)).Style(filled).Children(func() {
+		ui.Column().BaseStyle(s.Gap(2), s.MinWidth(160)).Style(s.Grow(1)).Children(func() {
+			ui.Text(title).Style(size(0.88), bold, filled)
+			kit.Muted(note).Style(size(0.78), filled)
+		})
+		action()
+	})
 }

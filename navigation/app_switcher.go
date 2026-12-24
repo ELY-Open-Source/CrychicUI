@@ -6,13 +6,22 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	appsBase = s.Of(s.Columns(s.Repeat(3, s.Fr(1))), s.Gap(4))
+	appTile  = s.Of(s.Direction(s.Vertical), s.Align(s.Center), s.Width(88), s.Gap(6), s.Padding(8))
+	appLook  = s.Of(clear, s.Hover(lit), s.Focused(lit), s.Checked(tint))
+	appOpen  = s.Of(center, s.Size(36, 36))
+)
+
 // AppSwitcher opens a grid of apps from an icon button.
-func AppSwitcher(c *ui.Context, label string, apps []NavItem, picked *int, open *bool) ui.Element {
-	if label == "" || len(apps) == 0 || picked == nil || open == nil || *picked < -1 || *picked >= len(apps) {
-		panic(fmt.Sprintf("navigation: AppSwitcher %q needs apps, a pick or -1, and open", label))
+func AppSwitcher(label string, apps []NavItem, picked *ui.Signal[string], open *ui.Signal[bool]) ui.Element {
+	bad := fmt.Sprintf("navigation: AppSwitcher %q needs apps, a pick or -1, and open", label)
+	if label == "" || len(apps) == 0 || picked == nil || open == nil {
+		panic(bad)
 	}
 	for _, a := range apps {
 		if a.Label == "" {
@@ -20,38 +29,23 @@ func AppSwitcher(c *ui.Context, label string, apps []NavItem, picked *int, open 
 		}
 		icon.Must(a.Icon)
 	}
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	was, shown := *open, *picked
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(label).Tooltip(label).Size(t.Space(9), t.Space(9)).Center().Radius(t.Radius)).Expanded(*open)
-		trigger.Background(trigger.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || trigger.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must("grid-3x3")).Size(16, 16)
-		})
-		popup(c, trigger, open, func() {
-			ui.Grid(c).Columns(3).Gap(t.Space(1)).Children(func() {
-				for i, a := range apps {
-					c.Key(i)
-					tile := kit.Press(ui.ButtonBase(c).Label(a.Label).Width(t.Space(22)).Padding(t.Space(2)).Radius(t.Radius).Checked(i == shown))
-					bg := t.SurfaceHover.Alpha(unit(tile.Hovered()))
-					if i == shown {
-						bg = t.Accent.Alpha(0.12)
-					}
-					tile.Background(tile.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-						ui.Column(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icon.Must(a.Icon)).Size(16, 16)
-							ui.Text(c, a.Label).FontSize(t.Rem(0.8)).SingleLine()
-						})
-					})
-					if kit.Clicked(tile, sound.Select) {
-						*picked, *open = i, false
-						root.SetChanged()
-						kit.Log("AppSwitcher", "picked", "index", i)
-					}
-				}
-			})
+	kit.Unique(apps, navID, who("AppSwitcher", label))
+	oneOrNone(bad, navIDs(apps), picked)
+	m, size, r := dropdown("AppSwitcher", open), kit.Rem(0.8), kit.Radius(1)
+	opening(m.Trigger.Tooltip(label).BaseStyle(appOpen), label, open.Get).Children(func() { glyph("grid-3x3") })
+	popup(m, 0, func() {
+		ui.Box().BaseStyle(appsBase).Children(func() {
+			for i, a := range apps {
+				tile := m.Item().Role(ui.RoleMenuItemRadio).Checked(func() bool { return picked.Get() == a.ID })
+				kit.OnClick(kit.Press(tile.Label(a.Label).BaseStyle(appTile).Style(appLook, s.Radius(r))), sound.Select, func() {
+					picked.Set(a.ID)
+					kit.Log("AppSwitcher", "picked", "index", i)
+				}).Children(func() {
+					glyph(a.Icon)
+					ui.Text(a.Label).Style(single, s.FontSize(size))
+				})
+			}
 		})
 	})
-	reopened(root, was, *open, "AppSwitcher")
-	return root
+	return m.Trigger
 }

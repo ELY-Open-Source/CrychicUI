@@ -3,9 +3,9 @@ package navigation
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,47 +15,34 @@ type SortMenuOptions struct {
 }
 
 // SortMenu picks a sort key and direction; the arrow turns.
-func SortMenu(c *ui.Context, label string, keys []string, key *int, desc, open *bool, o SortMenuOptions) ui.Element {
-	if label == "" || len(keys) == 0 || key == nil || desc == nil || open == nil || !valid(*key, len(keys)) {
-		panic(fmt.Sprintf("navigation: SortMenu %q needs keys, a key, a direction and open", label))
+func SortMenu(label string, keys []string, key *ui.Signal[string], desc, open *ui.Signal[bool], o SortMenuOptions) ui.Element {
+	bad := fmt.Sprintf("navigation: SortMenu %q needs keys, a key, a direction and open", label)
+	if label == "" || len(keys) == 0 || key == nil || desc == nil || open == nil {
+		panic(bad)
 	}
 	def(&o.Ascending, "Ascending")
 	def(&o.Descending, "Descending")
-	t := c.Theme()
-	root := ui.Box(c).AlignSelf(ui.Start)
-	was, shownKey, shownDesc := *open, *key, *desc
-	pick := func(event string, value int) {
-		*open = false
-		root.SetChanged()
-		kit.Log("SortMenu", event, "value", value)
-	}
-	root.Children(func() {
-		trigger := kit.Press(ui.ButtonBase(c).Label(label).Gap(t.Space(1.5)).Padding(t.Space(1.5), t.Space(2.5)).Radius(t.Radius)).Expanded(*open)
-		trigger.Background(trigger.AnimateColor("bg", t.SurfaceHover.Alpha(unit(*open || trigger.Hovered())), ui.Snappy)).Children(func() {
-			ui.Text(c, keys[*key]).SingleLine().ContentTransition(ui.ContentTransition{})
-			arrow := ui.Icon(c, icon.Must("arrow-up")).Size(16, 16)
-			arrow.Rotate(180 * arrow.AnimateTo("turn", unit(*desc), ui.Snappy))
-		})
-		popup(c, trigger, open, func() {
-			ui.Column(c).Width(t.Space(48)).Gap(t.Space(0.5)).Children(func() {
-				for i, k := range keys {
-					c.Key(i)
-					if kit.Clicked(checked(c, k, i == shownKey, nil), sound.Select) {
-						*key = i
-						pick("key", i)
-					}
-				}
-				ui.Box(c).Key("rule").FillWidth().Height(1).Background(t.Border)
-				for i, name := range []string{o.Ascending, o.Descending} {
-					c.Key(fmt.Sprint("dir", i))
-					if kit.Clicked(checked(c, name, shownDesc == (i == 1), nil), sound.Select) {
-						*desc = i == 1
-						pick("direction", i)
-					}
-				}
-			})
-		})
+	kit.Unique(keys, same, who("SortMenu", label))
+	oneOf(bad, keys, key)
+	m := dropdown("SortMenu", open)
+	opening(m.Trigger.BaseStyle(menuBase), label, open.Get).Children(func() {
+		ui.Text(key).Style(single).ContentTransition(ui.ContentTransition{})
+		glyph("arrow-up").Style(snappy, s.When(desc, turned))
 	})
-	reopened(root, was, *open, "SortMenu")
-	return root
+	popup(m, 48, func() {
+		for i, k := range keys {
+			checked(m, k, func() bool { return key.Get() == k }, sound.Select, nil, func() {
+				key.Set(k)
+				kit.Log("SortMenu", "key", "value", i)
+			})
+		}
+		m.Separator().Style(fill, s.Height(1), s.Background(s.Palette.Border))
+		for i, name := range []string{o.Ascending, o.Descending} {
+			checked(m, name, func() bool { return desc.Get() == (i == 1) }, sound.Select, nil, func() {
+				desc.Set(i == 1)
+				kit.Log("SortMenu", "direction", "value", i)
+			})
+		}
+	})
+	return m.Trigger
 }

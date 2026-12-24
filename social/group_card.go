@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,39 +21,47 @@ type GroupData struct {
 type GroupCardOptions struct{ Members string }
 
 // GroupCard shows group members and privacy.
-func GroupCard(c *ui.Context, group GroupData, o GroupCardOptions) ui.Element {
-	if group.ID == "" || group.Name == "" || group.Privacy == "" || group.Members < 0 {
-		panic(fmt.Sprintf("social: GroupCard %q needs id, privacy and members", group.Name))
-	}
+func GroupCard(group func() GroupData, o GroupCardOptions) ui.Element {
+	now := datum(group, func(d GroupData) {
+		if d.ID == "" || d.Name == "" || d.Privacy == "" || d.Members < 0 {
+			panic(fmt.Sprintf("social: GroupCard %q needs id, privacy and members", d.Name))
+		}
+	})
 	def(&o.Members, "%s members")
-	def(&group.Icon, "users-round")
-	t := c.Theme()
-	lock, ink := "globe", t.Success
-	if group.Private {
-		lock, ink = "lock", t.Warning
+	number := numbers()
+	private := func() bool { return now.Get().Private }
+	ink := func() s.Color {
+		if private() {
+			return s.Palette.Warning
+		}
+		return s.Palette.Success
 	}
-	root := card(c).Row().Gap(t.Space(3)).AlignItems(ui.Center).Padding(t.Space(3))
-	root.Background(root.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(root.Hovered())), ui.Snappy))
-	root.Children(func() {
-		ui.Box(c).Size(t.Space(12), t.Space(12)).Shrink(0).Center().Radius(t.Radius * 1.5).Background(t.Accent.Alpha(0.14)).
-			TextColor(t.Accent).Children(func() { glyph(c, group.Icon, 22) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(1)).Children(func() {
-			ui.Text(c, group.Name).FontSize(t.Rem(0.92)).Bold().FillWidth().MinWidth(0).SingleLine()
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(0.25), t.Space(2)).Radius(999).
-					Background(ink.Alpha(0.12)).TextColor(ink).Children(func() {
-					glyph(c, lock, 12)
-					ui.Text(c, group.Privacy).FontSize(t.Rem(0.7)).Bold().Shrink(0)
+	return card(across, s.Gap(12), s.Padding(12)).Style(lit, recolor).Children(func() {
+		ui.Box().BaseStyle(centered, s.Size(48)).Style(kept, s.Radius(kit.Radius(1.5)), s.Background(s.Palette.Accent.Alpha(0.14)), accented).
+			Children(func() {
+				glyph(func() string {
+					mark := now.Get().Icon
+					def(&mark, "users-round")
+					return mark
+				}, 22)
+			})
+		ui.Column().BaseStyle(s.Gap(4)).Style(flexible).Children(func() {
+			ui.Text(func() string { return now.Get().Name }).Style(size(0.92), bold, fullLine)
+			ui.Box().BaseStyle(across, s.Gap(8), s.Wrap(true)).Style(filled).Children(func() {
+				ui.Box().BaseStyle(across, s.Gap(4), s.Padding(1, 8)).
+					Style(round, s.Background(func() s.Color { return ink().Alpha(0.12) }), s.TextColor(ink)).Children(func() {
+					glyph(pick(private, "lock", "globe"), 12)
+					ui.Text(func() string { return now.Get().Privacy }).Style(size(0.7), bold, kept)
 				})
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-					glyph(c, "users", 12)
-					kit.Numeric(c, fmt.Sprintf(o.Members, number(c, group.Members))).FontSize(t.Rem(0.75)).Shrink(0)
+				ui.Box().BaseStyle(across, s.Gap(4)).Style(muted).Children(func() {
+					glyph("users", 12)
+					kit.Numeric(func() string { return fmt.Sprintf(o.Members, number(now.Get().Members)) }).Style(size(0.75), kept)
 				})
 			})
 		})
-		if len(group.Faces) > 0 {
-			display.AvatarGroup(c, group.Faces, display.AvatarGroupOptions{}).AlignSelf(ui.Center)
-		}
+		ui.Show(func() bool { return len(now.Get().Faces) > 0 }, func() {
+			display.AvatarGroup(func() []display.AvatarGroupItem { return faces(now.Get().Faces) }, display.AvatarGroupOptions{}).
+				Style(s.AlignSelf(s.Center))
+		})
 	})
-	return root
 }

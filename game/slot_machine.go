@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,94 +18,102 @@ type SlotMachineOptions struct {
 }
 
 // SlotMachine spins three reels; each stop plays Tick.
-func SlotMachine(c *ui.Context, symbols []string, reels *[3]int, o SlotMachineOptions) ui.Element {
+func SlotMachine(symbols []string, reels *ui.Signal[[3]int], o SlotMachineOptions) ui.Element {
 	def(&o.Spin, "Spin")
 	n := len(symbols)
 	if reels == nil || n < 3 || n > 10 {
 		panic(fmt.Sprintf("game: SlotMachine %q needs 3 to 10 symbols and reels", o.Spin))
 	}
 	unique("SlotMachine", symbols)
-	for i, r := range reels {
-		if r < 0 || r >= n {
-			panic(fmt.Sprintf("game: SlotMachine %q reel %d shows %d of %d symbols", o.Spin, i, r, n))
+	now := ui.NewMemo(func() [3]int {
+		all := reels.Get()
+		for i, r := range all {
+			if r < 0 || r >= n {
+				panic(fmt.Sprintf("game: SlotMachine %q reel %d shows %d of %d symbols", o.Spin, i, r, n))
+			}
 		}
-	}
+		return all
+	})
 	def(&o.Win, "Three of a kind!")
 	if o.Rand == nil {
-		o.Rand = pick
+		o.Rand = chance()
 	}
-	t := c.Theme()
-	cell := t.Space(16)
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(5), t.Space(4)).AlignItems(ui.Center).Role(ui.RoleGroup)
-	spins := ui.Local(root, "spins", func() int { return 0 })
-	from := ui.Local(root, "from", func() [3]int { return *reels })
-	stopped := ui.Local(root, "stopped", func() int { return 3 })
-	root.Children(func() {
-		frame := ui.Row(c).Gap(t.Space(2)).Padding(t.Space(3)).Radius(t.Radius * 1.5).Background(t.Text.Mix(t.Background, 0.12))
+	from, spins, stopped := ui.Untrack(now.Get), ui.NewSignal(0), 3
+	var rolls [3]*ui.Animated
+	for i := range rolls {
+		rolls[i] = ui.NewAnimated(1, ui.Animation{})
+	}
+	type stops struct{ spin, still int }
+	still := ui.NewMemo(func() stops {
+		v := stops{spin: spins.Get()}
+		for _, u := range rolls {
+			if u.Get() < 1 {
+				break
+			}
+			v.still++
+		}
+		return v
+	})
+	ui.Watch(still.Get, func(v, _ stops) {
+		for ; stopped < v.still; stopped++ {
+			sound.Play(sound.Tick)
+		}
+	})
+	busy := func() bool { return still.Get().still < 3 }
+	root := card(stageBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		frame := ui.Box().BaseStyle(across, s.Gap(8), s.Padding(12)).
+			Style(s.Radius(kit.Radius(1.5)), s.Background(blend(s.Palette.Text, s.Palette.Background, 0.12)))
 		frame.Children(func() {
-			for i := range 3 {
-				c.Key([2]int{i, *spins})
-				reel(c, symbols, (*from)[i], reels[i], *spins > 0, i, cell, stopped)
+			for i, u := range rolls {
+				reel(symbols, func() float64 {
+					to := now.Get()[i]
+					travel := float64((2+i)*n + (to-from[i]+n)%n)
+					return float64(from[i]) + travel*(1-math.Pow(1-float64(u.Get()), 3))
+				}).Label(func() string { return symbols[now.Get()[i]] })
 			}
 		})
-		win := *stopped == 3 && reels[0] == reels[1] && reels[1] == reels[2]
-		if win {
-			c.Key("win")
-			kit.Arrive(kit.Chip(c, o.Win, t.Success), ui.Pose{Scale: 0.6, Fade: 1}, 0)
-		}
-		busy := *stopped < 3
-		c.Key("spin")
-		b := kit.Press(ui.ButtonBase(c).Label(o.Spin).Padding(t.Space(2), t.Space(5)).Radius(999).Shrink(0).Disabled(busy))
-		b.Background(b.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(b.Hovered())), ui.Snappy)).TextColor(t.AccentText)
-		b.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "cherry", 16)
-				ui.Text(c, o.Spin).FontSize(t.Rem(0.85)).Bold().Shrink(0)
-			})
+		ui.Show(func() bool { v := now.Get(); return !busy() && v[0] == v[1] && v[1] == v[2] }, func() {
+			kit.Arrive(kit.Chip(o.Win, s.Palette.Success), kit.From{Scale: 0.6, Fade: 1}, 0)
 		})
-		if b.Clicked() && !busy {
-			*from = *reels
-			for i := range reels {
+		action(o.Spin, "cherry", func() {
+			if ui.Untrack(busy) {
+				return
+			}
+			var to [3]int
+			for i := range to {
 				r := o.Rand(n)
 				if r < 0 || r >= n {
 					panic(fmt.Sprintf("game: SlotMachine %q Rand gave %d for %d symbols", o.Spin, r, n))
 				}
-				reels[i] = r
+				to[i] = r
 			}
-			*spins++
-			*stopped = 0
+			from, stopped = reels.Peek(), 0
+			reels.Set(to)
+			for i, u := range rolls {
+				u.Jump(0)
+				u.Play([]ui.Keyframe{{}, {At: time.Duration(900+350*i) * time.Millisecond, Value: 1}})
+			}
+			spins.Set(spins.Peek() + 1)
 			root.SetChanged()
-			kit.Log("SlotMachine", "spun", "reels", *reels)
-		}
+			kit.Log("SlotMachine", "spun", "reels", to)
+		}).Busy(busy)
 	})
-	return root
 }
 
-// reel rolls between symbols; its stop plays Tick.
-func reel(c *ui.Context, symbols []string, from, to int, moving bool, i int, cell float32, stopped *int) {
-	t := c.Theme()
-	n := len(symbols)
-	window := ui.Box(c).Size(cell, cell*1.25).Shrink(0).Clip().Radius(t.Radius).Background(t.Background)
-	pos := 0.0
-	if moving {
-		u := float64(window.Keyframes("roll", []ui.Keyframe{{Value: 0}, {At: time.Duration(900+350*i) * time.Millisecond, Value: 1}}))
-		travel := float64((2+i)*n + (to-from+n)%n)
-		pos = travel * (1 - math.Pow(1-u, 3))
-		if u >= 1 && *stopped == i {
-			*stopped = i + 1
-			sound.Play(sound.Tick)
-		}
-	}
-	whole := int(pos)
-	frac := float32(pos - float64(whole))
-	top := (from + whole) % n
-	if !moving {
-		top, frac = to, 0
-	}
-	window.Children(func() {
+// reel is a window on symbols rolling by at.
+func reel(symbols []string, at func() float64) ui.Element {
+	size := kit.Space(16)
+	pos := ui.NewMemo(at)
+	window := ui.Box().BaseStyle(s.Size(64, 80)).Style(kept, s.Overflow(s.Clip), s.Radius(kit.Radius(1)), s.Background(s.Palette.Background)).
+		Role(ui.RoleImage)
+	return window.Children(func() {
 		for k := range 2 {
-			ui.Box(c).Absolute().Left(0).Top(cell*0.125+(float32(k)-frac)*cell).Size(cell, cell).Center().Children(func() {
-				glyph(c, symbols[(top+k)%n], cell*0.55).TextColor(t.Text)
+			ui.Box().BaseStyle(centered, s.Size(64)).Style(placed, s.Left(0), s.Top(kit.Space(2)), ui.LivePose(func() s.Transform {
+				return s.Transform{Y: (float32(k) - float32(pos.Get()-math.Floor(pos.Get()))) * size()}
+			})).Children(func() {
+				glyph(func() string { return symbols[(int(pos.Get())+k)%len(symbols)] }, 16).
+					Style(s.Size(kit.Space(16*0.55)), inked(s.Palette.Text))
 			})
 		}
 	})

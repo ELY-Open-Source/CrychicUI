@@ -1,5 +1,3 @@
-//go:build demos_social
-
 package gallery
 
 import (
@@ -50,7 +48,7 @@ func TestSocial2DemosLog(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := ui.NewTester(func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := act.do(tt); err != nil {
 			t.Errorf("%s: %v", e.Name, err)
@@ -72,7 +70,7 @@ func TestInviteDemoLogsCopy(t *testing.T) {
 			continue
 		}
 		var logs []string
-		tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
+		tt := ui.NewTester(func() { e.Demo(func(s string) { logs = append(logs, s) }) }, 900, 700)
 		tt.Advance(2 * time.Second)
 		if err := tt.Click("Copy link"); err != nil {
 			t.Fatal(err)

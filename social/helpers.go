@@ -10,6 +10,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -46,6 +47,17 @@ func unit(v bool) float32 {
 	return 0
 }
 
+func always[T any](v T) func() T { return func() T { return v } }
+
+func pick(on func() bool, yes, no string) func() string {
+	return func() string {
+		if on() {
+			return yes
+		}
+		return no
+	}
+}
+
 func validUser(component string, u User) {
 	if u.ID == "" || u.Name == "" {
 		panic(fmt.Sprintf("social: %s user %q (%q) needs id and name", component, u.Name, u.ID))
@@ -59,38 +71,103 @@ func validPost(component string, p PostData) {
 	}
 }
 
-// unique panics on an empty or repeated id.
-func unique(component string, ids []string) {
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			panic(fmt.Sprintf("social: %s has an empty or repeated %q", component, id))
-		}
-		seen[id] = true
+// needed panics on a nil v.
+func needed(v any, component, what string) {
+	if kit.IsNil(v) {
+		panic("social: " + component + " requires non-nil " + what)
 	}
 }
 
-// avatar is a photo or colored initials, size DIP wide.
-func avatar(c *ui.Context, u User, size float32) ui.Element {
-	t := c.Theme()
-	if u.Avatar == nil {
-		return display.Avatar(c, u.Name, nil).Size(size, size).FontSize(size * 0.36).Shrink(0).AlignSelf(ui.Center)
+// datum checks followed data now and on each change.
+func datum[T any](read func() T, check func(T)) *ui.Memo[T] {
+	m := ui.NewMemoFunc(func() (v T) {
+		if read != nil {
+			v = read()
+		}
+		check(v)
+		return v
+	}, nil)
+	m.Peek()
+	return m
+}
+
+// size is a font size of n root sizes.
+func size(n float32) s.Attr { return s.FontSize(kit.Rem(n)) }
+
+// either follows on with one of two looks.
+func either(on func() bool, yes, no s.Attr) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if on() {
+			return yes
+		}
+		return no
+	})
+}
+
+// repaint paints e again as any read changes.
+func repaint(e ui.Element, reads ...func() float32) {
+	ui.Effect(func() {
+		for _, read := range reads {
+			read()
+		}
+		e.Repaint()
+	})
+}
+
+// cover fills its parent with a picture.
+func cover(src func() ui.ImageSource) { ui.Image(src).Fit(ui.Cover).Style(s.Size(s.Fill)) }
+
+// avatar is a photo or colored initials, n spaces wide.
+func avatar(who func() User, n float32) ui.Element {
+	space := kit.Space(n * 0.36)
+	return ui.Box().BaseStyle(s.Size(n*4)).Style(kept, s.AlignSelf(s.Center)).Children(func() {
+		ui.Show(func() bool { return who().Avatar != nil }, func() {
+			box := ui.Box().Style(s.Size(s.Fill), round, clipped, s.Background(s.Palette.SurfaceHover))
+			kit.Arrive(box, kit.From{Fade: 1}, 0).Children(func() { cover(func() ui.ImageSource { return who().Avatar }) })
+		}, func() {
+			display.Avatar(func() string { return who().Name }, nil).Style(s.Size(s.Fill), s.FontSize(space))
+		})
+	})
+}
+
+// faces gives names, which may repeat, an ID by place.
+func faces(names []string) []display.AvatarGroupItem {
+	out := make([]display.AvatarGroupItem, len(names))
+	for i, name := range names {
+		out[i] = display.AvatarGroupItem{ID: fmt.Sprint(i), Name: name}
 	}
-	box := ui.Box(c).Size(size, size).Shrink(0).Radius(999).Clip().Background(t.SurfaceHover).AlignSelf(ui.Center)
-	box.Children(func() { ui.Image(c, u.Avatar).Fill().Fit(ui.Cover) })
-	return kit.Arrive(box, ui.Pose{Fade: 1}, 0)
+	return out
 }
 
 // card is the shared arriving card surface.
-func card(c *ui.Context) ui.Element {
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Radius(t.Radius).Border(1, t.Border).Background(t.Background).Clip()
-	return kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+func card(base ...s.Attr) ui.Element {
+	return kit.Arrive(ui.Column().BaseStyle(base...).Style(cardLook, s.Radius(kit.Radius(1))), kit.From{Y: spaces(2), Fade: 1}, 0)
 }
 
 // glyph is a Lucide icon size DIP square.
-func glyph(c *ui.Context, name string, size float32) ui.Element {
-	return ui.Icon(c, icon.Must(name)).Size(size, size).Shrink(0)
+func glyph[V ui.StringValue](name V, size float32) ui.Element {
+	var el ui.Element
+	switch v := any(name).(type) {
+	case string:
+		el = ui.Icon(icon.Must(v))
+	case func() string:
+		el = ui.Icon(func() *ui.SVG { return icon.Must(v()) })
+	default:
+		panic("social: glyph takes a string or a func")
+	}
+	return el.Style(s.Size(size), kept)
+}
+
+// turn arrives like kit.Arrive, from a rotation too.
+func turn(e ui.Element, degrees, scale, fade float32) ui.Element {
+	ease := func(from, to float32, o ui.KeyframeOptions) *ui.Animated {
+		return ui.Keyframes([]ui.Keyframe{{Value: from}, {At: 200 * time.Millisecond, Value: to, Ease: ui.EaseOut}}, o)
+	}
+	e.Style(ui.LivePose(ui.AnimatedPose{Rotate: ease(degrees, 0, ui.KeyframeOptions{}), Scale: ease(scale, 1, ui.KeyframeOptions{})}))
+	if fade > 0 {
+		e.Style(ui.LiveOpacity(ease(1-fade, 1, ui.KeyframeOptions{NonMotion: true})))
+	}
+	return e
 }
 
 // ring is a circle starting at the top, clockwise.
@@ -105,49 +182,42 @@ func ring(cx, cy, r float32) *ui.Path {
 	return p.Close()
 }
 
-// number groups an integer for the current locale.
-func number(c *ui.Context, n any) string {
-	return i18n.FormatNumber(c.Region().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+// numbers groups integers for the current locale.
+func numbers() func(n any) string {
+	c := ui.Current()
+	return func(n any) string {
+		return i18n.FormatNumber(c.Region().Get().FormatLocale(c.Locale()), n, i18n.NumberOptions{Integer: true})
+	}
 }
 
 // follow is a filled pill, outlined and checked once on.
-func follow(c *ui.Context, label, text, mark string, on bool) ui.Element {
-	t := c.Theme()
-	b := kit.Press(ui.ButtonBase(c).Label(label).Padding(t.Space(1), t.Space(3)).Radius(999).Shrink(0).Checked(on))
-	hover := unit(b.Hovered())
-	b.Background(b.AnimateColor("bg", t.Accent.Mix(t.AccentHover, hover).Mix(t.Background.Mix(t.SurfaceHover, hover), unit(on)), ui.Snappy))
-	b.TextColor(b.AnimateColor("ink", t.AccentText.Mix(t.Text, unit(on)), ui.Snappy))
-	b.Border(1, b.AnimateColor("line", t.Accent.Mix(t.Border, unit(on)), ui.Snappy))
-	return b.Children(func() {
-		ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-			c.Key(on)
-			if on {
-				kit.Arrive(glyph(c, "check", 14), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-			} else {
-				glyph(c, mark, 14)
-			}
-			ui.Text(c, text).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-		})
+func follow(label, text func() string, mark string, on func() bool) ui.Element {
+	b := ui.ButtonBase().BaseStyle(buttonRow, s.Gap(4), s.Padding(4, 12)).Label(label).Checked(on)
+	return kit.Press(b.Style(round, s.BorderWidth(1), either(on, followed, unfollowed))).Children(func() {
+		ui.Show(on, func() { kit.Arrive(glyph("check", 14), kit.From{Scale: 0.4, Fade: 1}, 0) }, func() { glyph(mark, 14) })
+		ui.Text(text).Style(size(0.8), bold, kept)
 	})
 }
 
 // byline is an author's avatar, name, handle and time.
-func byline(c *ui.Context, u User, when string, size float32) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-		avatar(c, u, size)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.25)).Children(func() {
-			ui.Text(c, u.Name).FontSize(t.Rem(0.88)).Bold().FillWidth().MinWidth(0).SingleLine()
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-				ui.Text(c, u.Handle).FontSize(t.Rem(0.75)).MinWidth(0).SingleLine()
-				if when != "" {
-					ui.Box(c).Size(t.Space(0.75), t.Space(0.75)).Shrink(0).Radius(999).Background(t.TextMuted)
-					ui.Text(c, when).FontSize(t.Rem(0.75)).Shrink(0)
-				}
+func byline(who func() User, when func() string) {
+	ui.Box().BaseStyle(across, s.Gap(10)).Style(filled).Children(func() {
+		avatar(who, 10)
+		ui.Column().BaseStyle(s.Gap(1)).Style(flexible).Children(func() {
+			ui.Text(func() string { return who().Name }).Style(size(0.88), bold, fullLine)
+			ui.Box().BaseStyle(across, s.Gap(6)).Style(filled, muted).Children(func() {
+				ui.Text(func() string { return who().Handle }).Style(size(0.75), s.MinWidth(0), s.SingleLine(true))
+				ui.Show(func() bool { return when() != "" }, func() {
+					dot()
+					ui.Text(when).Style(size(0.75), kept)
+				})
 			})
 		})
 	})
 }
+
+// dot separates two muted texts.
+func dot() { ui.Box().BaseStyle(s.Size(3)).Style(kept, round, s.Background(s.Palette.TextMuted)) }
 
 // star is a five-pointed star path inside r.
 func star(r ui.Rect) *ui.Path {
@@ -170,19 +240,15 @@ func star(r ui.Rect) *ui.Path {
 }
 
 // stars draws five stars, rating of them filled.
-func stars(c *ui.Context, rating int, size float32) ui.Element {
-	t := c.Theme()
-	row := ui.Row(c).Gap(t.Space(0.5)).Shrink(0)
-	return row.Children(func() {
+func stars(rating int) {
+	ui.Box().BaseStyle(across, s.Gap(2)).Style(kept).Role(ui.RoleMeter).Range(0, 5, rating).Children(func() {
 		for i := range 5 {
-			c.Key(i)
-			box := ui.Box(c).Size(size, size).Shrink(0)
-			ink := t.Border
+			ink := s.Palette.Border
 			if i < rating {
-				ink = t.Warning
+				ink = s.Palette.Warning
 			}
-			box.Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) { p.FillPath(star(r), ink) }))
-			kit.Arrive(box, ui.Pose{Scale: 0.4, Fade: 1}, time.Duration(i)*50*time.Millisecond)
+			box := ui.Box().BaseStyle(s.Size(16)).Style(kept).Draw(kit.Inside(0, func(p *ui.Painter, r ui.Rect) { p.FillPath(star(r), ink) }))
+			kit.Arrive(box, kit.From{Scale: 0.4, Fade: 1}, time.Duration(i)*50*time.Millisecond)
 		}
 	})
 }

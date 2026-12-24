@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
@@ -27,41 +28,39 @@ func halves() *ui.Bitmap {
 }
 
 func TestImageView(t *testing.T) {
-	var img *ui.Bitmap
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() { ImageView(c, "Shot", img, ImageViewOptions{}) })
-	}, 400, 400)
+	img := ui.NewSignal[*ui.Bitmap](nil)
+	tt := uitest.Open(t, uitest.Padded(func() { ImageView("Shot", img.Get, ImageViewOptions{}) }), 400, 400)
 	tt.Frame()
-	r := find(t, tt, "Shot")
+	r := uitest.Find(t, tt, "Shot")
 	if at(tt, r.X+r.W/2, r.Y+r.H/2, redInk) {
 		t.Error("red shown before the image")
 	}
 	tt.Advance(400 * time.Millisecond)
-	if !tt.FramePending() {
+	if !stirs(tt) {
 		t.Error("placeholder does not shimmer")
 	}
-	img = red
+	img.Set(red)
 	tt.Frame()
-	settles(t, tt, "image")
+	uitest.Rests(t, tt, "image")
 	if !at(tt, r.X+r.W/2, r.Y+r.H/2, redInk) {
 		t.Error("image not shown")
 	}
-	panics(t, "no label", func() { render(func(c *ui.Context) { ImageView(c, "", red, ImageViewOptions{}) }) })
-	panics(t, "negative ratio", func() { render(func(c *ui.Context) { ImageView(c, "x", red, ImageViewOptions{Ratio: -1}) }) })
-	panics(t, "bad fit", func() { render(func(c *ui.Context) { ImageView(c, "x", red, ImageViewOptions{Fit: 9}) }) })
+	shown := func() *ui.Bitmap { return red }
+	rejects(t, `media: ImageView "" needs a label and a valid fit`, func() { ImageView("", shown, ImageViewOptions{}) })
+	rejects(t, `media: ImageView "x" sizes must be finite and not negative`, func() { ImageView("x", shown, ImageViewOptions{Ratio: -1}) })
+	rejects(t, `media: ImageView "x" needs a label and a valid fit`, func() { ImageView("x", shown, ImageViewOptions{Fit: 9}) })
 }
 
 func TestGallery(t *testing.T) {
-	open := -1
-	imgs := []*ui.Bitmap{red, green, blue}
-	tt := ui.NewTester(func(c *ui.Context) { Gallery(c, "Trip", imgs, &open, GalleryOptions{}) }, 600, 500)
+	open, imgs := ui.NewSignal(""), shots(red, green, blue)
+	tt := uitest.Open(t, func() { Gallery("Trip", imgs, open, GalleryOptions{}) }, 600, 500)
 	tt.Frame()
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Photo 2")
-	if open != 1 {
-		t.Fatalf("open %d, want 1", open)
+	if open.Peek() != "2" {
+		t.Fatalf("open %q, want 2", open.Peek())
 	}
-	settles(t, tt, "lightbox")
+	uitest.Rests(t, tt, "lightbox")
 	if !at(tt, 300, 260, greenInk) {
 		t.Error("lightbox does not show photo 2")
 	}
@@ -69,104 +68,84 @@ func TestGallery(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if open != 2 {
-		t.Errorf("open %d after Right twice, want 2", open)
+	if open.Peek() != "3" {
+		t.Errorf("open %q after Right twice, want 3", open.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if open != -1 {
-		t.Errorf("open %d after Escape, want -1", open)
+	if open.Peek() != "" {
+		t.Errorf("open %q after Escape, want none", open.Peek())
 	}
-	cues(t, before, sound.Open, sound.Swipe, sound.Close)
-	panics(t, "open out of range", func() {
-		n := 3
-		render(func(c *ui.Context) { Gallery(c, "x", imgs, &n, GalleryOptions{}) })
-	})
-	panics(t, "nil image", func() {
-		n := -1
-		render(func(c *ui.Context) { Gallery(c, "x", []*ui.Bitmap{nil}, &n, GalleryOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Open, sound.Swipe, sound.Close)
+	rejects(t, `media: Gallery "x" needs a choice from -1 to 2`, func() { Gallery("x", imgs, ui.NewSignal("4"), GalleryOptions{}) })
+	rejects(t, `media: Gallery "x" images must not be nil`, func() { Gallery("x", shots(nil), ui.NewSignal(""), GalleryOptions{}) })
 }
 
+func body(i int) { ui.Text(fmt.Sprint("Body ", i)) }
+
 func TestCarousel(t *testing.T) {
-	shown := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		Carousel(c, "Tour", 3, &shown, func(i int) { ui.Text(c, fmt.Sprint("Body ", i)) }, CarouselOptions{})
-	}, 500, 400)
-	settles(t, tt, "carousel")
-	view := find(t, tt, "Tour")
-	if r, ok := tt.Find("Body 1"); ok && r.W > 1 {
+	shown := ui.NewSignal(0)
+	tt := uitest.Open(t, func() { Carousel("Tour", []int{0, 1, 2}, self, shown, body, CarouselOptions{}) }, 500, 400)
+	uitest.Rests(t, tt, "carousel")
+	view := uitest.Find(t, tt, "Tour")
+	if r, ok := tt.Find("Body 1"); ok && r.W > 1 && r.X < view.X+view.W && r.X+r.W > view.X {
 		t.Errorf("slide 1 visible before turning: %v", r)
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Next")
-	if shown != 1 {
-		t.Fatalf("at %d after Next, want 1", shown)
+	if shown.Peek() != 1 {
+		t.Fatalf("at %d after Next, want 1", shown.Peek())
 	}
 	tt.Advance(30 * time.Millisecond)
-	if !tt.FramePending() {
-		t.Error("slides do not spring")
-	}
-	settles(t, tt, "carousel")
-	if r := find(t, tt, "Body 1"); r.X < view.X-1 || r.X > view.X+view.W/2 {
+	uitest.Settles(t, tt, "carousel")
+	if r := uitest.Find(t, tt, "Body 1"); r.X < view.X-1 || r.X > view.X+view.W/2 {
 		t.Errorf("slide 1 at %v, want inside %v", r, view)
 	}
 	click(t, tt, "Slide 3")
 	_ = tt.Click("Next")
 	tt.Frame()
-	if shown != 2 {
-		t.Errorf("at %d, want 2", shown)
+	if shown.Peek() != 2 {
+		t.Errorf("at %d, want 2", shown.Peek())
 	}
-	x, y := view.X+view.W/2, view.Y+view.H/2
-	tt.Press(x, y)
-	for _, dx := range []float32{40, 80, 160} {
-		tt.Move(x+dx, y)
-		tt.Frame()
+	pull(tt, view.X+view.W/2, view.Y+view.H/2, 40, 80, 160)
+	if shown.Peek() != 1 {
+		t.Errorf("at %d after a drag right, want 1", shown.Peek())
 	}
-	tt.Release(x+160, y)
-	tt.Frame()
-	if shown != 1 {
-		t.Errorf("at %d after a drag right, want 1", shown)
-	}
-	cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe)
+	uitest.Cues(t, before, sound.Swipe, sound.Swipe, sound.Swipe)
 }
 
 func TestCarouselKeys(t *testing.T) {
-	shown := 1
-	tt := ui.NewTester(func(c *ui.Context) {
-		Carousel(c, "Tour", 3, &shown, func(i int) { ui.Text(c, fmt.Sprint("Body ", i)) }, CarouselOptions{})
-	}, 500, 400)
+	shown := ui.NewSignal(1)
+	tt := uitest.Open(t, func() { Carousel("Tour", []int{0, 1, 2}, self, shown, body, CarouselOptions{}) }, 500, 400)
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if shown != 0 {
-		t.Errorf("at %d after Left, want 0", shown)
+	if shown.Peek() != 0 {
+		t.Errorf("at %d after Left, want 0", shown.Peek())
 	}
 }
 
 func TestSlideshow(t *testing.T) {
-	shown, changed := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Slideshow(c, "Show", 3, &shown, func(i int) { ui.Text(c, fmt.Sprint("Frame ", i)) }, SlideshowOptions{Every: time.Second}).Changed() {
-			changed++
-		}
+	shown, changed := ui.NewSignal(0), 0
+	tt := uitest.Open(t, func() {
+		Slideshow("Show", []int{0, 1, 2}, self, shown, body, SlideshowOptions{Every: time.Second}).OnChange(func() { changed++ })
 	}, 500, 400)
 	tt.Frame()
-	if !tt.FramePending() {
+	if !stirs(tt) {
 		t.Error("progress bar does not run")
 	}
 	for i, want := range []int{1, 2, 0} {
 		tt.Advance(1050 * time.Millisecond)
-		if shown != want {
-			t.Fatalf("step %d: at %d, want %d", i, shown, want)
+		if shown.Peek() != want {
+			t.Fatalf("step %d: at %d, want %d", i, shown.Peek(), want)
 		}
 	}
-	shown = 2
+	shown.Set(2)
 	tt.Frame()
 	tt.Advance(600 * time.Millisecond)
-	if shown != 2 {
-		t.Errorf("a set slide moved on early: %d", shown)
+	if shown.Peek() != 2 {
+		t.Errorf("a set slide moved on early: %d", shown.Peek())
 	}
 	if changed != 3 {
 		t.Errorf("changed %d times, want 3", changed)
@@ -174,199 +153,175 @@ func TestSlideshow(t *testing.T) {
 }
 
 func TestThumbStrip(t *testing.T) {
-	shown := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		ThumbStrip(c, "Strip", []*ui.Bitmap{red, green, blue}, &shown, ThumbStripOptions{})
-	}, 500, 400)
+	shown := ui.NewSignal("1")
+	tt := uitest.Open(t, func() { ThumbStrip("Strip", shots(red, green, blue), shown, ThumbStripOptions{}) }, 500, 400)
 	tt.Frame()
-	root := find(t, tt, "Strip")
-	before := baseline()
+	root := uitest.Find(t, tt, "Strip")
+	before := uitest.Baseline()
 	click(t, tt, "Photo 3")
-	if shown != 2 {
-		t.Fatalf("at %d, want 2", shown)
+	if shown.Peek() != "3" {
+		t.Fatalf("at %q, want 3", shown.Peek())
 	}
-	settles(t, tt, "strip")
+	uitest.Rests(t, tt, "strip")
 	if !at(tt, root.X+root.W/2, root.Y+60, blueInk) {
 		t.Error("main image is not photo 3")
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if shown != 1 {
-		t.Errorf("at %d after Left, want 1", shown)
+	if shown.Peek() != "2" {
+		t.Errorf("at %q after Left, want 2", shown.Peek())
 	}
-	cues(t, before, sound.Select, sound.Select)
+	uitest.Cues(t, before, sound.Select, sound.Select)
 }
 
 func TestZoomImage(t *testing.T) {
-	z := 1.0
-	img := halves()
-	tt := ui.NewTester(func(c *ui.Context) { ZoomImage(c, "Map", img, &z, ZoomImageOptions{}) }, 500, 400)
+	z, img := ui.NewSignal(1.0), halves()
+	tt := uitest.Open(t, func() { ZoomImage("Map", img, z, ZoomImageOptions{}) }, 500, 400)
 	tt.Frame()
-	r := find(t, tt, "Map")
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	before := baseline()
-	tt.Scroll(cx, cy, 0, -40)
+	r := uitest.Find(t, tt, "Map")
+	mid := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	before := uitest.Baseline()
+	tt.Scroll(mid, 0, -40)
 	tt.Frame()
-	if z != 1.25 {
-		t.Fatalf("zoom %v after a wheel notch, want 1.25", z)
+	if z.Peek() != 1.25 {
+		t.Fatalf("zoom %v after a wheel notch, want 1.25", z.Peek())
 	}
 	click(t, tt, "Zoom in")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEqual)
 	tt.Frame()
-	if z != 1.75 {
-		t.Fatalf("zoom %v, want 1.75", z)
+	if z.Peek() != 1.75 {
+		t.Fatalf("zoom %v, want 1.75", z.Peek())
 	}
 	tt.Key(0, ui.Key0)
 	tt.Key(0, ui.Key0)
 	tt.Frame()
-	if z != 1 {
-		t.Errorf("zoom %v after 0, want 1", z)
+	if z.Peek() != 1 {
+		t.Errorf("zoom %v after 0, want 1", z.Peek())
 	}
-	tt.Scroll(cx, cy, 0, 40)
+	tt.Scroll(mid, 0, 40)
 	tt.Frame()
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	z = 2
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
+	z.Set(2)
 	tt.Frame()
-	settles(t, tt, "zoom")
-	if !at(tt, cx+12, cy, blueInk) {
+	uitest.Rests(t, tt, "zoom")
+	if !at(tt, mid.X+12, mid.Y, blueInk) {
 		t.Fatal("right of center is not blue at zoom 2")
 	}
-	before = baseline()
-	tt.Press(cx, cy)
-	for _, dx := range []float32{20, 40, 60} {
-		tt.Move(cx+dx, cy)
-		tt.Frame()
-	}
-	tt.Release(cx+60, cy)
-	settles(t, tt, "pan")
-	if !at(tt, cx+12, cy, redInk) {
+	before = uitest.Baseline()
+	pull(tt, mid.X, mid.Y, 20, 40, 60)
+	uitest.Rests(t, tt, "pan")
+	if !at(tt, mid.X+12, mid.Y, redInk) {
 		t.Error("a drag right did not pan the red half under center")
 	}
-	cues(t, before, sound.Tick)
-	panics(t, "max 1", func() { render(func(c *ui.Context) { ZoomImage(c, "x", red, &z, ZoomImageOptions{Max: 1}) }) })
-	panics(t, "zoom past max", func() {
-		v := 9.0
-		render(func(c *ui.Context) { ZoomImage(c, "x", red, &v, ZoomImageOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tick)
+	bad := `media: ZoomImage "x" needs a finite max above 1 and a zoom from 1 to max`
+	rejects(t, bad, func() { ZoomImage("x", red, z, ZoomImageOptions{Max: 1}) })
+	rejects(t, bad, func() { ZoomImage("x", red, ui.NewSignal(9.0), ZoomImageOptions{}) })
 }
 
 func TestCompare(t *testing.T) {
-	split := 0.5
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() { Compare(c, "Edit", red, blue, &split, CompareOptions{}) })
-	}, 420, 400)
-	settles(t, tt, "compare")
-	r := find(t, tt, "Edit")
+	split := ui.NewSignal(0.5)
+	tt := uitest.Open(t, uitest.Padded(func() { Compare("Edit", red, blue, split, CompareOptions{}) }), 420, 400)
+	uitest.Rests(t, tt, "compare")
+	r := uitest.Find(t, tt, "Edit")
 	y := r.Y + r.H*0.75
 	if !at(tt, r.X+r.W*0.2, y, redInk) || !at(tt, r.X+r.W*0.8, y, blueInk) {
 		t.Fatal("before should be left, after right")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if math.Abs(split-0.51) > 1e-9 {
-		t.Errorf("split %v after Right, want 0.51", split)
+	if math.Abs(split.Peek()-0.51) > 1e-9 {
+		t.Errorf("split %v after Right, want 0.51", split.Peek())
 	}
-	tt.Press(r.X+r.W*0.25, y)
+	p := ui.Point{X: r.X + r.W*0.25, Y: y}
+	tt.Press(p, 0)
 	tt.Frame()
-	tt.Release(r.X+r.W*0.25, y)
-	settles(t, tt, "compare")
-	if math.Abs(split-0.25) > 0.03 {
-		t.Errorf("split %v after a press at a quarter", split)
+	tt.Release(p)
+	uitest.Rests(t, tt, "compare")
+	if math.Abs(split.Peek()-0.25) > 0.03 {
+		t.Errorf("split %v after a press at a quarter", split.Peek())
 	}
 	if !at(tt, r.X+r.W*0.4, y, blueInk) {
 		t.Error("after not shown right of a quarter")
 	}
-	cues(t, before, sound.Tick, sound.Tick)
-	panics(t, "split above 1", func() {
-		v := 2.0
-		render(func(c *ui.Context) { Compare(c, "x", red, blue, &v, CompareOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tick, sound.Tick)
+	rejects(t, `media: Compare "x" needs a split from 0 to 1`, func() { Compare("x", red, blue, ui.NewSignal(2.0), CompareOptions{}) })
+}
+
+func TestCompareMirrors(t *testing.T) {
+	tt := uitest.Open(t, uitest.Padded(func() { Compare("Edit", red, blue, ui.NewSignal(0.3), CompareOptions{}) }), 420, 400)
+	tt.SetDirection(ui.RightToLeft)
+	tt.Frame()
+	uitest.Rests(t, tt, "compare")
+	r := uitest.Find(t, tt, "Edit")
+	y := r.Y + r.H*0.75
+	if !at(tt, r.X+r.W*0.85, y, redInk) || !at(tt, r.X+r.W*0.4, y, blueInk) {
+		t.Error("before should be right, after left")
+	}
 }
 
 func TestCropper(t *testing.T) {
-	crop := Crop{0.2, 0.2, 0.4, 0.4}
-	sq := photo(220, 40, 40, 100, 100)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(10).Children(func() { Cropper(c, "Avatar", sq, &crop, CropperOptions{}) })
-	}, 320, 340)
-	settles(t, tt, "cropper")
-	r := find(t, tt, "Avatar")
+	crop, sq := ui.NewSignal(Crop{0.2, 0.2, 0.4, 0.4}), photo(220, 40, 40, 100, 100)
+	tt := uitest.Open(t, uitest.Padded(func() { Cropper("Avatar", sq, crop, CropperOptions{}) }), 320, 340)
+	uitest.Rests(t, tt, "cropper")
+	r := uitest.Find(t, tt, "Avatar")
 	if !at(tt, r.X+r.W*0.4, r.Y+r.H*0.4, redInk) || at(tt, r.X+r.W*0.9, r.Y+r.H*0.9, redInk) {
 		t.Error("outside the crop should be shaded, inside clear")
 	}
-	before := baseline()
+	before := uitest.Baseline()
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(ui.Shift, ui.KeyRight)
 	tt.Frame()
-	if math.Abs(crop.X-0.21) > 1e-9 || math.Abs(crop.W-0.41) > 1e-9 {
-		t.Errorf("crop %+v after Right and Shift+Right", crop)
+	if k := crop.Peek(); math.Abs(k.X-0.21) > 1e-9 || math.Abs(k.W-0.41) > 1e-9 {
+		t.Errorf("crop %+v after Right and Shift+Right", k)
 	}
-	f := find(t, tt, "Crop area")
-	x, y := f.X+f.W/2, f.Y+f.H/2
-	tt.Press(x, y)
-	for _, dx := range []float32{10, 20, 30} {
-		tt.Move(x+dx, y)
-		tt.Frame()
+	// The tooltip bears the same name, so compute it.
+	k := crop.Peek()
+	pull(tt, r.X+r.W*float32(k.X+k.W/2), r.Y+r.H*float32(k.Y+k.H/2), 10, 20, 30)
+	if want := 0.21 + 30/float64(r.W); math.Abs(crop.Peek().X-want) > 0.01 {
+		t.Errorf("x %v after a 30 DIP drag, want %v", crop.Peek().X, want)
 	}
-	tt.Release(x+30, y)
-	tt.Frame()
-	if want := 0.21 + 30/float64(r.W); math.Abs(crop.X-want) > 0.01 {
-		t.Errorf("x %v after a 30 DIP drag, want %v", crop.X, want)
+	g := uitest.Find(t, tt, "Bottom right corner")
+	from := ui.Point{X: g.X + g.W/2, Y: g.Y + g.H/2}
+	tt.Drag(from, ui.Point{X: from.X + 500, Y: from.Y + 500})
+	if k := crop.Peek(); k.X+k.W > 1+1e-9 || k.Y+k.H > 1+1e-9 || math.Abs(k.X+k.W-1) > 1e-6 {
+		t.Errorf("crop %+v did not stop at the image edge", k)
 	}
-	g := find(t, tt, "Bottom right corner")
-	gx, gy := g.X+g.W/2, g.Y+g.H/2
-	tt.Press(gx, gy)
-	tt.Move(gx+500, gy+500)
-	tt.Frame()
-	tt.Release(gx+500, gy+500)
-	tt.Frame()
-	if crop.X+crop.W > 1+1e-9 || crop.Y+crop.H > 1+1e-9 || math.Abs(crop.X+crop.W-1) > 1e-6 {
-		t.Errorf("crop %+v did not stop at the image edge", crop)
-	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
-	panics(t, "crop below min", func() {
-		k := Crop{0, 0, 0.05, 0.5}
-		render(func(c *ui.Context) { Cropper(c, "x", sq, &k, CropperOptions{}) })
-	})
-	panics(t, "crop past edge", func() {
-		k := Crop{0.8, 0, 0.5, 0.5}
-		render(func(c *ui.Context) { Cropper(c, "x", sq, &k, CropperOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick, sound.Tick)
+	bad := `media: Cropper "x" needs a min side in (0, 1] and a crop inside the image`
+	rejects(t, bad, func() { Cropper("x", sq, ui.NewSignal(Crop{0, 0, 0.05, 0.5}), CropperOptions{}) })
+	rejects(t, bad, func() { Cropper("x", sq, ui.NewSignal(Crop{0.8, 0, 0.5, 0.5}), CropperOptions{}) })
 }
 
 func TestImageFilters(t *testing.T) {
-	f := Original
-	tt := ui.NewTester(func(c *ui.Context) { ImageFilters(c, "Looks", red, &f, ImageFiltersOptions{}) }, 520, 420)
-	settles(t, tt, "filters")
-	r := find(t, tt, "Looks")
+	f := ui.NewSignal(Original)
+	tt := uitest.Open(t, func() { ImageFilters("Looks", red, f, ImageFiltersOptions{}) }, 520, 420)
+	uitest.Rests(t, tt, "filters")
+	r := uitest.Find(t, tt, "Looks")
 	plain := tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+60))
-	before := baseline()
+	before := uitest.Baseline()
 	click(t, tt, "Mono")
-	if f != Mono {
-		t.Fatalf("filter %v, want Mono", f)
+	if f.Peek() != Mono {
+		t.Fatalf("filter %v, want Mono", f.Peek())
 	}
-	settles(t, tt, "filters")
+	uitest.Rests(t, tt, "filters")
 	p := tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+60))
 	if max(p.R, p.G, p.B)-min(p.R, p.G, p.B) > 8 {
 		t.Errorf("Mono preview is not gray: %v", p)
 	}
 	click(t, tt, "Warm")
-	settles(t, tt, "filters")
+	uitest.Rests(t, tt, "filters")
 	p = tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+60))
 	if d := absDiff(p.R, plain.R) + absDiff(p.G, plain.G) + absDiff(p.B, plain.B); d < 15 {
 		t.Errorf("Warm preview %v barely differs from the original %v", p, plain)
 	}
-	cues(t, before, sound.Select, sound.Select)
-	panics(t, "two names", func() {
-		render(func(c *ui.Context) { ImageFilters(c, "x", red, &f, ImageFiltersOptions{Names: []string{"a", "b"}}) })
-	})
-	panics(t, "unknown filter", func() {
-		g := Filter(9)
-		render(func(c *ui.Context) { ImageFilters(c, "x", red, &g, ImageFiltersOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Select, sound.Select)
+	bad := `media: ImageFilters "x" needs a known filter and a name for each or none`
+	rejects(t, bad, func() { ImageFilters("x", red, f, ImageFiltersOptions{Names: []string{"a", "b"}}) })
+	rejects(t, bad, func() { ImageFilters("x", red, ui.NewSignal(Filter(9)), ImageFiltersOptions{}) })
 }

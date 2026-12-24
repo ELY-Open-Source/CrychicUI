@@ -4,8 +4,6 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,40 +14,24 @@ type YearPickerOptions struct {
 }
 
 // YearPicker picks a year from a decade; decades slide.
-func YearPicker(c *ui.Context, date *time.Time, o YearPickerOptions) ui.Element {
+func YearPicker(date *ui.Signal[time.Time], o YearPickerOptions) ui.Element {
 	if date == nil {
 		panic("datetime: YearPicker needs a date")
 	}
 	def(&o.Previous, "Previous decade")
 	def(&o.Next, "Next decade")
-	t := c.Theme()
-	root := ui.Column(c).Gap(t.Space(2)).Width(t.Space(72))
-	decade := ui.Local(root, "decade", func() int { return date.Year() - (date.Year()%10+10)%10 })
+	at := date.Peek().Year()
+	where, decade := regional(), ui.NewSignal(at-(at%10+10)%10)
+	year := func(y int) string { return where().write(time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), "y") }
+	root := ui.Column().BaseStyle(pickerBase)
 	return root.Children(func() {
-		loc := locale(c)
-		year := func(y int) string {
-			return i18n.FormatDate(loc, time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), i18n.DateOptions{Skeleton: "y"})
-		}
-		back, ahead := head(c, year(*decade)+" – "+year(*decade+9), o.Previous, o.Next)
-		if back.Clicked() {
-			*decade -= 10
-		}
-		if ahead.Clicked() {
-			*decade += 10
-		}
-		labels := make([]string, 12)
-		for i := range labels {
-			labels[i] = year(*decade - 1 + i)
-		}
-		kit.Slide(c, *decade, func() {
-			tiles(c, labels, 3, func(i int, label string) {
-				y := *decade - 1 + i
-				if tile(c, label, date.Year() == y, i == 0 || i == 11).Clicked() {
-					*date = withYearMonth(*date, y, date.Month())
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("YearPicker", "picked", "year", y)
-				}
+		head(func() string { return year(decade.Get()) + " – " + year(decade.Get()+9) }, o.Previous, o.Next,
+			func(by int) { decade.Set(decade.Peek() + 10*by) })
+		kit.Slide(decade.Get, func(first int) {
+			tiles(12, 3, func(i int) {
+				y := first - 1 + i
+				tile(func() string { return year(y) }, func() bool { return date.Get().Year() == y }, i == 0 || i == 11,
+					func() { pick(root, date, withYearMonth(date.Peek(), y, date.Peek().Month()), "YearPicker", "year", y) })
 			})
 		})
 	})

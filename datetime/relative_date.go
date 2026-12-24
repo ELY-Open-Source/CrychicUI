@@ -5,8 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,8 +21,10 @@ type RelativeDateOptions struct {
 	Choices []Relative
 }
 
+var relativeChip = s.Of(line, s.Justify(s.Center), s.Padding(4, 12))
+
 // RelativeDate picks "in N days" chips and shows the date.
-func RelativeDate(c *ui.Context, label string, date *time.Time, o RelativeDateOptions) ui.Element {
+func RelativeDate(label string, date *ui.Signal[time.Time], o RelativeDateOptions) ui.Element {
 	if label == "" || date == nil {
 		panic("datetime: RelativeDate needs a label and a date")
 	}
@@ -35,30 +36,19 @@ func RelativeDate(c *ui.Context, label string, date *time.Time, o RelativeDateOp
 			panic(fmt.Sprintf("datetime: RelativeDate choice of %d days needs a label", r.Days))
 		}
 	}
-	t := c.Theme()
-	today := c.Now()
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(2)).Role(ui.RoleRadioGroup).Label(label)
+	c, now, where := ui.Current(), today(), regional()
+	root := ui.Column().BaseStyle(s.Gap(8)).Style(start).Role(ui.RoleRadioGroup).Label(label)
 	return root.Children(func() {
-		ui.Row(c).Gap(t.Space(1.5)).Children(func() {
+		ui.Row().BaseStyle(side, s.Gap(6)).Children(func() {
 			for _, r := range o.Choices {
-				day := today.AddDate(0, 0, r.Days)
-				on := sameDay(day, *date)
-				chip := kit.Press(ui.ButtonBase(c).Label(r.Label).Padding(t.Space(1), t.Space(3)).Radius(999)).Checked(on)
-				bg, fg := t.Surface, t.Text
-				if on {
-					bg, fg = t.Accent, t.AccentText
-				}
-				chip.Background(chip.AnimateColor("bg", bg, ui.Snappy)).TextColor(chip.AnimateColor("fg", fg, ui.Snappy)).
-					Children(func() { ui.Text(c, r.Label) })
-				if chip.Clicked() {
-					*date = onDay(day, *date)
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("RelativeDate", "picked", "days", r.Days)
-				}
+				kit.Press(ui.ButtonBase().Label(r.Label).BaseStyle(relativeChip)).
+					Style(rigid, pill, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.Checked(chosen)).
+					Checked(func() bool { return sameDay(now().AddDate(0, 0, r.Days), date.Get()) }).
+					OnClick(func() {
+						pick(root, date, onDay(c.Now().AddDate(0, 0, r.Days), date.Peek()), "RelativeDate", "days", r.Days)
+					}).Children(func() { ui.Text(r.Label) })
 			}
 		})
-		kit.Muted(c, i18n.FormatDate(locale(c), *date, i18n.DateOptions{Skeleton: "yMMMEd"})).
-			ContentTransition(ui.ContentTransition{})
+		fades(kit.Muted(func() string { return where().write(date.Get(), "yMMMEd") }))
 	})
 }

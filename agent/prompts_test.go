@@ -3,116 +3,96 @@ package agent
 import (
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestSuggestions(t *testing.T) {
-	draft, changed := "", 0
-	prompts := []Suggestion{{Text: "Summarize the thread", Icon: "list"}, {Text: "Draft a reply", Icon: "pen-line"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Suggestions(c, "Starters", prompts, &draft).Changed() {
-			changed++
-		}
-	}), 500, 200)
-	settles(t, tt, "suggestions")
-	before := baseline()
+	draft, changed := ui.NewSignal(""), 0
+	prompts := []Suggestion{{"s", "Summarize the thread", "list"}, {"d", "Draft a reply", "pen-line"}}
+	tt := open(t, func() { counted(Suggestions("Starters", prompts, draft), &changed) }, 500, 200)
+	before := uitest.Baseline()
 	click(t, tt, "Draft a reply")
-	if draft != "Draft a reply" || changed != 1 {
-		t.Fatalf("draft %q changed %d", draft, changed)
+	if draft.Peek() != "Draft a reply" || changed != 1 {
+		t.Fatalf("draft %q changed %d", draft.Peek(), changed)
 	}
 	click(t, tt, "Draft a reply")
 	if changed != 1 {
 		t.Error("refilling the same prompt reported a change")
 	}
-	cues(t, before, sound.Tap)
-	long := []Suggestion{{Text: "Summarize every message in this thread and list each open decision with its owner", Icon: "list"}}
-	narrow := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(240).Children(func() { Suggestions(c, "Long", long, &draft) })
+	uitest.Cues(t, before, sound.Tap)
+	draft.Set("Summarize the thread")
+	tt.Frame()
+	if !tt.Checked("Summarize the thread") || tt.Checked("Draft a reply") || changed != 1 {
+		t.Errorf("the app's draft shows wrong, changed %d", changed)
+	}
+	long := []Suggestion{{"l", "Summarize every message in this thread and list each open decision with its owner", "list"}}
+	narrow := uitest.Open(t, func() {
+		ui.Column().Style(s.Width(240)).Children(func() { Suggestions("Long", long, draft) })
 	}, 400, 200)
 	narrow.Frame()
-	if r := find(t, narrow, long[0].Text); r.X+r.W > 240 {
+	if r := uitest.Find(t, narrow, long[0].Text); r.X+r.W > 240 {
 		t.Errorf("long chip overflows to %v", r.X+r.W)
 	}
-	panics(t, "no icon", func() {
-		render(func(c *ui.Context) { Suggestions(c, "S", []Suggestion{{Text: "x"}}, &draft) })
+	panics(t, `agent: Suggestions "S" prompts need unique text and an icon`, func() {
+		Suggestions("S", []Suggestion{{ID: "x", Text: "x"}}, draft)
 	})
 }
 
 func TestPromptLibrary(t *testing.T) {
-	query, chosen, changed := "", -1, 0
-	prompts := []SavedPrompt{
-		{Title: "Release note", Body: "Write a release note from these commits.", Tag: "Writing"},
-		{Title: "Code review", Body: "Review this pull request for bugs.", Tag: "Engineering"},
+	query, picked, changed := ui.NewSignal(""), ui.NewSignal(""), 0
+	note := SavedPrompt{"n", "Release note", "Write a release note from these commits.", "Writing"}
+	review := SavedPrompt{"r", "Code review", "Review this pull request for bugs.", "Engineering"}
+	prompts := items(note, review)
+	library := func() {
+		root, _ := PromptLibrary("Library", prompts, query, picked, PromptLibraryOptions{})
+		counted(root, &changed)
 	}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if root, _ := PromptLibrary(c, "Library", prompts, &query, &chosen, PromptLibraryOptions{}); root.Changed() {
-			changed++
-		}
-	}), 500, 400)
-	settles(t, tt, "library")
-	if !tt.HasText("Engineering") || !tt.HasText("Review this pull request for bugs.") {
-		t.Fatalf("texts %q", tt.Texts())
-	}
-	query = "pull request"
+	tt := open(t, library, 500, 400)
+	shows(t, tt, "Engineering", "Review this pull request for bugs.")
+	query.Set("pull request")
 	tt.Frame()
-	if tt.HasText("Release note") || !tt.HasText("Code review") {
-		t.Errorf("body search %q", tt.Texts())
-	}
-	before := baseline()
+	shows(t, tt, "Code review")
+	lacks(t, tt, "Release note")
+	before := uitest.Baseline()
 	click(t, tt, "Code review")
-	if chosen != 1 || changed != 1 {
-		t.Errorf("chosen %d changed %d", chosen, changed)
+	if picked.Peek() != "r" || changed != 1 {
+		t.Errorf("picked %q changed %d", picked.Peek(), changed)
 	}
-	cues(t, before, sound.Select)
-	query = "zzz"
+	uitest.Cues(t, before, sound.Select)
+	query.Set("zzz")
 	tt.Frame()
-	if !tt.HasText("No prompts match") {
-		t.Errorf("empty %q", tt.Texts())
+	shows(t, tt, "No prompts match")
+	query.Set("")
+	picked.Set("")
+	reordered := open(t, library, 500, 400)
+	swapUnderPress(t, reordered, "Release note", func() { prompts.Set([]SavedPrompt{review, note}) })
+	if picked.Peek() != "n" {
+		t.Errorf("picked %q, want Release note", picked.Peek())
 	}
-	reordered := ui.NewTester(padded(func(c *ui.Context) {
-		PromptLibrary(c, "Library", prompts, &query, &chosen, PromptLibraryOptions{})
-	}), 500, 400)
-	query, chosen = "", -1
-	settles(t, reordered, "library")
-	r := find(t, reordered, "Release note")
-	reordered.Press(r.X+r.W/2, r.Y+r.H/2)
+	picked.Set("r")
 	reordered.Frame()
-	prompts[0], prompts[1] = prompts[1], prompts[0]
-	reordered.Frame()
-	r = find(t, reordered, "Release note")
-	reordered.Release(r.X+r.W/2, r.Y+r.H/2)
-	reordered.Frame()
-	if chosen != 1 {
-		t.Errorf("chosen %d, want Release note at 1", chosen)
+	if !reordered.Checked("Code review") || reordered.Checked("Release note") || changed != 2 {
+		t.Errorf("the app's pick shows wrong, changed %d", changed)
 	}
-	panics(t, "no body", func() {
-		render(func(c *ui.Context) {
-			PromptLibrary(c, "L", []SavedPrompt{{Title: "x"}}, &query, &chosen, PromptLibraryOptions{})
-		})
+	panics(t, `agent: PromptLibrary "L" prompts need unique titles and a body`, func() {
+		PromptLibrary("L", []SavedPrompt{{ID: "x", Title: "x"}}, query, ui.NewSignal(""), PromptLibraryOptions{})
 	})
 }
 
 func TestArtifact(t *testing.T) {
 	opened := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if _, open := Artifact(c, "launch-deck.html", Web, "HTML · 18 KB", ArtifactOptions{}); open.Clicked() {
-			opened++
-		}
-	}), 500, 300)
-	settles(t, tt, "artifact")
-	if !tt.HasText("HTML · 18 KB") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	tt := open(t, func() { Artifact("launch-deck.html", Web, "HTML · 18 KB", func() { opened++ }, ArtifactOptions{}) }, 500, 300)
+	shows(t, tt, "HTML · 18 KB")
+	before := uitest.Baseline()
 	click(t, tt, "Open")
 	if opened != 1 {
 		t.Errorf("opened %d", opened)
 	}
-	cues(t, before, sound.Open)
-	panics(t, "bad kind", func() {
-		render(func(c *ui.Context) { Artifact(c, "x", Web+1, "", ArtifactOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Open)
+	panics(t, `agent: Artifact "x" needs a name and a known kind`, func() { Artifact("x", Web+1, "", func() {}, ArtifactOptions{}) })
 }
 
 func TestApproval(t *testing.T) {
@@ -122,97 +102,81 @@ func TestApproval(t *testing.T) {
 		cue    sound.Cue
 		shown  string
 	}{{"Allow", Allowed, sound.Success, "Allowed"}, {"Deny", Denied, sound.Close, "Denied"}} {
-		decision, changed := Undecided, 0
-		tt := ui.NewTester(padded(func(c *ui.Context) {
-			if root, _, _ := Approval(c, "shell", "git push origin main", "Publishes 3 commits.", &decision, ApprovalOptions{}); root.Changed() {
-				changed++
-			}
-		}), 500, 400)
-		settles(t, tt, "approval")
-		before := baseline()
+		decision, changed := ui.NewSignal(Undecided), 0
+		tt := open(t, func() {
+			counted(Approval("shell", "git push origin main", "Publishes 3 commits.", decision, ApprovalOptions{}), &changed)
+		}, 500, 400)
+		before := uitest.Baseline()
 		click(t, tt, tc.button)
-		if decision != tc.want || changed != 1 {
-			t.Fatalf("%s: decision %d changed %d", tc.button, decision, changed)
+		if decision.Peek() != tc.want || changed != 1 {
+			t.Fatalf("%s: decision %d changed %d", tc.button, decision.Peek(), changed)
 		}
-		settles(t, tt, "decided approval")
-		if !tt.HasText(tc.shown) || tt.HasText("Deny") {
-			t.Errorf("%s: texts %q", tc.button, tt.Texts())
+		uitest.Rests(t, tt, "decided approval")
+		shows(t, tt, tc.shown)
+		lacks(t, tt, "Deny")
+		uitest.Cues(t, before, tc.cue)
+		decision.Set(Undecided)
+		uitest.Rests(t, tt, "asked again")
+		shows(t, tt, "Allow", "Deny")
+		if changed != 1 {
+			t.Error("the app's own Set reported a change")
 		}
-		cues(t, before, tc.cue)
 	}
-	panics(t, "nil decision", func() {
-		render(func(c *ui.Context) { Approval(c, "shell", "ls", "", nil, ApprovalOptions{}) })
-	})
+	panics(t, `agent: Approval "shell" needs a tool, an action and a decision`, func() { Approval("shell", "ls", "", nil, ApprovalOptions{}) })
 }
 
 func TestBranches(t *testing.T) {
-	current, total, backs, forths := 2, 3, 0, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, back, forth := Branches(c, &current, total, BranchesOptions{})
-		if back.Clicked() {
-			backs++
-		}
-		if forth.Clicked() {
-			forths++
-		}
-	}), 400, 200)
-	settles(t, tt, "branches")
-	if !tt.HasText("2 / 3") {
-		t.Errorf("texts %q", tt.Texts())
-	}
-	before := baseline()
+	current, total, changed := ui.NewSignal(2), ui.NewSignal(3), 0
+	tt := open(t, func() { counted(Branches(current, total.Get, BranchesOptions{}), &changed) }, 400, 200)
+	shows(t, tt, "2 / 3")
+	next := uitest.Find(t, tt, "Next").Center()
+	previous := uitest.Find(t, tt, "Previous").Center()
+	before := uitest.Baseline()
 	click(t, tt, "Next")
-	if current != 3 || forths != 1 {
-		t.Fatalf("current %d forths %d", current, forths)
+	if current.Peek() != 3 || changed != 1 {
+		t.Fatalf("current %d changed %d", current.Peek(), changed)
 	}
-	click(t, tt, "Next")
-	if current != 3 {
+	tt.ClickAt(next)
+	tt.Frame()
+	if current.Peek() != 3 {
 		t.Error("moved past the last branch")
 	}
-	click(t, tt, "Previous")
-	click(t, tt, "Previous")
-	if current != 1 || backs != 2 {
-		t.Errorf("current %d backs %d", current, backs)
+	for range 2 {
+		tt.ClickAt(previous)
+		tt.Frame()
 	}
-	cues(t, before, sound.Tick, sound.Tick, sound.Tick)
-	panics(t, "zero current", func() {
-		n := 0
-		render(func(c *ui.Context) { Branches(c, &n, 3, BranchesOptions{}) })
-	})
-	panics(t, "zero total", func() {
-		n := 1
-		render(func(c *ui.Context) { Branches(c, &n, 0, BranchesOptions{}) })
-	})
+	if current.Peek() != 1 || changed != 3 {
+		t.Errorf("current %d changed %d", current.Peek(), changed)
+	}
+	uitest.Cues(t, before, sound.Tick, sound.Tick, sound.Tick)
+	total.Set(5)
+	current.Set(4)
+	tt.Frame()
+	shows(t, tt, "4 / 5")
+	if changed != 3 {
+		t.Error("the app's own Set reported a change")
+	}
+	panics(t, "agent: Branches needs a position from 1 to 3", func() { Branches(ui.NewSignal(0), always(3), BranchesOptions{}) })
+	panics(t, "agent: Branches needs a position from 1 to 0", func() { Branches(ui.NewSignal(1), always(0), BranchesOptions{}) })
 }
 
 func TestAnswerActions(t *testing.T) {
-	vote, changed, retries := 0, 0, 0
-	copies := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		root, cp, retry := AnswerActions(c, "The deck is ready.", &vote, AnswerActionsOptions{})
-		if root.Changed() {
-			changed++
-		}
-		if cp.Clicked() {
-			copies++
-		}
-		if retry.Clicked() {
-			retries++
-		}
-	}), 500, 200)
-	settles(t, tt, "actions")
-	before := baseline()
+	voted, changed, retries, copies := ui.NewSignal(0), 0, 0, 0
+	tt := open(t, func() {
+		counted(AnswerActions("The deck is ready.", voted, AnswerActionsOptions{OnCopy: func() { copies++ }, OnRetry: func() { retries++ }}), &changed)
+	}, 500, 200)
+	before := uitest.Baseline()
 	click(t, tt, "Like")
-	if vote != 1 || changed != 1 {
-		t.Fatalf("vote %d changed %d", vote, changed)
+	if voted.Peek() != 1 || changed != 1 {
+		t.Fatalf("vote %d changed %d", voted.Peek(), changed)
 	}
 	click(t, tt, "Like")
-	if vote != 0 {
-		t.Errorf("vote %d after un-like", vote)
+	if voted.Peek() != 0 {
+		t.Errorf("vote %d after un-like", voted.Peek())
 	}
 	click(t, tt, "Dislike")
-	if vote != -1 {
-		t.Errorf("vote %d", vote)
+	if voted.Peek() != -1 {
+		t.Errorf("vote %d", voted.Peek())
 	}
 	click(t, tt, "Retry")
 	if retries != 1 {
@@ -222,9 +186,11 @@ func TestAnswerActions(t *testing.T) {
 	if tt.Clipboard() != "The deck is ready." || copies != 1 {
 		t.Errorf("clipboard %q copies %d", tt.Clipboard(), copies)
 	}
-	cues(t, before, sound.Pop, sound.Pop, sound.Pop, sound.Pop, sound.Pop)
-	panics(t, "bad vote", func() {
-		v := 2
-		render(func(c *ui.Context) { AnswerActions(c, "x", &v, AnswerActionsOptions{}) })
-	})
+	uitest.Cues(t, before, sound.Pop, sound.Pop, sound.Pop, sound.Pop, sound.Pop)
+	voted.Set(1)
+	tt.Frame()
+	if !tt.Checked("Like") || tt.Checked("Dislike") || changed != 3 {
+		t.Errorf("the app's vote shows wrong, changed %d", changed)
+	}
+	panics(t, "agent: AnswerActions needs text and a vote from -1 to 1", func() { AnswerActions("x", ui.NewSignal(2), AnswerActionsOptions{}) })
 }

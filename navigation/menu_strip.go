@@ -4,46 +4,55 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var stripBase = s.Of(across, s.Gap(2), s.Padding(2))
+
 // MenuStrip is a bar of titles opening links.
-func MenuStrip(c *ui.Context, label string, menus []LinkGroup, picked *[2]int, opened *int) ui.Element {
-	groups("MenuStrip", label, menus, picked)
-	if opened == nil || *opened < -1 || *opened >= len(menus) {
-		panic(fmt.Sprintf("navigation: MenuStrip %q needs an open menu or -1", label))
+func MenuStrip(label string, menus []LinkGroup, onPick func(group, link string), opened *ui.Signal[string]) ui.Element {
+	groups("MenuStrip", label, menus, onPick)
+	openGroup(fmt.Sprintf("navigation: MenuStrip %q needs an open menu or -1", label), menus, opened)
+	shown := make([]*ui.Signal[bool], len(menus))
+	for i, g := range menus {
+		shown[i] = ui.NewSignal(opened.Peek() == g.ID)
 	}
-	t := c.Theme()
-	root := ui.Row(c).AlignSelf(ui.Start).Gap(t.Space(0.5)).Padding(t.Space(0.5)).Radius(t.Radius).Background(t.Surface).
-		FocusGroup(ui.Horizontal).Label(label)
-	was := *opened
-	root.Children(func() {
-		for g, m := range menus {
-			c.Key(g)
-			open := *opened == g
-			trigger := opener(c, m.Title, open, false)
-			toggled(trigger, &open)
-			ui.Popover(c, trigger, &open, func() {
-				ui.Column(c).Width(t.Space(44)).Gap(t.Space(0.5)).Children(func() {
-					for i, l := range m.Links {
-						c.Key(i)
-						if kit.Clicked(row(c, l), sound.Tap) {
-							*picked, open = [2]int{g, i}, false
-							root.SetChanged()
-							kit.Log("MenuStrip", "picked", "menu", g, "index", i)
-						}
-					}
-				})
-			})
-			switch {
-			case open:
-				*opened = g
-			case *opened == g:
-				*opened = -1
-			}
+	ui.Watch(opened.Get, func(id, _ string) {
+		for i, g := range menus {
+			shown[i].Set(g.ID == id)
 		}
 	})
-	reopened(root, was, *opened, "MenuStrip")
-	return root
+	root := ui.Row().BaseStyle(stripBase).Style(start, s.Background(s.Palette.Surface), s.Radius(kit.Radius(1))).
+		FocusGroup(ui.Horizontal).Label(label)
+	// One watch over all: moving between menus is one change.
+	ui.Watch(func() string {
+		now := ""
+		for i, g := range menus {
+			if shown[i].Get() && (now == "" || now == opened.Peek()) {
+				now = g.ID
+			}
+		}
+		return now
+	}, func(id, _ string) {
+		if id == opened.Peek() {
+			return
+		}
+		opened.Set(id)
+		moved(root, "MenuStrip", id != "")
+	})
+	return root.Children(func() {
+		for g, grp := range menus {
+			m := ui.MenuBase(shown[g])
+			opener(m.Trigger, grp.Title, shown[g].Get, false)
+			popup(m, 44, func() {
+				for i, l := range grp.Links {
+					linkRow(m, l, func() {
+						onPick(grp.ID, l)
+						kit.Log("MenuStrip", "picked", "menu", g, "index", i)
+					})
+				}
+			})
+		}
+	})
 }

@@ -3,9 +3,9 @@ package files
 import (
 	"fmt"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,59 +16,78 @@ type QuotaWarningOptions struct {
 }
 
 // QuotaWarning is a near-full storage banner with Upgrade; cue Warning.
-func QuotaWarning(c *ui.Context, used, total int64, upgraded *bool, o QuotaWarningOptions) (root, upgrade ui.Element) {
-	if used < 0 || total <= 0 || used > total || upgraded == nil {
-		panic("files: QuotaWarning needs usage within a positive total and bound state")
+func QuotaWarning(used, total func() int64, upgraded *ui.Signal[bool], o QuotaWarningOptions) ui.Element {
+	const bad = "files: QuotaWarning needs usage within a positive total and bound state"
+	if used == nil || total == nil || upgraded == nil {
+		panic(bad)
 	}
+	type quota struct{ used, total int64 }
+	now := checked(func() quota { return quota{used(), total()} }, func(q quota) bool {
+		return q.used >= 0 && q.total > 0 && q.used <= q.total
+	}, bad)
 	def(&o.Format, "%.0f%% full")
 	def(&o.Title, "Storage almost full")
 	def(&o.Of, "of")
 	def(&o.Upgrade, "Upgrade")
 	def(&o.Upgraded, "Plan upgraded")
-	t := c.Theme()
-	ink := t.Warning
-	if *upgraded {
-		ink = t.Success
+	share := func() float64 { return float64(now.Get().used) / float64(now.Get().total) }
+	ink := func() s.Color {
+		if upgraded.Get() {
+			return s.Palette.Success
+		}
+		return s.Palette.Warning
 	}
-	root = ui.Column(c).FillWidth().Gap(t.Space(2.5)).Padding(t.Space(3)).Radius(t.Radius).Role(ui.RoleStatus).Label(o.Title)
-	root.Background(root.AnimateColor("bg", ink.Alpha(0.08), ui.Smooth)).Border(1, root.AnimateColor("line", ink.Alpha(0.4), ui.Smooth))
-	kit.Arrive(root, ui.Pose{Y: -t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-			glyph := "triangle-alert"
-			if *upgraded {
-				glyph = "circle-check"
-			}
-			ui.Box(c).Size(t.Space(9), t.Space(9)).Shrink(0).Center().Radius(999).Background(ink.Alpha(0.16)).TextColor(ink).
-				Children(func() { ui.Icon(c, icon.Must(glyph)).Size(18, 18).ContentTransition(ui.ContentTransition{}) })
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				title := o.Title
-				if *upgraded {
-					title = o.Upgraded
-				}
-				ui.Text(c, title).Bold().ContentTransition(ui.ContentTransition{})
-				ui.Row(c).Gap(t.Space(1)).AlignItems(ui.Center).Children(func() {
-					sizeText(c, used).FontSize(t.Rem(0.8))
-					kit.Muted(c, o.Of).FontSize(t.Rem(0.8))
-					sizeText(c, total).FontSize(t.Rem(0.8))
-					kit.Muted(c, "·").FontSize(t.Rem(0.8))
-					kit.Muted(c, fmt.Sprintf(o.Format, 100*float64(used)/float64(total))).FontSize(t.Rem(0.8)).Shrink(0)
+	faded := func(a float32) func() s.Color { return func() s.Color { return ink().Alpha(a) } }
+	root := ui.Column().BaseStyle(s.Gap(10), s.Padding(12)).Role(ui.RoleStatus).Label(o.Title).
+		Style(filled, smooth, s.Radius(kit.Radius(1)), s.Background(faded(0.08)), s.BorderWidth(1), s.BorderColor(faded(0.4)))
+	return kit.Arrive(root, kit.From{Y: -8, Fade: 1}, 0).Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(10)).Style(filled).Children(func() {
+			ui.Box().BaseStyle(center, s.Size(36, 36)).Style(round, s.Background(faded(0.16)), s.TextColor(ink)).Children(func() {
+				swap(func() string {
+					if upgraded.Get() {
+						return "circle-check"
+					}
+					return "triangle-alert"
+				}, 18)
+			})
+			ui.Column().BaseStyle(s.Gap(2)).Style(grown).Children(func() {
+				ui.Text(func() string {
+					if upgraded.Get() {
+						return o.Upgraded
+					}
+					return o.Title
+				}).Style(bold).ContentTransition(ui.ContentTransition{})
+				ui.Box().BaseStyle(across, s.Gap(4)).Children(func() {
+					sizeText(func() int64 { return now.Get().used }, 0.8)
+					muted(o.Of, 0.8)
+					sizeText(func() int64 { return now.Get().total }, 0.8)
+					between(0.8)
+					muted(func() string { return fmt.Sprintf(o.Format, 100*share()) }, 0.8, whole)
 				})
 			})
-			if !*upgraded {
-				c.Key("upgrade")
-				upgrade = kit.Press(ui.ButtonBase(c).Label(o.Upgrade).Padding(t.Space(1.5), t.Space(3)).Radius(t.Radius)).Transition(kit.Pop)
-				upgrade.Background(upgrade.AnimateColor("bg", t.Warning.Mix(t.Text, 0.15*unit(upgrade.Hovered())), ui.Snappy)).TextColor(t.Background).
-					Children(func() { ui.Text(c, o.Upgrade).Bold().Shrink(0) })
-			}
+			ui.Show(func() bool { return !upgraded.Get() }, func() {
+				b := press(o.Upgrade, s.Padding(6, 12), upgradeLook(), func() {
+					if upgraded.Peek() {
+						return
+					}
+					upgraded.Set(true)
+					root.SetChanged()
+					sound.Play(sound.Warning)
+					kit.Log("QuotaWarning", "upgraded")
+				})
+				b.Style(kit.Pop).Children(func() { ui.Text(o.Upgrade).Style(bold, whole) })
+			})
 		})
-		progressBar(c, float64(used)/float64(total), ink)
+		progressBar(fixed(o.Title), share, ink)
 	})
-	if !*upgraded && upgrade.Clicked() {
-		*upgraded = true
-		root.SetChanged()
-		sound.Play(sound.Warning)
-		kit.Log("QuotaWarning", "upgraded")
-	}
-	return root, upgrade
+}
+
+// upgradeLook darkens the warning color toward the text on hover.
+func upgradeLook() s.Attr {
+	c := ui.Current()
+	return s.Dynamic(func() s.Attr {
+		t := c.Theme()
+		return s.Of(s.Background(s.Palette.Warning), s.TextColor(s.Palette.Background),
+			s.Hover(s.Background(t.Resolve(t.Warning).Mix(t.Resolve(t.Text), 0.15))))
+	})
 }

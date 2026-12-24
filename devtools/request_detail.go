@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,65 +29,90 @@ type RequestInfo struct {
 type RequestDetailOptions struct{ Headers, Body, NoBody string }
 
 // RequestDetail shows headers and body tabs; cue Select.
-func RequestDetail(c *ui.Context, req RequestInfo, tab *int, o RequestDetailOptions) ui.Element {
-	if req.Method == "" || req.URL == "" || req.Status < 100 || req.Status > 599 || req.Time < 0 || tab == nil || *tab < 0 || *tab > 1 {
-		panic(fmt.Sprintf("devtools: RequestDetail %q needs a method, URL, status 100-599 and tab 0 or 1", req.URL))
-	}
+func RequestDetail(req func() RequestInfo, tab *ui.Signal[int], o RequestDetailOptions) ui.Element {
+	read := orZero(req)
+	now := checked(func() RequestInfo {
+		v := read()
+		if v.Method == "" || v.URL == "" || v.Status < 100 || v.Status > 599 || v.Time < 0 || tab == nil || tab.Get() < 0 || tab.Get() > 1 {
+			panic(fmt.Sprintf("devtools: RequestDetail %q needs a method, URL, status 100-599 and tab 0 or 1", v.URL))
+		}
+		return v
+	})
 	def(&o.Headers, "Headers %d")
 	def(&o.Body, "Body")
 	def(&o.NoBody, "No body")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(3), t.Space(4)).Children(func() {
-			m := methodInk(t, req.Method)
-			ui.Text(c, req.Method).Font("monospace").FontSize(t.Rem(0.75)).Bold().TextColor(m).Shrink(0)
-			ui.Text(c, req.URL).Font("monospace").FontSize(t.Rem(0.78)).Grow(1).MinWidth(0).SingleLine()
-			kit.Chip(c, strconv.Itoa(req.Status), statusInk(t, req.Status))
-			kit.Muted(c, took(req.Time)).Font("monospace").FontSize(t.Rem(0.72)).Shrink(0)
-		})
-		names := []string{fmt.Sprintf(o.Headers, len(req.Headers)), o.Body}
-		bar := ui.Row(c).FillWidth().Padding(0, t.Space(3)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Role(ui.RoleTabList)
-		bar.Children(func() {
-			for i, name := range names {
-				on := *tab == i
-				b := kit.Press(ui.ButtonBase(c).Label(name).Column().Gap(t.Space(1.5)).Padding(t.Space(2), t.Space(3), 0, t.Space(3)).
-					Role(ui.RoleTab).Checked(on))
-				b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Text, max(unit(on), unit(b.Hovered()))), ui.Snappy))
-				b.Children(func() {
-					ui.Text(c, name).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-					line := ui.Box(c).FillWidth().Height(t.Space(0.5)).Radius(999)
-					line.Background(line.AnimateColor("line", t.Accent.Alpha(0).Mix(t.Accent, unit(on)), ui.Snappy))
-				})
-				if b.Clicked() && !on {
-					*tab = i
+	root := card(ui.RoleGroup)
+	return root.Children(func() {
+		requestHead(now.Get)
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Padding(0, 12)).Style(underRule).Role(ui.RoleTabList).Children(func() {
+			for i, name := range []func() string{
+				func() string { return fmt.Sprintf(o.Headers, len(now.Get().Headers)) },
+				func() string { return o.Body },
+			} {
+				detailTab(name, func() bool { return tab.Get() == i }, func() {
+					if tab.Peek() == i {
+						return
+					}
+					tab.Set(i)
 					root.SetChanged()
 					sound.Play(sound.Select)
 					kit.Log("RequestDetail", "tab", "index", i)
-				}
+				})
 			}
 		})
-		c.Key(*tab)
-		body := ui.Column(c).FillWidth().Padding(t.Space(2), t.Space(4), t.Space(4), t.Space(4))
-		kit.Arrive(body, ui.Pose{Y: t.Space(1), Fade: 1}, 0).Children(func() {
-			if *tab == 0 {
-				for i, h := range req.Headers {
-					c.Key(i)
-					ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Start).Padding(t.Space(1), 0).Children(func() {
-						kit.Muted(c, h.Name).Font("monospace").FontSize(t.Rem(0.72)).Width(t.Space(36)).Shrink(0).Wrap()
-						ui.Text(c, h.Value).Font("monospace").FontSize(t.Rem(0.75)).Grow(1).MinWidth(0).Wrap()
-					})
+		ui.DynamicOn(tab.Get, func(at int) {
+			body := ui.Column().BaseStyle(s.Padding(8, 16, 16, 16)).Style(filled)
+			kit.Arrive(body, kit.From{Y: 4, Fade: 1}, 0).Children(func() {
+				if at == 0 {
+					detailHeaders(func() []Header { return now.Get().Headers })
+				} else {
+					detailBody(func() string { return now.Get().Body }, o)
 				}
-				return
-			}
-			if req.Body == "" {
-				empty(c, "file-x", o.NoBody)
-				return
-			}
-			ui.Scroll(c).FillWidth().MaxHeight(t.Space(60)).Padding(t.Space(2.5)).Radius(t.Radius).Background(t.Surface).Children(func() {
-				ui.Text(c, req.Body).Font("monospace").FontSize(t.Rem(0.75)).FillWidth().Wrap()
 			})
 		})
 	})
-	return root
+}
+
+// requestHead is a request's method, URL, status and time.
+func requestHead(now func() RequestInfo) {
+	ui.Box().BaseStyle(across, s.Gap(8), s.Padding(12, 16)).Style(filled).Children(func() {
+		ui.Text(func() string { return now().Method }).
+			Style(mono, rem(0.75), bold, kept, s.TextColor(func() s.Color { return methodInk(now().Method) }))
+		ui.Text(func() string { return now().URL }).Style(mono, rem(0.78), restLine)
+		kit.Chip(func() string { return strconv.Itoa(now().Status) }, func() s.Color { return statusInk(now().Status) })
+		kit.Muted(func() string { return took(now().Time) }).Style(mono, rem(0.72), kept)
+	})
+}
+
+// detailTab is a tab, underlined while on.
+func detailTab(name func() string, on func() bool, pick func()) {
+	b := kit.Press(ui.ButtonBase().BaseStyle(s.Direction(s.Vertical), s.Gap(6), s.Padding(8, 12, 0, 12)).
+		Style(kept, snappy, muted, s.Hover(s.TextColor(s.Palette.Text)), s.Checked(s.TextColor(s.Palette.Text))))
+	b.Label(name).Role(ui.RoleTab).Checked(on).OnClick(pick).Children(func() {
+		ui.Text(name).Style(rem(0.8), bold, kept)
+		ui.Box().BaseStyle(s.Height(2)).Style(filled, round, snappy, s.Background(s.Palette.Accent.Alpha(0)),
+			s.When(on, s.Background(s.Palette.Accent)))
+	})
+}
+
+// detailHeaders lists header names and values.
+func detailHeaders(all func() []Header) {
+	places(func() int { return len(all()) }, func(i int) {
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(12), s.Padding(4, 0)).Style(filled).Children(func() {
+			kit.Muted(func() string { return nth(all(), i).Name }).BaseStyle(s.Width(144)).Style(mono, rem(0.72), kept)
+			ui.Text(func() string { return nth(all(), i).Value }).Style(mono, rem(0.75), flexible)
+		})
+	})
+}
+
+// detailBody is the scrolling body, or a note without one.
+func detailBody(body func() string, o RequestDetailOptions) {
+	ui.Show(func() bool { return body() == "" }, func() {
+		empty("file-x", o.NoBody)
+	}, func() {
+		ui.ScrollView().BaseStyle(s.MaxHeight(240), s.Padding(10)).Style(filled, s.Overflow(s.Scroll), s.Radius(kit.Radius(1)),
+			s.Background(s.Palette.Surface)).Label(o.Body).Focusable().Children(func() {
+			ui.Text(body).Style(mono, rem(0.75), filled)
+		})
+	})
 }

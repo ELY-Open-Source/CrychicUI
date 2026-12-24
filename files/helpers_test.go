@@ -2,56 +2,33 @@ package files
 
 import (
 	"bytes"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// open shows view padded and at rest.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tt := uitest.Open(t, uitest.Padded(view), width, height)
+	uitest.Rests(t, tt, "arrival")
+	return tt
 }
 
-func settles(t *testing.T, tt *ui.Tester) {
-	t.Helper()
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() {
-		t.Error("animation did not settle")
-	}
-}
-
-func click(t *testing.T, tt *ui.Tester, name string) {
-	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+// change sets a value from outside and shows a frame.
+func change[T any](tt *ui.Tester, sig *ui.Signal[T], v T) {
+	sig.Set(v)
 	tt.Frame()
 }
 
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Warning)
-	}
-	return sound.Recent()
-}
+// listed is a signal of a list.
+func listed[T any](v ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(v, nil) }
 
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
-	t.Helper()
-	after := sound.Recent()
-	var got []sound.Cue
-	if len(before) == 32 && !slices.Equal(before, after) {
-		i := 0
-		for i < len(after) && after[i] == sound.Warning {
-			i++
-		}
-		got = after[i:]
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
-}
+func none() *ui.Signal[string] { return ui.NewSignal("") }
+
+func animating(tt *ui.Tester) bool { return tt.Animating() || tt.FrameRequested() }
 
 // moves reports whether the frame changes over d.
 func moves(tt *ui.Tester, d time.Duration) bool {
@@ -60,17 +37,24 @@ func moves(tt *ui.Tester, d time.Duration) bool {
 	return !bytes.Equal(a, tt.Image().Pix)
 }
 
-func panics(t *testing.T, fn func()) {
+// panics checks that view panics with the whole message.
+func panics(t *testing.T, want string, view func()) {
 	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Error("expected panic")
-		}
-	}()
-	fn()
+	uitest.Panics(t, want, func() { ui.Render(view, 500, 300, 1) })
+}
+
+// middleOf is the center of a rect.
+func middleOf(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
+
+func choose(t *testing.T, tt *ui.Tester, item string) {
+	t.Helper()
+	if err := tt.ChooseMenuItem(item); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 }
 
 func sampleFiles() []FileItem {
 	now := time.Now()
-	return []FileItem{{Name: "z.txt", Size: 1, Modified: now}, {Name: "a.go", Size: 2, Modified: now.Add(time.Hour)}}
+	return []FileItem{{ID: "z", Name: "z.txt", Size: 1, Modified: now}, {ID: "a", Name: "a.go", Size: 2, Modified: now.Add(time.Hour)}}
 }

@@ -2,11 +2,10 @@ package navigation
 
 import (
 	"fmt"
-	"math"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,34 +13,31 @@ import (
 type ToTopOptions struct {
 	// After is how far down the button appears.
 	After float32
+	// OnTop runs as the user presses the button.
+	OnTop func()
 }
 
+var (
+	topButton = s.Of(center, s.Size(40, 40))
+	topLook   = s.Of(round, framed, s.Background(s.Palette.Background), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: kit.Shade(0.12)}),
+		s.Enter(s.Y(16), s.Opacity(0)), s.Exit(s.Y(16), s.Opacity(0)))
+)
+
 // ToTop appears past a scroll and scrolls st back up.
-func ToTop(c *ui.Context, label string, st *ui.ScrollState, o ToTopOptions) (root, up ui.Element) {
-	if label == "" || st == nil || o.After < 0 || math.IsNaN(float64(o.After)) || math.IsInf(float64(o.After), 0) {
+func ToTop(label string, st *ui.ScrollState, o ToTopOptions) ui.Element {
+	if label == "" || st == nil || o.After < 0 || !finite(o.After) {
 		panic(fmt.Sprintf("navigation: ToTop %q needs a label, a scroll and a finite After", label))
 	}
-	t := c.Theme()
-	if o.After == 0 {
-		o.After = t.Space(60)
-	}
-	root = ui.Box(c)
-	shown := st.Y > o.After
-	root.Children(func() {
-		if !shown {
-			return
-		}
-		c.Key("up")
-		up = kit.Press(ui.ButtonBase(c).Label(label).Tooltip(label).Size(t.Space(10), t.Space(10)).Center().Radius(999)).
-			Transition(ui.ElementTransition{Enter: &ui.Motion{Y: t.Space(4)}, Exit: &ui.Motion{Y: t.Space(4)}})
-		up.Background(t.Background).Border(1, t.Border).Shadow(0, 2, 8, 0, kit.Shade(0.12)).Children(func() {
-			ui.Icon(c, icon.Must("arrow-up")).Size(16, 16)
+	return ui.Box().Children(func() {
+		ui.Show(passed(st, o.After, 60), func() {
+			up := kit.Press(ui.ButtonBase().Label(label).Tooltip(label).BaseStyle(topButton).Style(topLook))
+			kit.OnClick(up, sound.Tap, func() {
+				st.ScrollTo(st.X(), 0, ui.Smooth)
+				kit.Log("ToTop", "scrolled up")
+				if o.OnTop != nil {
+					o.OnTop()
+				}
+			}).Children(func() { glyph("arrow-up") })
 		})
-		if kit.Clicked(up, sound.Tap) {
-			st.ScrollTo(st.X, 0, ui.Smooth)
-			kit.Log("ToTop", "scrolled up")
-		}
 	})
-	kit.Settle(c, root, []float32{unit(shown)}, func() []float32 { return []float32{unit(st.Y > o.After)} })
-	return root, up
 }

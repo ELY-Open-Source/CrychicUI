@@ -2,72 +2,56 @@ package files
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
-	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // StarredOptions name the star toggles.
 type StarredOptions struct{ Star, Unstar string }
 
+var starLook = s.Of(round, s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover)),
+	s.Checked(s.TextColor(s.Palette.Warning), s.Background(s.Palette.Warning.Alpha(0.14))))
+
 // Starred lists files with popping star toggles; cue Toggle.
-func Starred(c *ui.Context, label string, list []FileItem, starred *[]bool, o StarredOptions) ui.Element {
-	validFiles("Starred", label, list)
-	unique("Starred", label, list)
-	if starred == nil || len(*starred) != len(list) {
-		panic(fmt.Sprintf("files: Starred %q needs one flag per file", label))
-	}
+func Starred[V ui.ListValue[FileItem]](label string, list V, starred *ui.Signal[[]string], o StarredOptions) ui.Element {
+	all := filed("Starred", label, list)
+	subset(all, starred, fmt.Sprintf("files: Starred %q needs one flag per file", label))
 	def(&o.Star, "Star")
 	def(&o.Unstar, "Unstar")
-	t := c.Theme()
-	count := 0
-	for _, s := range *starred {
-		if s {
-			count++
-		}
-	}
-	root := kit.Card(c).FillWidth().Role(ui.RoleList).Label(label)
-	root.Children(func() {
-		kit.CardHead(c, "star", label, func() {
-			kit.Numeric(c, strconv.Itoa(count)).FontSize(t.Rem(0.75)).TextColor(t.Warning).Bold().ContentTransition(ui.ContentTransition{Numeric: true})
+	root, stagger := card().Role(ui.RoleList).Label(label), kit.Stagger()
+	return root.Children(func() {
+		kit.CardHead("star", label, func() {
+			kit.Numeric(func() string { return strconv.Itoa(len(starred.Get())) }).Style(s.FontSize(kit.Rem(0.75)), s.TextColor(s.Palette.Warning), bold)
 		})
-		ui.Column(c).FillWidth().Padding(t.Space(1)).Children(func() {
-			for i, f := range list {
-				c.Key(fileKey(f))
-				on := (*starred)[i]
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(2)).Radius(t.Radius)
-				kit.Stagger(c, root, row, i).Children(func() {
-					fileTile(c, f, t.Space(7))
-					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, f.Name).FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-						if f.Path != "" {
-							kit.Muted(c, f.Path).FontSize(t.Rem(0.7)).FillWidth().SingleLine()
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			rows(all, func(id string, now *ui.Memo[FileItem]) {
+				row := ui.Box().BaseStyle(across, s.Gap(10), s.Padding(4, 4, 4, 8)).Style(filled, s.Radius(kit.Radius(1)))
+				stagger(row).Children(func() {
+					fileTile(now.Get, kit.Space(7))
+					ui.Column().Style(grown).Children(func() {
+						text(func() string { return now.Get().Name }, 0.85, filled, single)
+						folderLine(now.Get, 0.7)
+					})
+					on := func() bool { return slices.Contains(starred.Get(), id) }
+					name := func() string {
+						if on() {
+							return o.Unstar + " " + now.Get().Name
 						}
-					})
-					name := o.Star + " " + f.Name
-					if on {
-						name = o.Unstar + " " + f.Name
+						return o.Star + " " + now.Get().Name
 					}
-					b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999).Checked(on))
-					b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())).Mix(t.Warning.Alpha(0.14), unit(on)), ui.Snappy))
-					b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Warning, unit(on)), ui.Snappy))
-					pop := b.AnimateTo("pop", unit(on), ui.Bouncy)
-					b.Children(func() {
-						star := ui.Icon(c, icon.Must("star")).Size(16, 16)
-						star.Scale(1+0.15*pop*(1-pop)*4, 1+0.15*pop*(1-pop)*4)
+					b := kit.Press(ui.ButtonBase().Label(name).Tooltip(name).Checked(on).BaseStyle(center, s.Size(32, 32)).Style(starLook))
+					pop := ui.AnimateTo(func() float32 { return unit(on()) }, ui.Bouncy)
+					flip(root, b, starred, id, func(on bool) {
+						kit.Log("Starred", "toggled", "index", all.Peek().place(id), "starred", on)
+					}).Children(func() {
+						mark("star", 16, s.Scale(func() float32 { return 1 + 0.15*pop.Get()*(1-pop.Get())*4 }))
 					})
-					if b.Clicked() {
-						(*starred)[i] = !on
-						root.SetChanged()
-						sound.Play(sound.Toggle)
-						kit.Log("Starred", "toggled", "index", i, "starred", !on)
-					}
 				})
-			}
+			})
 		})
 	})
-	return root
 }

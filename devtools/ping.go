@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,110 +24,127 @@ type PingHost struct {
 	Samples []PingSample
 }
 
+// summary is the mean round trip, replies and losses.
+func (h PingHost) summary() (avg time.Duration, got, lost int) {
+	var sum float64
+	for _, v := range h.Samples {
+		if v.Lost {
+			lost++
+			continue
+		}
+		sum += float64(v.RTT)
+		avg = max(avg, v.RTT)
+		got++
+	}
+	// The float mean may round past the slowest sample.
+	if mean := sum / float64(max(1, got)); mean < float64(avg) {
+		avg = time.Duration(mean)
+	}
+	return avg, got, lost
+}
+
 // PingOptions word the panel; Loss takes a percent.
 type PingOptions struct{ Title, Avg, Loss, Down string }
 
 // Ping shows recent latency as dots; new samples pop in.
-func Ping(c *ui.Context, hosts []PingHost, o PingOptions) ui.Element {
+func Ping[V ui.ListValue[PingHost]](hosts V, o PingOptions) ui.Element {
 	def(&o.Title, "Ping")
-	if len(hosts) == 0 {
-		panic(fmt.Sprintf("devtools: Ping %q needs hosts", o.Title))
-	}
-	names := make([]string, len(hosts))
-	for i, h := range hosts {
-		if h.Seq < len(h.Samples) || len(h.Samples) > 120 {
-			panic(fmt.Sprintf("devtools: Ping %q needs at most 120 samples and a count at least that", h.Name))
+	read, name := listed[PingHost](hosts), func(h PingHost) string { return h.Name }
+	now := checked(func() []PingHost {
+		all := read()
+		if len(all) == 0 {
+			panic(fmt.Sprintf("devtools: Ping %q needs hosts", o.Title))
 		}
-		for _, s := range h.Samples {
-			if s.RTT < 0 {
-				panic(fmt.Sprintf("devtools: Ping %q has a negative round trip", h.Name))
+		for _, h := range all {
+			if h.Seq < len(h.Samples) || len(h.Samples) > 120 {
+				panic(fmt.Sprintf("devtools: Ping %q needs at most 120 samples and a count at least that", h.Name))
+			}
+			for _, v := range h.Samples {
+				if v.RTT < 0 {
+					panic(fmt.Sprintf("devtools: Ping %q has a negative round trip", h.Name))
+				}
 			}
 		}
-		names[i] = h.Name
-	}
-	unique("Ping", names)
+		unique("Ping", column(all, name))
+		return all
+	})
 	def(&o.Avg, "%s avg")
 	def(&o.Loss, "%s%% loss")
 	def(&o.Down, "No replies")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "activity", o.Title, nil)
-		list := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(2), t.Space(3))
-		list.Children(func() {
-			for i, h := range hosts {
-				c.Key(h.Name)
-				row := ui.Column(c).FillWidth().Gap(t.Space(1.5)).Padding(t.Space(1.5), 0)
-				kit.Stagger(c, list, row, i).Children(func() { pingRow(c, h, o) })
-			}
+	return card(ui.RoleList).Children(func() {
+		kit.CardHead("activity", o.Title, nil)
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(8, 12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
+			rows(now.Get, name, func(k string, h func() PingHost) {
+				arrive(ui.Column().BaseStyle(s.Gap(6), s.Padding(6, 0)).Style(filled)).Children(func() {
+					pingWords(k, h, o)
+					pingDots(h)
+				})
+			})
 		})
 	})
-	return root
 }
 
-// pingRow is one host's summary and dots.
-func pingRow(c *ui.Context, h PingHost, o PingOptions) {
-	t := c.Theme()
-	var sum float64
-	var slowest time.Duration
-	got, lost := 0, 0
-	for _, s := range h.Samples {
-		if s.Lost {
-			lost++
-			continue
-		}
-		sum += float64(s.RTT)
-		slowest = max(slowest, s.RTT)
-		got++
-	}
-	ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, h.Name).Font("monospace").FontSize(t.Rem(0.8)).Bold().Grow(1).MinWidth(0).SingleLine()
-		if len(h.Samples) > 0 && got == 0 {
-			kit.Chip(c, o.Down, t.Danger)
-			return
-		}
-		if got > 0 {
-			// The float mean may round past the slowest sample.
-			avg := slowest
-			if mean := sum / float64(got); mean < float64(slowest) {
-				avg = time.Duration(mean)
-			}
-			kit.Numeric(c, fmt.Sprintf(o.Avg, took(avg))).Font("monospace").FontSize(t.Rem(0.72)).TextColor(rttInk(t, avg)).Shrink(0).
-				ContentTransition(ui.ContentTransition{Numeric: true})
-		}
-		if lost > 0 {
-			pct := math.Max(1, math.Round(float64(lost)/float64(len(h.Samples))*100))
-			kit.Chip(c, fmt.Sprintf(o.Loss, strconv.FormatFloat(min(pct, 99), 'f', 0, 64)), t.Warning)
-		}
+// pingWords is a host's name, average and loss.
+func pingWords(name string, h func() PingHost, o PingOptions) {
+	avg := func() time.Duration { v, _, _ := h().summary(); return v }
+	got := func() int { _, n, _ := h().summary(); return n }
+	lost := func() int { _, _, n := h().summary(); return n }
+	ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+		ui.Text(name).Style(mono, rem(0.8), bold, restLine)
+		ui.Show(func() bool { return lost() > 0 && got() == 0 }, func() { kit.Chip(o.Down, s.Palette.Danger) })
+		ui.Show(func() bool { return got() > 0 }, func() {
+			kit.Numeric(func() string { return fmt.Sprintf(o.Avg, took(avg())) }).
+				Style(mono, rem(0.72), kept, s.TextColor(func() s.Color { return rttInk(avg()) }))
+			ui.Show(func() bool { return lost() > 0 }, func() {
+				kit.Chip(func() string {
+					pct := math.Max(1, math.Round(part(float64(lost()), float64(lost()+got()))*100))
+					return fmt.Sprintf(o.Loss, strconv.FormatFloat(min(pct, 99), 'f', 0, 64))
+				}, s.Palette.Warning)
+			})
+		})
 	})
-	size, gap := t.Space(2.5), t.Space(1)
-	dots := ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Height(size)
-	w := dots.LayoutBounds().W
-	kit.Settle(c, dots, []float32{w}, func() []float32 { return []float32{dots.LayoutBounds().W} })
-	fit := min(len(h.Samples), int((w+gap)/(size+gap)))
-	first := len(h.Samples) - fit
-	dots.Children(func() {
-		for i := first; i < len(h.Samples); i++ {
-			s := h.Samples[i]
-			c.Key(h.Seq - len(h.Samples) + i)
-			d := ui.Box(c).Size(size, size).Shrink(0).Radius(999)
-			if s.Lost {
-				d.Border(t.Space(0.5), t.Danger)
-			} else {
-				d.Background(rttInk(t, s.RTT))
+}
+
+// numbered is a sample with its place in the count.
+type numbered struct {
+	seq int
+	PingSample
+}
+
+// pingDots is the latest samples that fit, one dot each.
+func pingDots(h func() PingHost) {
+	size, gap, half := kit.Space(2.5), kit.Space(1), kit.Space(0.5)
+	line := ui.Box().BaseStyle(across, s.Gap(4), s.Height(10)).Style(filled)
+	fit := ui.NewMemo(func() int { return int((line.Size().Get().Width + gap()) / (size() + gap())) })
+	line.Children(func() {
+		rows(func() (out []numbered) {
+			v := h()
+			n := len(v.Samples)
+			for i := n - min(n, fit.Get()); i < n; i++ {
+				out = append(out, numbered{v.Seq - n + i, v.Samples[i]})
 			}
-			kit.Arrive(d, ui.Pose{Scale: 0.2, Fade: 1}, 0)
-		}
+			return out
+		}, func(v numbered) int { return v.seq }, func(_ int, v func() numbered) {
+			d := ui.Box().BaseStyle(s.Size(10)).Style(kept, round, s.BorderColor(s.Palette.Danger),
+				s.BorderWidth(func() float32 { return half() * unit(v().Lost) }), s.Background(func() s.Color {
+					if v().Lost {
+						return s.Transparent
+					}
+					return rttInk(v().RTT)
+				}))
+			kit.Arrive(d, kit.From{Scale: 0.2, Fade: 1}, 0)
+		})
 	})
 }
 
 // rttInk colors a round trip by speed.
-func rttInk(t *ui.Theme, d time.Duration) ui.Color {
+func rttInk(d time.Duration) s.Color {
 	switch {
 	case d < 80*time.Millisecond:
-		return t.Success
+		return s.Palette.Success
 	case d < 200*time.Millisecond:
-		return t.Warning
+		return s.Palette.Warning
 	}
-	return t.Danger
+	return s.Palette.Danger
 }

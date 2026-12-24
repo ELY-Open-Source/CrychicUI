@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,10 +15,16 @@ import (
 const shakeTime = 60 * time.Millisecond
 
 // CouponOptions word the coupon field; Applied takes the code.
-type CouponOptions struct{ Placeholder, Apply, Invalid, Applied string }
+type CouponOptions struct {
+	Placeholder, Apply, Invalid, Applied string
+	// OnApply hears each try and whether it was valid.
+	OnApply func(valid bool)
+}
+
+var couponBase = s.Of(row, s.Gap(8), s.Padding(4, 4, 4, 12))
 
 // Coupon applies a valid code or shakes; cue Success, Error.
-func Coupon(c *ui.Context, code *string, codes []string, applied *string, o CouponOptions) (root, apply ui.Element) {
+func Coupon(code *ui.Signal[string], codes []string, applied *ui.Signal[string], o CouponOptions) ui.Element {
 	if code == nil || applied == nil || len(codes) == 0 {
 		panic("shop: Coupon needs a code, the valid codes and bound state")
 	}
@@ -26,62 +32,60 @@ func Coupon(c *ui.Context, code *string, codes []string, applied *string, o Coup
 	def(&o.Apply, "Apply")
 	def(&o.Invalid, "Invalid coupon")
 	def(&o.Applied, "%s applied")
-	t := c.Theme()
-	root = ui.Column(c).FillWidth().Gap(t.Space(1.5)).Role(ui.RoleGroup)
-	bad := ui.Local(root, "bad", func() bool { return false })
-	shook := ui.Local(root, "shook", func() time.Time { return time.Time{} })
-	kick := c.Now().Sub(*shook) < shakeTime
-	if kick {
-		c.After(shakeTime - c.Now().Sub(*shook))
-	}
-	var in ui.Element
-	root.Children(func() {
-		field := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1), t.Space(1), t.Space(1), t.Space(3)).Radius(t.Radius)
-		field.Border(1, field.AnimateColor("line", t.Border.Mix(t.Danger, unit(*bad)), ui.Snappy))
-		// A brief push sprung back by Bouncy makes the shake.
-		field.Translate(field.AnimateTo("shake", t.Space(3)*unit(kick), ui.Bouncy), 0).Children(func() {
-			ui.Icon(c, icon.Must("ticket-percent")).Size(16, 16).Shrink(0).TextColor(t.TextMuted)
-			in = ui.TextInputBase(c, code).Label(o.Placeholder).Placeholder(o.Placeholder).Grow(1)
-			apply = kit.Press(ui.ButtonBase(c).Label(o.Apply).Padding(t.Space(1.25), t.Space(3)).Radius(t.Radius)).Disabled(strings.TrimSpace(*code) == "")
-			apply.Background(apply.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(apply.Hovered())), ui.Snappy)).TextColor(t.AccentText).
-				Children(func() { ui.Text(c, o.Apply).Bold().Shrink(0) })
-		})
-		switch {
-		case *bad:
-			ui.Row(c).Key("bad").Gap(t.Space(1.5)).AlignItems(ui.Center).Transition(kit.Enter).Children(func() {
-				ui.Icon(c, icon.Must("circle-x")).Size(12, 12).TextColor(t.Danger)
-				ui.Text(c, o.Invalid).FontSize(t.Rem(0.8)).TextColor(t.Danger)
-			})
-		case *applied != "":
-			ui.Row(c).Key("applied").Gap(t.Space(1.5)).AlignItems(ui.Center).Transition(kit.Enter).Children(func() {
-				ui.Icon(c, icon.Must("circle-check")).Size(12, 12).TextColor(t.Success)
-				ui.Text(c, fmt.Sprintf(o.Applied, *applied)).FontSize(t.Rem(0.8)).Bold().TextColor(t.Success)
-			})
+	bad := ui.NewSignal(false)
+	kick, shake := pulse(shakeTime)
+	root := ui.Column().BaseStyle(s.Gap(6)).Style(filled).Role(ui.RoleGroup)
+	apply := func() {
+		entered, ok := strings.TrimSpace(code.Peek()), false
+		for _, one := range codes {
+			ok = ok || entered != "" && strings.EqualFold(entered, strings.TrimSpace(one))
 		}
-	})
-	if in.Changed() {
-		*bad = false
-		root.SetChanged()
-	}
-	if apply.Clicked() || in.Submitted() {
-		entered := strings.TrimSpace(*code)
-		*bad = true
-		for _, valid := range codes {
-			if entered != "" && strings.EqualFold(entered, strings.TrimSpace(valid)) {
-				*applied, *bad = entered, false
+		bad.Set(!ok)
+		if ok {
+			if applied.Peek() != entered {
+				applied.Set(entered)
+				root.SetChanged()
 			}
-		}
-		apply.SetChanged()
-		root.SetChanged()
-		if *bad {
-			*shook = c.Now()
-			c.After(shakeTime)
-			sound.Play(sound.Error)
-			kit.Log("Coupon", "rejected")
-		} else {
 			sound.Play(sound.Success)
 			kit.Log("Coupon", "applied")
+		} else {
+			shake()
+			sound.Play(sound.Error)
+			kit.Log("Coupon", "rejected")
+		}
+		if o.OnApply != nil {
+			o.OnApply(ok)
 		}
 	}
-	return root, apply
+	return root.Children(func() {
+		// A brief push sprung back by Bouncy makes the shake.
+		push := kit.Space(3)
+		x := ui.AnimateTo(func() float32 { return push() * unit(kick.Get()) }, ui.Bouncy)
+		ui.Row().BaseStyle(couponBase).Style(filled, round(), edge, eased, s.When(bad, s.BorderColor(s.Palette.Danger)),
+			ui.LivePose(ui.AnimatedPose{X: x})).Children(func() {
+			glyph("ticket-percent", 16).Style(muted)
+			ui.TextInputBase(code).Placeholder(o.Placeholder).OnSubmit(apply).OnChange(func() {
+				bad.Set(false)
+				root.SetChanged()
+			}).Label(o.Placeholder).Style(s.Grow(1))
+			b := kit.Press(ui.ButtonBase().BaseStyle(middle, s.Padding(5, 12)).Label(o.Apply).Style(kept, round(), solid).
+				Disabled(func() bool { return strings.TrimSpace(code.Get()) == "" }))
+			b.OnClick(apply).Children(func() { ui.Text(o.Apply).Style(bold, kept) })
+		})
+		ui.Show(bad, func() {
+			couponNote("circle-x", s.Palette.Danger, func() { ui.Text(o.Invalid).Style(size(0.8), s.TextColor(s.Palette.Danger)) })
+		})
+		ui.Show(func() bool { return !bad.Get() && applied.Get() != "" }, func() {
+			couponNote("circle-check", s.Palette.Success, func() {
+				ui.Text(func() string { return fmt.Sprintf(o.Applied, applied.Get()) }).Style(size(0.8), bold, s.TextColor(s.Palette.Success))
+			})
+		})
+	})
+}
+
+func couponNote(mark string, ink s.Color, text func()) {
+	ui.Row().BaseStyle(row, s.Gap(6)).Style(kit.Enter).Children(func() {
+		glyph(mark, 12).Style(s.TextColor(ink))
+		text()
+	})
 }

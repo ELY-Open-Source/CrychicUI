@@ -2,10 +2,12 @@ package game
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,74 +22,87 @@ var pips = [7][][2]int{{}, {{1, 1}}, {{0, 0}, {2, 2}}, {{0, 0}, {1, 1}, {2, 2}},
 	{{0, 0}, {2, 0}, {1, 1}, {0, 2}, {2, 2}}, {{0, 0}, {2, 0}, {0, 1}, {2, 1}, {0, 2}, {2, 2}}}
 
 // Dice rolls one to six dice that tumble; cue Drop.
-func Dice(c *ui.Context, faces *[]int, o DiceOptions) ui.Element {
+func Dice(faces *ui.Signal[[]int], o DiceOptions) ui.Element {
 	def(&o.Roll, "Roll")
-	if faces == nil || len(*faces) == 0 || len(*faces) > 6 {
-		panic(fmt.Sprintf("game: Dice %q needs one to six dice", o.Roll))
+	bad := fmt.Sprintf("game: Dice %q needs one to six dice", o.Roll)
+	if faces == nil {
+		panic(bad)
 	}
-	total := 0
-	for i, f := range *faces {
-		if f < 1 || f > 6 {
-			panic(fmt.Sprintf("game: Dice %q die %d shows %d, not 1 to 6", o.Roll, i, f))
+	now := ui.NewMemoFunc(func() []int {
+		all := faces.Get()
+		if len(all) == 0 || len(all) > 6 {
+			panic(bad)
 		}
-		total += f
-	}
+		for i, f := range all {
+			if f < 1 || f > 6 {
+				panic(fmt.Sprintf("game: Dice %q die %d shows %d, not 1 to 6", o.Roll, i, f))
+			}
+		}
+		return all
+	}, nil)
 	def(&o.Total, "Total %d")
 	if o.Rand == nil {
-		o.Rand = pick
+		o.Rand = chance()
 	}
-	t := c.Theme()
-	root := card(c).Gap(t.Space(4)).Padding(t.Space(5), t.Space(4)).AlignItems(ui.Center).Role(ui.RoleGroup)
-	rolls := ui.Local(root, "rolls", func() int { return 0 })
-	root.Children(func() {
-		ui.Row(c).Wrap().Gap(t.Space(3)).Justify(ui.Center).Children(func() {
-			for i, f := range *faces {
-				// A new key per roll replays the tumble.
-				c.Key([2]int{i, *rolls})
-				die(c, f, time.Duration(i)*80*time.Millisecond)
-			}
-		})
-		kit.Numeric(c, fmt.Sprintf(o.Total, total)).FontSize(t.Rem(0.95)).Bold().Shrink(0).
-			ContentTransition(ui.ContentTransition{Numeric: true})
-		b := kit.Press(ui.ButtonBase(c).Label(o.Roll).Padding(t.Space(2), t.Space(5)).Radius(999).Shrink(0))
-		b.Background(b.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(b.Hovered())), ui.Snappy)).TextColor(t.AccentText)
-		b.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "dices", 16)
-				ui.Text(c, o.Roll).FontSize(t.Rem(0.85)).Bold().Shrink(0)
+	rolls := ui.NewSignal(0)
+	root := card(stageBase).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(12), s.Justify(s.Center)).Children(func() {
+			places(always(0), func() int { return len(now.Get()) }, func(i int) {
+				last := 1
+				die(ui.NewMemo(func() int {
+					// A die on its way out keeps its face.
+					if all := now.Get(); i < len(all) {
+						last = all[i]
+					}
+					return last
+				}), rolls, time.Duration(i)*80*time.Millisecond)
 			})
 		})
-		if b.Clicked() {
-			for i := range *faces {
+		kit.Numeric(func() string {
+			total := 0
+			for _, f := range now.Get() {
+				total += f
+			}
+			return fmt.Sprintf(o.Total, total)
+		}).Style(rem(0.95), bold, kept)
+		action(o.Roll, "dices", func() {
+			all := slices.Clone(faces.Peek())
+			for i := range all {
 				n := o.Rand(6)
 				if n < 0 || n > 5 {
 					panic(fmt.Sprintf("game: Dice %q Rand gave %d for 6 faces", o.Roll, n))
 				}
-				(*faces)[i] = n + 1
+				all[i] = n + 1
 			}
-			*rolls++
+			faces.Set(all)
+			rolls.Set(rolls.Peek() + 1)
 			root.SetChanged()
 			sound.Play(sound.Drop)
-			kit.Log("Dice", "rolled", "dice", len(*faces))
-		}
+			kit.Log("Dice", "rolled", "dice", len(all))
+		})
 	})
-	return root
 }
 
-// die is one face that tumbles in after delay.
-func die(c *ui.Context, f int, delay time.Duration) {
-	t := c.Theme()
-	size := t.Space(15)
-	d := ui.Box(c).Size(size, size).Shrink(0).Radius(t.Radius*1.4).Background(t.Background).Border(1, t.Border).
-		Shadow(0, 1, 3, 0, t.Text.Alpha(0.08)).Label(fmt.Sprint(f))
-	k := d.Keyframes("tumble", []ui.Keyframe{{Value: 1}, {At: 650 * time.Millisecond, Value: 0, Ease: ui.EaseOut}},
-		ui.KeyframeOptions{Delay: delay})
-	d.Translate(0, -t.Space(6)*k).Rotate(-540*k).Scale(1+0.15*k, 1+0.15*k)
+// die is a face that tumbles after delay each roll.
+func die(face *ui.Memo[int], rolls *ui.Signal[int], delay time.Duration) {
+	tumble, rise := ui.NewAnimated(1, ui.Animation{}), kit.Space(6)
+	ui.Watch(rolls.Get, func(_, _ int) {
+		tumble.Jump(1)
+		tumble.Play([]ui.Keyframe{{Value: 1}, {At: 650 * time.Millisecond, Ease: ui.EaseOut}}, ui.KeyframeOptions{Delay: delay})
+	})
+	d := ui.Box().BaseStyle(s.Size(60)).Style(kept, s.Radius(kit.Radius(1.4)), s.Background(s.Palette.Background),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.Palette.Text.Alpha(0.08)}),
+		ui.LivePose(func() s.Transform {
+			k := tumble.Get()
+			return s.Transform{Y: -rise() * k, Rotate: -540 * k, Scale: 1 + 0.15*k}
+		})).Role(ui.RoleImage).Label(func() string { return fmt.Sprint(face.Get()) })
+	repaint(d, face.Get)
 	d.Draw(func(p *ui.Painter, r ui.Rect) {
 		cell := r.W / 4
-		for _, at := range pips[f] {
+		for _, at := range pips[face.Peek()] {
 			x, y := r.X+cell*float32(at[0]+1), r.Y+cell*float32(at[1]+1)
-			p.FillPath(ring(x, y, cell*0.32), t.Text)
+			p.FillPath(ring(x, y, cell*0.32), s.Palette.Text)
 		}
 	})
 }

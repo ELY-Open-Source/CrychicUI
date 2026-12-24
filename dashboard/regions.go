@@ -4,70 +4,78 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // RegionValue is one region and value; Code tags it.
 type RegionValue struct {
-	Name, Code string
-	Value      float64
+	ID, Name, Code string
+	Value          float64
 }
 
 // RegionsOptions word the card; Total takes the sum.
 type RegionsOptions struct{ Title, Total string }
 
+var codeBase = s.Of(s.Padding(1, 6))
+
 // Regions ranks regions with value bars and shares.
-func Regions(c *ui.Context, regions []RegionValue, o RegionsOptions) ui.Element {
-	if len(regions) == 0 {
-		panic("dashboard: Regions needs regions")
-	}
-	names, peak, total := make([]string, len(regions)), 0.0, 0.0
-	for i, region := range regions {
-		if region.Value < 0 || !finite(region.Value) {
-			panic(fmt.Sprintf("dashboard: Regions %q needs a finite value of zero or more", region.Name))
-		}
-		names[i] = region.Name
-		peak = max(peak, region.Value)
-		total += region.Value
-	}
-	unique("Regions", names)
-	if !finite(total) {
-		panic("dashboard: Regions total overflows")
-	}
+func Regions[V ui.ListValue[RegionValue]](regions V, o RegionsOptions) ui.Element {
 	def(&o.Title, "Regions")
 	def(&o.Total, "%s total")
-	t := c.Theme()
-	root := card(c)
-	root.Children(func() {
-		kit.CardHead(c, "map-pin", o.Title, func() { kit.Chip(c, fmt.Sprintf(o.Total, number(c, total)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(3))
-		list.Children(func() {
-			for i, region := range regions {
-				c.Key(region.Name)
-				line := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-				kit.Stagger(c, list, line, i).Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-						if region.Code != "" {
-							ui.Box(c).Shrink(0).Padding(t.Space(0.25), t.Space(1.5)).Radius(t.Space(1)).Background(t.Surface).Children(func() {
-								ui.Text(c, region.Code).Font("monospace").FontSize(t.Rem(0.7)).Bold().Shrink(0)
-							})
-						}
-						ui.Text(c, region.Name).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-						kit.Numeric(c, number(c, region.Value)).Bold().FontSize(t.Rem(0.85)).Shrink(0)
-						share := 0.0
-						if total > 0 {
-							share = region.Value / total
-						}
-						kit.Muted(c, fmt.Sprintf("%.0f%%", 100*share)).FontSize(t.Rem(0.75)).Width(t.Space(9)).TextAlign(ui.End).Shrink(0)
-					})
-					fill := 0.0
-					if peak > 0 {
-						fill = region.Value / peak
-					}
-					progress(c, fill, t.Accent)
-				})
+	list := listed(items[RegionValue](regions), func(r RegionValue) string { return r.ID }, fmt.Sprintf("dashboard: Regions %q", o.Title), func(all []RegionValue) {
+		if len(all) == 0 {
+			panic("dashboard: Regions needs regions")
+		}
+		total := 0.0
+		for _, r := range all {
+			if r.Value < 0 || !finite(r.Value) {
+				panic(fmt.Sprintf("dashboard: Regions %q needs a finite value of zero or more", r.Name))
 			}
+			total += r.Value
+		}
+		unique("Regions", column(all, func(r RegionValue) string { return r.Name }))
+		if !finite(total) {
+			panic("dashboard: Regions total overflows")
+		}
+	})
+	sums := ui.NewMemo(func() (v struct{ peak, total float64 }) {
+		for _, r := range list.all.Get() {
+			v.peak = max(v.peak, r.Value)
+			v.total += r.Value
+		}
+		return v
+	})
+	// of is a share; a leaving row may pass one.
+	of := func(v, whole float64) float64 {
+		if whole <= 0 {
+			return 0
+		}
+		return min(1, v/whole)
+	}
+	number := numbers()
+	return card().Children(func() {
+		kit.CardHead("map-pin", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprintf(o.Total, number(sums.Get().total)) }, s.Palette.TextMuted)
+		})
+		stack(bodyBase).Children(func() {
+			arrive := kit.Stagger()
+			list.each(func(_ string, region func() RegionValue, _ func() int) {
+				name := func() string { return region().Name }
+				arrive(stack(s.Gap(6))).Children(func() {
+					line().Children(func() {
+						code := ui.Box().BaseStyle(codeBase).Style(kept, s.Radius(kit.Space(1)), s.Background(s.Palette.Surface))
+						code.Hidden(func() bool { return region().Code == "" }).Children(func() {
+							ui.Text(func() string { return region().Code }).Style(s.Font("monospace"), rem(0.7), bold, kept)
+						})
+						ui.Text(name).Style(rem(0.85), restLine)
+						kit.Numeric(func() string { return number(region().Value) }).Style(rem(0.85), bold, kept)
+						kit.Muted(func() string { return percent(of(region().Value, sums.Get().total)) }).BaseStyle(s.Width(36)).
+							Style(rem(0.75), kept, s.TextAlign(s.End))
+					})
+					progress(name, func() float64 { return of(region().Value, sums.Get().peak) }, ui.NewAnimatedColor(s.Palette.Accent, ui.Snappy))
+				})
+			})
 		})
 	})
-	return root
 }

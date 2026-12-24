@@ -5,61 +5,87 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+var (
+	blockBase = s.Of(across, s.Gap(8), s.Padding(6, 8, 6, 12))
+	lifted    = s.Of(s.Scale(1.02), s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Color: kit.Shade(0.14)}))
+)
+
 // EventBlock drags a duration block; cue Drop.
-func EventBlock(c *ui.Context, event *Event) ui.Element {
+func EventBlock(event *ui.Signal[Event]) ui.Element {
 	if event == nil {
 		panic("schedule: EventBlock needs an event")
 	}
-	validEvent("EventBlock", *event)
-	t := c.Theme()
-	ink := inks(t)[event.Tint]
-	height := float32(event.End.Sub(event.Start)) / float32(time.Hour) * t.Space(12)
-	root := ui.Row(c).FillWidth().Height(height).Gap(t.Space(2)).Padding(t.Space(1.5), t.Space(2), t.Space(1.5), t.Space(3)).
-		Radius(t.Radius).Clip().Cursor(ui.CursorGrab).Role(ui.RoleGroup).Label(event.Title)
-	dragY := ui.Local(root, "dragY", func() float32 { return 0 })
-	visualY := ui.Local(root, "visualY", func() float32 { return 0 })
-	moved := ui.Local(root, "moved", func() bool { return false })
-	held := ui.Local(root, "held", func() bool { return false })
-	root.AnimatePose(ui.Pose{Y: *visualY, Scale: 1 + 0.02*unit(*held)}, ui.Snappy)
-	root.Background(root.AnimateColor("bg", ink.Alpha(0.14).Mix(ink.Alpha(0.24), unit(*held || root.Hovered())), ui.Snappy))
-	if *held {
-		root.Shadow(0, 6, 16, 0, kit.Shade(0.14))
-	}
-	root.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y, W: t.Space(1), H: r.H}, ink, 0) })
-	root.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).TextColor(ink.Mix(t.Text, 0.35)).Children(func() {
-			ui.Text(c, event.Title).FontSize(t.Rem(0.8)).Bold().SingleLine().MinWidth(0)
-			kit.Numeric(c, eventText(*event, event.Start.Location())).FontSize(t.Rem(0.7))
-			if event.Place != "" {
-				ui.Text(c, event.Place).FontSize(t.Rem(0.7)).SingleLine().MinWidth(0).Opacity(0.8)
-			}
-		})
-		glyph(c, "grip-vertical", 14).TextColor(ink).AlignSelf(ui.Center)
-	})
-	_, dy, drag := root.Dragged()
-	*held = drag
-	if drag {
-		*dragY += dy
-		*visualY += dy
-		steps := int(*dragY / t.Space(12))
-		if steps != 0 {
-			delta := time.Duration(steps) * time.Hour
-			event.Start, event.End = event.Start.Add(delta), event.End.Add(delta)
-			*dragY -= float32(steps) * t.Space(12)
-			*moved = true
-			root.SetChanged()
+	e := followEvent("EventBlock", event.Get).Get
+	ink, hourH := tintOf(e), kit.Space(12)
+	held, visualY := ui.NewSignal(false), ui.NewSignal(float32(0))
+	root := ui.Box().Role(ui.RoleGroup).Label(func() string { return e().Title })
+	var dragY float32
+	moved := false
+	dragged(root, func(dy float32) {
+		held.Set(true)
+		dragY += dy
+		visualY.Set(visualY.Peek() + dy)
+		hour := hourH()
+		steps := int(dragY / hour)
+		if steps == 0 {
+			return
 		}
-	} else {
-		*dragY = 0
-		*visualY = 0
-		if *moved {
-			*moved = false
+		v, delta := event.Peek(), time.Duration(steps)*time.Hour
+		v.Start, v.End = v.Start.Add(delta), v.End.Add(delta)
+		event.Set(v)
+		dragY -= float32(steps) * hour
+		moved = true
+		root.SetChanged()
+	}, func() {
+		dragY = 0
+		held.Set(false)
+		visualY.Set(0)
+		if moved {
+			moved = false
 			sound.Play(sound.Drop)
-			kit.Log("EventBlock", "moved", "start", event.Start.Format("15:04"))
+			kit.Log("EventBlock", "moved", "start", event.Peek().Start.Format("15:04"))
 		}
-	}
-	return root
+	})
+	root.BaseStyle(blockBase).Style(filled, eased, s.Radius(kit.Radius(1)), s.Overflow(s.Clip), s.Cursor(s.CursorGrab),
+		s.Height(func() float32 { return float32(e().End.Sub(e().Start)) / float32(time.Hour) * hourH() }),
+		s.Dynamic(func() s.Attr {
+			lit := s.Background(ink().Alpha(0.24))
+			if held.Get() {
+				return lit
+			}
+			return s.Of(s.Background(ink().Alpha(0.14)), s.Hover(lit))
+		}), s.Y(visualY), s.When(held, lifted))
+	return barred(root, 1, ink).Children(func() {
+		ui.Column().BaseStyle(s.Gap(2)).Style(flexible, s.TextColor(blend(ink, 0.35))).Children(func() {
+			ui.Text(func() string { return e().Title }).Style(rem(0.8), bold, oneLine)
+			kit.Numeric(func() string { return eventText(e(), zone(e())) }).Style(rem(0.7))
+			ui.Show(func() bool { return e().Place != "" }, func() {
+				ui.Text(func() string { return e().Place }).Style(rem(0.7), oneLine, s.Opacity(0.8))
+			})
+		})
+		glyph("grip-vertical", 14).Style(s.TextColor(ink))
+	})
+}
+
+// dragged runs move per step, zero at the press.
+func dragged(el ui.Element, move func(dy float32), end func()) {
+	down, last := false, float32(0)
+	el.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			down, last = true, ev.Window.Y
+			move(0)
+		case ev.Kind == ui.PointerMove && down:
+			dy := ev.Window.Y - last
+			last = ev.Window.Y
+			move(dy)
+		case down && (ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel):
+			down = false
+			end()
+		}
+	})
 }

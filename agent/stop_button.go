@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,27 +16,32 @@ type StopButtonOptions struct {
 }
 
 // StopButton is a square stop that pulses while running.
-func StopButton(c *ui.Context, running bool, o StopButtonOptions) ui.Element {
+func StopButton[R ui.BoolValue](running R, onStop func(), o StopButtonOptions) ui.Element {
+	need("StopButton", "running", running)
+	need("StopButton", "onStop", onStop)
 	def(&o.Label, "Stop")
-	t := c.Theme()
-	side := t.Space(10)
-	root := kit.Press(ui.ButtonBase(c).Label(o.Label).Tooltip(o.Label).Size(side, side).Shrink(0).Center().Radius(999).
-		Disabled(!running))
-	on := root.AnimateTo("on", unit(running), ui.Snappy)
-	beat := float32(0)
-	if running {
-		beat = float32(math.Sin(2 * math.Pi * float64(root.Loop("pulse", 1200*time.Millisecond, ui.Linear))))
-	}
-	root.Background(root.AnimateColor("bg", t.SurfaceHover.Mix(t.Text.Mix(t.Danger, unit(root.Hovered())), on), ui.Snappy))
-	root.Children(func() {
-		sq := t.Space(3.5)
-		s := 1 + 0.12*beat
-		ui.Box(c).Size(sq, sq).Radius(t.Space(0.75)).Background(t.Background.Mix(t.TextMuted, 1-on)).Scale(s, s)
-	})
-	if running && root.Clicked() {
-		root.SetChanged()
+	on := flag(running)
+	off := func() bool { return !on.Get() }
+	root := kit.Press(ui.ButtonBase().BaseStyle(across, s.Justify(s.Center), s.Size(40)).Label(o.Label).Tooltip(o.Label).
+		Style(kept, pill, s.Dynamic(func() s.Attr {
+			if off() {
+				return s.Of(s.Background(s.Palette.SurfaceHover), s.Opacity(0.5))
+			}
+			return s.Of(s.Background(s.Palette.Text), s.Hover(s.Background(s.Palette.Danger)))
+		})))
+	root.OnClick(func() {
+		if off() {
+			return
+		}
 		sound.Play(sound.Close)
 		kit.Log("StopButton", "stopped")
-	}
-	return root
+		onStop()
+	})
+	beat := looping(on.Get, 1200*time.Millisecond)
+	return root.Children(func() {
+		ui.Box().BaseStyle(s.Size(14)).Style(kept, s.Radius(kit.Space(0.75)), s.Background(s.Palette.Background), snappy,
+			s.When(off, s.Background(s.Palette.TextMuted)), ui.LivePose(func() s.Transform {
+				return s.Transform{Scale: 1 + 0.12*float32(math.Sin(2*math.Pi*float64(beat.Get())))}
+			}))
+	})
 }

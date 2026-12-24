@@ -1,12 +1,12 @@
-//go:build demos_game
-
 package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/game"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,198 +30,177 @@ var gameEntries = []Entry{
 
 func init() { register(gameEntries...) }
 
-func demoGameDice(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	faces := ui.Local(root, "faces", func() []int { return []int{3, 5} })
-	root.Children(func() {
-		if game.Dice(c, faces, game.DiceOptions{}).Changed() {
-			log(fmt.Sprintf("rolled %v", *faces))
-		}
+func demoGameDice(log func(string)) {
+	faces := ui.NewSignalFunc([]int{3, 5}, slices.Equal)
+	ui.Column().Style(s.Width(360)).Children(func() {
+		game.Dice(faces, game.DiceOptions{}).OnChange(func() { log(fmt.Sprintf("rolled %v", faces.Peek())) })
 	})
 }
 
-func demoGameCoin(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(340)
-	heads := boolState(root, "heads", true)
-	root.Children(func() {
-		if game.Coin(c, heads, game.CoinOptions{}).Changed() {
-			log(fmt.Sprintf("flipped heads=%v", *heads))
-		}
+func demoGameCoin(log func(string)) {
+	heads := ui.NewSignal(true)
+	ui.Column().Style(s.Width(340)).Children(func() {
+		game.Coin(heads, game.CoinOptions{}).OnChange(func() { log(fmt.Sprintf("flipped heads=%v", heads.Peek())) })
 	})
 }
 
-func demoGameSpinWheel(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	picked := intState(root, "picked", -1)
-	prizes := []string{"50 coins", "Gem", "Spin again", "100 coins", "Shield", "Mystery box"}
-	root.Children(func() {
-		if game.SpinWheel(c, prizes, picked, game.SpinWheelOptions{}).Changed() {
-			log("spun to " + prizes[*picked])
-		}
-	})
-}
-
-func demoGameScoreboard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	teams := ui.Local(root, "teams", func() [2]game.Team {
-		return [2]game.Team{{Name: "Kiln Comets", Score: 3}, {Name: "Glaze Giants", Score: 2}}
-	})
-	root.Children(func() {
-		if game.Scoreboard(c, teams, game.ScoreboardOptions{Period: "Q3"}).Changed() {
-			log(fmt.Sprintf("score %d-%d", teams[0].Score, teams[1].Score))
-		}
-	})
-}
-
-func demoGameLeaderboard(c *ui.Context, log func(string)) {
-	players := []game.Player{
-		{Name: "Priya Nair", Score: 18_420, Prev: 2},
-		{Name: "Maya Chen", Score: 17_905, Prev: 1},
-		{Name: "Lucas Martin", Score: 15_310, Prev: 3},
-		{Name: "Sofia Rossi", Score: 12_880},
-		{Name: "Daniel Okafor", Score: 11_045, Prev: 4},
+func demoGameSpinWheel(log func(string)) {
+	picked := ui.NewSignal("")
+	var prizes []game.WheelSlice
+	for _, name := range []string{"50 coins", "Gem", "Spin again", "100 coins", "Shield", "Mystery box"} {
+		prizes = append(prizes, game.WheelSlice{ID: name, Text: name})
 	}
-	ui.Column(c).Width(480).Children(func() { game.Leaderboard(c, players, game.LeaderboardOptions{Title: "Season 4"}) })
+	ui.Column().Style(s.Width(400)).Children(func() {
+		game.SpinWheel(prizes, picked, game.SpinWheelOptions{}).OnChange(func() { log("spun to " + picked.Peek()) })
+	})
 }
 
-func demoGameHealthBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380).Gap(12)
-	hp := intState(root, "hp", 96)
-	root.Children(func() {
-		game.HealthBar(c, *hp, 120, game.HealthBarOptions{})
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "Take 30 damage").Clicked() {
-				*hp = max(0, *hp-30)
-				log(fmt.Sprintf("hp %d", *hp))
-			}
-			if ui.Button(c, "Drink potion").Clicked() {
-				*hp = min(120, *hp+40)
-				log(fmt.Sprintf("hp %d", *hp))
-			}
+func demoGameScoreboard(log func(string)) {
+	teams := ui.NewSignal([2]game.Team{{Name: "Kiln Comets", Score: 3}, {Name: "Glaze Giants", Score: 2}})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		game.Scoreboard(teams, game.ScoreboardOptions{Period: "Q3"}).OnChange(func() {
+			log(fmt.Sprintf("score %d-%d", teams.Peek()[0].Score, teams.Peek()[1].Score))
 		})
 	})
 }
 
-func demoGameXPBar(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440).Gap(12)
-	level := intState(root, "level", 11)
-	xp := intState(root, "xp", 2_150)
-	root.Children(func() {
-		game.XPBar(c, *level, int64(*xp), 3_000, game.XPBarOptions{})
-		if ui.Button(c, "Finish quest (+600 XP)").Clicked() {
-			*xp += 600
-			if *xp >= 3_000 {
-				*xp -= 3_000
-				*level++
+func demoGameLeaderboard(log func(string)) {
+	players := []game.Player{
+		{ID: "priya", Name: "Priya Nair", Score: 18_420, Prev: 2},
+		{ID: "maya", Name: "Maya Chen", Score: 17_905, Prev: 1},
+		{ID: "lucas", Name: "Lucas Martin", Score: 15_310, Prev: 3},
+		{ID: "sofia", Name: "Sofia Rossi", Score: 12_880},
+		{ID: "daniel", Name: "Daniel Okafor", Score: 11_045, Prev: 4},
+	}
+	ui.Column().Style(s.Width(480)).Children(func() { game.Leaderboard(players, game.LeaderboardOptions{Title: "Season 4"}) })
+}
+
+func demoGameHealthBar(log func(string)) {
+	hp := ui.NewSignal(96.0)
+	set := func(to float64) {
+		hp.Set(to)
+		log(fmt.Sprintf("hp %.0f", to))
+	}
+	ui.Column().Style(s.Width(380), s.Gap(12)).Children(func() {
+		game.HealthBar(hp, 120, game.HealthBarOptions{})
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button("Take 30 damage").OnClick(func() { set(max(0, hp.Peek()-30)) })
+			ui.Button("Drink potion").OnClick(func() { set(min(120, hp.Peek()+40)) })
+		})
+	})
+}
+
+func demoGameXPBar(log func(string)) {
+	level, xp := ui.NewSignal(11.0), ui.NewSignal(2_150.0)
+	ui.Column().Style(s.Width(440), s.Gap(12)).Children(func() {
+		game.XPBar(level, xp, 3_000, game.XPBarOptions{})
+		ui.Button("Finish quest (+600 XP)").OnClick(func() {
+			to := xp.Peek() + 600
+			if to >= 3_000 {
+				to -= 3_000
+				level.Set(level.Peek() + 1)
 			}
-			log(fmt.Sprintf("level %d xp %d", *level, *xp))
-		}
+			xp.Set(to)
+			log(fmt.Sprintf("level %.0f xp %.0f", level.Peek(), to))
+		})
 	})
 }
 
-func demoGameInventory(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	slots := ui.Local(root, "slots", func() []game.Item {
-		s := make([]game.Item, 10)
-		s[0] = game.Item{Name: "Ember sword", Icon: "sword", Count: 1, Rarity: game.Epic}
-		s[1] = game.Item{Name: "Oak shield", Icon: "shield", Count: 1, Rarity: game.Uncommon}
-		s[2] = game.Item{Name: "Healing potion", Icon: "flask-conical", Count: 5, Rarity: game.Common}
-		s[4] = game.Item{Name: "Moonstone", Icon: "gem", Count: 2, Rarity: game.Rare}
-		s[6] = game.Item{Name: "Crown of ash", Icon: "crown", Count: 1, Rarity: game.Legendary}
-		s[7] = game.Item{Name: "Old map", Icon: "map", Count: 1, Rarity: game.Common}
-		return s
-	})
-	root.Children(func() {
-		if game.Inventory(c, slots, game.InventoryOptions{}).Changed() {
-			log("inventory rearranged")
-		}
+func demoGameInventory(log func(string)) {
+	all := make([]game.Item, 10)
+	all[0] = game.Item{ID: "sword", Name: "Ember sword", Icon: "sword", Count: 1, Rarity: game.Epic}
+	all[1] = game.Item{ID: "shield", Name: "Oak shield", Icon: "shield", Count: 1, Rarity: game.Uncommon}
+	all[2] = game.Item{ID: "potion", Name: "Healing potion", Icon: "flask-conical", Count: 5, Rarity: game.Common}
+	all[4] = game.Item{ID: "moonstone", Name: "Moonstone", Icon: "gem", Count: 2, Rarity: game.Rare}
+	all[6] = game.Item{ID: "crown", Name: "Crown of ash", Icon: "crown", Count: 1, Rarity: game.Legendary}
+	all[7] = game.Item{ID: "map", Name: "Old map", Icon: "map", Count: 1, Rarity: game.Common}
+	slots := ui.NewSignalFunc(all, slices.Equal)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		game.Inventory(slots, game.InventoryOptions{}).OnChange(func() { log("inventory rearranged") })
 	})
 }
 
-func demoGameItemTip(c *ui.Context, log func(string)) {
+func demoGameItemTip(log func(string)) {
 	item := game.ItemDetail{Name: "Ember sword", Kind: "One-handed sword", Icon: "sword", Rarity: game.Epic, Level: 12,
 		Text: "Forged in the kiln at Hollow Peak. Warm to the touch.",
-		Stats: []game.Stat{{Name: "Damage", Value: 48, Delta: 12}, {Name: "Speed", Value: 1, Delta: 0},
-			{Name: "Fire", Value: 15, Delta: 15}, {Name: "Durability", Value: 80, Delta: -20}}}
-	ui.Column(c).Width(340).Children(func() { game.ItemTip(c, item, game.ItemTipOptions{}) })
+		Stats: []game.Stat{{ID: "damage", Name: "Damage", Value: 48, Delta: 12}, {ID: "speed", Name: "Speed", Value: 1, Delta: 0},
+			{ID: "fire", Name: "Fire", Value: 15, Delta: 15}, {ID: "durability", Name: "Durability", Value: 80, Delta: -20}}}
+	ui.Column().Style(s.Width(340)).Children(func() { game.ItemTip(func() game.ItemDetail { return item }, game.ItemTipOptions{}) })
 }
 
-func demoGameAchievements(c *ui.Context, log func(string)) {
+func demoGameAchievements(log func(string)) {
 	list := []game.Achievement{
-		{Name: "First steps", Text: "Finish the tutorial.", Icon: "footprints", Unlocked: true, When: "Oct 2"},
-		{Name: "Dragon slayer", Text: "Defeat the ember drake.", Icon: "flame", Unlocked: true, When: "Oct 19"},
-		{Name: "Collector", Text: "Find 50 gems.", Icon: "gem", Goal: 50, Progress: 34},
-		{Name: "Untouchable", Text: "Clear a dungeon without damage.", Icon: "shield", Goal: 1},
-		{Name: "Cartographer", Text: "Discover every region.", Icon: "map", Goal: 12, Progress: 9},
+		{ID: "steps", Name: "First steps", Text: "Finish the tutorial.", Icon: "footprints", Unlocked: true, When: "Oct 2"},
+		{ID: "dragon", Name: "Dragon slayer", Text: "Defeat the ember drake.", Icon: "flame", Unlocked: true, When: "Oct 19"},
+		{ID: "gems", Name: "Collector", Text: "Find 50 gems.", Icon: "gem", Goal: 50, Progress: 34},
+		{ID: "dungeon", Name: "Untouchable", Text: "Clear a dungeon without damage.", Icon: "shield", Goal: 1},
+		{ID: "map", Name: "Cartographer", Text: "Discover every region.", Icon: "map", Goal: 12, Progress: 9},
 	}
-	ui.Column(c).Width(460).Children(func() { game.Achievements(c, list, game.AchievementsOptions{}) })
+	ui.Column().Style(s.Width(460)).Children(func() { game.Achievements(list, game.AchievementsOptions{}) })
 }
 
-func demoGameQuests(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(460)
-	tracked := textState(root, "tracked", "The ember drake")
+func demoGameQuests(log func(string)) {
+	tracked := ui.NewSignal("drake")
 	quests := []game.Quest{
-		{Title: "The ember drake", Reward: "800 XP · Ember sword",
-			Steps: []game.QuestStep{{Text: "Speak to the smith", Done: true}, {Text: "Find the cave entrance", Done: true}, {Text: "Defeat the drake"}}},
-		{Title: "Lost shipment", Reward: "250 coins",
-			Steps: []game.QuestStep{{Text: "Search the old road"}, {Text: "Return the crates"}}},
-		{Title: "A gift for Maya", Reward: "Friendship +1",
-			Steps: []game.QuestStep{{Text: "Gather moonflowers", Done: true}, {Text: "Deliver the bouquet", Done: true}}},
+		{ID: "drake", Title: "The ember drake", Reward: "800 XP · Ember sword", Steps: []game.QuestStep{
+			{ID: "smith", Text: "Speak to the smith", Done: true}, {ID: "cave", Text: "Find the cave entrance", Done: true}, {ID: "fight", Text: "Defeat the drake"}}},
+		{ID: "shipment", Title: "Lost shipment", Reward: "250 coins", Steps: []game.QuestStep{
+			{ID: "road", Text: "Search the old road"}, {ID: "crates", Text: "Return the crates"}}},
+		{ID: "gift", Title: "A gift for Maya", Reward: "Friendship +1", Steps: []game.QuestStep{
+			{ID: "flowers", Text: "Gather moonflowers", Done: true}, {ID: "bouquet", Text: "Deliver the bouquet", Done: true}}},
 	}
-	root.Children(func() {
-		if game.Quests(c, quests, tracked, game.QuestsOptions{}).Changed() {
-			log("tracking " + *tracked)
-		}
+	ui.Column().Style(s.Width(460)).Children(func() {
+		game.Quests(quests, tracked, game.QuestsOptions{}).OnChange(func() {
+			title := ""
+			for _, q := range quests {
+				if q.ID == tracked.Peek() {
+					title = q.Title
+				}
+			}
+			log("tracking " + title)
+		})
 	})
 }
 
-func demoGameTurnTimer(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(380)
-	born := ui.Local(root, "born", func() time.Time { return c.Now() })
-	root.Children(func() {
-		game.TurnTimer(c, "Maya", born.Add(45*time.Second), time.Minute, game.TurnTimerOptions{})
+func demoGameTurnTimer(log func(string)) {
+	end := ui.NewSignal(ui.Current().Now().Add(45 * time.Second))
+	ui.Column().Style(s.Width(380)).Children(func() {
+		game.TurnTimer("Maya", end.Get, time.Minute, game.TurnTimerOptions{})
 	})
 }
 
-func demoGameHand(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420).AlignItems(ui.Center)
-	picked := intState(root, "picked", -1)
-	cards := []game.Card{{Rank: "9", Suit: game.SuitHearts}, {Rank: "J", Suit: game.SuitClubs}, {Rank: "Q", Suit: game.SuitDiamonds},
-		{Rank: "K", Suit: game.SuitSpades}, {Rank: "A", Suit: game.SuitHearts}}
-	root.Children(func() {
-		if game.Hand(c, cards, picked, game.HandOptions{}).Changed() {
-			log(fmt.Sprintf("picked %d", *picked))
-		}
+func demoGameHand(log func(string)) {
+	picked := ui.NewSignal("")
+	cards := []game.Card{{ID: "9h", Rank: "9", Suit: game.SuitHearts}, {ID: "jc", Rank: "J", Suit: game.SuitClubs},
+		{ID: "qd", Rank: "Q", Suit: game.SuitDiamonds}, {ID: "ks", Rank: "K", Suit: game.SuitSpades}, {ID: "ah", Rank: "A", Suit: game.SuitHearts}}
+	ui.Column().Style(s.Width(420), s.Align(s.Center)).Children(func() {
+		game.Hand(cards, picked, game.HandOptions{}).OnChange(func() {
+			log(fmt.Sprintf("picked %d", slices.IndexFunc(cards, func(k game.Card) bool { return k.ID == picked.Peek() })))
+		})
 	})
 }
 
-func demoGamePlayingCard(c *ui.Context, log func(string)) {
-	root := ui.Row(c).Width(340).Gap(16).Justify(ui.Center)
-	a, b := boolState(root, "a", true), boolState(root, "b", false)
-	root.Children(func() {
-		if game.PlayingCard(c, game.Card{Rank: "A", Suit: game.SuitSpades}, a, game.PlayingCardOptions{}).Changed() {
-			log(fmt.Sprintf("ace up=%v", *a))
-		}
-		if game.PlayingCard(c, game.Card{Rank: "Q", Suit: game.SuitHearts}, b, game.PlayingCardOptions{}).Changed() {
-			log(fmt.Sprintf("queen up=%v", *b))
-		}
+func demoGamePlayingCard(log func(string)) {
+	a, b := ui.NewSignal(true), ui.NewSignal(false)
+	ui.Row().Style(s.Width(340), s.Gap(16), s.Justify(s.Center)).Children(func() {
+		game.PlayingCard(game.Card{Rank: "A", Suit: game.SuitSpades}, a, game.PlayingCardOptions{}).
+			OnChange(func() { log(fmt.Sprintf("ace up=%v", a.Peek())) })
+		game.PlayingCard(game.Card{Rank: "Q", Suit: game.SuitHearts}, b, game.PlayingCardOptions{}).
+			OnChange(func() { log(fmt.Sprintf("queen up=%v", b.Peek())) })
 	})
 }
 
-func demoGameTicTacToe(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	board := ui.Local(root, "board", func() [9]game.Mark {
-		return [9]game.Mark{game.MarkX, game.Blank, game.MarkO, game.Blank, game.MarkX, game.Blank, game.Blank, game.MarkO, game.Blank}
-	})
-	root.Children(func() {
-		if game.TicTacToe(c, board, game.TicTacToeOptions{}).Changed() {
+func demoGameTicTacToe(log func(string)) {
+	board := ui.NewSignal([9]game.Mark{game.MarkX, game.Blank, game.MarkO, game.Blank, game.MarkX, game.Blank, game.Blank, game.MarkO, game.Blank})
+	ui.Column().Style(s.Width(360)).Children(func() {
+		game.TicTacToe(board, game.TicTacToeOptions{}).OnChange(func() {
 			n := 0
-			for _, m := range board {
+			for _, m := range board.Peek() {
 				if m != game.Blank {
 					n++
 				}
 			}
 			log(fmt.Sprintf("marks %d", n))
-		}
+		})
 	})
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,55 +14,55 @@ import (
 type NewsletterOptions struct{ Title, Text, Label, Send, Sent, Note string }
 
 // Newsletter signs up a valid email; cue Success.
-func Newsletter(c *ui.Context, email *string, sent *bool, o NewsletterOptions) (root, send ui.Element) {
+func Newsletter(email *ui.Signal[string], sent *ui.Signal[bool], onSend func(), o NewsletterOptions) ui.Element {
 	def(&o.Title, "Get the monthly letter")
 	if email == nil || sent == nil {
 		panic(fmt.Sprintf("marketing: Newsletter %q needs an email and a sent state", o.Title))
 	}
+	need("Newsletter", o.Title, "onSend", onSend)
 	def(&o.Label, "Email address")
 	def(&o.Send, "Subscribe")
 	def(&o.Sent, "You're on the list")
-	t := c.Theme()
-	root = card(c).Gap(t.Space(3)).Padding(t.Space(6), t.Space(5)).Background(t.Background.Mix(t.Accent, 0.04)).Role(ui.RoleGroup)
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(3)).AlignItems(ui.Center).Children(func() {
-			tile(c, "mail", t.Accent, t.Space(11))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-				ui.Text(c, o.Title).FontSize(t.Rem(1.05)).Bold().FillWidth().Wrap()
+	ready := ui.NewMemo(func() bool { return validEmail(email.Get()) && !sent.Get() })
+	root := card(s.Gap(12), s.Padding(24, 20)).Style(s.Background(mixed(s.Palette.Background, s.Palette.Accent, 0.04))).Role(ui.RoleGroup)
+	var in, button ui.Element
+	send := func() {
+		if !ready.Get() {
+			return
+		}
+		sent.Set(true)
+		root.SetChanged()
+		sound.Play(sound.Success)
+		kit.Log("Newsletter", "subscribed")
+		onSend()
+		if button.Focused() && !ready.Get() {
+			in.Focus() // the button turns off under the focus
+		}
+	}
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(12)).Style(filled).Children(func() {
+			tile("mail", s.Palette.Accent, 11)
+			ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+				say(o.Title, 1.05, bold, filled)
 				if o.Text != "" {
-					kit.Muted(c, o.Text).FontSize(t.Rem(0.8)).FillWidth().Wrap()
+					mute(o.Text, 0.8, filled)
 				}
 			})
 		})
-		ui.Row(c).FillWidth().Wrap().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			in := emailField(c, o.Label, email)
-			if in.Changed() {
-				*sent = false
+		ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(8)).Style(filled).Children(func() {
+			in = emailField(o.Label, email, func() {
+				sent.Set(false)
 				root.SetChanged()
-				kit.Log("Newsletter", "edited", "runes", utf8.RuneCountInString(*email))
-			}
-			ok := validEmail(*email) && !*sent
-			c.Key("send")
-			send = action(c, o.Send, "arrow-right", true, t.Space(60)).Disabled(!ok)
-			if (send.Clicked() || in.Submitted()) && ok {
-				*sent = true
-				root.SetChanged()
-				sound.Play(sound.Success)
-				kit.Log("Newsletter", "subscribed")
-			}
+				kit.Log("Newsletter", "edited", "runes", utf8.RuneCountInString(email.Peek()))
+			}, send)
+			button = action(o.Send, "arrow-right", true, 60).Disabled(func() bool { return !ready.Get() }).OnClick(send)
 		})
-		ui.Column(c).FillWidth().Children(func() {
-			if *sent {
-				c.Key("sent")
-				note := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).TextColor(t.Success)
-				kit.Arrive(note, ui.Pose{Y: t.Space(1.5), Fade: 1}, 0).Children(func() {
-					glyph(c, "circle-check", 16)
-					ui.Text(c, o.Sent).FontSize(t.Rem(0.82)).Bold().Grow(1).MinWidth(0).Wrap()
-				})
-			} else if o.Note != "" {
-				kit.Muted(c, o.Note).FontSize(t.Rem(0.74)).FillWidth().Wrap()
-			}
+		ui.Column().Style(filled).Children(func() {
+			ui.Show(sent, func() { thanks(o.Sent) }, func() {
+				if o.Note != "" {
+					mute(o.Note, 0.74, filled)
+				}
+			})
 		})
 	})
-	return root, send
 }

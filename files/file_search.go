@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/input"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,105 +18,103 @@ type FileSearchOptions struct {
 	Placeholder, Empty, All string
 }
 
+var kindLook = s.Of(round, s.Background(s.Palette.Surface), s.Hover(s.Background(s.Palette.SurfaceHover)),
+	s.Checked(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+
 // FileSearch filters files by name and type; cue Select.
-func FileSearch(c *ui.Context, label string, list []FileItem, query, kind *string, selected *int, o FileSearchOptions) ui.Element {
-	validFiles("FileSearch", label, list)
-	unique("FileSearch", label, list)
-	if query == nil || kind == nil || selected == nil || *selected < -1 || *selected >= len(list) {
-		panic(fmt.Sprintf("files: FileSearch %q needs bound search values", label))
+func FileSearch[V ui.ListValue[FileItem]](label string, list V, query, kind, selected *ui.Signal[string], o FileSearchOptions) ui.Element {
+	all := filed("FileSearch", label, list)
+	bad := fmt.Sprintf("files: FileSearch %q needs bound search values", label)
+	if query == nil || kind == nil {
+		panic(bad)
 	}
+	oneOf(all, selected, bad)
 	def(&o.Placeholder, "Search files")
 	def(&o.Empty, "No files match")
 	def(&o.All, "All")
-	t := c.Theme()
-	counts := map[string]int{}
-	var kinds []string
-	for _, f := range list {
-		ext := strings.ToLower(filepath.Ext(f.Name))
+	kinds := ui.NewMemoFunc(func() tally { return tallied(all.Get()) }, nil)
+	wanted := func() string { return strings.TrimSpace(query.Get()) }
+	hits := ui.NewMemoFunc(func() []string { return matching(all.Get(), wanted(), kind.Get()) }, nil)
+	root, stagger := card().Role(ui.RoleGroup).Label(label), kit.Stagger()
+	return root.Children(func() {
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(8)).Style(filled, under).Children(func() {
+			input.SearchInput(query, input.SearchInputOptions{Placeholder: o.Placeholder}).Style(filled).OnChange(func() { root.SetChanged() })
+			ui.Box().BaseStyle(across, s.Wrap(true), s.Gap(6)).Style(filled).Children(func() {
+				ui.For(func() []string { return kinds.Get().names }, same, func(k string) {
+					name := k
+					if k == "" {
+						name = o.All
+					}
+					chip := kit.Press(ui.ButtonBase().Label(name).Checked(is(kind, k)).BaseStyle(line, s.Gap(6), s.Padding(3, 10)).Style(kindLook))
+					pick(root, chip, kind, k, sound.Select, func() { kit.Log("FileSearch", "filter", "kind", k) }).Children(func() {
+						text(name, 0.75, bold, whole, single).BaseStyle(s.MaxWidth(144))
+						kit.Numeric(func() string { return strconv.Itoa(kinds.Get().count[k]) }).Style(s.FontSize(kit.Rem(0.7)), whole, s.Opacity(0.7))
+					})
+				})
+			})
+		})
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).FocusGroup(ui.Vertical).Role(ui.RoleList).Label(label).Children(func() {
+			ui.For(hits, same, func(id string) {
+				now := find(all, id)
+				name := func() string { return now.Get().Name }
+				row := ui.ButtonBase().Label(name).Checked(is(selected, id)).BaseStyle(line, s.Gap(10), s.Padding(5, 8)).Style(rowLook, s.Radius(kit.Radius(1)))
+				pick(root, row, selected, id, sound.Select, func() { kit.Log("FileSearch", "selected", "index", all.Peek().place(id)) })
+				stagger(kit.Press(row)).Children(func() {
+					fileTile(now.Get, kit.Space(7))
+					ui.Column().Style(grown).Children(func() {
+						ui.Spans(func() []ui.Span {
+							lo, hi := kit.IndexFold(name(), wanted())
+							return kit.Marked(name(), lo, hi)
+						}).Style(s.FontSize(kit.Rem(0.85)), filled, single)
+						folderLine(now.Get, 0.7)
+					})
+					sizeText(func() int64 { return now.Get().Size }, 0.75)
+				})
+			})
+			ui.Show(func() bool { return len(hits.Get()) == 0 }, func() { nothing("search-x", o.Empty, s.Padding(16)) })
+		})
+	})
+}
+
+// folderLine shows the folder a file is in, if any.
+func folderLine(now func() FileItem, rem float32) {
+	ui.Show(func() bool { return now().Path != "" }, func() {
+		muted(func() string { return now().Path }, rem, filled, single)
+	})
+}
+
+// tally counts files by extension, all of them under "".
+type tally struct {
+	names []string
+	count map[string]int
+}
+
+func tallied(t table[FileItem]) tally {
+	out := tally{[]string{""}, map[string]int{"": len(t.ids)}}
+	for _, id := range t.ids {
+		ext := strings.ToLower(filepath.Ext(t.at[id].Name))
 		if ext == "" {
 			continue
 		}
-		if counts[ext] == 0 {
-			kinds = append(kinds, ext)
+		if out.count[ext] == 0 {
+			out.names = append(out.names, ext)
 		}
-		counts[ext]++
+		out.count[ext]++
 	}
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(2)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			if input.SearchInput(c, query, input.SearchInputOptions{Placeholder: o.Placeholder}).FillWidth().Changed() {
-				root.SetChanged()
-			}
-			ui.Row(c).FillWidth().Wrap().Gap(t.Space(1.5)).Children(func() {
-				for _, k := range append([]string{""}, kinds...) {
-					c.Key("kind" + k)
-					name, n := k, counts[k]
-					if k == "" {
-						name, n = o.All, len(list)
-					}
-					on := *kind == k
-					chip := kit.Press(ui.ButtonBase(c).Label(name).Padding(t.Space(0.75), t.Space(2.5)).Radius(999).Checked(on))
-					chip.Background(chip.AnimateColor("bg", t.Surface.Mix(t.SurfaceHover, unit(chip.Hovered())).Mix(t.Accent, unit(on)), ui.Snappy))
-					chip.TextColor(chip.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(on)), ui.Snappy))
-					chip.Children(func() {
-						ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, name).FontSize(t.Rem(0.75)).Bold().Shrink(0).MaxWidth(t.Space(36)).SingleLine()
-							kit.Numeric(c, strconv.Itoa(n)).FontSize(t.Rem(0.7)).Shrink(0).Opacity(0.7)
-						})
-					})
-					if chip.Clicked() && !on {
-						*kind = k
-						root.SetChanged()
-						sound.Play(sound.Select)
-						kit.Log("FileSearch", "filter", "kind", k)
-					}
-				}
-			})
-		})
-		q := strings.TrimSpace(*query)
-		hits := 0
-		ui.Column(c).FillWidth().Padding(t.Space(1)).FocusGroup(ui.Vertical).Role(ui.RoleList).Children(func() {
-			for i, f := range list {
-				if *kind != "" && !strings.EqualFold(filepath.Ext(f.Name), *kind) {
-					continue
-				}
-				lo, hi := kit.IndexFold(f.Name, q)
-				if q != "" && lo < 0 {
-					continue
-				}
-				c.Key(fileKey(f))
-				on := i == *selected
-				row := kit.Press(ui.ButtonBase(c).Label(f.Name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1.25), t.Space(2)).
-					Radius(t.Radius).Checked(on))
-				kit.Stagger(c, root, row, hits)
-				hits++
-				row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())).Mix(t.Accent.Alpha(0.12), unit(on)), ui.Snappy))
-				row.Children(func() {
-					ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Children(func() {
-						fileTile(c, f, t.Space(7))
-						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-							ui.RichText(c, kit.Marked(t, f.Name, lo, hi)...).FontSize(t.Rem(0.85)).FillWidth().SingleLine()
-							if f.Path != "" {
-								kit.Muted(c, f.Path).FontSize(t.Rem(0.7)).FillWidth().SingleLine()
-							}
-						})
-						sizeText(c, f.Size).FontSize(t.Rem(0.75))
-					})
-				})
-				if row.Clicked() && !on {
-					*selected = i
-					root.SetChanged()
-					sound.Play(sound.Select)
-					kit.Log("FileSearch", "selected", "index", i)
-				}
-			}
-			if hits == 0 {
-				ui.Column(c).Key("empty").FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Padding(t.Space(4)).Transition(kit.Enter).Children(func() {
-					ui.Icon(c, icon.Must("search-x")).Size(20, 20).TextColor(t.TextMuted)
-					kit.Muted(c, o.Empty).FontSize(t.Rem(0.85))
-				})
-			}
-		})
-	})
-	return root
+	return out
+}
+
+// matching lists files of kind whose name holds q.
+func matching(t table[FileItem], q, kind string) []string {
+	var ids []string
+	for _, id := range t.ids {
+		name := t.at[id].Name
+		if kind != "" && !strings.EqualFold(filepath.Ext(name), kind) {
+			continue
+		}
+		if lo, _ := kit.IndexFold(name, q); q == "" || lo >= 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }

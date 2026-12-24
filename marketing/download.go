@@ -2,71 +2,69 @@ package marketing
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Platform is one download target.
-type Platform struct{ Name, Icon, Note, URL string }
+type Platform struct{ ID, Name, Icon, Note, URL string }
 
-// DownloadOptions word it; Get takes a platform, Opened each URL.
+// DownloadOptions word it; Get takes a platform.
 type DownloadOptions struct {
-	Title, Text, Get string
-	Opened           *string
+	// Title follows; nil or empty shows none.
+	Title     func() string
+	Text, Get string
+	// Opened receives the last opened URL.
+	Opened *ui.Signal[string]
 }
 
+var tileBase = s.Of(s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(8), s.Padding(16))
+
 // Download offers the app per platform; cue Tap.
-func Download(c *ui.Context, platforms []Platform, o DownloadOptions) ui.Element {
+func Download(platforms []Platform, o DownloadOptions) ui.Element {
 	def(&o.Get, "Download for %s")
+	title := orZero(o.Title)
+	label := ui.Untrack(title)
 	if len(platforms) == 0 {
-		panic(fmt.Sprintf("marketing: Download %q needs platforms", o.Title))
+		panic(fmt.Sprintf("marketing: Download %q needs platforms", label))
 	}
-	names := make([]string, len(platforms))
-	for i, p := range platforms {
-		if strings.TrimSpace(p.Icon) == "" || strings.TrimSpace(p.URL) == "" {
-			panic(fmt.Sprintf("marketing: Download %q platform %q needs an icon and a URL", o.Title, p.Name))
+	for _, p := range platforms {
+		if blank(p.Icon) || blank(p.URL) {
+			panic(fmt.Sprintf("marketing: Download %q platform %q needs an icon and a URL", label, p.Name))
 		}
-		names[i] = p.Name
 	}
-	unique("Download", names)
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(4)).Role(ui.RoleGroup)
-	root.Children(func() {
-		heading(c, o.Title, o.Text)
-		c.Key("grid")
-		grid := ui.Row(c).FillWidth().Wrap().Gap(t.Space(3))
-		grid.Children(func() {
+	distinct("Download", label, platforms, func(p Platform) string { return p.Name }, func(p Platform) string { return p.ID })
+	c := ui.Current()
+	root := section(16)
+	return root.Children(func() {
+		heading(title, o.Text)
+		ui.Box().BaseStyle(wrapping, s.Gap(12)).Style(filled).Children(func() {
+			arrive := kit.Stagger()
 			for i, p := range platforms {
-				c.Key(strconv.Quote(p.Name))
-				b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Get, p.Name)).Column().AlignItems(ui.Stretch).Grow(1).Basis(t.Space(52)).
-					MinWidth(0).Gap(t.Space(2)).Padding(t.Space(4)).Radius(t.Radius * 1.5))
-				hover := b.AnimateTo("hover", unit(b.Hovered()), ui.Snappy)
-				b.Background(t.Background.Mix(t.Accent, 0.04*hover)).Border(1, t.Border.Mix(t.Accent, hover))
-				kit.Stagger(c, grid, b, i).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-						tile(c, p.Icon, t.Accent, t.Space(10))
-						glyph(c, "download", 18).TextColor(t.TextMuted.Mix(t.Accent, hover)).Translate(0, t.Space(0.75)*hover)
-					})
-					ui.Text(c, p.Name).FontSize(t.Rem(0.92)).Bold().FillWidth().MinWidth(0).SingleLine()
-					if p.Note != "" {
-						kit.Muted(c, p.Note).FontSize(t.Rem(0.74)).FillWidth().MinWidth(0).SingleLine()
-					}
-				})
-				if b.Clicked() {
+				b := kit.Press(ui.ButtonBase().BaseStyle(tileBase).Style(flexible, s.Basis(kit.Space(52)), s.Radius(kit.Radius(1.5)),
+					choiceLook(always(false))).Label(fmt.Sprintf(o.Get, p.Name)).Group())
+				kit.OnClick(b, sound.Tap, func() {
 					c.OpenURL(p.URL)
 					if o.Opened != nil {
-						*o.Opened = p.URL
+						o.Opened.Set(p.URL)
 					}
 					root.SetChanged()
-					sound.Play(sound.Tap)
 					kit.Log("Download", "opened", "index", i)
-				}
+				})
+				arrive(b).Children(func() {
+					ui.Box().BaseStyle(apart).Style(filled).Children(func() {
+						tile(p.Icon, s.Palette.Accent, 10)
+						glyph("download", 18).Style(muted, snappy, s.GroupHover(accented, s.Y(3)))
+					})
+					say(p.Name, 0.92, bold, fullLine)
+					if p.Note != "" {
+						mute(p.Note, 0.74, fullLine)
+					}
+				})
 			}
 		})
 	})
-	return root
 }

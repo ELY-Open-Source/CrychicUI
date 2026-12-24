@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,23 +16,19 @@ type DateTimePickerOptions struct {
 }
 
 // DateTimePicker edits one moment's date and time; it rises in.
-func DateTimePicker(c *ui.Context, label string, at *time.Time, o DateTimePickerOptions) ui.Element {
+func DateTimePicker(label string, at *ui.Signal[time.Time], o DateTimePickerOptions) ui.Element {
 	if label == "" || at == nil {
 		panic("datetime: DateTimePicker needs a label and a time")
 	}
 	def(&o.Date, "Date")
 	def(&o.Time, "Time")
-	t := c.Theme()
-	root := kit.Arrive(ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(1)), ui.Pose{Y: t.Space(2), Fade: 1}, 0)
+	root := kit.Arrive(ui.Column().BaseStyle(s.Gap(4)).Style(start), kit.From{Y: 8, Fade: 1}, 0)
+	log := func() { kit.Log("DateTimePicker", "changed") }
 	return root.Children(func() {
-		ui.Text(c, label).FontWeight(500)
-		ui.Row(c).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-			day := ui.DateInput(c, at).Label(o.Date)
-			clock := ui.TimeInput(c, at).Label(o.Time)
-			if kit.Changed(day, sound.Select) || kit.Changed(clock, sound.Select) {
-				root.SetChanged()
-				kit.Log("DateTimePicker", "changed")
-			}
+		ui.Text(label).Style(s.FontWeight(500))
+		ui.Row().BaseStyle(line, s.Gap(8)).Children(func() {
+			forward(ui.DateInput(at).Label(o.Date), root, sound.Select, log)
+			forward(ui.TimeInput(at).Label(o.Time), root, sound.Select, log)
 		})
 	})
 }

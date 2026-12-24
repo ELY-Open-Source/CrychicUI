@@ -3,41 +3,39 @@ package account
 import (
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestResetRejectsShortMixedPassword(t *testing.T) {
-	value := ResetValue{Password: "Aa1", Confirm: "Aa1"}
-	sent := false
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, submit := ResetPassword(c, &value, ResetPasswordOptions{})
-		sent = sent || submit.Changed()
-	}), 500, 350)
-	settles(t, tt)
-	if err := tt.Click("Reset password"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if sent || !tt.HasText("Weak") {
-		t.Errorf("short password accepted: sent %v texts %q", sent, tt.Texts())
+	sends := 0
+	tt := show(t, func() {
+		ResetPassword(ui.NewSignal(ResetValue{Password: "Aa1", Confirm: "Aa1"}), func(string) { sends++ }, ResetPasswordOptions{})
+	}, 500, 350)
+	uitest.Click(t, tt, "Reset password")
+	if sends != 0 || !tt.HasText("Weak") {
+		t.Errorf("short password accepted: sent %d texts %q", sends, tt.Texts())
 	}
 }
 
 func TestUsageFractions(t *testing.T) {
-	resources := []Resource{{Name: "Storage", Unit: "GB", Used: 0.1, Limit: 0.2}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { Usage(c, resources, UsageOptions{}) }), 500, 220)
-	settles(t, tt)
+	resources := []Resource{{ID: "s", Name: "Storage", Unit: "GB", Used: 0.1, Limit: 0.2}}
+	tt := show(t, func() { Usage(resources, UsageOptions{}) }, 500, 220)
 	if !tt.HasText("0.1 of 0.2 GB") {
 		t.Errorf("texts %q", tt.Texts())
 	}
 }
 
 func TestAPIKeyCopyTracksSecret(t *testing.T) {
-	keys := []APIKey{{ID: "k1", Name: "CI", Prefix: "ck_", Secret: "first"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { APIKeys(c, &keys, APIKeysOptions{}) }), 500, 250)
-	settles(t, tt)
-	click(t, tt, "Copy CI")
-	keys[0].Secret = "second"
+	key := APIKey{ID: "k1", Name: "CI", Prefix: "ck_", Secret: "first"}
+	keys := state(key)
+	tt := show(t, func() { APIKeys(keys, APIKeysOptions{}) }, 500, 250)
+	uitest.Click(t, tt, "Copy CI")
+	if !tt.HasText("Copied") {
+		t.Errorf("no copied state: %q", tt.Texts())
+	}
+	key.Secret = "second"
+	keys.Set([]APIKey{key})
 	tt.Frame()
 	if !tt.HasText("Copy") || tt.HasText("Copied") || tt.Clipboard() != "first" {
 		t.Errorf("stale copy state: %q clipboard %q", tt.Texts(), tt.Clipboard())
@@ -45,14 +43,13 @@ func TestAPIKeyCopyTracksSecret(t *testing.T) {
 }
 
 func TestSignInSubmitKeepsFocusOnError(t *testing.T) {
-	value := Credentials{Email: "ana@example.com", Password: "password"}
-	action, message := "", ""
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		SignIn(c, &value, nil, &action, SignInOptions{Error: message})
-	}), 500, 400)
-	settles(t, tt)
-	click(t, tt, "Sign in")
-	message = "Try again"
+	value := ui.NewSignal(Credentials{Email: "ana@example.com", Password: "password"})
+	message := ui.NewSignal("")
+	tt := show(t, func() {
+		SignIn(value, nil, ui.NewSignal(""), func(string) {}, SignInOptions{Error: message.Get})
+	}, 500, 400)
+	uitest.Click(t, tt, "Sign in")
+	message.Set("Try again")
 	tt.Frame()
 	if !tt.Focused("Sign in") {
 		t.Error("submit lost focus after error")
@@ -60,31 +57,21 @@ func TestSignInSubmitKeepsFocusOnError(t *testing.T) {
 }
 
 func TestPlanButtonKeepsFocusOnFeatureInsert(t *testing.T) {
-	change := false
-	plan := Plan{Name: "Pro", Price: "$10"}
-	tt := ui.NewTester(padded(func(c *ui.Context) { PlanCard(c, plan, true, &change, PlanCardOptions{}) }), 500, 350)
-	settles(t, tt)
-	click(t, tt, "Change plan")
-	plan.Features = append(plan.Features, "New feature")
+	features := state[string]()
+	plan := func() Plan { return Plan{Name: "Pro", Price: "$10", Features: features.Get()} }
+	tt := show(t, func() { PlanCard(plan, true, func() {}, PlanCardOptions{}) }, 500, 350)
+	uitest.Click(t, tt, "Change plan")
+	features.Set([]string{"New feature"})
 	tt.Frame()
-	if !tt.Focused("Change plan") {
-		t.Error("change button lost focus after feature insertion")
+	if !tt.Focused("Change plan") || !tt.HasExactText("New feature") {
+		t.Errorf("change button focused %v after insertion: %q", tt.Focused("Change plan"), tt.Texts())
 	}
 }
 
 func TestBackupCodesIdentityDuringReorder(t *testing.T) {
-	codes := []string{"code-A", "code-B"}
-	copied := -1
-	tt := ui.NewTester(padded(func(c *ui.Context) { BackupCodes(c, codes, &copied, BackupCodesOptions{}) }), 500, 250)
-	settles(t, tt)
-	r, _ := tt.Find("code-A")
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Frame()
-	codes[0], codes[1] = codes[1], codes[0]
-	tt.Frame()
-	tt.Release(x, y)
-	tt.Frame()
+	codes := state(BackupCode{"a", "code-A"}, BackupCode{"b", "code-B"})
+	tt := show(t, func() { BackupCodes(codes, ui.NewSignal(""), BackupCodesOptions{}) }, 500, 250)
+	swapUnderPress(t, tt, "code-A", flip(codes))
 	if tt.Clipboard() == "code-B" {
 		t.Error("reordered press copied the wrong code")
 	}
@@ -93,14 +80,7 @@ func TestBackupCodesIdentityDuringReorder(t *testing.T) {
 	}
 }
 
-func TestBackupCodesDuplicateDoesNotLeak(t *testing.T) {
-	copied := -1
-	defer func() {
-		if r := recover(); r != nil {
-			t.Errorf("duplicate recovery codes panic: %v", r)
-		}
-	}()
-	ui.Render(func(c *ui.Context) {
-		BackupCodes(c, []string{"same-secret", "same-secret"}, &copied, BackupCodesOptions{})
-	}, 500, 220, 1)
+func TestBackupCodesMayRepeat(t *testing.T) {
+	codes := []BackupCode{{"a", "same-secret"}, {"b", "same-secret"}}
+	uitest.Open(t, func() { BackupCodes(codes, ui.NewSignal(""), BackupCodesOptions{}) }, 500, 220)
 }

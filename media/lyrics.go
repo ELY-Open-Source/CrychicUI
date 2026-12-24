@@ -4,11 +4,20 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	lineLook = s.Of(bold, snappy, s.Origin(0, 0.5), quiet)
+	lineLit  = s.Of(s.TextColor(s.Palette.Text), s.Scale(1.04))
+	lineSung = s.TextColor(s.Palette.TextMuted.Alpha(0.55))
 )
 
 // Line is a lyric shown from At.
 type Line struct {
+	ID   string
 	At   time.Duration
 	Text string
 }
@@ -20,53 +29,51 @@ type LyricsOptions struct {
 }
 
 // Lyrics lights the line at pos and scrolls to it.
-func Lyrics(c *ui.Context, label string, lines []Line, pos time.Duration, o LyricsOptions) ui.Element {
-	if label == "" || len(lines) == 0 {
+func Lyrics[V ui.ListValue[Line]](label string, lines V, pos func() time.Duration, o LyricsOptions) ui.Element {
+	read, id := kit.List[Line](lines), func(l Line) string { return l.ID }
+	if label == "" || read == nil || len(ui.Untrack(read)) == 0 {
 		panic(fmt.Sprintf("media: Lyrics %q needs a label and lines", label))
 	}
-	for i, l := range lines {
-		if l.Text == "" || l.At < 0 || i > 0 && l.At < lines[i-1].At {
-			panic(fmt.Sprintf("media: Lyrics %q lines need text and rising times", label))
-		}
-	}
-	t := c.Theme()
-	size("Lyrics", label, &o.Height, t.Space(48))
-	now := -1
-	for i, l := range lines {
-		if l.At <= pos {
-			now = i
-		}
-	}
-	root := ui.Scroll(c).FillWidth().Height(o.Height).Label(label)
-	last := ui.Local(root, "line", func() int { return -2 })
-	var lit ui.Element
-	root.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(4), t.Space(2)).Children(func() {
-			for i, l := range lines {
-				c.Key(i)
-				fg := t.TextMuted
-				switch {
-				case i == now:
-					fg = t.Text
-				case i < now:
-					fg = t.TextMuted.Alpha(0.55)
-				}
-				row := ui.Text(c, l.Text).FontSize(t.Rem(1.15)).Bold()
-				row.TextColor(row.AnimateColor("fg", fg, ui.Snappy))
-				pose := ui.Pose{}
-				if i == now {
-					pose.Scale = 1.04
-					lit = row
-				}
-				row.TransformOrigin(0, 0.5).AnimatePose(pose, ui.Snappy)
+	given("Lyrics", label, "pos", pos)
+	all := listed("Lyrics", label, read, id, func(now []Line) {
+		for i, l := range now {
+			if l.Text == "" || l.At < 0 || i > 0 && l.At < now[i-1].At {
+				panic(fmt.Sprintf("media: Lyrics %q lines need text and rising times", label))
 			}
+		}
+	})
+	height := size("Lyrics", label, o.Height, 48)
+	now := ui.NewMemo(func() int {
+		in := -1
+		for i, l := range all() {
+			if l.At <= pos() {
+				in = i
+			}
+		}
+		return in
+	})
+	rows := map[string]ui.Element{}
+	// Nothing inside takes the focus, so the view does.
+	root := ui.ScrollView().Focusable().FocusRingOffset(-2).Label(label).Style(wide, s.Height(height))
+	root.Children(func() {
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(16, 8)).Style(wide).Children(func() {
+			ui.For(all, id, func(l Line) {
+				index := func() int { return place(all(), id, l.ID) }
+				rows[l.ID] = ui.Text(l.Text).Style(lineLook, s.FontSize(kit.Rem(1.15)),
+					s.When(func() bool { return index() == now.Get() }, lineLit),
+					s.When(func() bool { return index() < now.Get() }, lineSung))
+			})
 		})
 	})
-	if now != *last {
-		*last = now
-		if now >= 0 {
-			lit.ScrollIntoView()
+	ui.Watch(func() string {
+		if i := now.Get(); i >= 0 {
+			return all()[i].ID
 		}
-	}
+		return ""
+	}, func(lit, _ string) {
+		if lit != "" {
+			rows[lit].ScrollIntoView(ui.ScrollIntoViewOptions{})
+		}
+	})
 	return root
 }

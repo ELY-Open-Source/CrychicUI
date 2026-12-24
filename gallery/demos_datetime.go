@@ -1,5 +1,3 @@
-//go:build demos_datetime
-
 package gallery
 
 import (
@@ -7,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/datetime"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,221 +38,145 @@ var datetimeEntries = []Entry{
 func init() { register(datetimeEntries...) }
 
 // day is a fixed demo date, the same every day.
-func day(root ui.Element) *time.Time {
-	return ui.Local(root, "day", func() time.Time { return time.Date(2026, 3, 12, 9, 30, 0, 0, time.Local) })
+func day() *ui.Signal[time.Time] {
+	return ui.NewSignal(time.Date(2026, 3, 12, 9, 30, 0, 0, time.Local))
 }
 
 // stamp writes a demo log line for a date.
 func stamp(t time.Time) string { return t.Format("Jan 2, 2006 15:04") }
 
-func demoDatePicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.DatePicker(c, "Due date", d).Changed() {
-			log(stamp(*d))
-		}
+func demoDatePicker(log func(string)) {
+	d := day()
+	datetime.DatePicker("Due date", d).OnChange(func() { log(stamp(d.Peek())) })
+}
+
+func demoDateRangePicker(log func(string)) {
+	from := day()
+	to := ui.NewSignal(from.Peek().AddDate(0, 0, 4))
+	datetime.DateRangePicker("Trip", from, to, datetime.DateRangePickerOptions{}).OnChange(func() { log(stamp(from.Peek()) + " to " + stamp(to.Peek())) })
+}
+
+func demoTimePicker(log func(string)) {
+	d := day()
+	datetime.TimePicker("Alarm", d, datetime.TimePickerOptions{}).OnChange(func() { log(d.Peek().Format("15:04")) })
+}
+
+func demoDateTimePicker(log func(string)) {
+	d := day()
+	datetime.DateTimePicker("Meeting", d, datetime.DateTimePickerOptions{}).OnChange(func() { log(stamp(d.Peek())) })
+}
+
+func demoMonthPicker(log func(string)) {
+	d := day()
+	datetime.MonthPicker(d, datetime.MonthPickerOptions{}).OnChange(func() { log(d.Peek().Format("January 2006")) })
+}
+
+func demoYearPicker(log func(string)) {
+	d := day()
+	datetime.YearPicker(d, datetime.YearPickerOptions{}).OnChange(func() { log(fmt.Sprint(d.Peek().Year())) })
+}
+
+func demoWeekPicker(log func(string)) {
+	d := day()
+	datetime.WeekPicker(d, datetime.WeekPickerOptions{}).OnChange(func() { log("week of " + d.Peek().Format("Jan 2")) })
+}
+
+func demoQuarterPicker(log func(string)) {
+	d := day()
+	datetime.QuarterPicker(d, datetime.QuarterPickerOptions{}).OnChange(func() {
+		at := d.Peek()
+		log(fmt.Sprintf("Q%d %d", (int(at.Month())-1)/3+1, at.Year()))
 	})
 }
 
-func demoDateRangePicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	start := day(root)
-	end := ui.Local(root, "end", func() time.Time { return start.AddDate(0, 0, 4) })
-	root.Children(func() {
-		if datetime.DateRangePicker(c, "Trip", start, end, datetime.DateRangePickerOptions{}).Changed() {
-			log(stamp(*start) + " to " + stamp(*end))
-		}
-	})
+func demoMonthCalendar(log func(string)) {
+	d := day()
+	datetime.MonthCalendar(d, datetime.MonthCalendarOptions{}).OnChange(func() { log(stamp(d.Peek())) })
 }
 
-func demoTimePicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.TimePicker(c, "Alarm", d, datetime.TimePickerOptions{}).Changed() {
-			log(d.Format("15:04"))
-		}
-	})
+func demoMultiMonth(log func(string)) {
+	d := day()
+	datetime.MultiMonth(d, datetime.MultiMonthOptions{}).OnChange(func() { log(stamp(d.Peek())) })
 }
 
-func demoDateTimePicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.DateTimePicker(c, "Meeting", d, datetime.DateTimePickerOptions{}).Changed() {
-			log(stamp(*d))
-		}
-	})
+func demoRangeCalendar(log func(string)) {
+	from := day()
+	to := ui.NewSignal(from.Peek().AddDate(0, 0, 3))
+	datetime.RangeCalendar(from, to, datetime.RangeCalendarOptions{}).OnChange(func() { log(stamp(from.Peek()) + " to " + stamp(to.Peek())) })
 }
 
-func demoMonthPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.MonthPicker(c, d, datetime.MonthPickerOptions{}).Changed() {
-			log(d.Format("January 2006"))
-		}
-	})
-}
-
-func demoYearPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.YearPicker(c, d, datetime.YearPickerOptions{}).Changed() {
-			log(fmt.Sprint(d.Year()))
-		}
-	})
-}
-
-func demoWeekPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.WeekPicker(c, d, datetime.WeekPickerOptions{}).Changed() {
-			log("week of " + d.Format("Jan 2"))
-		}
-	})
-}
-
-func demoQuarterPicker(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.QuarterPicker(c, d, datetime.QuarterPickerOptions{}).Changed() {
-			log(fmt.Sprintf("Q%d %d", (int(d.Month())-1)/3+1, d.Year()))
-		}
-	})
-}
-
-func demoMonthCalendar(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.MonthCalendar(c, d, datetime.MonthCalendarOptions{}).Changed() {
-			log(stamp(*d))
-		}
-	})
-}
-
-func demoMultiMonth(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	root.Children(func() {
-		if datetime.MultiMonth(c, d, datetime.MultiMonthOptions{}).Changed() {
-			log(stamp(*d))
-		}
-	})
-}
-
-func demoRangeCalendar(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	start := day(root)
-	end := ui.Local(root, "end", func() time.Time { return start.AddDate(0, 0, 3) })
-	root.Children(func() {
-		if datetime.RangeCalendar(c, start, end, datetime.RangeCalendarOptions{}).Changed() {
-			log(stamp(*start) + " to " + stamp(*end))
-		}
-	})
-}
-
-func demoMiniCalendar(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := day(root)
-	marks := []time.Time{d.AddDate(0, 0, 2), d.AddDate(0, 0, 5), d.AddDate(0, 0, -4)}
-	root.Children(func() {
-		if datetime.MiniCalendar(c, d, marks, datetime.MiniCalendarOptions{}).Changed() {
-			log(stamp(*d))
-		}
-	})
-}
-
-func demoAnalogClock(c *ui.Context, log func(string)) {
-	datetime.AnalogClock(c, datetime.AnalogClockOptions{})
-}
-
-func demoDigitalClock(c *ui.Context, log func(string)) {
-	datetime.DigitalClock(c, datetime.DigitalClockOptions{Seconds: true})
-}
-
-func demoWorldClock(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(360).Children(func() {
-		datetime.WorldClock(c, []datetime.Zone{{Name: "Local", Location: time.Local},
-			{Name: "Tokyo", Location: time.FixedZone("JST", 9*3600)},
-			{Name: "Reykjavík", Location: time.FixedZone("GMT", 0)},
-			{Name: "Bogotá", Location: time.FixedZone("COT", -5*3600)}}, datetime.WorldClockOptions{})
-	})
-}
-
-func demoStopwatch(c *ui.Context, log func(string)) {
-	if datetime.Stopwatch(c, datetime.StopwatchOptions{}).Changed() {
-		log("changed")
+func demoMiniCalendar(log func(string)) {
+	d := day()
+	// The marks move with the chosen day.
+	marks := func() []time.Time {
+		at := d.Get()
+		return []time.Time{at.AddDate(0, 0, 2), at.AddDate(0, 0, 5), at.AddDate(0, 0, -4)}
 	}
+	datetime.MiniCalendar(d, marks, datetime.MiniCalendarOptions{}).OnChange(func() { log(stamp(d.Peek())) })
 }
 
-func demoCountdown(c *ui.Context, log func(string)) {
-	if datetime.Countdown(c, 10*time.Second, datetime.CountdownOptions{}).Changed() {
-		log("changed")
-	}
+func demoAnalogClock(log func(string)) {
+	datetime.AnalogClock(datetime.AnalogClockOptions{})
 }
 
-func demoPomodoro(c *ui.Context, log func(string)) {
-	if datetime.Pomodoro(c, datetime.PomodoroOptions{Work: 20 * time.Second, Break: 10 * time.Second}).Changed() {
-		log("changed")
-	}
+func demoDigitalClock(log func(string)) {
+	datetime.DigitalClock(datetime.DigitalClockOptions{Seconds: true})
 }
 
-func demoAlarmRow(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(480)
-	days := ui.Local(root, "days", func() [7]bool { return [7]bool{false, true, true, true, true, true, false} })
-	on := boolState(root, "on", true)
-	root.Children(func() {
-		if datetime.AlarmRow(c, "Wake up", time.Date(2026, 3, 12, 7, 0, 0, 0, time.Local), days, on,
-			datetime.AlarmRowOptions{}).Changed() {
-			log(fmt.Sprintf("on %v, days %v", *on, *days))
-		}
+func demoWorldClock(log func(string)) {
+	ui.Column().Style(s.Width(360)).Children(func() {
+		datetime.WorldClock([]datetime.Zone{{ID: "local", Name: "Local", Location: time.Local},
+			{ID: "tokyo", Name: "Tokyo", Location: time.FixedZone("JST", 9*3600)},
+			{ID: "reykjavik", Name: "Reykjavík", Location: time.FixedZone("GMT", 0)},
+			{ID: "bogota", Name: "Bogotá", Location: time.FixedZone("COT", -5*3600)}}, datetime.WorldClockOptions{})
 	})
 }
 
-func demoZoneSelect(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	zone := ui.Local(root, "zone", func() string { return "Europe/London" })
-	root.Children(func() {
-		if datetime.ZoneSelect(c, "Time zone", zone, datetime.ZoneSelectOptions{}).Changed() {
-			log(*zone)
-		}
+func demoStopwatch(log func(string)) {
+	datetime.Stopwatch(datetime.StopwatchOptions{}).OnChange(func() { log("changed") })
+}
+
+func demoCountdown(log func(string)) {
+	datetime.Countdown(10*time.Second, datetime.CountdownOptions{}).OnChange(func() { log("changed") })
+}
+
+func demoPomodoro(log func(string)) {
+	datetime.Pomodoro(datetime.PomodoroOptions{Work: 20 * time.Second, Break: 10 * time.Second}).OnChange(func() { log("changed") })
+}
+
+func demoAlarmRow(log func(string)) {
+	days, on := ui.NewSignal([7]bool{false, true, true, true, true, true, false}), ui.NewSignal(true)
+	at := func() time.Time { return time.Date(2026, 3, 12, 7, 0, 0, 0, time.Local) }
+	ui.Column().Style(s.Width(480)).Children(func() {
+		datetime.AlarmRow("Wake up", at, days, on, datetime.AlarmRowOptions{}).OnChange(func() {
+			log(fmt.Sprintf("on %v, days %v", on.Peek(), days.Peek()))
+		})
 	})
 }
 
-func demoRelativeDate(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	d := ui.Local(root, "d", func() time.Time { return c.Now() })
-	root.Children(func() {
-		if datetime.RelativeDate(c, "Remind me", d, datetime.RelativeDateOptions{}).Changed() {
-			log(d.Format("Mon Jan 2"))
-		}
+func demoZoneSelect(log func(string)) {
+	zone := ui.NewSignal("Europe/London")
+	datetime.ZoneSelect("Time zone", zone, datetime.ZoneSelectOptions{}).OnChange(func() { log(zone.Peek()) })
+}
+
+func demoRelativeDate(log func(string)) {
+	d := ui.NewSignal(ui.Current().Now())
+	datetime.RelativeDate("Remind me", d, datetime.RelativeDateOptions{}).OnChange(func() { log(d.Peek().Format("Mon Jan 2")) })
+}
+
+func demoPresetRange(log func(string)) {
+	now := ui.Current().Now()
+	from, to := ui.NewSignal(now.AddDate(0, 0, -6)), ui.NewSignal(now)
+	datetime.PresetRange("Period", from, to, datetime.PresetRangeOptions{}).OnChange(func() {
+		log(from.Peek().Format("Jan 2") + " to " + to.Peek().Format("Jan 2"))
 	})
 }
 
-func demoPresetRange(c *ui.Context, log func(string)) {
-	root := ui.Column(c)
-	start := ui.Local(root, "start", func() time.Time { return c.Now().AddDate(0, 0, -6) })
-	end := ui.Local(root, "end", func() time.Time { return c.Now() })
-	root.Children(func() {
-		if datetime.PresetRange(c, "Period", start, end, datetime.PresetRangeOptions{}).Changed() {
-			log(start.Format("Jan 2") + " to " + end.Format("Jan 2"))
-		}
-	})
-}
-
-func demoTimeRangeSlider(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	from := ui.Local(root, "from", func() time.Duration { return 9 * time.Hour })
-	to := ui.Local(root, "to", func() time.Duration { return 17 * time.Hour })
-	root.Children(func() {
-		if datetime.TimeRangeSlider(c, "Open hours", from, to, datetime.TimeRangeSliderOptions{}).Changed() {
-			log(fmt.Sprintf("%v to %v", *from, *to))
-		}
+func demoTimeRangeSlider(log func(string)) {
+	from, to := ui.NewSignal(9*time.Hour), ui.NewSignal(17*time.Hour)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		datetime.TimeRangeSlider("Open hours", from, to, datetime.TimeRangeSliderOptions{}).OnChange(func() {
+			log(fmt.Sprintf("%v to %v", from.Peek(), to.Peek()))
+		})
 	})
 }

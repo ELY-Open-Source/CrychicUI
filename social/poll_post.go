@@ -3,17 +3,19 @@ package social
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // PollChoice is one poll answer and vote count.
 type PollChoice struct {
-	Text  string
-	Votes int
+	ID, Text string
+	Votes    int
 }
 
 // PollPostOptions word the poll; Vote, Votes take the total.
@@ -22,11 +24,23 @@ type PollPostOptions struct {
 	Remaining                 func(time.Duration) string
 }
 
-// PollPost collects votes with time left; cue Select.
-func PollPost(c *ui.Context, question string, choices *[]PollChoice, ends time.Time, voted *int, o PollPostOptions) ui.Element {
-	if question == "" || choices == nil || len(*choices) < 2 || ends.IsZero() || voted == nil || *voted < -1 || *voted >= len(*choices) {
-		panic(fmt.Sprintf("social: PollPost %q needs choices, an end and a vote", question))
+func choiceID(p PollChoice) string { return p.ID }
+
+// PollPost collects votes; voted holds the ID; cue Select.
+func PollPost(question string, choices *ui.Signal[[]PollChoice], ends time.Time, voted *ui.Signal[string], o PollPostOptions) ui.Element {
+	bad := fmt.Sprintf("social: PollPost %q needs choices, an end and a vote", question)
+	if question == "" || choices == nil || ends.IsZero() || voted == nil {
+		panic(bad)
 	}
+	all := listed(choices, choiceID, bad, func(all []PollChoice) {
+		if len(all) < 2 {
+			panic(bad)
+		}
+		pollTotal(question, all)
+		unique("PollPost", column(all, func(p PollChoice) string { return p.Text }))
+		unique("PollPost", column(all, choiceID))
+	})
+	known(all, voted, bad)
 	def(&o.Left, "%s left")
 	def(&o.Closed, "Final results")
 	def(&o.Vote, "%s vote")
@@ -34,94 +48,115 @@ func PollPost(c *ui.Context, question string, choices *[]PollChoice, ends time.T
 	if o.Remaining == nil {
 		o.Remaining = shortRemaining
 	}
+	remaining, number := countdown(ends), numbers()
+	total := ui.NewMemo(func() uint64 { return pollTotal(question, choices.Get()) })
+	results := func() bool { return voted.Get() != "" || remaining() == 0 }
+	root := card().Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Column().BaseStyle(s.Gap(8), s.Padding(12)).Style(filled).Children(func() {
+			ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(8)).Style(filled).Children(func() {
+				glyph("chart-bar", 16).Style(accented)
+				ui.Text(question).Style(size(0.92), bold, flexible)
+			})
+			ui.Column().BaseStyle(s.Gap(6)).Style(filled).Children(func() {
+				arrive := kit.Stagger()
+				each(all, func(id string, at func() spot[PollChoice]) {
+					share := func() float32 {
+						if total.Get() == 0 {
+							return 0
+						}
+						return float32(float64(at().item.Votes) / float64(total.Get()))
+					}
+					b := pollChoice(at, share, is(voted, id), results).Disabled(func() bool {
+						return results() || total.Get() == ^uint64(0) || at().item.Votes == math.MaxInt
+					})
+					kit.OnClick(arrive(b), sound.Select, func() {
+						next := slices.Clone(choices.Peek())
+						i := all.Peek().at[id].index
+						next[i].Votes++
+						choices.Set(next)
+						voted.Set(id)
+						kit.Log("PollPost", "voted", "index", i, "count", next[i].Votes)
+						root.SetChanged()
+					})
+				})
+			})
+			ui.Box().BaseStyle(across, s.Gap(6)).Style(filled, muted).Children(func() {
+				votes := pick(func() bool { return total.Get() == 1 }, o.Vote, o.Votes)
+				kit.Numeric(func() string { return fmt.Sprintf(votes(), number(total.Get())) }).Style(size(0.75), kept)
+				dot()
+				glyph("clock", 12)
+				ui.Text(func() string {
+					if left := remaining(); left > 0 {
+						return fmt.Sprintf(o.Left, o.Remaining(left))
+					}
+					return o.Closed
+				}).Style(size(0.75), kept)
+			})
+		})
+	})
+}
+
+// pollChoice is an answer filled to its share.
+func pollChoice(at func() spot[PollChoice], share func() float32, mine, results func() bool) ui.Element {
+	text := func() string { return at().item.Text }
+	b := ui.ButtonBase().BaseStyle(s.Direction(s.Vertical), s.Align(s.Stretch)).Label(text).Checked(mine)
+	kit.Press(b.Style(filled, clipped, s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(hue(results, s.Palette.Border, s.Palette.Accent)),
+		s.Background(s.Palette.Background), over(func() s.Attr { return s.Background(hue(results, s.Palette.Background, s.Palette.Accent.Alpha(0.08))()) })))
+	fill := ui.AnimateTo(func() float32 { return share() * unit(results()) }, ui.Smooth)
+	own := ui.NewMemo(mine)
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		ink := s.Palette.SurfaceHover
+		if own.Peek() {
+			ink = s.Palette.Accent.Alpha(0.22)
+		}
+		kit.Inside(p.Theme().Radius, func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill.Peek(), H: r.H}, ink, 0)
+		})(p, r)
+	})
+	repaint(b, fill.Get, func() float32 { return unit(own.Get()) })
+	return b.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(filled).Children(func() {
+			ui.Text(text).Style(size(0.85), restLine, s.TextColor(hue(results, s.Palette.Text, s.Palette.Accent)),
+				s.When(func() bool { return mine() || !results() }, bold))
+			ui.Show(mine, func() { kit.Arrive(glyph("circle-check", 16).Style(accented), kit.From{Scale: 0.4, Fade: 1}, 0) })
+			ui.Show(results, func() {
+				kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", share()*100) }).Style(size(0.8), bold, kept)
+			})
+		})
+	})
+}
+
+// pollTotal sums the votes, panicking on a bad choice.
+func pollTotal(question string, all []PollChoice) uint64 {
 	total := uint64(0)
-	texts := make([]string, len(*choices))
-	for i, choice := range *choices {
+	for _, choice := range all {
 		votes := uint64(choice.Votes)
 		if choice.Text == "" || choice.Votes < 0 || votes > ^uint64(0)-total {
 			panic(fmt.Sprintf("social: PollPost %q has an invalid choice %q", question, choice.Text))
 		}
 		total += votes
-		texts[i] = choice.Text
 	}
-	unique("PollPost", texts)
-	t := c.Theme()
-	root := card(c).Role(ui.RoleGroup)
-	remaining := max(0, ends.Sub(c.Now()))
-	if remaining > 0 {
-		c.After(time.Second)
+	return total
+}
+
+// countdown follows the time left until ends, by the second.
+func countdown(ends time.Time) func() time.Duration {
+	c := ui.Current()
+	left := func() time.Duration { return max(0, ends.Sub(c.Now())) }
+	now, stop := ui.NewSignal(left()), func() {}
+	var arm func()
+	arm = func() {
+		if now.Peek() > 0 {
+			stop = c.After(time.Second, func() {
+				now.Set(left())
+				arm()
+			})
+		}
 	}
-	atCapacity := total == ^uint64(0)
-	results := *voted >= 0 || remaining == 0
-	root.Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(2)).Padding(t.Space(3)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Start).Children(func() {
-				glyph(c, "chart-bar", 16).TextColor(t.Accent)
-				ui.Text(c, question).FontSize(t.Rem(0.92)).Bold().Grow(1).MinWidth(0).Wrap()
-			})
-			list := ui.Column(c).FillWidth().Gap(t.Space(1.5))
-			list.Children(func() {
-				for i, choice := range *choices {
-					c.Key(choice.Text)
-					share := float32(0)
-					if total > 0 {
-						share = float32(float64(choice.Votes) / float64(total))
-					}
-					mine := *voted == i
-					b := kit.Press(ui.ButtonBase(c).Label(choice.Text).FillWidth().AlignItems(ui.Stretch).Radius(t.Radius).Clip().Checked(mine).
-						Disabled(results || atCapacity || choice.Votes == math.MaxInt))
-					b.Border(1, b.AnimateColor("line", t.Accent.Mix(t.Border, unit(results)), ui.Snappy))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.Accent.Alpha(0.08), unit(b.Hovered() && !results)), ui.Snappy))
-					fill := b.AnimateTo("votes", share*unit(results), ui.Smooth)
-					ink := t.Accent.Alpha(0.22)
-					if !mine {
-						ink = t.SurfaceHover
-					}
-					b.Draw(kit.Inside(t.Radius, func(p *ui.Painter, r ui.Rect) {
-						p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, ink, 0)
-					}))
-					kit.Stagger(c, list, b, i).Children(func() {
-						ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).Children(func() {
-							label := ui.Text(c, choice.Text).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine().
-								TextColor(t.Accent.Mix(t.Text, unit(results)))
-							if mine || !results {
-								label.Bold()
-							}
-							c.Key(mine)
-							if mine {
-								kit.Arrive(glyph(c, "circle-check", 16).TextColor(t.Accent), ui.Pose{Scale: 0.4, Fade: 1}, 0)
-							}
-							if results {
-								kit.Numeric(c, fmt.Sprintf("%.0f%%", share*100)).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-							}
-						})
-					})
-					if b.Clicked() && !results && !atCapacity && choice.Votes < math.MaxInt {
-						(*choices)[i].Votes++
-						*voted = i
-						root.SetChanged()
-						sound.Play(sound.Select)
-						kit.Log("PollPost", "voted", "index", i, "count", (*choices)[i].Votes)
-					}
-				}
-			})
-			votes := o.Votes
-			if total == 1 {
-				votes = o.Vote
-			}
-			left := o.Closed
-			if remaining > 0 {
-				left = fmt.Sprintf(o.Left, o.Remaining(remaining))
-			}
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-				kit.Numeric(c, fmt.Sprintf(votes, number(c, total))).FontSize(t.Rem(0.75)).Shrink(0)
-				ui.Box(c).Size(t.Space(0.75), t.Space(0.75)).Shrink(0).Radius(999).Background(t.TextMuted)
-				glyph(c, "clock", 12)
-				ui.Text(c, left).FontSize(t.Rem(0.75)).Shrink(0)
-			})
-		})
-	})
-	return root
+	arm()
+	ui.OnCleanup(func() { stop() })
+	return now.Get
 }
 
 // shortRemaining is a duration in its largest whole unit.

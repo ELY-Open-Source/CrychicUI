@@ -1,98 +1,113 @@
 package marketing
 
 import (
-	"fmt"
-	"slices"
-	"strings"
+	"image"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func padded(view func(c *ui.Context)) func(c *ui.Context) {
-	return func(c *ui.Context) { ui.Column(c).Padding(10).Gap(8).Children(func() { view(c) }) }
+// open shows view inset, two seconds after it came.
+func open(t *testing.T, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	return settled(uitest.Open(t, uitest.Padded(view), width, height))
 }
 
-func settles(t *testing.T, tt *ui.Tester) {
+// within shows view as wide as the window.
+func within(t *testing.T, view func(), width, height float32) *ui.Tester {
 	t.Helper()
+	return settled(uitest.Open(t, fixed(width, view), width, height))
+}
+
+func fixed(width float32, view func()) func() {
+	return func() { ui.Column().Style(s.Width(width)).Children(view) }
+}
+
+func settled(tt *ui.Tester) *ui.Tester {
 	tt.Advance(2 * time.Second)
+	return tt
 }
 
-func click(t *testing.T, tt *ui.Tester, name string) {
+// clicked clicks name and checks the cues it plays.
+func clicked(t *testing.T, tt *ui.Tester, name string, want ...sound.Cue) {
 	t.Helper()
-	if err := tt.Click(name); err != nil {
-		t.Fatal(err)
-	}
+	before := uitest.Baseline()
+	uitest.Click(t, tt, name)
+	tt.Frame()
+	uitest.Cues(t, before, want...)
+}
+
+// typed clicks the field name and types text into it.
+func typed(t *testing.T, tt *ui.Tester, name, text string) {
+	t.Helper()
+	uitest.Click(t, tt, name)
+	tt.Type(text)
 	tt.Frame()
 }
 
-// baseline fills history with Delete, which marketing never plays.
-func baseline() []sound.Cue {
-	for range 32 {
-		sound.Play(sound.Delete)
-	}
-	return sound.Recent()
-}
-
-// heard lists cues played since baseline.
-func heard(before []sound.Cue) []sound.Cue {
-	after := sound.Recent()
-	if len(before) != 32 || slices.Equal(before, after) {
-		return nil
-	}
-	i := 0
-	for i < len(after) && after[i] == sound.Delete {
-		i++
-	}
-	return after[i:]
-}
-
-func cues(t *testing.T, before []sound.Cue, want ...sound.Cue) {
+// entered presses Enter and checks the cues it plays.
+func entered(t *testing.T, tt *ui.Tester, want ...sound.Cue) {
 	t.Helper()
-	if got := heard(before); !slices.Equal(got, want) {
-		t.Errorf("cues %v, want %v", got, want)
-	}
+	before := uitest.Baseline()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	uitest.Cues(t, before, want...)
 }
 
-func exact(tt *ui.Tester, s string) bool { return slices.Contains(tt.Texts(), s) }
-
-func panics(t *testing.T, want string, view func(c *ui.Context)) {
+// shows checks that each text shows, whole.
+func shows(t *testing.T, tt *ui.Tester, want ...string) {
 	t.Helper()
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
-			t.Errorf("panic %v, want %q", r, want)
+	for _, s := range want {
+		if !tt.HasExactText(s) {
+			t.Errorf("no %q in %q", s, tt.Texts())
 		}
-	}()
-	ui.Render(view, 600, 600, 1)
+	}
 }
 
-func rectOf(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+func hides(t *testing.T, tt *ui.Tester, gone ...string) {
 	t.Helper()
-	r, ok := tt.Find(name)
-	if !ok {
-		t.Fatalf("%q missing: %q", name, tt.Texts())
+	for _, s := range gone {
+		if tt.HasExactText(s) {
+			t.Errorf("%q in %q", s, tt.Texts())
+		}
 	}
-	return r
+}
+
+func holds[T comparable](t *testing.T, what string, v *ui.Signal[T], want T) {
+	t.Helper()
+	if got := v.Peek(); got != want {
+		t.Errorf("%s: %v, want %v", what, got, want)
+	}
+}
+
+// refuses checks that view panics with want.
+func refuses(t *testing.T, want string, view func()) {
+	t.Helper()
+	uitest.Panics(t, want, func() { ui.NewTester(view, 600, 600) })
+}
+
+func count(tt *ui.Tester, s string) int {
+	n := 0
+	for _, x := range tt.Texts() {
+		if x == s {
+			n++
+		}
+	}
+	return n
 }
 
 // swapUnderPress presses name, reorders, then releases there.
 func swapUnderPress(t *testing.T, tt *ui.Tester, name string, reorder func()) {
 	t.Helper()
-	r := rectOf(t, tt, name)
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	at := uitest.Find(t, tt, name).Center()
+	tt.Press(at, 0)
 	reorder()
 	tt.Frame()
-	tt.Release(x, y)
-	tt.Frame()
-}
-
-func drag(tt *ui.Tester, from, to ui.Rect) {
-	tt.Press(from.X+from.W/2, from.Y+from.H/2)
-	tt.Move(to.X+to.W/2, to.Y+to.H/2)
-	tt.Release(to.X+to.W/2, to.Y+to.H/2)
+	tt.Release(at)
 	tt.Frame()
 }
 
@@ -103,3 +118,13 @@ func inside(t *testing.T, name string, r ui.Rect, left, right float32) {
 		t.Errorf("%s spans %.1f..%.1f, outside %.1f..%.1f", name, r.X, r.X+r.W, left, right)
 	}
 }
+
+func photo() *ui.Bitmap { return ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 6))) }
+
+func nothing() {}
+
+func sig[T comparable](v T) *ui.Signal[T] { return ui.NewSignal(v) }
+
+func lists[T any](v ...T) *ui.Signal[[]T] { return ui.NewSignalFunc(v, nil) }
+
+func newForm() ContactForm { return ContactForm{sig(""), sig(""), sig("")} }

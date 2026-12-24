@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,64 +16,80 @@ type StopwatchOptions struct {
 	Start, Stop, Lap, Reset string
 }
 
+// lap is one round, counted from 1.
+type lap struct {
+	n     int
+	split time.Duration
+}
+
 // Stopwatch counts up with start, lap and reset.
-func Stopwatch(c *ui.Context, o StopwatchOptions) ui.Element {
+func Stopwatch(o StopwatchOptions) ui.Element {
 	def(&o.Start, "Start")
 	def(&o.Stop, "Stop")
 	def(&o.Lap, "Lap %d")
 	def(&o.Reset, "Reset")
-	t := c.Theme()
-	root := ui.Column(c).AlignSelf(ui.Start).Gap(t.Space(3)).MinWidth(t.Space(64))
-	running := ui.Local(root, "running", func() bool { return false })
-	from := ui.Local(root, "from", func() time.Time { return time.Time{} })
-	banked := ui.Local(root, "banked", func() time.Duration { return 0 })
-	laps := ui.Local(root, "laps", func() []time.Duration { return nil })
-	now := c.Now()
-	elapsed := *banked
-	if *running {
-		elapsed += now.Sub(*from)
-		c.AnimationFrame()
+	c, running, elapsed := ui.Current(), ui.NewSignal(false), ui.NewSignal(time.Duration(0))
+	// The newest lap comes first.
+	laps := ui.NewSignalFunc[[]lap](nil, nil)
+	var from time.Time
+	var banked, lapped time.Duration
+	read := func(now time.Time) { elapsed.Set(banked + now.Sub(from)) }
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if running.Peek() {
+			read(f.Now)
+		}
+		return running.Peek()
+	})
+	root := ui.Column().BaseStyle(s.Gap(12), s.MinWidth(256)).Style(start)
+	done := func(event string, args ...any) {
+		sound.Play(sound.Tick)
+		root.SetChanged()
+		kit.Log("Stopwatch", event, args...)
 	}
 	return root.Children(func() {
-		kit.Numeric(c, stopwatch(elapsed)).FontSize(t.Rem(2.25)).FontWeight(600)
-		ui.Row(c).Gap(t.Space(2)).Children(func() {
-			toggle := o.Start
-			if *running {
-				toggle = o.Stop
-			}
-			if act(c, toggle, true).Clicked() {
-				if *running {
-					*banked, *running = elapsed, false
-				} else {
-					*from, *running = now, true
+		kit.Numeric(func() string { return stopwatch(elapsed.Get()) }).Style(s.FontSize(kit.Rem(2.25)), s.FontWeight(600))
+		ui.Row().BaseStyle(side, s.Gap(8)).Children(func() {
+			toggle := act(func() string {
+				if running.Get() {
+					return o.Stop
 				}
-				sound.Play(sound.Tick)
-				root.SetChanged()
-				kit.Log("Stopwatch", "running", "on", *running)
-			}
-			if act(c, fmt.Sprintf(o.Lap, len(*laps)+1), false).Disabled(!*running).Clicked() {
-				*laps = append(*laps, elapsed)
-				sound.Play(sound.Tick)
-				root.SetChanged()
-				kit.Log("Stopwatch", "lap", "count", len(*laps))
-			}
-			if act(c, o.Reset, false).Disabled(*running || elapsed == 0).Clicked() {
-				*banked, *laps = 0, nil
-				sound.Play(sound.Tick)
-				root.SetChanged()
-				kit.Log("Stopwatch", "reset")
-			}
-		})
-		for i := len(*laps) - 1; i >= 0; i-- {
-			split := (*laps)[i]
-			if i > 0 {
-				split -= (*laps)[i-1]
-			}
-			ui.Row(c).Key(i).FillWidth().Transition(ui.ElementTransition{Enter: &ui.Motion{Y: -t.Space(2)}}).Children(func() {
-				kit.Muted(c, fmt.Sprintf(o.Lap, i+1)).Grow(1)
-				ui.Text(c, stopwatch(split))
+				return o.Start
+			}, true, nil, func() {
+				if now := c.Now(); running.Peek() {
+					read(now)
+					banked = elapsed.Peek()
+				} else {
+					from = now
+					loop.Start()
+				}
+				running.Set(!running.Peek())
+				done("running", "on", running.Peek())
 			})
-		}
+			act(func() string { return fmt.Sprintf(o.Lap, len(laps.Get())+1) }, false, func() bool { return !running.Get() }, func() {
+				read(c.Now())
+				n := len(laps.Peek()) + 1
+				laps.Set(append([]lap{{n, elapsed.Peek() - lapped}}, laps.Peek()...))
+				lapped = elapsed.Peek()
+				done("lap", "count", n)
+			})
+			var reset ui.Element
+			reset = act(o.Reset, false, func() bool { return running.Get() || elapsed.Get() == 0 }, func() {
+				if reset.Focused() {
+					// Reset turns off under the focus.
+					toggle.Focus(ui.FocusOptions{NoRing: !reset.FocusVisible()})
+				}
+				banked, lapped = 0, 0
+				elapsed.Set(0)
+				laps.Set(nil)
+				done("reset")
+			})
+		})
+		ui.For(laps, func(l lap) int { return l.n }, func(l lap) {
+			ui.Row().BaseStyle(side).Style(wide, fluid(ui.Animation{}), s.Enter(s.Y(-8))).Children(func() {
+				kit.Muted(fmt.Sprintf(o.Lap, l.n)).Style(s.Grow(1))
+				ui.Text(stopwatch(l.split))
+			})
+		})
 	})
 }
 

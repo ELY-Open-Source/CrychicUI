@@ -1,5 +1,3 @@
-//go:build demos_mail
-
 package gallery
 
 import (
@@ -8,29 +6,24 @@ import (
 	"unicode/utf8"
 
 	"github.com/ELY-Open-Source/CrychicUI/mail"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func demoSignature(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	text := textState(root, "signature", "Maya Chen\nProduct lead, Atlas\nmaya.chen@atlas.app")
-	root.Children(func() {
-		if mail.Signature(c, text, mail.SignatureOptions{}).Changed() {
-			log("runes " + fmt.Sprint(utf8.RuneCountInString(*text)))
-		}
+func demoSignature(log func(string)) {
+	text := ui.NewSignal("Maya Chen\nProduct lead, Atlas\nmaya.chen@atlas.app")
+	ui.Column().Style(s.Width(400)).Children(func() {
+		mail.Signature(text, mail.SignatureOptions{}).
+			OnChange(func() { log("runes " + fmt.Sprint(utf8.RuneCountInString(text.Peek()))) })
 	})
 }
 
-func demoOutOfOffice(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	value := ui.Local(root, "away", func() mail.AutoReply {
-		return mail.AutoReply{Enabled: true, Start: c.Now(), End: c.Now().AddDate(0, 0, 7),
-			Message: "I'm away with little access to mail. For launch questions, write to Daniel Okafor."}
-	})
-	root.Children(func() {
-		if mail.OutOfOffice(c, value, mail.OutOfOfficeOptions{}).Changed() {
-			log("away " + fmt.Sprint(value.Enabled))
-		}
+func demoOutOfOffice(log func(string)) {
+	now := ui.Current().Now()
+	value := ui.NewSignal(mail.AutoReply{Enabled: true, Start: now, End: now.AddDate(0, 0, 7),
+		Message: "I'm away with little access to mail. For launch questions, write to Daniel Okafor."})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		mail.OutOfOffice(value, mail.OutOfOfficeOptions{}).OnChange(func() { log("away " + fmt.Sprint(value.Peek().Enabled)) })
 	})
 }
 
@@ -46,54 +39,40 @@ func demoPeople() []mail.Contact {
 	}
 }
 
-func demoContacts(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	selected := textState(root, "contact", "maya")
-	root.Children(func() {
-		if mail.Contacts(c, demoPeople(), selected, mail.ContactsOptions{}).Changed() {
-			log("contact " + *selected)
-		}
+func demoContacts(log func(string)) {
+	selected := ui.NewSignal("maya")
+	ui.Column().Style(s.Width(360)).Children(func() {
+		mail.Contacts(demoPeople(), selected, mail.ContactsOptions{}).OnChange(func() { log("contact " + selected.Peek()) })
 	})
 }
 
-func demoContactCard(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(340)
-	action := textState(root, "action", "")
-	root.Children(func() {
-		if mail.ContactCard(c, demoPeople()[2], action, mail.ContactCardOptions{}).Changed() {
-			log("action " + *action)
-		}
+func demoContactCard(log func(string)) {
+	ui.Column().Style(s.Width(340)).Children(func() {
+		mail.ContactCard(demoPeople()[2], func(id string) { log("action " + id) }, mail.ContactCardOptions{})
 	})
 }
 
-func demoCallScreen(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	ended := boolState(root, "ended", false)
-	started := ui.Local(root, "started", func() time.Time { return c.Now().Add(-4*time.Minute - 12*time.Second) })
-	root.Children(func() {
-		if mail.CallScreen(c, "Daniel Okafor", *started, ended, mail.CallScreenOptions{}).Changed() {
-			log("ended " + fmt.Sprint(*ended))
-		}
+func demoCallScreen(log func(string)) {
+	ended, started := ui.NewSignal(false), ui.Current().Now().Add(-4*time.Minute-12*time.Second)
+	ui.Column().Style(s.Width(360)).Children(func() {
+		mail.CallScreen("Daniel Okafor", started, ended, mail.CallScreenOptions{}).
+			OnChange(func() { log("ended " + fmt.Sprint(ended.Peek())) })
 	})
 }
 
-func demoIncomingCall(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(360)
-	accepted, declined := boolState(root, "accepted", false), boolState(root, "declined", false)
-	root.Children(func() {
-		if mail.IncomingCall(c, "Priya Nair", accepted, declined, mail.IncomingCallOptions{}).Changed() {
-			log(fmt.Sprintf("accepted %v declined %v", *accepted, *declined))
-		}
+func demoIncomingCall(log func(string)) {
+	accepted, declined := ui.NewSignal(false), ui.NewSignal(false)
+	ui.Column().Style(s.Width(360)).Children(func() {
+		mail.IncomingCall("Priya Nair", accepted, declined, mail.IncomingCallOptions{}).
+			OnChange(func() { log(fmt.Sprintf("accepted %v declined %v", accepted.Peek(), declined.Peek())) })
 	})
 }
 
-func demoCallControls(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	state := ui.Local(root, "call", func() mail.CallState { return mail.CallState{Video: true} })
-	root.Children(func() {
-		if mail.CallControls(c, state, mail.CallControlsOptions{}).Changed() {
-			log(fmt.Sprintf("muted %v ended %v", state.Muted, state.Ended))
-		}
+func demoCallControls(log func(string)) {
+	state := ui.NewSignal(mail.CallState{Video: true})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		mail.CallControls(state, mail.CallControlsOptions{}).
+			OnChange(func() { log(fmt.Sprintf("muted %v ended %v", state.Peek().Muted, state.Peek().Ended)) })
 	})
 }
 
@@ -105,28 +84,25 @@ func demoCall() []mail.Participant {
 	}
 }
 
-func demoVideoGrid(c *ui.Context, log func(string)) {
-	ui.Column(c).Width(480).Children(func() { mail.VideoGrid(c, demoCall()) })
+func demoVideoGrid(func(string)) {
+	ui.Column().Style(s.Width(480)).Children(func() { mail.VideoGrid(demoCall()) })
 }
 
-func demoParticipants(c *ui.Context, log func(string)) {
+func demoParticipants(func(string)) {
 	people := append(demoCall(), mail.Participant{ID: "sofia", Name: "Sofia Rossi", Muted: true})
-	ui.Column(c).Width(380).Children(func() { mail.Participants(c, people, mail.ParticipantsOptions{}) })
+	ui.Column().Style(s.Width(380)).Children(func() { mail.Participants(people, mail.ParticipantsOptions{}) })
 }
 
-func demoScreenShare(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	sharing := boolState(root, "sharing", true)
-	root.Children(func() {
-		if mail.ScreenShare(c, sharing, mail.ScreenShareOptions{Detail: "Atlas 2.0 roadmap · Keynote"}).Changed() {
-			log("sharing " + fmt.Sprint(*sharing))
-		}
+func demoScreenShare(log func(string)) {
+	sharing := ui.NewSignal(true)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.ScreenShare(sharing, mail.ScreenShareOptions{Detail: "Atlas 2.0 roadmap · Keynote"}).
+			OnChange(func() { log("sharing " + fmt.Sprint(sharing.Peek())) })
 	})
 }
 
-func demoVoicemail(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	playing := intState(root, "playing", -1)
+func demoVoicemail(log func(string)) {
+	playing := ui.NewSignal("")
 	messages := []mail.VoiceMessage{
 		{ID: "v1", Sender: "Daniel Okafor", Time: "10:24", Length: 38 * time.Second,
 			Transcript: "Hey, the beta build is up. Give it a spin on your phone when you get a minute."},
@@ -135,87 +111,72 @@ func demoVoicemail(c *ui.Context, log func(string)) {
 		{ID: "v3", Sender: "Sofia Rossi", Time: "Mon", Length: 21 * time.Second,
 			Transcript: "Quick one: two tests are flaky on Android 15. I quarantined them until Friday."},
 	}
-	root.Children(func() {
-		if mail.Voicemail(c, messages, playing, mail.VoicemailOptions{}).Changed() {
-			log("playing " + fmt.Sprint(*playing))
-		}
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.Voicemail(messages, playing, mail.VoicemailOptions{}).OnChange(func() { log("playing " + playing.Peek()) })
 	})
 }
 
-func demoMessageTemplates(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	selected := intState(root, "reply", -1)
+func demoMessageTemplates(log func(string)) {
+	selected := ui.NewSignal("")
 	replies := []mail.SavedReply{
 		{ID: "thanks", Title: "Thanks, on it", Body: "Thanks for the heads-up. I'm on it and will reply by end of day."},
 		{ID: "later", Title: "Next week", Body: "Good idea. Let's pick this up after the launch next week."},
 		{ID: "review", Title: "Ready for review", Body: "The change is ready for review. The test plan is in the description."},
 		{ID: "away", Title: "Out until Monday", Body: "I'm out until Monday. For urgent launch issues, ask Daniel Okafor."},
 	}
-	root.Children(func() {
-		if mail.MessageTemplates(c, replies, selected, mail.MessageTemplatesOptions{}).Changed() {
-			log("reply " + fmt.Sprint(*selected))
-		}
+	ui.Column().Style(s.Width(420)).Children(func() {
+		mail.MessageTemplates(replies, selected, mail.MessageTemplatesOptions{}).OnChange(func() { log("reply " + selected.Peek()) })
 	})
 }
 
-func demoUnsubscribe(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	reason := textState(root, "reason", "")
-	confirmed := boolState(root, "confirmed", false)
+func demoUnsubscribe(log func(string)) {
+	reason, confirmed := ui.NewSignal(""), ui.NewSignal(false)
 	reasons := []string{"I get too many emails", "The content isn't relevant to me", "I never signed up", "Other"}
-	root.Children(func() {
-		form, confirm := mail.Unsubscribe(c, reasons, reason, confirmed, mail.UnsubscribeOptions{})
-		if confirm.Changed() {
-			log("confirmed")
-		} else if form.Changed() {
-			log("reason picked")
-		}
+	ui.Column().Style(s.Width(400)).Children(func() {
+		mail.Unsubscribe(reasons, reason, confirmed, mail.UnsubscribeOptions{}).OnChange(func() {
+			if confirmed.Peek() {
+				log("confirmed")
+			} else {
+				log("reason picked")
+			}
+		})
 	})
 }
 
-func demoSpam(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(440)
-	spam := boolState(root, "spam", true)
-	root.Children(func() {
-		if mail.Spam(c, spam, mail.SpamOptions{}).Changed() {
-			log("spam " + fmt.Sprint(*spam))
-		}
+func demoSpam(log func(string)) {
+	spam := ui.NewSignal(true)
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.Spam(spam, mail.SpamOptions{}).OnChange(func() { log("spam " + fmt.Sprint(spam.Peek())) })
 	})
 }
 
-func demoPriorityInbox(c *ui.Context, log func(string)) {
+func demoPriorityInbox(func(string)) {
 	m := demoMails()
-	ui.Column(c).Width(440).Children(func() {
-		mail.PriorityInbox(c, m[:2], m[3:], mail.PriorityInboxOptions{})
+	ui.Column().Style(s.Width(440)).Children(func() {
+		mail.PriorityInbox(m[:2], m[3:], mail.PriorityInboxOptions{})
 	})
 }
 
-func demoMailSearch(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(420)
-	query := ui.Local(root, "query", func() mail.MailQuery { return mail.MailQuery{Text: "launch", From: "maya.chen@atlas.app"} })
-	root.Children(func() {
-		if mail.MailSearch(c, query, mail.MailSearchOptions{}).Changed() {
-			log(fmt.Sprintf("runes %d attachments %v", utf8.RuneCountInString(query.Text), query.Attachments))
-		}
+func demoMailSearch(log func(string)) {
+	query := ui.NewSignal(mail.MailQuery{Text: "launch", From: "maya.chen@atlas.app"})
+	ui.Column().Style(s.Width(420)).Children(func() {
+		mail.MailSearch(query, mail.MailSearchOptions{}).OnChange(func() {
+			q := query.Peek()
+			log(fmt.Sprintf("runes %d attachments %v", utf8.RuneCountInString(q.Text), q.Attachments))
+		})
 	})
 }
 
-func demoUndoSend(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(400)
-	visible := boolState(root, "visible", true)
-	root.Children(func() {
-		if mail.UndoSend(c, visible, mail.UndoSendOptions{}).Changed() {
-			log("visible " + fmt.Sprint(*visible))
-		}
+func demoUndoSend(log func(string)) {
+	visible := ui.NewSignal(true)
+	ui.Column().Style(s.Width(400)).Children(func() {
+		mail.UndoSend(visible, mail.UndoSendOptions{}).OnChange(func() { log("visible " + fmt.Sprint(visible.Peek())) })
 	})
 }
 
-func demoReadingPane(c *ui.Context, log func(string)) {
-	root := ui.Column(c).Width(520)
-	selected := textState(root, "reading", "m1")
-	root.Children(func() {
-		if mail.ReadingPane(c, demoMails()[:4], selected).Changed() {
-			log("reading " + *selected)
-		}
+func demoReadingPane(log func(string)) {
+	selected := ui.NewSignal("m1")
+	ui.Column().Style(s.Width(520)).Children(func() {
+		mail.ReadingPane(demoMails()[:4], selected).OnChange(func() { log("reading " + selected.Peek()) })
 	})
 }

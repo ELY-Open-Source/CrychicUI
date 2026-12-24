@@ -1,65 +1,56 @@
 package media
 
 import (
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPiano(t *testing.T) {
-	note, changed := -1, 0
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		if Piano(c, "Keys", &note, PianoOptions{Keys: 7}).Changed() {
-			changed++
-		}
+	note, changed := ui.NewSignal(-1), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		Piano("Keys", note, PianoOptions{Keys: 7}).OnChange(func() { changed++ })
 	}), 500, 300)
-	settles(t, tt, "piano")
-	before := baseline()
-	k := find(t, tt, "C4")
-	x, y := k.X+k.W/2, k.Y+k.H*0.85
-	tt.Press(x, y)
+	uitest.Rests(t, tt, "piano")
+	before := uitest.Baseline()
+	k := uitest.Find(t, tt, "C4")
+	p := ui.Point{X: k.X + k.W/2, Y: k.Y + k.H*0.85}
+	tt.Press(p, 0)
 	tt.Frame()
-	if note != 60 {
-		t.Fatalf("note %d on pressing C4, want 60", note)
+	if note.Peek() != 60 {
+		t.Fatalf("note %d on pressing C4, want 60", note.Peek())
 	}
-	cues(t, before, sound.Note)
+	uitest.Cues(t, before, sound.Note)
 	tt.Advance(40 * time.Millisecond)
-	if !tt.FramePending() {
+	if !stirs(tt) {
 		t.Error("the key does not press down")
 	}
-	tt.Release(x, y)
+	tt.Release(p)
 	tt.Frame()
-	cues(t, before, sound.Note)
-	b := find(t, tt, "C#4")
-	tt.Press(b.X+b.W/2, b.Y+b.H/2)
+	uitest.Cues(t, before, sound.Note)
+	b := uitest.Find(t, tt, "C#4")
+	p = ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	tt.Press(p, 0)
 	tt.Frame()
-	tt.Release(b.X+b.W/2, b.Y+b.H/2)
+	tt.Release(p)
 	tt.Frame()
-	if note != 61 {
-		t.Errorf("note %d on pressing C#4, want 61", note)
+	if note.Peek() != 61 {
+		t.Errorf("note %d on pressing C#4, want 61", note.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	cues(t, before, sound.Note, sound.Note, sound.Note)
+	uitest.Cues(t, before, sound.Note, sound.Note, sound.Note)
 	if changed != 3 {
 		t.Errorf("changed %d times, want 3", changed)
 	}
-	panics(t, "black lowest key", func() {
-		n := -1
-		render(func(c *ui.Context) { Piano(c, "x", &n, PianoOptions{From: 61}) })
-	})
-	panics(t, "one key", func() {
-		n := -1
-		render(func(c *ui.Context) { Piano(c, "x", &n, PianoOptions{Keys: 1}) })
-	})
-	panics(t, "note below the keys", func() {
-		n := 30
-		render(func(c *ui.Context) { Piano(c, "x", &n, PianoOptions{}) })
-	})
+	bad := `media: Piano "x" needs a label, a white lowest key from 16 and two keys`
+	rejects(t, bad, func() { Piano("x", ui.NewSignal(-1), PianoOptions{From: 61}) })
+	rejects(t, bad, func() { Piano("x", ui.NewSignal(-1), PianoOptions{Keys: 1}) })
+	rejects(t, `media: Piano "x" note must be -1 or on the keys`, func() { Piano("x", ui.NewSignal(30), PianoOptions{}) })
 }
 
 func TestPitchAndNames(t *testing.T) {
@@ -77,25 +68,23 @@ func TestPitchAndNames(t *testing.T) {
 }
 
 func TestDrumPad(t *testing.T) {
-	hit := -1
-	pads := []sound.Piece{sound.Kick, sound.Snare, sound.Hat}
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		DrumPad(c, "Pads", pads, &hit, DrumPadOptions{Names: []string{"Boom", "Tss", "Tick"}})
-	}), 500, 300)
-	settles(t, tt, "drum pad")
-	r := find(t, tt, "Tss")
-	x, y := r.X+r.W/2, r.Y+r.H*0.8
-	rest := tt.Image().RGBAAt(int(x), int(y))
-	before := baseline()
-	tt.Press(x, y)
+	hit := ui.NewSignal("")
+	named := []Pad{{"k", "Boom", sound.Kick}, {"s", "Tss", sound.Snare}, {"h", "Tick", sound.Hat}}
+	tt := uitest.Open(t, uitest.Padded(func() { DrumPad("Pads", named, hit, DrumPadOptions{}) }), 500, 300)
+	uitest.Rests(t, tt, "drum pad")
+	r := uitest.Find(t, tt, "Tss")
+	p := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H*0.8}
+	rest := tt.Image().RGBAAt(int(p.X), int(p.Y))
+	before := uitest.Baseline()
+	tt.Press(p, 0)
 	tt.Frame()
-	if hit != 1 {
-		t.Fatalf("hit %d, want 1", hit)
+	if hit.Peek() != "s" {
+		t.Fatalf("hit %q, want s", hit.Peek())
 	}
 	tt.Advance(30 * time.Millisecond)
-	lit := tt.Image().RGBAAt(int(x), int(y))
-	tt.Release(x, y)
-	settles(t, tt, "drum pad")
+	lit := tt.Image().RGBAAt(int(p.X), int(p.Y))
+	tt.Release(p)
+	uitest.Rests(t, tt, "drum pad")
 	if absDiff(lit.R, rest.R)+absDiff(lit.G, rest.G)+absDiff(lit.B, rest.B) < 30 {
 		t.Errorf("pad did not flash: %v at rest, %v struck", rest, lit)
 	}
@@ -103,21 +92,18 @@ func TestDrumPad(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if hit != 2 {
-		t.Errorf("hit %d after Tab and Space, want 2", hit)
+	if hit.Peek() != "h" {
+		t.Errorf("hit %q after Tab and Space, want h", hit.Peek())
 	}
-	cues(t, before, sound.Drum, sound.Drum)
-	tt2 := ui.NewTester(padded(func(c *ui.Context) { DrumPad(c, "Pads", pads, &hit, DrumPadOptions{}) }), 500, 300)
+	uitest.Cues(t, before, sound.Drum, sound.Drum)
+	bare := []Pad{{ID: "k", Piece: sound.Kick}, {ID: "s", Piece: sound.Snare}, {ID: "h", Piece: sound.Hat}}
+	tt2 := uitest.Open(t, uitest.Padded(func() { DrumPad("Pads", bare, hit, DrumPadOptions{}) }), 500, 300)
 	tt2.Frame()
-	if !slices.Contains(tt2.Texts(), "Snare") {
+	if !shows(tt2, "Snare") {
 		t.Errorf("default names missing: %q", tt2.Texts())
 	}
-	panics(t, "unknown piece", func() {
-		h := -1
-		render(func(c *ui.Context) { DrumPad(c, "x", []sound.Piece{9}, &h, DrumPadOptions{}) })
-	})
-	panics(t, "one name for three", func() {
-		h := -1
-		render(func(c *ui.Context) { DrumPad(c, "x", pads, &h, DrumPadOptions{Names: []string{"a"}}) })
+	rejects(t, `media: DrumPad "x" has unknown piece(9)`, func() { DrumPad("x", []Pad{{ID: "a", Piece: 9}}, ui.NewSignal(""), DrumPadOptions{}) })
+	rejects(t, `media: DrumPad "x" needs a label, pads, a name each or none and columns not negative`, func() {
+		DrumPad("x", []Pad{{"a", "a", sound.Kick}, {ID: "b"}, {ID: "c"}}, ui.NewSignal(""), DrumPadOptions{})
 	})
 }

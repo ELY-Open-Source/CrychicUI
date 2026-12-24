@@ -7,6 +7,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,54 +19,61 @@ type Compose struct {
 // ComposeWindowOptions word the window and its fields.
 type ComposeWindowOptions struct{ Title, To, Subject, Body, Send string }
 
+var (
+	noteBase = s.Of(s.Cursor(s.CursorText), s.Padding(10, 12))
+	sendBase = s.Padding(8, 16)
+	sendLook = s.Of(pill, s.TextColor(s.Palette.AccentText), s.Background(s.Palette.Accent), s.Hover(s.Background(s.Palette.AccentHover)))
+)
+
 // ComposeWindow edits and sends mail; cue Send.
-func ComposeWindow(c *ui.Context, value *Compose, o ComposeWindowOptions) (root, send ui.Element) {
+func ComposeWindow(value *ui.Signal[Compose], onSend func(), o ComposeWindowOptions) ui.Element {
 	if value == nil {
 		panic("mail: ComposeWindow needs a value")
 	}
+	need(onSend, "ComposeWindow", "onSend")
 	def(&o.Title, "New message")
 	def(&o.To, "To")
 	def(&o.Subject, "Subject")
 	def(&o.Body, "Message")
 	def(&o.Send, "Send")
-	t := c.Theme()
-	root = card(c)
-	root.Children(func() {
-		kit.CardHead(c, "pen-line", o.Title, nil)
-		field := func(label string, text *string) ui.Element {
-			var in ui.Element
-			ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-				BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-				kit.Muted(c, label).FontSize(t.Rem(0.8)).Width(t.Space(14)).Shrink(0).SingleLine()
-				in = ui.TextInputBase(c, text).Label(label).Placeholder(label).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0)
+	valid := ui.NewMemo(func() bool {
+		v := value.Get()
+		_, err := mail.ParseAddress(v.To)
+		return err == nil && strings.TrimSpace(v.Subject) != "" && strings.TrimSpace(v.Body) != ""
+	})
+	root := card()
+	changed := func() { root.SetChanged() }
+	return root.Children(func() {
+		kit.CardHead("pen-line", o.Title, nil)
+		field := func(label string, at func(*Compose) *string) (in ui.Element) {
+			text, save := part(value, at)
+			bar(s.Gap(8), s.Padding(8, 12)).Style(filled, below).Children(func() {
+				quiet(label, 0.8, cut, kept).BaseStyle(s.Width(56))
+				in = ui.TextInputBase(text).Placeholder(label).OnChange(func() { save(changed) }).Label(label).
+					Style(s.FontSize(kit.Rem(0.85)), rest)
 			})
 			return in
 		}
-		to := field(o.To, &value.To)
-		subject := field(o.Subject, &value.Subject)
-		body := ui.TextAreaBase(c, &value.Body).Label(o.Body).Placeholder(o.Body).FontSize(t.Rem(0.85)).FillWidth().
-			Lines(5, 10).Padding(t.Space(2.5), t.Space(3))
-		if to.Changed() || subject.Changed() || body.Changed() {
-			root.SetChanged()
-		}
-		_, err := mail.ParseAddress(value.To)
-		valid := err == nil && strings.TrimSpace(value.Subject) != "" && strings.TrimSpace(value.Body) != ""
-		ui.Row(c).FillWidth().Justify(ui.End).Padding(t.Space(2), t.Space(3)).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-			send = kit.Press(ui.ButtonBase(c).Label(o.Send).Padding(t.Space(2), t.Space(4)).Radius(999).TextColor(t.AccentText).Disabled(!valid))
-			send.Background(send.AnimateColor("bg", t.Accent.Mix(t.AccentHover, unit(send.Hovered())), ui.Snappy))
-			send.Children(func() {
-				ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, o.Send).FontSize(t.Rem(0.85)).Bold().Shrink(0)
-					glyph(c, "send", 14)
+		to := field(o.To, func(v *Compose) *string { return &v.To })
+		field(o.Subject, func(v *Compose) *string { return &v.Subject })
+		body, save := part(value, func(v *Compose) *string { return &v.Body })
+		ui.TextAreaBase(body).Lines(5, 10).Placeholder(o.Body).OnChange(func() { save(changed) }).Label(o.Body).
+			BaseStyle(noteBase).Style(s.FontSize(kit.Rem(0.85)), filled)
+		ui.Box().BaseStyle(across, s.Justify(s.End), s.Padding(8, 12)).Style(filled, above).Children(func() {
+			send := kit.Press(ui.ButtonBase().BaseStyle(sendBase).Style(sendLook).Label(o.Send))
+			send.Disabled(func() bool { return !valid.Get() }).OnClick(func() {
+				sound.Play(sound.Send)
+				kit.Log("ComposeWindow", "sent", "bodyRunes", utf8.RuneCountInString(value.Peek().Body))
+				onSend()
+				if !valid.Peek() && send.Focused() {
+					to.Focus() // Send turns off under the focus
+				}
+			}).Children(func() {
+				bar(s.Gap(6)).Children(func() {
+					text(o.Send, 0.85, bold, kept)
+					glyph("send", 14)
 				})
 			})
 		})
 	})
-	if send.Clicked() {
-		send.SetChanged()
-		root.SetChanged()
-		sound.Play(sound.Send)
-		kit.Log("ComposeWindow", "sent", "bodyRunes", utf8.RuneCountInString(value.Body))
-	}
-	return root, send
 }

@@ -5,50 +5,54 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // WizardNavOptions tune a WizardNav.
 type WizardNavOptions struct {
 	Back, Next, Finish string
+	// OnFinish runs as the user presses Finish.
+	OnFinish func()
 }
 
+var (
+	wizardBase = s.Of(across, s.Gap(16))
+	wizardDots = s.Of(center, s.Gap(6))
+)
+
 // WizardNav is back, step dots and next or finish.
-func WizardNav(c *ui.Context, label string, step *int, n int, o WizardNavOptions) (root, finish ui.Element) {
-	if label == "" || n < 2 || step == nil || !valid(*step, n) {
-		panic(fmt.Sprintf("navigation: WizardNav %q needs two steps and a current one", label))
+func WizardNav(label string, step *ui.Signal[int], n int, o WizardNavOptions) ui.Element {
+	bad := fmt.Sprintf("navigation: WizardNav %q needs two steps and a current one", label)
+	if label == "" || n < 2 || step == nil {
+		panic(bad)
 	}
+	needs(func() bool { return valid(step.Get(), n) }, bad)
 	def(&o.Back, "Back")
 	def(&o.Next, "Next")
 	def(&o.Finish, "Finish")
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(4)).Label(label)
-	shown := *step
-	root.Children(func() {
-		back := button.Ghost(c.Key("back"), o.Back).Disabled(shown == 0)
-		if back.Clicked() {
-			*step = shown - 1
+	root := ui.Row().BaseStyle(wizardBase).Style(fill).Label(label)
+	move := func(by int) func() {
+		return func() {
+			step.Set(step.Peek() + by)
 			root.SetChanged()
-			kit.Log("WizardNav", "moved", "step", *step)
+			kit.Log("WizardNav", "moved", "step", step.Peek())
 		}
-		ui.Row(c).Grow(1).Gap(t.Space(1.5)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+	}
+	return root.Children(func() {
+		button.Ghost(o.Back, move(-1)).Disabled(func() bool { return step.Get() == 0 })
+		ui.Row().BaseStyle(wizardDots).Style(s.Grow(1)).Children(func() {
 			for i := range n {
-				c.Key(i)
-				pip(c, ui.Box(c), i == shown)
+				pip(func() bool { return step.Get() == i })
 			}
 		})
-		if shown == n-1 {
-			finish = button.Solid(c.Key("finish"), o.Finish)
-			if finish.Clicked() {
+		ui.Show(func() bool { return step.Get() == n-1 }, func() {
+			button.Solid(o.Finish, func() {
 				kit.Log("WizardNav", "finished")
-			}
-			return
-		}
-		if button.Solid(c.Key("next"), o.Next).Clicked() {
-			*step = shown + 1
-			root.SetChanged()
-			kit.Log("WizardNav", "moved", "step", *step)
-		}
+				if o.OnFinish != nil {
+					o.OnFinish()
+				}
+			})
+		}, func() { button.Solid(o.Next, move(1)) })
 	})
-	return root, finish
 }

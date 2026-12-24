@@ -5,15 +5,15 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Memory is one remembered fact.
 type Memory struct {
-	Fact, Saved string
+	ID, Fact, Saved string
 }
 
 // MemoriesOptions tune a Memories list.
@@ -21,70 +21,68 @@ type MemoriesOptions struct {
 	Count, Empty, Remove string
 }
 
+var (
+	memoryBase = s.Of(across, s.Gap(8), s.Padding(6, 8))
+	memoryLook = s.Of(filled, hovering, s.Exit(s.Collapse(true)), ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Height: true}))
+	forgetBase = s.Of(across, s.Justify(s.Center), s.Size(28))
+	forgetLook = s.Of(kept, pill, muted, s.Opacity(0.45), s.GroupHover(s.Opacity(1)), s.Focused(s.Opacity(1)),
+		s.Hover(s.Background(s.Palette.Danger.Alpha(0.12)), s.TextColor(s.Palette.Danger)))
+)
+
 // Memories lists remembered facts with delete.
-func Memories(c *ui.Context, label string, facts *[]Memory, o MemoriesOptions) ui.Element {
+func Memories(label string, facts *ui.Signal[[]Memory], o MemoriesOptions) ui.Element {
 	if label == "" || facts == nil {
 		panic(fmt.Sprintf("agent: Memories %q needs a label and facts", label))
 	}
-	seen := map[string]bool{}
-	for _, m := range *facts {
-		if m.Fact == "" || seen[m.Fact] {
-			panic(fmt.Sprintf("agent: Memories %q facts must be unique and not empty", label))
+	kept := listed(facts.Get, func(m Memory) string { return m.ID }, fmt.Sprintf("agent: Memories %q", label), func(all []Memory) {
+		seen := map[string]bool{}
+		for _, m := range all {
+			if m.Fact == "" || seen[m.Fact] {
+				panic(fmt.Sprintf("agent: Memories %q facts must be unique and not empty", label))
+			}
+			seen[m.Fact] = true
 		}
-		seen[m.Fact] = true
-	}
+	})
 	def(&o.Count, "%d remembered")
 	def(&o.Empty, "Nothing remembered yet")
 	def(&o.Remove, "Forget")
-	t := c.Theme()
-	root := ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(3)).Radius(t.Radius).Background(t.Background).
-		Border(1, t.Border).Role(ui.RoleList).Label(label)
-	delAt := -1
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(0, 0, t.Space(1), 0).Children(func() {
-			tile(c, "brain", t.Accent, t.Space(7))
-			ui.Text(c, label).Bold().Grow(1).SingleLine()
-			kit.Numeric(c, fmt.Sprintf(o.Count, len(*facts))).FontSize(t.Rem(0.8)).TextColor(t.TextMuted).
-				ContentTransition(ui.ContentTransition{})
-		})
-		if len(*facts) == 0 {
-			empty := ui.Column(c).FillWidth().Gap(t.Space(1)).AlignItems(ui.Center).Padding(t.Space(5))
-			kit.Arrive(empty, ui.Pose{Fade: 1}, 0).Children(func() {
-				ui.Icon(c, icon.Must("brain")).Size(16, 16).TextColor(t.TextMuted)
-				kit.Muted(c, o.Empty)
-			})
-			return
-		}
-		for i, m := range *facts {
-			c.Key(m.Fact)
-			row := ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(1.5), t.Space(2)).Radius(t.Radius).
-				Transition(ui.ElementTransition{Animation: &ui.Snappy, Exit: &ui.Motion{Collapse: true}})
-			kit.Arrive(row, ui.Pose{Y: t.Space(1), Fade: 1}, time.Duration(i)*30*time.Millisecond)
-			row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())), ui.Snappy))
-			var del ui.Element
-			row.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-					ui.Text(c, m.Fact).Wrap()
-					if m.Saved != "" {
-						kit.Muted(c, m.Saved).FontSize(t.Rem(0.75))
-					}
-				})
-				del = kit.Press(ui.ButtonBase(c).Label(o.Remove+" "+m.Fact).Tooltip(o.Remove).Size(t.Space(7), t.Space(7)).Shrink(0).Center().Radius(999))
-				del.Opacity(del.AnimateTo("show", max(unit(row.Hovered()), unit(del.Focused()), 0.45), ui.Snappy))
-				del.Background(del.AnimateColor("bg", t.Danger.Alpha(0.12*unit(del.Hovered())), ui.Snappy)).
-					TextColor(del.AnimateColor("ink", t.TextMuted.Mix(t.Danger, unit(del.Hovered())), ui.Snappy)).
-					Children(func() { ui.Icon(c, icon.Must("trash-2")).Size(16, 16) })
-			})
-			if del.Clicked() {
-				delAt = i
-			}
-		}
-	})
-	if delAt >= 0 {
-		*facts = slices.Delete(slices.Clone(*facts), delAt, delAt+1)
+	root := ui.Column().BaseStyle(s.Gap(4), s.Padding(12)).Style(panel, rounded()).Role(ui.RoleList).Label(label)
+	forget := func(id string) {
+		facts.Set(slices.DeleteFunc(slices.Clone(facts.Peek()), func(m Memory) bool { return m.ID == id }))
 		root.SetChanged()
 		sound.Play(sound.Delete)
-		kit.Log("Memories", "forgot", "left", len(*facts))
+		kit.Log("Memories", "forgot", "left", len(facts.Peek()))
 	}
-	return root
+	return root.Children(func() {
+		ui.Row().BaseStyle(across, s.Gap(8), s.Padding(0, 0, 4, 0)).Style(filled).Children(func() {
+			tile("brain", always(s.Palette.Accent), 7)
+			ui.Text(label).Style(bold, restLine)
+			ui.Text(func() string { return fmt.Sprintf(o.Count, len(kept.all.Get())) }).Style(rem(0.8), muted).
+				ContentTransition(ui.ContentTransition{})
+		})
+		ui.Show(kept.empty, func() {
+			empty := ui.Column().BaseStyle(s.Align(s.Center), s.Gap(4), s.Padding(20)).Style(filled)
+			kit.Arrive(empty, kit.From{Fade: 1}, 0).Children(func() {
+				glyph("brain").Style(muted)
+				kit.Muted(o.Empty)
+			})
+		})
+		arrive := staggered(kit.From{Y: 4, Fade: 1}, 0, 30*time.Millisecond)
+		kept.each(func(id string, memory func() Memory) {
+			arrive(memoryRow(memory, o.Remove, func() { forget(id) }))
+		})
+	})
+}
+
+// memoryRow is a fact, when it was saved and forget.
+func memoryRow(memory func() Memory, word string, forget func()) ui.Element {
+	return ui.Row().BaseStyle(memoryBase).Style(memoryLook, rounded()).Group().Children(func() {
+		ui.Column().BaseStyle(s.Gap(2)).Style(flexible).Children(func() {
+			ui.Text(func() string { return memory().Fact })
+			ui.Show(func() bool { return memory().Saved != "" }, func() { note(func() string { return memory().Saved }, 0.75) })
+		})
+		b := kit.Press(ui.ButtonBase().BaseStyle(forgetBase).Style(forgetLook).Tooltip(word).
+			Label(func() string { return word + " " + memory().Fact }))
+		b.OnClick(forget).Children(func() { glyph("trash-2") })
+	})
 }

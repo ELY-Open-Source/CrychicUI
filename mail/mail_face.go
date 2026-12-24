@@ -2,35 +2,45 @@ package mail
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// validMails checks each message and their IDs.
+func validMails(component string, all []Mail) {
+	for _, m := range all {
+		validMail(component, m)
+	}
+	unique(component, column(all, mailID))
+}
+
+// mailRows lists messages as rows that select one.
+func mailRows(component string, root ui.Element, list rows[Mail], selected *ui.Signal[string]) {
+	stagger := kit.Stagger()
+	list.each(func(id string, m func() Mail) {
+		click := choose(root, selected, id, func() { kit.Log(component, "selected", "index", list.index(id)) })
+		r := row(func() string { return m().Subject }, func() bool { return selected.Get() == id }, click).Role(ui.RoleRow)
+		stagger(r).Children(func() { mailFace(m) })
+	})
+}
+
 // mailFace is a message's avatar, sender, subject, preview and time.
-func mailFace(c *ui.Context, m Mail) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
-		dot := ui.Box(c).Size(t.Space(1.5), t.Space(1.5)).Shrink(0).Radius(999)
-		dot.Background(dot.AnimateColor("unread", t.Accent.Alpha(unit(m.Unread)), ui.Snappy))
-		avatar(c, m.Sender, 9)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-			ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				sender := ui.Text(c, m.Sender).FontSize(t.Rem(0.85)).Grow(1).MinWidth(0).SingleLine()
-				if m.Attached {
-					glyph(c, "paperclip", 12).TextColor(t.TextMuted)
-				}
-				when := kit.Muted(c, m.Time).FontSize(t.Rem(0.7)).Shrink(0)
-				if m.Unread {
-					sender.Bold()
-					when.Bold().TextColor(t.Accent)
-				}
+func mailFace(m func() Mail) {
+	sender, unread := func() string { return m().Sender }, func() bool { return m().Unread }
+	bar(s.Gap(8)).Style(filled).Children(func() {
+		ui.Box().BaseStyle(s.Size(6)).Style(kept, pill, eased,
+			s.Background(func() s.Color { return s.Palette.Accent.Alpha(unit(unread())) }))
+		avatar(sender, 9)
+		ui.Column().BaseStyle(s.Gap(2)).Style(rest).Children(func() {
+			bar(s.Gap(6)).Style(filled).Children(func() {
+				text(sender, 0.85, rest, cut, s.When(unread, bold))
+				ui.Show(func() bool { return m().Attached }, func() { glyph("paperclip", 12).Style(muted) })
+				quiet(func() string { return m().Time }, 0.7, kept, s.When(unread, bold, s.TextColor(s.Palette.Accent)))
 			})
-			subject := ui.Text(c, m.Subject).FontSize(t.Rem(0.8)).FillWidth().MinWidth(0).SingleLine()
-			if m.Unread {
-				subject.Bold()
-			}
-			if m.Preview != "" {
-				kit.Muted(c, m.Preview).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
-			}
+			text(func() string { return m().Subject }, 0.8, line, s.When(unread, bold))
+			ui.Show(func() bool { return m().Preview != "" }, func() {
+				quiet(func() string { return m().Preview }, 0.75, line)
+			})
 		})
 	})
 }

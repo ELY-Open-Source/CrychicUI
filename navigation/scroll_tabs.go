@@ -1,9 +1,11 @@
 package navigation
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,58 +13,48 @@ import (
 type ScrollTabsOptions struct {
 	// Back and Forth name the arrow buttons.
 	Back, Forth string
+	// OnBack and OnForth run as an arrow scrolls the tabs.
+	OnBack, OnForth func()
 }
 
+var sideways = s.Of(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0))
+
 // ScrollTabs are overflowing tabs with arrow buttons.
-func ScrollTabs(c *ui.Context, label string, names []string, active *int, o ScrollTabsOptions) (root, back, forth ui.Element) {
+func ScrollTabs(label string, names []string, active *ui.Signal[string], o ScrollTabsOptions) ui.Element {
 	tabs("ScrollTabs", label, names, active)
 	def(&o.Back, "Scroll back")
 	def(&o.Forth, "Scroll forward")
-	t := c.Theme()
-	root = ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(1))
-	st := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-	last := ui.Local(root, "last", func() int { return *active })
-	used := []float32{st.X, st.MaxX}
-	step, shown := t.Space(40), *active
-	arrow := func(name, glyph string, off bool) ui.Element {
-		b := kit.Press(ui.ButtonBase(c).Label(name).Tooltip(name).Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(t.Radius)).Disabled(off)
-		return b.Background(b.AnimateColor("bg", t.SurfaceHover.Alpha(unit(b.Hovered())), ui.Snappy)).Children(func() {
-			ui.Icon(c, icon.Must(glyph)).Size(16, 16)
-		})
-	}
-	root.Children(func() {
-		back = arrow(o.Back, "chevron-left", st.X <= 0)
-		if kit.Clicked(back, sound.Tap) {
-			st.ScrollTo(max(0, st.X-step), 0, ui.Smooth)
-			kit.Log("ScrollTabs", "scrolled", "dir", -1)
+	st, step := ui.NewScrollState(), kit.Space(40)
+	scroll := func(dir float32, told func()) func() {
+		return func() {
+			x := st.X() + dir*step()
+			st.ScrollTo(min(max(0, x), st.MaxX()), 0, ui.Smooth)
+			kit.Log("ScrollTabs", "scrolled", "dir", dir)
+			if told != nil {
+				told()
+			}
 		}
-		ui.ScrollHorizontal(c).Grow(1).TrackScroll(st).Children(func() {
-			parts := ui.TabsBase(c, active, len(names))
-			list := parts.List.Label(label).Gap(t.Space(1))
-			id := list.ID()
+	}
+	root := ui.Row().BaseStyle(across, s.Gap(4)).Style(fill)
+	return root.Children(func() {
+		arrowButton(o.Back, always("chevron-left"), func() bool { return st.X() <= 0 }, sound.Tap, scroll(-1, o.OnBack))
+		ui.Box().Style(sideways).TrackScroll(st).Children(func() {
+			parts, slide := tabRow("ScrollTabs", label, names, active), slides()
+			parts.List.OnChange(func() { root.SetChanged() })
 			all := make([]ui.Element, len(names))
-			list.Children(func() {
+			parts.List.BaseStyle(tabsBase).Children(func() {
 				for i, name := range names {
-					c.Key(i)
-					all[i] = underlined(c, parts.Tab(i), name, i == shown, id, nil)
+					all[i] = underlined(parts.Tab(), name, func() bool { return active.Get() == name }, slide, nil)
 				}
 			})
-			if kit.Changed(list, sound.Select) {
-				root.SetChanged()
-				kit.Log("ScrollTabs", "picked", "index", *active)
-			}
-			// Keys may pick a tab built before them.
-			if *active != *last {
-				all[*active].ScrollIntoView()
-				*last = *active
-			}
+			last := active.Peek()
+			ui.Watch(active.Get, func(id, _ string) {
+				if i := slices.Index(names, id); id != last && i >= 0 {
+					all[i].ScrollIntoView(ui.ScrollIntoViewOptions{})
+				}
+				last = id
+			})
 		})
-		forth = arrow(o.Forth, "chevron-right", st.X >= st.MaxX)
-		if kit.Clicked(forth, sound.Tap) {
-			st.ScrollTo(min(st.MaxX, st.X+step), 0, ui.Smooth)
-			kit.Log("ScrollTabs", "scrolled", "dir", 1)
-		}
+		arrowButton(o.Forth, always("chevron-right"), func() bool { return st.X() >= st.MaxX() }, sound.Tap, scroll(1, o.OnForth))
 	})
-	kit.Settle(c, root, used, func() []float32 { return []float32{st.X, st.MaxX} })
-	return root, back, forth
 }

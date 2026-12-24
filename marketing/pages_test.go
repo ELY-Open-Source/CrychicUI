@@ -1,142 +1,118 @@
 package marketing
 
 import (
-	"image"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
-	"github.com/egoist/mygo/ui"
 )
-
-func photo() *ui.Bitmap { return ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 6))) }
 
 func TestHeroActions(t *testing.T) {
 	var picks []bool
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		_, a, b := Hero(c, "Run your studio", "One place.", "Start trial", "Book demo", HeroOptions{Eyebrow: "New"})
-		if a.Clicked() {
-			picks = append(picks, true)
-		}
-		if b.Clicked() {
-			picks = append(picks, false)
-		}
-	}), 520, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Start trial")
-	click(t, tt, "Book demo")
-	cues(t, before, sound.Tap, sound.Tap)
-	if len(picks) != 2 || !picks[0] || picks[1] {
+	pick := func(first bool) func() { return func() { picks = append(picks, first) } }
+	tt := open(t, func() {
+		Hero("Run your studio", "One place.", "Start trial", "Book demo", pick(true), pick(false), HeroOptions{Eyebrow: always("New")})
+	}, 520, 500)
+	before := uitest.Baseline()
+	uitest.Click(t, tt, "Start trial")
+	uitest.Click(t, tt, "Book demo")
+	uitest.Cues(t, before, sound.Tap, sound.Tap)
+	if !slices.Equal(picks, []bool{true, false}) {
 		t.Errorf("picks %v", picks)
 	}
-	panics(t, "two different actions", func(c *ui.Context) { Hero(c, "T", "", "Go", "Go", HeroOptions{}) })
+	refuses(t, `marketing: Hero "T" needs a title and two different actions`,
+		func() { Hero("T", "", "Go", "Go", nothing, nothing, HeroOptions{}) })
 }
 
 func TestHeroSplitAction(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		HeroSplit(c, "Every firing", "Text", "See how", photo(), HeroSplitOptions{Points: []string{"Loads", "Shelves"}})
-	}), 520, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "See how")
-	cues(t, before, sound.Tap)
-	panics(t, "needs a title, an action and media", func(c *ui.Context) { HeroSplit(c, "T", "", "Go", nil, HeroSplitOptions{}) })
-	panics(t, "blank or repeated", func(c *ui.Context) {
-		HeroSplit(c, "T", "", "Go", photo(), HeroSplitOptions{Points: []string{"a", "a"}})
-	})
+	acts := 0
+	tt := open(t, func() {
+		HeroSplit("Every firing", "Text", "See how", photo(), func() { acts++ }, HeroSplitOptions{Points: []string{"Loads", "Shelves"}})
+	}, 520, 500)
+	clicked(t, tt, "See how", sound.Tap)
+	if acts != 1 {
+		t.Errorf("%d actions", acts)
+	}
+	refuses(t, `marketing: HeroSplit "T" needs a title, an action and media`,
+		func() { HeroSplit("T", "", "Go", nil, nothing, HeroSplitOptions{}) })
+	refuses(t, `marketing: HeroSplit item "a" is blank or repeated`,
+		func() { HeroSplit("T", "", "Go", photo(), nothing, HeroSplitOptions{Points: []string{"a", "a"}}) })
 }
 
 func TestFeatureGridChecks(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		FeatureGrid(c, []Feature{{"flame", "Kiln", "Loads"}, {"palette", "Glazes", "Recipes"}}, FeatureGridOptions{Title: "Built for studios"})
-	}), 520, 400)
-	settles(t, tt)
-	for _, s := range []string{"Built for studios", "Kiln", "Recipes"} {
-		if !exact(tt, s) {
-			t.Errorf("missing %q: %q", s, tt.Texts())
-		}
-	}
-	panics(t, "1 to 4 columns", func(c *ui.Context) { FeatureGrid(c, []Feature{{"flame", "A", ""}}, FeatureGridOptions{Columns: 5}) })
-	panics(t, "needs an icon", func(c *ui.Context) { FeatureGrid(c, []Feature{{"", "A", ""}}, FeatureGridOptions{}) })
-	panics(t, "blank or repeated", func(c *ui.Context) {
-		FeatureGrid(c, []Feature{{"flame", "A", ""}, {"sun", "A", ""}}, FeatureGridOptions{})
-	})
+	tt := open(t, func() {
+		FeatureGrid([]Feature{{"k", "flame", "Kiln", "Loads"}, {"g", "palette", "Glazes", "Recipes"}}, FeatureGridOptions{Title: "Built for studios"})
+	}, 520, 400)
+	shows(t, tt, "Built for studios", "Kiln", "Recipes")
+	refuses(t, `marketing: FeatureGrid "" needs features and 1 to 4 columns`,
+		func() { FeatureGrid([]Feature{{"a", "flame", "A", ""}}, FeatureGridOptions{Columns: 5}) })
+	refuses(t, `marketing: FeatureGrid feature "A" needs an icon`,
+		func() { FeatureGrid([]Feature{{"a", "", "A", ""}}, FeatureGridOptions{}) })
+	refuses(t, `marketing: FeatureGrid item "A" is blank or repeated`,
+		func() { FeatureGrid([]Feature{{"a", "flame", "A", ""}, {"b", "sun", "A", ""}}, FeatureGridOptions{}) })
 }
 
 func TestFeatureRowAlternates(t *testing.T) {
-	rows := []Showcase{{Title: "Fill every wheel", Text: "Classes", Media: photo()}, {Title: "Know who fires", Text: "Members", Media: photo()}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { FeatureRow(c, rows, FeatureRowOptions{}) }), 620, 700)
-	settles(t, tt)
-	first, second := rectOf(t, tt, "Fill every wheel"), rectOf(t, tt, "Know who fires")
+	rows := []Showcase{{ID: "f", Title: "Fill every wheel", Text: "Classes", Media: photo()}, {ID: "k", Title: "Know who fires", Text: "Members", Media: photo()}}
+	tt := open(t, func() { FeatureRow(rows, FeatureRowOptions{}) }, 620, 700)
+	first, second := uitest.Find(t, tt, "Fill every wheel"), uitest.Find(t, tt, "Know who fires")
 	if !(second.X > first.X+100) {
 		t.Errorf("second row's text did not move right: %.1f vs %.1f", second.X, first.X)
 	}
-	panics(t, "needs media", func(c *ui.Context) { FeatureRow(c, []Showcase{{Title: "A"}}, FeatureRowOptions{}) })
+	refuses(t, `marketing: FeatureRow row "A" needs media`, func() { FeatureRow([]Showcase{{ID: "a", Title: "A"}}, FeatureRowOptions{}) })
 }
 
 func TestBentoWideSpans(t *testing.T) {
-	tiles := []Bento{{Icon: "flame", Title: "Wide A", Wide: true}, {Icon: "users", Title: "Left B"}, {Icon: "sun", Title: "Right C"},
-		{Icon: "palette", Title: "Wide D", Wide: true}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { BentoFeatures(c, tiles, BentoFeaturesOptions{}) }), 520, 900)
-	settles(t, tt)
-	a, b, cc, d := rectOf(t, tt, "Wide A"), rectOf(t, tt, "Left B"), rectOf(t, tt, "Right C"), rectOf(t, tt, "Wide D")
-	if !(cc.X > b.X+100) || b.X != a.X || d.X != a.X || !(b.Y > a.Y) || !(d.Y > b.Y) {
-		t.Errorf("tiles out of place: a %v b %v c %v d %v", a, b, cc, d)
+	tiles := []Bento{{ID: "a", Icon: "flame", Title: "Wide A", Wide: true}, {ID: "b", Icon: "users", Title: "Left B"},
+		{ID: "c", Icon: "sun", Title: "Right C"}, {ID: "d", Icon: "palette", Title: "Wide D", Wide: true}}
+	tt := open(t, func() { BentoFeatures(tiles, BentoFeaturesOptions{}) }, 520, 900)
+	a, b, c, d := uitest.Find(t, tt, "Wide A"), uitest.Find(t, tt, "Left B"), uitest.Find(t, tt, "Right C"), uitest.Find(t, tt, "Wide D")
+	if !(c.X > b.X+100) || b.X != a.X || d.X != a.X || !(b.Y > a.Y) || !(d.Y > b.Y) {
+		t.Errorf("tiles out of place: a %v b %v c %v d %v", a, b, c, d)
 	}
 }
 
 func TestLogoCloudLoops(t *testing.T) {
-	tt := ui.NewTester(padded(func(c *ui.Context) {
-		LogoCloud(c, []Logo{{"Clayworks", "flame"}, {"Greenware", "leaf"}}, LogoCloudOptions{})
-	}), 520, 300)
-	settles(t, tt)
-	if !tt.FramePending() || !exact(tt, "Trusted by teams at") {
-		t.Errorf("marquee: %q", tt.Texts())
+	tt := open(t, func() { LogoCloud([]Logo{{"c", "Clayworks", "flame"}, {"g", "Greenware", "leaf"}}, LogoCloudOptions{}) }, 520, 300)
+	shows(t, tt, "Trusted by teams at")
+	if !tt.Animating() && !tt.FrameRequested() {
+		t.Error("the marquee stands still")
 	}
-	panics(t, "two logos or more", func(c *ui.Context) { LogoCloud(c, []Logo{{"A", "sun"}}, LogoCloudOptions{}) })
+	refuses(t, `marketing: LogoCloud "Trusted by teams at" needs two logos or more`,
+		func() { LogoCloud([]Logo{{"a", "A", "sun"}}, LogoCloudOptions{}) })
 }
 
 func TestStatsBandCounts(t *testing.T) {
-	stats := []Stat{{Value: 1240, Suffix: "+", Label: "Studios"}, {Value: 3.2, Decimals: 1, Suffix: "M", Label: "Firings"}}
-	tt := ui.NewTester(padded(func(c *ui.Context) { StatsBand(c, stats, StatsBandOptions{}) }), 520, 400)
+	stats := []Stat{{ID: "s", Value: 1240, Suffix: "+", Label: "Studios"}, {ID: "f", Value: 3.2, Decimals: 1, Suffix: "M", Label: "Firings"}}
+	tt := uitest.Open(t, uitest.Padded(func() { StatsBand(stats, StatsBandOptions{}) }), 520, 400)
 	tt.Advance(300 * time.Millisecond)
-	if exact(tt, "1,240+") {
-		t.Errorf("no count-up: %q", tt.Texts())
-	}
-	settles(t, tt)
-	if !exact(tt, "1,240+") || !exact(tt, "3.2M") {
-		t.Errorf("final: %q", tt.Texts())
-	}
-	panics(t, "0 to 3 places", func(c *ui.Context) { StatsBand(c, []Stat{{Value: 1, Decimals: 4, Label: "A"}}, StatsBandOptions{}) })
-	panics(t, "within 1e15", func(c *ui.Context) { StatsBand(c, []Stat{{Value: 1e16, Label: "A"}}, StatsBandOptions{}) })
+	hides(t, tt, "1,240+")
+	shows(t, settled(tt), "1,240+", "3.2M")
+	const bad = `marketing: StatsBand stat "A" needs a value within 1e15 and 0 to 3 places`
+	refuses(t, bad, func() { StatsBand([]Stat{{ID: "a", Value: 1, Decimals: 4, Label: "A"}}, StatsBandOptions{}) })
+	refuses(t, bad, func() { StatsBand([]Stat{{ID: "a", Value: 1e16, Label: "A"}}, StatsBandOptions{}) })
 }
 
 func TestTestimonialsPages(t *testing.T) {
-	quotes := []Quote{{Text: "First", Name: "Priya Nair"}, {Text: "Second", Name: "Daniel Okafor", Rating: 5}, {Text: "Third", Name: "Sofia Rossi"}}
-	at := 0
-	tt := ui.NewTester(padded(func(c *ui.Context) { Testimonials(c, quotes, &at, TestimonialsOptions{}) }), 480, 500)
-	settles(t, tt)
-	before := baseline()
-	click(t, tt, "Previous quote")
-	cues(t, before)
-	before = baseline()
-	click(t, tt, "Next quote")
-	cues(t, before, sound.Swipe)
-	settles(t, tt)
-	if at != 1 || !exact(tt, "Second") {
-		t.Errorf("next: %d %q", at, tt.Texts())
-	}
-	click(t, tt, "Quote 3")
-	before = baseline()
-	click(t, tt, "Next quote")
-	cues(t, before)
-	if at != 2 {
-		t.Errorf("at %d", at)
-	}
-	panics(t, "position among them", func(c *ui.Context) { a := 3; Testimonials(c, quotes, &a, TestimonialsOptions{}) })
-	panics(t, "rating of 0 to 5", func(c *ui.Context) {
-		a := 0
-		Testimonials(c, []Quote{{Text: "x", Name: "y", Rating: 6}}, &a, TestimonialsOptions{})
-	})
+	quotes := []Quote{{ID: "1", Text: "First", Name: "Priya Nair"}, {ID: "2", Text: "Second", Name: "Daniel Okafor", Rating: 5},
+		{ID: "3", Text: "Third", Name: "Sofia Rossi"}}
+	at := sig("1")
+	tt := open(t, func() { Testimonials(quotes, at, TestimonialsOptions{}) }, 480, 500)
+	clicked(t, tt, "Previous quote")
+	clicked(t, tt, "Next quote", sound.Swipe)
+	settled(tt)
+	holds(t, "next", at, "2")
+	shows(t, tt, "Second")
+	uitest.Click(t, tt, "Quote 3")
+	tt.Frame()
+	clicked(t, tt, "Next quote")
+	holds(t, "last", at, "3")
+	refuses(t, `marketing: Testimonials "" needs quotes and a position among them`,
+		func() { Testimonials(quotes, sig("4"), TestimonialsOptions{}) })
+	refuses(t, `marketing: Testimonials quote by "y" needs text, a name and a rating of 0 to 5`,
+		func() {
+			Testimonials([]Quote{{ID: "1", Text: "x", Name: "y", Rating: 6}}, sig("1"), TestimonialsOptions{})
+		})
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,70 +19,65 @@ type Invoice struct {
 type InvoiceListOptions struct{ Title, Download, Paid, Due, Label string }
 
 // InvoiceList downloads invoices; cue Tap.
-func InvoiceList(c *ui.Context, invoices []Invoice, downloaded *string, o InvoiceListOptions) ui.Element {
-	if len(invoices) == 0 || downloaded == nil {
-		panic("account: InvoiceList needs invoices and state")
+func InvoiceList[V ui.ListValue[Invoice]](invoices V, downloaded *ui.Signal[string], o InvoiceListOptions) ui.Element {
+	const bad = "account: InvoiceList needs invoices and state"
+	read := kit.List[Invoice](invoices)
+	if read == nil || downloaded == nil {
+		panic(bad)
 	}
-	ids := make([]string, len(invoices))
-	for i, inv := range invoices {
-		if inv.Number == "" || inv.Date == "" || inv.Amount == "" || inv.URL == "" {
-			panic(fmt.Sprintf("account: InvoiceList %q needs a number, date, amount and URL", inv.ID))
+	all := listed("InvoiceList", read, func(v Invoice) string { return v.ID }, func(list []Invoice) {
+		if len(list) == 0 {
+			panic(bad)
 		}
-		ids[i] = inv.ID
-	}
-	unique("InvoiceList", ids)
+		for _, v := range list {
+			if v.Number == "" || v.Date == "" || v.Amount == "" || v.URL == "" {
+				panic(fmt.Sprintf("account: InvoiceList %q needs a number, date, amount and URL", v.ID))
+			}
+		}
+	})
 	def(&o.Title, "Invoices")
 	def(&o.Download, "Download")
 	def(&o.Paid, "Paid")
 	def(&o.Due, "Due")
 	def(&o.Label, "%s %s")
-	t := c.Theme()
-	root := card(c).Role(ui.RoleList)
-	root.Children(func() {
-		kit.CardHead(c, "receipt", o.Title, func() { kit.Chip(c, fmt.Sprint(len(invoices)), t.Accent) })
-		list := ui.Column(c).FillWidth().Gap(t.Space(0.5)).Padding(t.Space(1.5))
-		list.Children(func() {
-			for i, inv := range invoices {
-				c.Key(inv.ID)
-				row := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2)).Radius(t.Radius)
-				row.Background(row.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(row.Hovered())), ui.Snappy))
-				kit.Stagger(c, list, row, i).Children(func() {
-					tile(c, "file-text", t.Accent, t.Space(9))
-					ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space(0.5)).Children(func() {
-						ui.Text(c, inv.Number).FontSize(t.Rem(0.85)).Bold().FillWidth().MinWidth(0).SingleLine()
-						kit.Muted(c, inv.Date).FontSize(t.Rem(0.75)).FillWidth().MinWidth(0).SingleLine()
+	c := ui.Current()
+	root := card().Role(ui.RoleList)
+	return root.Children(func() {
+		counted("receipt", o.Title, all.size)
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			stagger := kit.Stagger()
+			all.each(func(id string, item func() Invoice) {
+				paid, done := func() bool { return item().Paid }, func() bool { return downloaded.Get() == id }
+				stagger(listRow()).Children(func() {
+					tile(always("file-text"), always(s.Palette.Accent), 9)
+					lines(func() {
+						headline(func() string { return item().Number })
+						meta(func() string { return item().Date }).Style(filled)
 					})
-					ui.Column(c).Gap(t.Space(0.5)).AlignItems(ui.End).Shrink(0).Children(func() {
-						kit.Numeric(c, inv.Amount).FontSize(t.Rem(0.85)).Bold().Shrink(0)
-						if inv.Paid {
-							kit.Chip(c, o.Paid, t.Success)
-						} else {
-							kit.Chip(c, o.Due, t.Warning)
+					ui.Column().BaseStyle(s.Gap(2), s.Align(s.End)).Style(kept).Children(func() {
+						kit.Numeric(func() string { return item().Amount }).Style(size(0.85), bold, kept)
+						kit.Chip(pick(paid, o.Paid, o.Due), pick(paid, s.Palette.Success, s.Palette.Warning))
+					})
+					label := func() string { return fmt.Sprintf(o.Label, o.Download, item().Number) }
+					look := s.Dynamic(func() s.Attr {
+						if done() {
+							return s.Of(plain, s.TextColor(s.Palette.Success))
 						}
+						return s.Of(plain, muted, s.Hover(s.TextColor(s.Palette.Accent)))
 					})
-					done := *downloaded == inv.ID
-					b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Label, o.Download, inv.Number)).Role(ui.RoleLink).
-						Size(t.Space(8), t.Space(8)).Shrink(0).Center().Radius(999))
-					b.Background(b.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(b.Hovered())), ui.Snappy))
-					b.TextColor(b.AnimateColor("ink", t.TextMuted.Mix(t.Accent, unit(b.Hovered())).Mix(t.Success, unit(done)), ui.Snappy))
-					b.Children(func() {
-						c.Key(done)
-						mark := "download"
-						if done {
-							mark = "check"
+					b := roundButton(label, look, func() {
+						swap(pick(done, "check", "download"), 16, kit.From{Y: -4, Fade: 1})
+					}).Role(ui.RoleLink)
+					kit.OnClick(b, sound.Tap, func() {
+						c.OpenURL(ui.Untrack(item).URL)
+						if downloaded.Peek() != id {
+							downloaded.Set(id)
+							root.SetChanged()
 						}
-						kit.Arrive(glyph(c, mark, 16), ui.Pose{Y: -t.Space(1), Fade: 1}, 0)
+						kit.Log("InvoiceList", "downloaded", "index", all.index(id))
 					})
-					if b.Clicked() {
-						c.OpenURL(inv.URL)
-						*downloaded = inv.ID
-						root.SetChanged()
-						sound.Play(sound.Tap)
-						kit.Log("InvoiceList", "downloaded", "index", i)
-					}
 				})
-			}
+			})
 		})
 	})
-	return root
 }

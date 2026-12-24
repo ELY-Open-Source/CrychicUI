@@ -4,54 +4,76 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Transaction is one merchant transaction; When and Icon are optional.
 type Transaction struct {
-	Merchant, Category string
-	Amount             float64
-	When, Icon         string
+	ID, Merchant, Category string
+	Amount                 float64
+	When, Icon             string
 }
+
+func txID(tx Transaction) string { return tx.ID }
 
 // TransactionsOptions word the card and its empty state.
 type TransactionsOptions struct{ Title, Empty string }
 
+// dayLine is a row's ID, or the heading above it.
+type dayLine struct{ day, id string }
+
 // Transactions lists rows under day headings, income in green.
-func Transactions(c *ui.Context, rows []Transaction, currency string, o TransactionsOptions) ui.Element {
+func Transactions[V ui.ListValue[Transaction]](rows V, currency string, o TransactionsOptions) ui.Element {
 	if currency == "" {
 		panic("finance: Transactions needs a currency")
 	}
+	if kit.IsNil(rows) {
+		panic("finance: Transactions requires non-nil rows")
+	}
 	def(&o.Title, "Transactions")
 	def(&o.Empty, "No transactions yet")
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Role(ui.RoleGroup)
-	kit.Arrive(root, ui.Pose{Y: t.Space(2), Fade: 1}, 0)
-	root.Children(func() {
-		kit.CardHead(c, "receipt", o.Title, func() { kit.Chip(c, fmt.Sprint(len(rows)), t.TextMuted) })
-		list := ui.Column(c).FillWidth().Padding(t.Space(1), t.Space(3), t.Space(2), t.Space(3))
-		list.Children(func() {
-			if len(rows) == 0 {
-				ui.Column(c).FillWidth().Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(6), 0).TextColor(t.TextMuted).Children(func() {
-					ui.Icon(c, icon.Must("receipt")).Size(24, 24)
-					ui.Text(c, o.Empty).FontSize(t.Rem(0.85)).Shrink(0)
+	list := listed(rows, txID, fmt.Sprintf("finance: Transactions %q", o.Title), func(all []Transaction) {
+		for _, tx := range all {
+			checkTx(tx, currency)
+		}
+	})
+	return card(8).Children(func() {
+		kit.CardHead("receipt", o.Title, func() {
+			kit.Chip(func() string { return fmt.Sprint(list.count()) }, s.Palette.TextMuted)
+		})
+		ui.Column().BaseStyle(listBase).Style(filled).Children(func() {
+			ui.Show(func() bool { return list.count() == 0 }, func() {
+				ui.Column().BaseStyle(s.Align(s.Center), s.Gap(8), s.Padding(24, 0)).Style(filled, muted).Children(func() {
+					glyph("receipt", 24)
+					word(o.Empty, 0.85)
 				})
-				return
-			}
-			day := ""
-			for i, row := range rows {
-				if row.When != "" && row.When != day {
-					day = row.When
-					c.Key(fmt.Sprintf("day %q %d", day, i))
-					kit.Muted(c, strings.ToUpper(day)).FontSize(t.Rem(0.7)).Bold().Padding(t.Space(2), 0, t.Space(0.5), 0)
+			})
+			arrive := kit.Stagger()
+			ui.For(func() []dayLine {
+				var lines []dayLine
+				day := ""
+				for _, tx := range list.all.Get() {
+					if tx.When != "" && tx.When != day {
+						day = tx.When
+						lines = append(lines, dayLine{day, tx.ID})
+					}
+					lines = append(lines, dayLine{id: tx.ID})
 				}
-				c.Key(i)
-				row.When = ""
-				kit.Stagger(c, list, txRow(c, row, currency), i)
-			}
+				return lines
+			}, func(l dayLine) dayLine { return l }, func(l dayLine) {
+				if l.day != "" {
+					ui.Text(strings.ToUpper(l.day)).BaseStyle(s.Padding(8, 0, 2, 0)).Style(rem(0.7), muted, bold)
+					return
+				}
+				tx, _ := list.follow(l.id)
+				arrive(txRow(func() Transaction {
+					it := tx()
+					it.When = ""
+					return it
+				}, currency))
+			})
 		})
 	})
-	return root
 }

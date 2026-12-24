@@ -2,17 +2,86 @@ package files
 
 import (
 	"fmt"
+	"slices"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // ColumnBrowser shows Finder-style folder columns that slide in; cue Select.
-func ColumnBrowser(c *ui.Context, label string, columns [][]string, selected *[]int) ui.Element {
-	if label == "" || len(columns) == 0 || selected == nil || len(*selected) != len(columns) {
-		panic(fmt.Sprintf("files: ColumnBrowser %q needs columns and one selection each", label))
+func ColumnBrowser[V ui.ListValue[[]string]](label string, columns V, selected *ui.Signal[[]string]) ui.Element {
+	bad := fmt.Sprintf("files: ColumnBrowser %q needs columns and one selection each", label)
+	read := kit.List[[]string](columns)
+	if label == "" || read == nil || selected == nil {
+		panic(bad)
+	}
+	levels := ui.NewMemoFunc(func() []level { return opened(label, bad, read(), selected.Get()) }, nil)
+	levels.Peek()
+	root := card().Style(s.Overflow(s.Clip)).Role(ui.RoleGroup).Label(label)
+	return root.Children(func() {
+		ui.ScrollView().BaseStyle(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Height(224)).Style(filled).Children(func() {
+			ui.For(levels, func(l level) string { return l.key }, func(l level) {
+				col := ui.ScrollView().BaseStyle(s.Overflow(s.Scroll), s.Width(168), s.Padding(4)).
+					Style(s.Height(s.Fill), whole, s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border)).
+					FocusGroup(ui.Vertical).Role(ui.RoleList).Label(l.name)
+				kit.Arrive(col, kit.From{X: 16, Fade: 1}, 0).Children(func() {
+					for _, name := range l.names {
+						columnRow(root, l, name, selected)
+					}
+				})
+			})
+		})
+	})
+}
+
+var pathLook = s.Of(filled, s.Hover(s.Background(s.Palette.SurfaceHover)),
+	s.Checked(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)))
+
+// columnRow is one folder or file of a column.
+func columnRow(root ui.Element, l level, name string, selected *ui.Signal[[]string]) {
+	on := func() bool {
+		now := selected.Get()
+		return l.depth < len(now) && now[l.depth] == name
+	}
+	row := ui.ButtonBase().Label(name).Checked(on).BaseStyle(line, s.Gap(6), s.Padding(4, 6)).Style(pathLook, s.Radius(kit.Radius(1)))
+	kit.Press(row).OnClick(func() {
+		if ui.Untrack(on) {
+			return
+		}
+		next := slices.Clone(selected.Peek())
+		next[l.depth] = name
+		clear(next[l.depth+1:])
+		selected.Set(next)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("ColumnBrowser", "selected", "column", l.depth, "index", slices.Index(l.names, name))
+	}).Children(func() {
+		glyph := "folder"
+		if l.last {
+			glyph = glyphFor(name)
+		}
+		mark(glyph, 14)
+		text(name, 0.8, grown, single)
+		if !l.last {
+			mark("chevron-right", 12, s.Opacity(0.6))
+		}
+	})
+}
+
+// level is an open column, keyed by its folder path.
+type level struct {
+	key, name string
+	depth     int
+	last      bool
+	names     []string
+}
+
+// opened checks columns and lists those chosen folders open.
+func opened(label, bad string, columns [][]string, selected []string) []level {
+	if len(columns) == 0 || len(selected) != len(columns) {
+		panic(bad)
 	}
 	for i, column := range columns {
 		seen := map[string]bool{}
@@ -22,63 +91,22 @@ func ColumnBrowser(c *ui.Context, label string, columns [][]string, selected *[]
 			}
 			seen[name] = true
 		}
-		if s := (*selected)[i]; len(column) == 0 || s < -1 || s >= len(column) {
+		if len(column) == 0 || selected[i] != "" && !seen[selected[i]] {
 			panic(fmt.Sprintf("files: ColumnBrowser %q column %d needs items and a selection or -1", label, i))
 		}
 	}
-	t := c.Theme()
-	root := kit.Card(c).FillWidth().Clip().Role(ui.RoleGroup).Label(label)
-	root.Children(func() {
-		ui.ScrollHorizontal(c).FillWidth().Height(t.Space(56)).Children(func() {
-			for i, column := range columns {
-				if i > 0 && (*selected)[i-1] < 0 {
-					break
-				}
-				// Keyed by its folder path: a new one slides in.
-				path := make([]string, i)
-				for k := range i {
-					path[k] = columns[k][(*selected)[k]]
-				}
-				c.Key(fmt.Sprintf("%q", path))
-				col := ui.Scroll(c).Width(t.Space(42)).FillHeight().Shrink(0).Padding(t.Space(1)).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).
-					FocusGroup(ui.Vertical).Role(ui.RoleList)
-				kit.Arrive(col, ui.Pose{X: t.Space(4), Fade: 1}, 0).Children(func() {
-					for j, name := range column {
-						c.Key(name)
-						on := (*selected)[i] == j
-						last := i == len(columns)-1
-						row := kit.Press(ui.ButtonBase(c).Label(name).FillWidth().AlignItems(ui.Stretch).Padding(t.Space(1), t.Space(1.5)).
-							Radius(t.Radius).Checked(on))
-						row.Background(row.AnimateColor("bg", t.SurfaceHover.Alpha(unit(row.Hovered())).Mix(t.Accent, unit(on)), ui.Snappy))
-						row.TextColor(row.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(on)), ui.Snappy))
-						row.Children(func() {
-							ui.Row(c).FillWidth().Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-								glyph := "folder"
-								if last {
-									glyph = glyphFor(name)
-								}
-								ui.Icon(c, icon.Must(glyph)).Size(14, 14).Shrink(0)
-								ui.Text(c, name).FontSize(t.Rem(0.8)).Grow(1).MinWidth(0).SingleLine()
-								if !last {
-									ui.Icon(c, icon.Must("chevron-right")).Size(12, 12).Shrink(0).Opacity(0.6)
-								}
-							})
-						})
-						if row.Clicked() && !on {
-							(*selected)[i] = j
-							for k := i + 1; k < len(*selected); k++ {
-								(*selected)[k] = -1
-							}
-							root.SetChanged()
-							sound.Play(sound.Select)
-							kit.Log("ColumnBrowser", "selected", "column", i, "index", j)
-						}
-					}
-				})
+	var out []level
+	name := label
+	for i, column := range columns {
+		if i > 0 {
+			if selected[i-1] == "" {
+				break
 			}
-		})
-	})
-	return root
+			name = selected[i-1]
+		}
+		out = append(out, level{fmt.Sprintf("%q", selected[:i]), name, i, i == len(columns)-1, column})
+	}
+	return out
 }
 
 // glyphFor picks a file icon, or a folder without extension.

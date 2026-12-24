@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,7 +23,8 @@ const (
 // OrderStatusOptions name the stages; Dates sit under them.
 type OrderStatusOptions struct {
 	Placed, Packed, Shipped, Delivered string
-	Dates                              [4]string
+	// Dates follow; nil shows none.
+	Dates func() [4]string
 }
 
 var stageGlyphs = [...]string{"receipt", "package", "truck", "house"}
@@ -36,53 +37,39 @@ func stageNames(o *OrderStatusOptions) [4]string {
 	return [4]string{o.Placed, o.Packed, o.Shipped, o.Delivered}
 }
 
-func stageInk(t *ui.Theme, s OrderStage) ui.Color {
-	return [...]ui.Color{t.TextMuted, t.Warning, t.Accent, t.Success}[s]
+func stageInk(v OrderStage) s.Color {
+	return [...]s.Color{s.Palette.TextMuted, s.Palette.Warning, s.Palette.Accent, s.Palette.Success}[v]
 }
 
 // OrderStatus tracks an order through icon steps and filling lines.
-func OrderStatus(c *ui.Context, current OrderStage, o OrderStatusOptions) ui.Element {
-	if current > Delivered {
-		panic(fmt.Sprintf("shop: OrderStatus needs a stage up to Delivered, got %d", current))
+func OrderStatus(current func() OrderStage, o OrderStatusOptions) ui.Element {
+	if current == nil {
+		panic("shop: OrderStatus requires non-nil current")
 	}
+	now := valid(current, func(v OrderStage) {
+		if v > Delivered {
+			panic(fmt.Sprintf("shop: OrderStatus needs a stage up to Delivered, got %d", v))
+		}
+	})
 	names := stageNames(&o)
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().AlignItems(ui.Start).Role(ui.RoleGroup)
-	root.Children(func() {
+	return ui.Row().Style(filled, s.Align(s.Start)).Role(ui.RoleGroup).Children(func() {
 		for i, name := range names {
-			s := OrderStage(i)
-			c.Key(s)
+			step := OrderStage(i)
+			passed, on := func() bool { return step < now() }, func() bool { return step == now() }
 			if i > 0 {
-				line := ui.Box(c).Grow(1).Height(t.Space(0.5)).Margin(t.Space(4.25), t.Space(1), 0, t.Space(1)).Radius(999).Background(t.Border)
-				fill := line.AnimateTo("fill", unit(s <= current), ui.Smooth)
-				line.Draw(kit.Inside(999, func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * fill, H: r.H}, t.Success, 999)
-				}))
+				link(17, s.Palette.Success, func() bool { return step <= now() })
 			}
-			done, on := s < current, s == current
-			step := ui.Column(c).Shrink(0).Gap(t.Space(1.5)).AlignItems(ui.Center)
-			kit.Arrive(step, ui.Pose{Y: t.Space(1), Fade: 1}, time.Duration(i)*60*time.Millisecond).Children(func() {
-				dot := ui.Box(c).Size(t.Space(9), t.Space(9)).Center().Radius(999)
-				dot.Background(dot.AnimateColor("bg", t.Surface.Mix(t.Success, unit(done)).Mix(t.Accent, unit(on)), ui.Snappy))
-				dot.TextColor(dot.AnimateColor("ink", t.TextMuted.Mix(t.AccentText, unit(done || on)), ui.Snappy))
-				dot.Border(t.Space(1)*max(0, dot.AnimateTo("ring", unit(on), ui.Bouncy)), t.Accent.Alpha(0.2))
-				glyph := stageGlyphs[i]
-				if done {
-					glyph = "check"
-				}
-				dot.Children(func() { ui.Icon(c, icon.Must(glyph)).Size(16, 16).ContentTransition(ui.ContentTransition{}) })
-				label := ui.Text(c, name).FontSize(t.Rem(0.75)).Shrink(0)
-				switch {
-				case on:
-					label.Bold()
-				case !done:
-					label.TextColor(t.TextMuted)
-				}
-				if o.Dates[i] != "" {
-					kit.Muted(c, o.Dates[i]).FontSize(t.Rem(0.7)).Shrink(0)
+			one := ui.Column().BaseStyle(s.Gap(6), s.Align(s.Center)).Style(kept)
+			kit.Arrive(one, kit.From{Y: 4, Fade: 1}, time.Duration(i)*60*time.Millisecond).Children(func() {
+				stepDot(9, 1, 0.2, ui.Bouncy, func() bool { return step <= now() }, on).
+					Style(s.When(passed, s.Background(s.Palette.Success))).
+					Children(func() { swap(pick(passed, "check", stageGlyphs[i]), 16) })
+				ui.Text(name).Style(size(0.75), kept, s.When(on, bold), s.When(func() bool { return step > now() }, muted))
+				if o.Dates != nil {
+					date := func() string { return o.Dates()[i] }
+					when(date, func() { kit.Muted(date).Style(size(0.7), kept) })
 				}
 			})
 		}
 	})
-	return root
 }

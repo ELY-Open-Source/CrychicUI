@@ -6,6 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,104 +16,152 @@ type ChessClockOptions struct {
 	Press, Pause, Flag string
 }
 
-// ChessClock runs one side's clock; turn -1 pauses; cue Tick.
-func ChessClock(c *ui.Context, left *[2]time.Duration, turn *int, o ChessClockOptions) ui.Element {
-	if left == nil || turn == nil || *turn < -1 || *turn > 1 || left[0] < 0 || left[1] < 0 {
-		panic("game: ChessClock needs non-negative times and a turn of -1, 0 or 1")
+// chessTime counts one side's time down; turn -1 pauses.
+type chessTime struct {
+	c     *ui.Context
+	left  *ui.Signal[[2]time.Duration]
+	turn  *ui.Signal[int]
+	shown *ui.Signal[[2]time.Duration]
+	later func(d time.Duration, fn func())
+	// since is when running, a side or -1, began.
+	since   time.Time
+	running int
+}
+
+// now is both sides' time left at this instant.
+func (k *chessTime) now() [2]time.Duration {
+	v := k.left.Peek()
+	if k.running >= 0 {
+		v[k.running] = max(0, v[k.running]-k.c.Now().Sub(k.since))
 	}
+	return v
+}
+
+// flagged says the running side is out of time.
+func (k *chessTime) flagged() bool { return k.running >= 0 && k.now()[k.running] == 0 }
+
+// hand books used time and gives turn the clock.
+func (k *chessTime) hand(turn int) {
+	used := k.now()
+	k.since, k.running = k.c.Now(), turn
+	k.left.Set(used)
+	k.turn.Set(turn)
+}
+
+// tick shows the time and wakes as it next changes.
+func (k *chessTime) tick() {
+	v := k.now()
+	k.shown.Set(v)
+	if k.running < 0 || v[k.running] == 0 {
+		return
+	}
+	run := v[k.running]
+	next := run % time.Second
+	if run < 10*time.Second {
+		next = run % (100 * time.Millisecond)
+	}
+	if next == 0 {
+		next = min(run, 100*time.Millisecond)
+	}
+	k.later(next+time.Millisecond, k.tick)
+}
+
+// ChessClock runs one side's clock; turn -1 pauses; cue Tick.
+func ChessClock(left *ui.Signal[[2]time.Duration], turn *ui.Signal[int], o ChessClockOptions) ui.Element {
+	const bad = "game: ChessClock needs non-negative times and a turn of -1, 0 or 1"
+	if left == nil || turn == nil {
+		panic(bad)
+	}
+	type state struct {
+		left [2]time.Duration
+		turn int
+	}
+	now := ui.NewMemo(func() state {
+		v := state{left.Get(), turn.Get()}
+		if v.turn < -1 || v.turn > 1 || v.left[0] < 0 || v.left[1] < 0 {
+			panic(bad)
+		}
+		return v
+	})
 	if o.Names == [2]string{} {
 		o.Names = [2]string{"White", "Black"}
 	}
 	def(&o.Press, "End %s's move")
 	def(&o.Pause, "Pause")
 	def(&o.Flag, "Time")
-	t := c.Theme()
-	root := card(c).Gap(t.Space(3)).Padding(t.Space(3)).Role(ui.RoleGroup)
-	since := ui.Local(root, "since", func() time.Time { return c.Now() })
-	last := ui.Local(root, "turn", func() int { return *turn })
-	now := c.Now()
-	// A caller's turn change keeps the last side's used time.
-	if *turn != *last {
-		if *last >= 0 {
-			left[*last] = max(0, left[*last]-now.Sub(*since))
+	c := ui.Current()
+	k := &chessTime{c: c, left: left, turn: turn, shown: ui.NewSignal([2]time.Duration{}), later: timer(), since: c.Now(), running: -1}
+	first := true
+	ui.Watch(now.Get, func(v, _ state) {
+		switch {
+		case first:
+			first, k.running = false, v.turn
+		case v.turn != k.running:
+			// A caller's turn change keeps the last side's used time.
+			k.hand(v.turn)
 		}
-		*since, *last = now, *turn
-	}
-	shown := *left
-	if *turn >= 0 {
-		shown[*turn] = max(0, left[*turn]-now.Sub(*since))
-	}
-	flagged := *turn >= 0 && shown[*turn] == 0
-	if *turn >= 0 && !flagged {
-		run := shown[*turn]
-		next := run % time.Second
-		if run < 10*time.Second {
-			next = run % (100 * time.Millisecond)
-		}
-		if next == 0 {
-			next = min(run, 100*time.Millisecond)
-		}
-		c.After(next + time.Millisecond)
-	}
-	commit := func() {
-		if *turn >= 0 {
-			left[*turn] = shown[*turn]
-		}
-	}
-	root.Children(func() {
-		ui.Row(c).FillWidth().Gap(t.Space(2)).Children(func() {
-			for i := range 2 {
-				on := *turn == i
-				low := shown[i] < 10*time.Second
-				out := shown[i] == 0 && flagged && on
-				ink := t.Accent
-				switch {
-				case out:
-					ink = t.Danger
-				case low:
-					ink = t.Warning
-				}
-				c.Key(i)
-				b := kit.Press(ui.ButtonBase(c).Label(fmt.Sprintf(o.Press, o.Names[i])).Grow(1).Basis(0).MinWidth(0).Height(t.Space(30)).
-					Column().Center().Gap(t.Space(1)).Radius(t.Radius * 1.5).Disabled(flagged || *turn == 1-i))
-				b.Background(b.AnimateColor("bg", t.SurfaceHover.Mix(ink, unit(on)), ui.Snappy))
-				b.TextColor(b.AnimateColor("ink", t.Text.Mix(t.AccentText, unit(on)), ui.Snappy))
-				b.Children(func() {
-					ui.Text(c, o.Names[i]).FontSize(t.Rem(0.8)).Bold().MaxWidth(t.Space(30)).SingleLine()
-					text := tenths(shown[i])
-					if out {
-						text = o.Flag
-					}
-					kit.Numeric(c, text).Font("monospace").FontSize(t.Rem(1.9)).Bold().Shrink(0).
-						ContentTransition(ui.ContentTransition{Numeric: true})
-				})
-				if b.Clicked() && !flagged && *turn != 1-i {
-					commit()
-					*turn, *since, *last = 1-i, now, 1-i
-					root.SetChanged()
-					sound.Play(sound.Tick)
-					kit.Log("ChessClock", "pressed", "side", i)
-				}
+		k.tick()
+	})
+	flagged := func() bool { return now.Get().turn >= 0 && k.shown.Get()[now.Get().turn] == 0 }
+	root := card(s.Gap(12), s.Padding(12)).Role(ui.RoleGroup)
+	return root.Children(func() {
+		ui.Box().BaseStyle(across, s.Gap(8)).Style(filled).Children(func() {
+			for i, name := range o.Names {
+				chessSide(name, o.Flag, func() bool { return now.Get().turn == i }, func() time.Duration { return k.shown.Get()[i] }).
+					Label(fmt.Sprintf(o.Press, name)).Disabled(func() bool { return flagged() || now.Get().turn == 1-i }).
+					OnClick(func() {
+						if k.flagged() || k.running == 1-i {
+							return
+						}
+						k.hand(1 - i)
+						root.SetChanged()
+						sound.Play(sound.Tick)
+						kit.Log("ChessClock", "pressed", "side", i)
+					})
 			}
 		})
-		p := kit.Press(ui.ButtonBase(c).Label(o.Pause).Padding(t.Space(1.5), t.Space(4)).Radius(999).Border(1, t.Border).Shrink(0).
-			Disabled(*turn < 0 || flagged))
-		p.Background(p.AnimateColor("bg", t.Background.Mix(t.SurfaceHover, unit(p.Hovered())), ui.Snappy))
-		p.Children(func() {
-			ui.Row(c).Gap(t.Space(1.5)).AlignItems(ui.Center).Children(func() {
-				glyph(c, "pause", 14)
-				ui.Text(c, o.Pause).FontSize(t.Rem(0.8)).Bold().Shrink(0)
-			})
-		})
-		if p.Clicked() && *turn >= 0 && !flagged {
-			commit()
-			*turn, *last = -1, -1
+		p := kit.Press(ui.ButtonBase().BaseStyle(across, s.Justify(s.Center), s.Gap(6), s.Padding(6, 16)).Style(quietLook)).
+			Label(o.Pause).Disabled(func() bool { return now.Get().turn < 0 || flagged() })
+		p.OnClick(func() {
+			if k.running < 0 || k.flagged() {
+				return
+			}
+			k.hand(-1)
 			root.SetChanged()
 			sound.Play(sound.Tick)
 			kit.Log("ChessClock", "paused")
-		}
+		})
+		p.Children(func() {
+			glyph("pause", 14)
+			ui.Text(o.Pause).Style(rem(0.8), bold, kept)
+		})
 	})
-	return root
+}
+
+// chessSide is a side's big button, lit on its turn.
+func chessSide(name, flag string, on func() bool, left func() time.Duration) ui.Element {
+	ground := func() s.Color {
+		switch {
+		case !on():
+			return s.Palette.SurfaceHover
+		case left() == 0:
+			return s.Palette.Danger
+		case left() < 10*time.Second:
+			return s.Palette.Warning
+		}
+		return s.Palette.Accent
+	}
+	b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Gap(4), s.Height(120)).Style(flexible, s.Basis(0),
+		s.Radius(kit.Radius(1.5)), s.Background(ground), s.TextColor(either(on, s.Palette.AccentText, s.Palette.Text))))
+	return b.Children(func() {
+		ui.Text(name).BaseStyle(s.MaxWidth(120)).Style(rem(0.8), bold, s.SingleLine(true))
+		kit.Numeric(func() string {
+			if on() && left() == 0 {
+				return flag
+			}
+			return tenths(left())
+		}).Style(mono, rem(1.9), bold, kept)
+	})
 }
 
 // tenths formats m:ss, with tenths under ten seconds.

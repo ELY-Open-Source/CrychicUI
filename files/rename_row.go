@@ -5,49 +5,46 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // flash is how long a rename glows.
 const flash = 900 * time.Millisecond
 
+var renameLook = s.Of(filled, smooth, edged, s.Background(s.Palette.Background))
+
 // RenameRow edits a name in place and glows; cue Success.
-func RenameRow(c *ui.Context, name *string) ui.Element {
-	if name == nil || strings.TrimSpace(*name) == "" {
-		panic("files: RenameRow needs a bound nonempty name")
+func RenameRow(name *ui.Signal[string]) ui.Element {
+	const bad = "files: RenameRow needs a bound nonempty name"
+	blank := func(v string) bool { return strings.TrimSpace(v) == "" }
+	if name == nil {
+		panic(bad)
 	}
-	t := c.Theme()
-	root := ui.Row(c).FillWidth().Gap(t.Space(2.5)).AlignItems(ui.Center).Padding(t.Space(2), t.Space(3)).
-		Radius(t.Radius).Border(1, t.Border)
-	last := ui.Local(root, "last", func() string { return *name })
-	saved := ui.Local(root, "saved", func() time.Time { return time.Time{} })
-	glow := c.Now().Sub(*saved) < flash
-	if glow {
-		c.After(flash - c.Now().Sub(*saved))
-	}
-	root.Background(root.AnimateColor("bg", t.Background.Mix(t.Success.Alpha(0.14), unit(glow)), ui.Smooth))
-	root.Children(func() {
-		fileTile(c, FileItem{Name: *name}, t.Space(8))
-		edit := ui.EditableText(c, name).Grow(1).MinWidth(0)
-		if edit.Changed() {
-			if strings.TrimSpace(*name) == "" {
-				*name = *last
+	needs(func() bool { return !blank(name.Get()) }, bad)
+	c, last := ui.Current(), name.Peek()
+	ui.Watch(name.Get, func(now, _ string) { last = now })
+	glow, stop := ui.NewSignal(false), func() {}
+	ui.OnCleanup(func() { stop() })
+	root := ui.Box().Group().BaseStyle(across, s.Gap(10), s.Padding(8, 12)).
+		Style(renameLook, s.Radius(kit.Radius(1)), s.When(glow, s.Background(s.Palette.Success.Alpha(0.14))))
+	return root.Children(func() {
+		fileTile(func() FileItem { return FileItem{Name: name.Get()} }, kit.Space(8))
+		ui.EditableText(name).Style(grown).OnChange(func() {
+			if blank(name.Peek()) {
+				name.Set(last)
 				kit.Log("RenameRow", "empty rejected")
-			} else {
-				*last = *name
-				*saved = c.Now()
-				root.SetChanged()
-				sound.Play(sound.Success)
-				kit.Log("RenameRow", "renamed", "runes", utf8.RuneCountInString(*name))
+				return
 			}
-		} else {
-			*last = *name
-		}
-		mark := ui.Icon(c, icon.Must("pencil")).Size(14, 14).Shrink(0).TextColor(t.TextMuted)
-		mark.Opacity(mark.AnimateTo("hover", 0.4+0.6*unit(root.Hovered()), ui.Snappy))
+			glow.Set(true)
+			stop()
+			stop = c.After(flash, func() { glow.Set(false) })
+			root.SetChanged()
+			sound.Play(sound.Success)
+			kit.Log("RenameRow", "renamed", "runes", utf8.RuneCountInString(name.Peek()))
+		})
+		mark("pencil", 14, snappy, s.TextColor(s.Palette.TextMuted), s.Opacity(0.4), s.GroupHover(s.Opacity(1)))
 	})
-	return root
 }
