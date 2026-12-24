@@ -1,3 +1,5 @@
+//go:build demos_shop
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var shopEntries = []Entry{
 	{ID: 994, Name: "ShopFilters", Category: "shop", Summary: "Price range, brands, rating; cue Toggle.", Demo: demoShopFilters},
 	{ID: 995, Name: "SortBar", Category: "shop", Summary: "Count and sort select; cue Select.", Demo: demoSortBar},
 }
+
+func init() { register(shopEntries...) }
 
 // demoProducts is one home goods store's catalog.
 func demoProducts() []shop.Product {

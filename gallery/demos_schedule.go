@@ -1,3 +1,5 @@
+//go:build demos_schedule
+
 package gallery
 
 import (
@@ -40,6 +42,8 @@ var scheduleEntries = []Entry{
 	{ID: 1119, Name: "FocusTime", Category: "schedule", Summary: "Focus blocks in a day bar.", Demo: demoFocusTime},
 	{ID: 1120, Name: "ScheduleSend", Category: "schedule", Summary: "Send later choices; cue Select.", Demo: demoScheduleSend},
 }
+
+func init() { register(scheduleEntries...) }
 
 // at is a time in the demo month, October 2026.
 func at(day, hour, minute int) time.Time {

@@ -7,11 +7,12 @@ import (
 	"testing"
 )
 
-func mustPanic(t *testing.T, what string, fn func()) {
+// mustPanic is uitest.Panics, which imports this package.
+func mustPanic(t *testing.T, want string, fn func()) {
 	t.Helper()
 	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", what)
+		if got := recover(); got != want {
+			t.Errorf("panic %v, want %q", got, want)
 		}
 	}()
 	fn()
@@ -29,9 +30,9 @@ func TestNotesAndDrumsRecord(t *testing.T) {
 
 func TestNotesAndDrumsReject(t *testing.T) {
 	for _, hz := range []float64{0, 19.9, 20001, math.NaN(), math.Inf(1)} {
-		mustPanic(t, fmt.Sprintf("PlayNote(%v)", hz), func() { PlayNote(hz) })
+		mustPanic(t, fmt.Sprintf("sound: PlayNote invalid frequency %v Hz (20 to 20000)", hz), func() { PlayNote(hz) })
 	}
-	mustPanic(t, "PlayDrum(pieceCount)", func() { PlayDrum(pieceCount) })
+	mustPanic(t, "sound: PlayDrum unknown piece 5 (0 to 4)", func() { PlayDrum(pieceCount) })
 	if got := Piece(9).String(); got != "piece(9)" {
 		t.Errorf("unknown piece name = %q", got)
 	}

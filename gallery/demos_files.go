@@ -1,3 +1,5 @@
+//go:build demos_files
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var filesEntries = []Entry{
 	{ID: 957, Name: "Versions", Category: "files", Summary: "File versions with restore; cue Success.", Demo: demoVersions},
 	{ID: 958, Name: "RecentFiles", Category: "files", Summary: "Recently opened rows; cue Tap.", Demo: demoRecentFiles},
 }
+
+func init() { register(filesEntries...) }
 
 // fileDay is a fixed demo time before Oct 24, 2026.
 func fileDay(daysAgo int, hour int) time.Time {

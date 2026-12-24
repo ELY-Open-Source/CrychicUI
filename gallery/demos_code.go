@@ -1,3 +1,5 @@
+//go:build demos_code
+
 package gallery
 
 import (
@@ -33,6 +35,8 @@ var codeEntries = []Entry{
 	{919, "Outline", "code", "Symbols of a file by kind.", demoOutlineCode},
 	{920, "Minimap", "code", "A file drawn small with a viewport box.", demoMinimap},
 }
+
+func init() { register(codeEntries...) }
 
 const billingClose = `// Close totals the month and sends the invoice.
 func Close(ctx context.Context, ws Workspace) (*Invoice, error) {

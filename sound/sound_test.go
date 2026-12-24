@@ -3,6 +3,7 @@ package sound
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"slices"
@@ -102,6 +103,24 @@ func TestRecentIsACopy(t *testing.T) {
 	}
 }
 
+func TestOnPlayHearsUntilStopped(t *testing.T) {
+	resetRecent(t)
+	var first, second []Cue
+	stop := OnPlay(func() { first = Recent() })
+	t.Cleanup(OnPlay(func() { second = Recent() }))
+	Play(Tap)
+	PlayNote(440)
+	PlayDrum(Kick)
+	if want := []Cue{Tap, Note, Drum}; !slices.Equal(first, want) || !slices.Equal(second, want) {
+		t.Errorf("heard %v and %v, want %v", first, second, want)
+	}
+	stop()
+	Play(Pop)
+	if len(first) != 3 || len(second) != 4 {
+		t.Errorf("after stop heard %v and %v", first, second)
+	}
+}
+
 func TestSetEnabled(t *testing.T) {
 	t.Cleanup(func() { SetEnabled(false) })
 	SetEnabled(true)
@@ -122,24 +141,16 @@ func TestSetVolume(t *testing.T) {
 		t.Errorf("volume = %v", Volume())
 	}
 	for _, v := range []float64{-0.1, 1.1, math.NaN()} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("SetVolume(%v) did not panic", v)
-				}
-			}()
-			SetVolume(v)
-		}()
+		mustPanic(t, fmt.Sprintf("sound: SetVolume invalid volume %v (0 to 1)", v), func() { SetVolume(v) })
 	}
 }
 
+func TestOnPlayNeedsAFunc(t *testing.T) {
+	mustPanic(t, "sound: OnPlay requires non-nil fn", func() { OnPlay(nil)() })
+}
+
 func TestPlayPanicsOnUnknownCue(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("Play(cueCount) did not panic")
-		}
-	}()
-	Play(cueCount)
+	mustPanic(t, "sound: Play unknown cue 17 (0 to 16)", func() { Play(cueCount) })
 }
 
 func TestNoteErrLogsChanges(t *testing.T) {

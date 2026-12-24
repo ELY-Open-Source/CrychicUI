@@ -1,3 +1,5 @@
+//go:build demos_dashboard
+
 package gallery
 
 import (
@@ -27,6 +29,8 @@ var dashboardEntries2 = []Entry{
 	{ID: 1089, Name: "NPSWidget", Category: "dashboard", Summary: "Promoters, passives, detractors.", Demo: demoNPSWidget},
 	{ID: 1090, Name: "WelcomeBanner", Category: "dashboard", Summary: "Greeting with the day's summary.", Demo: demoWelcomeBanner},
 }
+
+func init() { register(dashboardEntries2...) }
 
 func demoChurn(c *ui.Context, log func(string)) {
 	points := []dashboard.Point{{Label: "May", Value: 3.4}, {Label: "Jun", Value: 3.1}, {Label: "Jul", Value: 3.3},

@@ -2,18 +2,19 @@ package kit
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func near(img *image.RGBA, x, y int, want ui.Color) bool {
+func near(img *image.RGBA, x, y int, want s.Color) bool {
 	p := img.RGBAAt(x, y)
 	d := func(a, b uint8) bool { return a-b < 4 || b-a < 4 }
 	return d(p.R, want.R) && d(p.G, want.G) && d(p.B, want.B)
@@ -21,137 +22,40 @@ func near(img *image.RGBA, x, y int, want ui.Color) bool {
 
 func lum(r, g, b uint8) int { return int(r)*2126 + int(g)*7152 + int(b)*722 }
 
-func count(cue sound.Cue) int {
+func TestOnClickPlaysOnce(t *testing.T) {
 	n := 0
-	for _, c := range sound.Recent() {
-		if c == cue {
-			n++
-		}
+	before := uitest.Baseline()
+	tt := uitest.Open(t, func() { OnClick(ui.Button("Go"), sound.Tap, func() { n++ }) }, 200, 100)
+	uitest.Cues(t, before)
+	uitest.Click(t, tt, "Go")
+	if n != 1 {
+		t.Errorf("clicks %d, want 1", n)
 	}
-	return n
+	uitest.Cues(t, before, sound.Tap)
 }
 
-// posed poses an accent box at (50,50).
-func posed(pose func(ui.Element) ui.Element, bg, fill *ui.Color) func(*ui.Context) {
-	return func(c *ui.Context) {
-		t := c.Theme()
-		*bg, *fill = t.Background, t.Accent
-		ui.Box(c).Size(200, 200).Padding(50).Background(t.Background).Children(func() {
-			pose(ui.Box(c).Size(100, 100).Background(t.Accent))
-		})
-	}
-}
-
-func TestPressShrinks(t *testing.T) {
-	var bg, fill ui.Color
-	tt := ui.NewTester(posed(Press, &bg, &fill), 200, 200)
-	if !near(tt.Image(), 50, 50, fill) {
-		t.Fatal("corner not filled at rest")
-	}
-	tt.Press(100, 100)
-	tt.Advance(time.Second)
-	if !near(tt.Image(), 50, 50, bg) {
-		t.Error("corner still filled while pressed")
-	}
-	tt.Release(100, 100)
-	tt.Advance(time.Second)
-	if !near(tt.Image(), 50, 50, fill) {
-		t.Error("corner not refilled after release")
-	}
-}
-
-func TestLiftRaises(t *testing.T) {
-	var bg, fill ui.Color
-	tt := ui.NewTester(posed(Lift, &bg, &fill), 200, 200)
-	if !near(tt.Image(), 100, 149, fill) || !near(tt.Image(), 100, 48, bg) {
-		t.Fatal("box not at rest")
-	}
-	tt.Move(100, 100)
-	tt.Advance(time.Second)
-	if !near(tt.Image(), 100, 149, bg) || !near(tt.Image(), 100, 48, fill) {
-		t.Error("box not lifted 2 DIP on hover")
-	}
-}
-
-func TestTransitionsEnterAndExit(t *testing.T) {
-	for name, tr := range map[string]ui.ElementTransition{"Enter": Enter, "Pop": Pop} {
-		t.Run(name, func(t *testing.T) {
-			var bg, fill ui.Color
-			show := false
-			tt := ui.NewTester(func(c *ui.Context) {
-				th := c.Theme()
-				bg, fill = th.Background, th.Accent
-				ui.Column(c).Size(100, 100).Background(bg).Children(func() {
-					if show {
-						ui.Box(c).Key("b").Size(100, 100).Background(fill).Transition(tr)
-					}
-				})
-			}, 100, 100)
-			show = true
-			tt.Frame()
-			if !tt.FramePending() || !near(tt.Image(), 2, 2, bg) {
-				t.Fatal("entry did not start hidden")
-			}
-			tt.Advance(time.Second)
-			if tt.FramePending() || !near(tt.Image(), 2, 2, fill) {
-				t.Fatal("entry did not settle")
-			}
-			show = false
-			tt.Frame()
-			if !tt.FramePending() {
-				t.Fatal("exit did not animate")
-			}
-			tt.Advance(time.Second)
-			if tt.FramePending() || !near(tt.Image(), 2, 2, bg) {
-				t.Error("exit did not settle")
-			}
-		})
-	}
-}
-
-func TestClickedPlaysOnce(t *testing.T) {
-	n := 0
-	before := count(sound.Tap)
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Clicked(ui.Button(c, "Go"), sound.Tap) {
-			n++
-		}
+func TestOnChangePlaysOnce(t *testing.T) {
+	n, on := 0, ui.NewSignal(false)
+	before := uitest.Baseline()
+	tt := uitest.Open(t, func() {
+		OnChange(ui.Checkbox(on, "Box"), sound.Toggle).OnChange(func() { n++ })
 	}, 200, 100)
-	if count(sound.Tap) != before {
-		t.Fatal("cue played without a click")
+	uitest.Click(t, tt, "Box")
+	if !on.Peek() || n != 1 {
+		t.Errorf("on %v, changes %d", on.Peek(), n)
 	}
-	if err := tt.Click("Go"); err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 || count(sound.Tap) != before+1 {
-		t.Errorf("clicks %d, taps %d, want 1 and %d", n, count(sound.Tap), before+1)
-	}
-}
-
-func TestChangedPlaysOnce(t *testing.T) {
-	n, on := 0, false
-	before := count(sound.Toggle)
-	tt := ui.NewTester(func(c *ui.Context) {
-		if Changed(ui.Checkbox(c, &on, "Box"), sound.Toggle) {
-			n++
-		}
-	}, 200, 100)
-	if err := tt.Click("Box"); err != nil {
-		t.Fatal(err)
-	}
-	if !on || n != 1 || count(sound.Toggle) != before+1 {
-		t.Errorf("on %v, changes %d, toggles %d", on, n, count(sound.Toggle)-before)
-	}
+	on.Set(false)
+	tt.Frame()
+	uitest.Cues(t, before, sound.Toggle)
 }
 
 func TestCardSurface(t *testing.T) {
-	var th ui.Theme
-	img := ui.Render(func(c *ui.Context) {
-		th = *c.Theme()
-		ui.Box(c).Size(140, 140).Padding(20).Background(th.Background).Children(func() {
-			Card(c).Size(100, 100)
+	tt := uitest.Open(t, func() {
+		ui.Box().Style(s.Size(140, 140), s.Padding(20), s.Background(s.Palette.Background)).Children(func() {
+			Card().Style(s.Size(100, 100))
 		})
-	}, 140, 140, 1)
+	}, 140, 140)
+	th, img := ui.LightTheme(), tt.Image()
 	if !near(img, 70, 70, th.Background) {
 		t.Error("card face is not Background")
 	}
@@ -165,18 +69,12 @@ func TestCardSurface(t *testing.T) {
 }
 
 func TestMutedColor(t *testing.T) {
-	var th ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		th = *c.Theme()
-		ui.Column(c).Grow(1).Background(th.Background).Children(func() {
-			Muted(c, "Note")
-		})
+	tt := uitest.Open(t, func() {
+		ui.Column().Style(s.Grow(1), s.Background(s.Palette.Background)).Children(func() { Muted("Note") })
 	}, 200, 100)
-	r, ok := tt.Find("Note")
-	if !ok {
-		t.Fatal("Note not shown")
-	}
-	img, floor, inked := tt.Image(), lum(th.TextMuted.R, th.TextMuted.G, th.TextMuted.B), false
+	th := ui.LightTheme()
+	r, img := uitest.Find(t, tt, "Note"), tt.Image()
+	floor, inked := lum(th.TextMuted.R, th.TextMuted.G, th.TextMuted.B), false
 	for y := int(r.Y); y < int(r.Y+r.H); y++ {
 		for x := int(r.X); x < int(r.X+r.W); x++ {
 			p := img.RGBAAt(x, y)
@@ -192,16 +90,13 @@ func TestMutedColor(t *testing.T) {
 }
 
 func TestNumeric(t *testing.T) {
-	text := "12"
-	tt := ui.NewTester(func(c *ui.Context) { Numeric(c, text) }, 200, 100)
-	text = "13"
+	text := ui.NewSignal("12")
+	tt := uitest.Open(t, func() { Numeric(text) }, 200, 100)
+	text.Set("13")
 	tt.Frame()
-	if !tt.FramePending() {
-		t.Error("digit change did not animate")
-	}
-	tt.Advance(time.Second)
-	if !tt.HasText("13") || tt.FramePending() {
-		t.Errorf("texts %q, pending %v", tt.Texts(), tt.FramePending())
+	uitest.Settles(t, tt, "digit change")
+	if !tt.HasExactText("13") {
+		t.Errorf("texts %q", tt.Texts())
 	}
 }
 
@@ -211,152 +106,77 @@ func TestLog(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	Log("button", "click", "count", 2)
-	if s := buf.String(); !strings.Contains(s, `msg="crychic: button click" count=2`) {
-		t.Errorf("log = %q", s)
-	}
-}
-
-func TestArriveFadesIn(t *testing.T) {
-	for _, delay := range []time.Duration{0, 200 * time.Millisecond} {
-		var bg, fill ui.Color
-		tt := ui.NewTester(func(c *ui.Context) {
-			th := c.Theme()
-			bg, fill = th.Background, th.Accent
-			ui.Column(c).Size(100, 100).Background(bg).Children(func() {
-				Arrive(ui.Box(c).Size(100, 100).Background(fill), ui.Pose{Fade: 1}, delay)
-			})
-		}, 100, 100)
-		if !tt.FramePending() || !near(tt.Image(), 50, 50, bg) {
-			t.Fatalf("delay %v: box shown before it arrived", delay)
-		}
-		tt.Advance(delay + 100*time.Millisecond)
-		if near(tt.Image(), 50, 50, bg) || near(tt.Image(), 50, 50, fill) {
-			t.Errorf("delay %v: box not mid-fade", delay)
-		}
-		tt.Advance(time.Second)
-		if tt.FramePending() || !near(tt.Image(), 50, 50, fill) {
-			t.Errorf("delay %v: box did not settle", delay)
-		}
+	if text := buf.String(); !strings.Contains(text, `msg="crychic: button click" count=2`) {
+		t.Errorf("log = %q", text)
 	}
 }
 
 func TestShade(t *testing.T) {
-	if s := Shade(0.5); s.R != 0 || s.G != 0 || s.B != 0 || s.A != 128 {
-		t.Errorf("Shade(0.5) = %+v", s)
-	}
-}
-
-func TestSettleRebuildsWhenLayoutMoves(t *testing.T) {
-	var w, prev, used float32 = 40, 0, 0
-	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		builds++
-		b := ui.Box(c).FillWidth().MaxWidth(w).Height(10)
-		used = prev
-		prev = b.LayoutBounds().W
-		Settle(c, b, []float32{used}, func() []float32 { return []float32{b.LayoutBounds().W} })
-	}, 100, 100)
-	if builds != 3 || used != 40 {
-		t.Fatalf("first frame: %d builds used %v, want 3 using 40", builds, used)
-	}
-	builds = 0
-	tt.Frame()
-	if builds != 1 {
-		t.Errorf("steady layout ran %d builds, want 1", builds)
-	}
-	builds, w = 0, 60
-	tt.Frame()
-	if builds != 3 || used != 60 {
-		t.Errorf("changed layout: %d builds used %v, want 3 using 60", builds, used)
-	}
-	builds = 0
-	tt.SetSize(50, 100)
-	if builds != 3 || used != 50 {
-		t.Errorf("resize: %d builds used %v, want 3 using 50", builds, used)
-	}
-}
-
-func TestSlideMovesTowardTheNewKey(t *testing.T) {
-	key := 1
-	tt := ui.NewTester(func(c *ui.Context) {
-		Slide(c, key, func() { ui.Text(c, fmt.Sprint("page ", key)) })
-	}, 200, 100)
-	rest, _ := tt.Find("page 1")
-	key = 2
-	tt.Frame()
-	tt.Advance(40 * time.Millisecond)
-	in, ok := tt.Find("page 2")
-	if !ok || !tt.FramePending() || in.X <= rest.X {
-		t.Errorf("forward: page 2 at %v (ok %v), rest %v", in, ok, rest)
-	}
-	tt.Advance(2 * time.Second)
-	key = 1
-	tt.Frame()
-	tt.Advance(40 * time.Millisecond)
-	// Find clips, so entering from the left narrows.
-	if back, _ := tt.Find("page 1"); back.W >= rest.W {
-		t.Errorf("back: page 1 at %v, rest %v", back, rest)
-	}
-	tt.Advance(2 * time.Second)
-	if tt.FramePending() || tt.HasText("page 2") {
-		t.Error("slide did not settle on page 1")
-	}
-}
-
-func TestSlideMirrorsRightToLeft(t *testing.T) {
-	key := 1
-	tt := ui.NewTester(func(c *ui.Context) {
-		Slide(c, key, func() { ui.Text(c, fmt.Sprint("page ", key)) })
-	}, 200, 100)
-	tt.SetDirection(ui.RightToLeft)
-	tt.Advance(time.Second)
-	rest, _ := tt.Find("page 1")
-	key = 2
-	tt.Frame()
-	tt.Advance(40 * time.Millisecond)
-	if in, _ := tt.Find("page 2"); in.X+in.W >= rest.X+rest.W-1 {
-		t.Errorf("right to left: page 2 at %v did not enter from the left, rest %v", in, rest)
+	if c := Shade(0.5); c.R != 0 || c.G != 0 || c.B != 0 || c.A != 128 {
+		t.Errorf("Shade(0.5) = %+v", c)
 	}
 }
 
 func TestInsideClipsToRoundedBox(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Margin(20, 0, 0, 20).Size(100, 60).Draw(Inside(12, func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X - 20, Y: r.Y - 20, W: r.W + 40, H: r.H + 40}, c.Theme().Danger, 0)
+	tt := uitest.Open(t, func() {
+		ui.Box().Style(s.Margin(20, 0, 0, 20), s.Size(100, 60)).Draw(Inside(12, func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X - 20, Y: r.Y - 20, W: r.W + 40, H: r.H + 40}, p.Theme().Danger, 0)
 		}))
 	}, 200, 120)
 	th, img := ui.LightTheme(), tt.Image()
-	is := func(x, y int, k ui.Color) bool { p := img.RGBAAt(x, y); return p.R == k.R && p.G == k.G && p.B == k.B }
+	is := func(x, y int, k s.Color) bool { p := img.RGBAAt(x, y); return p.R == k.R && p.G == k.G && p.B == k.B }
 	if !is(70, 50, th.Danger) || !is(10, 50, th.Background) || !is(20, 20, th.Background) || !is(150, 50, th.Background) {
 		t.Errorf("center %v, left %v, corner %v, right %v", img.RGBAAt(70, 50), img.RGBAAt(10, 50), img.RGBAAt(20, 20), img.RGBAAt(150, 50))
 	}
 }
 
-func TestRestingAfterRelease(t *testing.T) {
-	var rest []bool
-	drag := ui.Point{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		b := ui.Box(c).Label("Knob").Size(40, 40).Draggable(&drag, ui.DraggableOptions{Snap: func(ui.Point) ui.Point { return ui.Point{} }})
-		rest = append(rest, Resting(b))
-	}, 300, 200)
-	if !rest[len(rest)-1] {
-		t.Fatal("not resting before any drag")
-	}
-	tt.Press(20, 20)
-	for i := 1; i <= 5; i++ {
-		tt.Move(20+float32(i)*10, 20)
-		tt.Advance(16 * time.Millisecond)
-	}
-	if rest[len(rest)-1] {
-		t.Error("resting while held")
-	}
-	tt.Release(70, 20)
-	tt.Frame()
-	if rest[len(rest)-1] {
-		t.Error("resting while springing back")
-	}
-	tt.Advance(2 * time.Second)
-	if !rest[len(rest)-1] {
-		t.Error("not resting after it came back")
+func TestMetricsFollowAnotherSpacing(t *testing.T) {
+	var c *ui.Context
+	var inset, big, card, chip, page ui.Element
+	key := ui.NewSignal(1)
+	tt := uitest.Open(t, func() {
+		c = ui.Current()
+		card = Card().Style(s.Width(300)).Children(func() {
+			CardHead("file", "Invoices", func() { chip = Chip("3 new", s.Palette.Accent) })
+			big = ui.Text("Body").Style(s.FontSize(Rem(2)))
+		})
+		Slide(key.Get, func(int) { page = ui.Text("Page") })
+		inset = ui.Box().Style(s.Position(s.Absolute), s.Left(Space(3)), s.Top(200), s.Size(60, 60),
+			s.Radius(Radius()), s.Background(s.Palette.Accent))
+	}, 400, 300)
+	accent := ui.LightTheme().Accent
+	for _, k := range []struct {
+		spacing, font, radius            float32
+		inset, title, chip, slide, below float32
+		square                           bool
+	}{{4, 14, 0, 12, 1 + 12 + 14 + 8, 8, 32, 0, true}, {6, 28, 30, 18, 1 + 18 + 14 + 12, 12, 48, 32, false}} {
+		th := *ui.LightTheme()
+		th.Spacing, th.FontSize, th.Radius = k.spacing, k.font, k.radius
+		c.SetTheme(&th)
+		tt.Advance(time.Second)
+		if x := inset.Bounds().X; x != k.inset {
+			t.Errorf("spacing %v: Space(3) is %v, want %v", k.spacing, x, k.inset)
+		}
+		if square := near(tt.Image(), int(k.inset)+1, 201, accent); square != k.square {
+			t.Errorf("radius %v: corner filled %v", k.radius, square)
+		}
+		if square := !near(tt.Image(), 0, 0, ui.LightTheme().Background); square != k.square {
+			t.Errorf("radius %v: card corner filled %v", k.radius, square)
+		}
+		if h := big.Bounds().H; h < 2*k.font || h > 4*k.font {
+			t.Errorf("font size %v: Rem(2) text is %v high", k.font, h)
+		}
+		if x := uitest.Find(t, tt, "Invoices").X - card.Bounds().X; x != k.title {
+			t.Errorf("spacing %v: title at %v, want %v", k.spacing, x, k.title)
+		}
+		if x := uitest.Find(t, tt, "3 new").X - chip.Bounds().X; x != k.chip {
+			t.Errorf("spacing %v: chip text at %v, want %v", k.spacing, x, k.chip)
+		}
+		key.Set(key.Peek() + 1)
+		tt.Frame()
+		if x := page.Bounds().X; x <= k.below || x > k.slide {
+			t.Errorf("spacing %v: page enters from %v, want just under %v", k.spacing, x, k.slide)
+		}
+		uitest.Settles(t, tt, "slide")
 	}
 }

@@ -1,3 +1,5 @@
+//go:build demos_agent
+
 package gallery
 
 import (

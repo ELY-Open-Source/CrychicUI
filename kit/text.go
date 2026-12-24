@@ -4,29 +4,32 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// IndexFold finds q in s ignoring case, as byte bounds.
-func IndexFold(s, q string) (int, int) {
+// IndexFold finds q in text ignoring case, as byte bounds.
+func IndexFold(text, q string) (int, int) {
 	n := utf8.RuneCountInString(q)
-	for i := range s {
+	for i := range text {
 		end := i
-		for k := 0; k < n && end < len(s); k++ {
-			_, w := utf8.DecodeRuneInString(s[end:])
+		for k := 0; k < n && end < len(text); k++ {
+			_, w := utf8.DecodeRuneInString(text[end:])
 			end += w
 		}
-		if strings.EqualFold(s[i:end], q) {
+		if strings.EqualFold(text[i:end], q) {
 			return i, end
 		}
 	}
 	return -1, -1
 }
 
-// Marked spans s with lo..hi bold in the accent.
-func Marked(t *ui.Theme, s string, lo, hi int) []ui.Span {
+var marked = s.Of(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold))
+
+// Marked spans text with lo..hi bold in the accent.
+func Marked(text string, lo, hi int) []ui.Span {
 	if lo < 0 || lo == hi {
-		return []ui.Span{{Text: s}}
+		return []ui.Span{{Text: text}}
 	}
-	return []ui.Span{{Text: s[:lo]}, {Text: s[lo:hi], Color: t.Accent, Weight: 700}, {Text: s[hi:]}}
+	return []ui.Span{{Text: text[:lo]}, {Text: text[lo:hi], Style: marked}, {Text: text[hi:]}}
 }

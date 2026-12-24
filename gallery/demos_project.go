@@ -1,3 +1,5 @@
+//go:build demos_project
+
 package gallery
 
 import (
@@ -31,6 +33,8 @@ var projectEntries = []Entry{
 	{ID: 1139, Name: "TimeTracker", Category: "project", Summary: "Start and stop with total; cue Toggle.", Demo: demoTimeTracker},
 	{ID: 1140, Name: "Backlog", Category: "project", Summary: "Ordered issues dragged; cue Drop.", Demo: demoBacklog},
 }
+
+func init() { register(projectEntries...) }
 
 func demoProjectTask() project.Task {
 	return project.Task{ID: "ATL-142", Title: "Offline sync for saved trips", Assignee: "Maya Chen", Due: "Oct 30", Labels: []string{"Mobile", "Sync"}}

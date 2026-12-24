@@ -1,3 +1,5 @@
+//go:build demos_learn
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var learnEntries = []Entry{
 	{ID: 1349, Name: "Recall", Category: "learn", Summary: "Again, hard, good, easy; cue Select.", Demo: demoLearnRecall},
 	{ID: 1350, Name: "Progress", Category: "learn", Summary: "Course progress by module.", Demo: demoLearnProgress},
 }
+
+func init() { register(learnEntries...) }
 
 func demoLearnQuestions() []learn.Question {
 	return []learn.Question{

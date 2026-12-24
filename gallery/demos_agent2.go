@@ -1,3 +1,5 @@
+//go:build demos_agent
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var agentEntries2 = []Entry{
 	{899, "PromptHistory", "agent", "Up and down recall earlier prompts; cue Tick.", demoPromptHistory},
 	{900, "AgentWelcome", "agent", "Greeting, starter prompts and capabilities; rises in.", demoAgentWelcome},
 }
+
+func init() { register(agentEntries2...) }
 
 func demoProposedDiff(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(480).Gap(12)

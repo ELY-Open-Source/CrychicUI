@@ -1,3 +1,5 @@
+//go:build demos_devtools
+
 package gallery
 
 import (

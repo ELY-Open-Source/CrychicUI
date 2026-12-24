@@ -1,3 +1,5 @@
+//go:build demos_agent
+
 package gallery
 
 import (
@@ -33,6 +35,8 @@ var agentEntries = []Entry{
 	{879, "Artifact", "agent", "Card of a generated file with open; cue Open.", demoArtifact},
 	{880, "Approval", "agent", "\"Allow this action?\" with Allow and Deny; cue Success, Close.", demoApproval},
 }
+
+func init() { register(agentEntries...) }
 
 // agentSources are pages a research answer cites.
 func agentSources() []agent.Source {

@@ -3,6 +3,7 @@ package icon
 
 import (
 	"embed"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -41,7 +42,7 @@ func Must(name string) *ui.SVG {
 		return s
 	}
 	if _, ok := slices.BinarySearch(names, name); !ok {
-		panic("icon: no icon " + name)
+		panic(fmt.Sprintf("icon: Must no icon %q", name))
 	}
 	data, err := files.ReadFile("svg/" + name + ".svg")
 	if err != nil {
@@ -60,7 +61,7 @@ func Filled(name string) *ui.SVG {
 		return s
 	}
 	if _, ok := slices.BinarySearch(names, name); !ok {
-		panic("icon: no icon " + name)
+		panic(fmt.Sprintf("icon: Filled no icon %q", name))
 	}
 	data, err := files.ReadFile("svg/" + name + ".svg")
 	if err != nil {

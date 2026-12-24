@@ -1,3 +1,5 @@
+//go:build demos_health
+
 package gallery
 
 import (

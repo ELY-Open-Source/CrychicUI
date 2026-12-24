@@ -1,3 +1,5 @@
+//go:build demos_diagram
+
 package gallery
 
 import (
@@ -9,6 +11,8 @@ import (
 var diagramEntries = []Entry{
 	{ID: 1501, Name: "Mermaid", Category: "diagram", Summary: "Mermaid source drawn in theme colors: 33 diagram types.", Demo: demoDiagramMermaid},
 }
+
+func init() { register(diagramEntries...) }
 
 // diagramSamples are a pottery studio's week in Mermaid.
 var diagramSamples = []struct{ name, source string }{

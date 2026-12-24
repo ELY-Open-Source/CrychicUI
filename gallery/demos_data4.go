@@ -1,3 +1,5 @@
+//go:build demos_data
+
 package gallery
 
 import (

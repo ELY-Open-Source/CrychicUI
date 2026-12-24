@@ -1,3 +1,5 @@
+//go:build demos_typography
+
 package gallery
 
 import (
@@ -31,6 +33,8 @@ var typographyEntries2 = []Entry{
 	{89, "Monogram", "typography", "Name initials in a deterministic color circle.", demoMonogram},
 	{90, "Ruby", "typography", "Annotation fading in over base text.", demoRuby},
 }
+
+func init() { register(typographyEntries2...) }
 
 func demoReadMore(c *ui.Context, log func(string)) {
 	root := ui.Box(c)

@@ -1,3 +1,5 @@
+//go:build demos_chart
+
 package gallery
 
 import (
@@ -40,6 +42,8 @@ var chartEntries2 = []Entry{
 	{769, "WeekdayBars", "chart", "Bars by weekday per week.", demoWeekdayBars},
 	{770, "ChartCard", "chart", "Title, value, change and a chart.", demoChartCard},
 }
+
+func init() { register(chartEntries2...) }
 
 func demoSpline(c *ui.Context, log func(string)) {
 	chartBox(c, log, 560, func(s int, at *int) ui.Element {

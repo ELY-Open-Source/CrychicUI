@@ -1,40 +1,47 @@
 package gallery
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/icon"
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func pingDemo(c *ui.Context, log func(string)) {
-	if ui.Button(c, "Ping").Clicked() {
-		log("pinged")
-	}
+var errNoText = errors.New("text not shown")
+
+func pingDemo(log func(string)) {
+	ui.Button("Ping").OnClick(func() { log("pinged") })
 }
 
 var pingEntry = Entry{ID: 1, Name: "PingBox", Category: "layout", Summary: "Answers a ping.", Demo: pingDemo}
 
-// withEntry registers pingEntry for one test.
-func withEntry(t *testing.T) {
+// withEntry registers pingEntry alone for one test.
+func withEntry(t testing.TB) {
 	t.Helper()
-	old, oldCode := entries, codes["pingDemo"]
+	old := entries
 	entries, codes["pingDemo"] = []Entry{pingEntry}, "func pingDemo() {}\n"
-	t.Cleanup(func() { entries, codes["pingDemo"] = old, oldCode })
+	t.Cleanup(func() {
+		entries = old
+		delete(codes, "pingDemo")
+	})
 }
 
-func open(path string) (*App, *ui.Tester) {
+func open(t testing.TB, path string) (*App, *ui.Tester) {
+	t.Helper()
 	a := New(path)
-	return a, ui.NewTester(a.View, 1280, 820)
+	return a, uitest.Open(t, a.View, 1280, 820)
 }
 
 func TestHome(t *testing.T) {
 	withEntry(t)
-	a, tt := open("/")
+	a, tt := open(t, "/")
 	for _, s := range []string{"Components", "Categories", "Sound cues", "Layout", "Geo", "1 components"} {
 		if !tt.HasText(s) {
 			t.Errorf("home lacks %q", s)
@@ -43,38 +50,80 @@ func TestHome(t *testing.T) {
 	if s := a.Snapshot(); !s.Built || s.Page != "/" {
 		t.Errorf("snapshot %+v", s)
 	}
-	if err := tt.Click("Layout"); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, "Layout")
 	tt.Advance(time.Second)
 	if a.Snapshot().Page != "/c/layout" || !tt.HasText("PingBox") {
 		t.Errorf("page %q, texts %q", a.Snapshot().Page, tt.Texts())
 	}
 }
 
+func TestCategoryCard(t *testing.T) {
+	withEntry(t)
+	a, tt := open(t, "/")
+	card := uitest.Find(t, tt, "0 components")
+	img, inked := tt.Image(), false
+	for y := card.Y - 44; y < card.Y-28; y++ {
+		for x := card.X; x < card.X+16; x++ {
+			inked = inked || img.RGBAAt(int(x), int(y)).R < 128
+		}
+	}
+	if !inked {
+		t.Error("no icon above the start of the card's text")
+	}
+	tt.ClickAt(ui.Point{X: card.X + 4, Y: card.Y + 4})
+	if got := a.Snapshot().Page; got != "/c/typography" {
+		t.Errorf("card opened %q", got)
+	}
+}
+
+func TestSidebarFollowsRouter(t *testing.T) {
+	withEntry(t)
+	a, tt := open(t, pingEntry.Path())
+	chosen := func(name string) bool {
+		t.Helper()
+		at, ok := tt.AccessByRole(ui.RoleTreeItem, name)
+		if !ok {
+			t.Fatalf("no sidebar item %q", name)
+		}
+		return at.Selected
+	}
+	if !chosen("Layout 1") || chosen("Home") {
+		t.Error("an entry does not choose its category")
+	}
+	a.Go("/")
+	tt.Frame()
+	if chosen("Layout 1") || !chosen("Home") {
+		t.Error("the sidebar did not follow the router")
+	}
+}
+
 func TestComponentPage(t *testing.T) {
 	withEntry(t)
-	a, tt := open(pingEntry.Path())
+	a, tt := open(t, pingEntry.Path())
 	for _, s := range []string{"PingBox", "Answers a ping.", "0001 · layout", "Code"} {
 		if !tt.HasText(s) {
 			t.Errorf("page lacks %q", s)
 		}
 	}
-	if got := a.codes[pingEntry.Path()].Buffer.String(); got != codes["pingDemo"] {
-		t.Errorf("code = %q", got)
+	if got, ok := tt.AccessByRole(ui.RoleTextField, "Code editor"); !ok || got.Value != codes["pingDemo"] {
+		t.Errorf("code panel shows %q", got.Value)
 	}
-	if err := tt.Click("Ping"); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, "Ping")
 	if !tt.HasText("PingBox: pinged") {
 		t.Errorf("log strip lacks the event: %q", tt.Texts())
+	}
+	for range keepEvents + 1 {
+		uitest.Click(t, tt, "Ping")
+	}
+	if got := len(a.events.Peek()); got != keepEvents {
+		t.Errorf("strip keeps %d events, want %d", got, keepEvents)
 	}
 }
 
 func TestNotFound(t *testing.T) {
 	withEntry(t)
 	for _, p := range []string{"/c/nope", "/c/layout/nope", "/x"} {
-		if _, tt := open(p); !tt.HasText("Not found") {
+		if _, tt := open(t, p); !tt.HasText("Not found") {
 			t.Errorf("%s: no Not found", p)
 		}
 	}
@@ -82,62 +131,193 @@ func TestNotFound(t *testing.T) {
 
 func TestSearch(t *testing.T) {
 	withEntry(t)
-	a, tt := open("/")
-	a.query = "ping"
-	tt.Frame()
-	if !tt.HasText("1 results") {
+	a, tt := open(t, "/")
+	uitest.Click(t, tt, "Search components")
+	tt.Type("ping")
+	if !tt.HasText("1 results") || tt.HasText("Sound cues") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	if err := tt.Click("PingBox"); err != nil {
-		t.Fatal(err)
+	if got := a.Snapshot(); got.Shown != "" || got.Demo != (ui.Rect{}) {
+		t.Errorf("snapshot while searching %+v", got)
 	}
+	a.query.Set("nothing like it")
+	tt.Frame()
+	if !tt.HasText("0 results") || tt.HasText("PingBox") {
+		t.Errorf("texts %q", tt.Texts())
+	}
+	a.query.Set("PING")
+	tt.Frame()
+	uitest.Click(t, tt, "PingBox")
 	tt.Advance(time.Second)
-	if a.query != "" || a.Snapshot().Page != pingEntry.Path() {
-		t.Errorf("query %q, page %q", a.query, a.Snapshot().Page)
+	if a.query.Peek() != "" || a.Snapshot().Page != pingEntry.Path() || tt.HasText("1 results") {
+		t.Errorf("query %q, page %q", a.query.Peek(), a.Snapshot().Page)
 	}
 }
 
+func TestShownPage(t *testing.T) {
+	withEntry(t)
+	for path, want := range map[string]string{"/": "/", "/c/layout": "/c/layout", pingEntry.Path(): pingEntry.Path(),
+		"/c/not-a-category": "", "/c/layout/no-such": ""} {
+		a, tt := open(t, path)
+		tt.Frame()
+		if got := a.Snapshot().Shown; got != want {
+			t.Errorf("%s shows %q, want %q", path, got, want)
+		}
+	}
+	if s := New("/").Snapshot(); s != (Snapshot{}) {
+		t.Errorf("snapshot before the view %+v", s)
+	}
+}
+
+// Three known paths: a page, an empty page, and nothing.
+func TestShownNeedsARenderedPage(t *testing.T) {
+	a := New("/")
+	tt := uitest.Open(t, func() {
+		a.router.View(func(r *ui.Route) {
+			var body ui.Element
+			switch r.Path() {
+			case "/":
+				body = page(func() { title("Home", 1) })
+			case "/c/layout":
+				body = page(func() {})
+			}
+			a.track(r, body, ui.Element{})
+		})
+		a.built = true
+	}, 600, 400)
+	check := func(when, page, shown string) {
+		t.Helper()
+		tt.Advance(time.Second)
+		if got := a.Snapshot(); got.Page != page || got.Shown != shown {
+			t.Errorf("%s: snapshot %+v, want page %q, shown %q", when, got, page, shown)
+		}
+	}
+	check("a page", "/", "/")
+	a.Go("/c/layout")
+	check("an empty page", "/c/layout", "")
+	a.router.Back()
+	check("back", "/", "/")
+	a.Go("/c/button")
+	check("nothing", "/c/button", "")
+	a.router.Back()
+	check("back again", "/", "/")
+}
+
+func TestShownFollowsTheSearch(t *testing.T) {
+	withEntry(t)
+	a, tt := open(t, pingEntry.Path())
+	before := a.Snapshot()
+	if before.Shown != pingEntry.Path() || before.Demo.W == 0 {
+		t.Fatalf("first frame: snapshot %+v", before)
+	}
+	a.query.Set("ping")
+	tt.Frame()
+	if got := a.Snapshot(); got.Shown != "" || got.Demo != (ui.Rect{}) {
+		t.Errorf("searching: snapshot %+v", got)
+	}
+	a.query.Set("")
+	tt.Frame()
+	if got := a.Snapshot(); got != before {
+		t.Errorf("search cleared: snapshot %+v, want %+v", got, before)
+	}
+}
+
+// The router keeps pages, so going back builds none.
+func TestSnapshotFollowsKeptPages(t *testing.T) {
+	withEntry(t)
+	other := pingEntry
+	other.ID, other.Name = 2, "PingTall"
+	other.Demo = func(log func(string)) { ui.Box().Style(s.Height(300)) }
+	entries = append(entries, other)
+	name := funcName(other.Demo)
+	codes[name] = "func tall() {}\n"
+	t.Cleanup(func() { delete(codes, name) })
+	a, tt := open(t, pingEntry.Path())
+	check := func(when, shown string, height float32) {
+		t.Helper()
+		tt.Advance(time.Second)
+		got := a.Snapshot()
+		if got.Shown != shown || (got.Demo.H > 300) != (height > 300) || (got.Demo.W > 0) != (height > 0) {
+			t.Errorf("%s: snapshot %+v, want %s", when, got, shown)
+		}
+	}
+	check("first", pingEntry.Path(), 80)
+	a.Go(other.Path())
+	check("second", other.Path(), 350)
+	a.router.Back()
+	check("back", pingEntry.Path(), 80)
+	a.router.Forward()
+	check("forward", other.Path(), 350)
+	a.Go("/c/layout")
+	check("category", "/c/layout", 0)
+	a.Go("/c/nope")
+	check("not found", "", 0)
+	a.router.Back()
+	check("back from not found", "/c/layout", 0)
+	a.Go(pingEntry.Path())
+	check("again", pingEntry.Path(), 80)
+	for i := 0; i < 2; i++ {
+		a.router.Back()
+	}
+	check("back two", other.Path(), 350)
+}
+
 func TestAppearance(t *testing.T) {
-	_, tt := open("/")
-	px := func() ui.Color { p := tt.Image().RGBAAt(1200, 400); return ui.Color{R: p.R, G: p.G, B: p.B, A: 255} }
-	if err := tt.Click("Dark"); err != nil {
-		t.Fatal(err)
+	_, tt := open(t, "/")
+	check := func(when string, want s.Color) {
+		t.Helper()
+		tt.Advance(time.Second)
+		if p := tt.Image().RGBAAt(1200, 400); p.R != want.R || p.G != want.G || p.B != want.B {
+			t.Errorf("%s background %v, want %v", when, p, want)
+		}
 	}
-	tt.Advance(time.Second)
-	if got, want := px(), ui.DarkTheme().Background; got.R != want.R || got.G != want.G || got.B != want.B {
-		t.Errorf("dark background %v, want %v", got, want)
-	}
-	if err := tt.Click("Light"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(time.Second)
-	if got, want := px(), ui.LightTheme().Background; got.R != want.R || got.G != want.G || got.B != want.B {
-		t.Errorf("light background %v, want %v", got, want)
-	}
+	uitest.Click(t, tt, "Dark")
+	check("dark", ui.DarkTheme().Background)
+	uitest.Click(t, tt, "Light")
+	check("light", ui.LightTheme().Background)
+	tt.SetDark(true)
+	check("light on a dark system", ui.LightTheme().Background)
+	uitest.Click(t, tt, "System")
+	check("dark system", ui.DarkTheme().Background)
+	tt.SetDark(false)
+	check("light system", ui.LightTheme().Background)
 }
 
 func TestSoundSwitch(t *testing.T) {
 	t.Cleanup(func() { sound.SetEnabled(false) })
-	_, tt := open("/")
-	if err := tt.Click("Sound"); err != nil {
-		t.Fatal(err)
-	}
+	_, tt := open(t, "/")
+	uitest.Click(t, tt, "Sound")
 	if !sound.Enabled() {
 		t.Fatal("switch did not enable sound")
 	}
-	if err := tt.Click("Sound"); err != nil {
-		t.Fatal(err)
-	}
+	uitest.Click(t, tt, "Sound")
 	if sound.Enabled() {
 		t.Error("switch did not mute sound")
 	}
 }
 
 func TestCueStrip(t *testing.T) {
+	uitest.Baseline()
 	sound.Play(sound.Success)
-	if _, tt := open("/"); !strings.Contains(strings.Join(tt.Texts(), " "), "success") {
-		t.Errorf("cue strip lacks success: %q", tt.Texts())
+	_, tt := open(t, "/")
+	ends := func(when, want string) {
+		t.Helper()
+		ts := tt.Texts()
+		if got := ts[len(ts)-1]; !strings.HasSuffix(got, want) || len(strings.Fields(got)) != 8 {
+			t.Errorf("%s: cue strip %q, want 8 ending in %q", when, got, want)
+		}
 	}
+	ends("at the start", "drum success")
+	sound.Play(sound.Error)
+	tt.Frame()
+	ends("after a cue", "success error")
+	// A cue from another goroutine reaches the strip too.
+	done := make(chan struct{})
+	go func() { defer close(done); sound.Play(sound.Send) }()
+	<-done
+	tt.Frame()
+	ends("from a goroutine", "error send")
+	uitest.Rests(t, tt, "cue strip")
 }
 
 func TestSources(t *testing.T) {
@@ -162,6 +342,24 @@ func TestSources(t *testing.T) {
 	sources(fstest.MapFS{"demos_y.go": {Data: []byte("package gallery\nfunc demoB() {\n")}})
 }
 
+func TestCodeNeedsTheDemosSource(t *testing.T) {
+	uitest.Panics(t, `gallery: Entry "PingBox" no source for Demo "pingDemo" (must be in gallery/demos*.go)`, func() { pingEntry.Code() })
+	uitest.Panics(t, `gallery: Entry "Bare" no source for Demo "" (must be in gallery/demos*.go)`, func() { Entry{Name: "Bare"}.Code() })
+}
+
+func TestRegisterSortsByID(t *testing.T) {
+	old := entries
+	t.Cleanup(func() { entries = old })
+	entries = nil
+	register(Entry{ID: 5}, Entry{ID: 9})
+	register(Entry{ID: 2}, Entry{ID: 7})
+	for i, want := range []int{2, 5, 7, 9} {
+		if Entries()[i].ID != want {
+			t.Errorf("entry %d has ID %d, want %d", i, Entries()[i].ID, want)
+		}
+	}
+}
+
 func TestSlug(t *testing.T) {
 	for in, want := range map[string]string{"Stack": "stack", "KPIGrid": "kpi-grid", "Base64Tool": "base64-tool"} {
 		if got := (Entry{Name: in}).Slug(); got != want {
@@ -181,61 +379,5 @@ func TestCategories(t *testing.T) {
 	}
 	if len(Categories) != 39 {
 		t.Errorf("categories = %d, want 39", len(Categories))
-	}
-}
-
-func TestEveryEntry(t *testing.T) {
-	continuous := map[string]bool{"social/Live": true, "LessonPath": true, "TerminalWindow": true, "HeartRate": true, "DeadlineBadge": true, "PullRequest": true, "Checks": true, "LoadingDots": true, "ShimmerButton": true, "PulseButton": true, "Streak": true,
-		"IndeterminateBar": true, "StripedProgress": true, "Spin": true, "DotsLoader": true, "PulseLoader": true,
-		"BarsLoader": true, "OrbitLoader": true, "Skeleton": true, "SkeletonText": true, "SkeletonCard": true, "SkeletonList": true, "LoadingTable": true,
-		"OfflineState": true, "Maintenance": true, "Attention": true, "Beacon": true, "LiveDot": true, "AnnouncementBar": true,
-		"Typewriter": true, "WaveText": true, "Marquee": true, "VerticalMarquee": true, "Bob": true,
-		"motion/Breathe": true, "Beat": true, "Spinning": true, "Orbit": true, "motion/Rings": true, "KeyPath": true, "TextShimmer": true,
-		"GridBackdrop": true, "DotBackdrop": true, "GradientBackdrop": true, "Aurora": true, "Starfield": true, "Particles": true,
-		"Snowfall": true, "Rainfall": true, "Bubbles": true, "Meteors": true, "Sparkles": true, "BorderBeam": true,
-		"ConicBorder": true, "ShineBorder": true, "FlowingText": true, "ShinyText": true, "RetroGrid": true, "RippleBackdrop": true,
-		"Waves": true, "Blob": true, "OrbitRings": true, "DotGlobe": true, "Beam": true, "ShimmerSurface": true, "Grain": true,
-		"Vignette": true, "Frosted": true, "Scanlines": true, "Halftone": true, "Pattern": true, "MatrixRain": true, "Caret": true,
-		"LightRays": true, "ConicSpin": true, "Plasma": true, "Flicker": true, "Mesh": true, "AnalogClock": true, "Slideshow": true, "Stories": true, "Typing": true, "ChatEmpty": true, "CallBanner": true, "StreamText": true, "Thinking": true, "ToolCall": true, "Plan": true, "TaskProgress": true, "VoiceOrb": true, "RunTimeline": true, "AgentAvatar": true, "AgentStatus": true, "AgentBoard": true, "SearchSteps": true, "StopButton": true, "ImageGenerating": true, "StreamCode": true, "code/Terminal": true, "files/SyncRow": true, "finance/TickerTape": true, "dashboard/Anomaly": true, "mail/IncomingCall": true, "mail/ScreenShare": true, "home/Camera": true, "home/Fan": true, "home/Speaker": true, "marketing/LogoCloud": true}
-	updating := map[string]bool{"LiveClock": true, "CountdownTo": true, "WordRotate": true, "DigitalClock": true, "FlashSale": true, "MarketStatus": true, "Realtime": true, "ServerLoad": true, "NextEvent": true, "NowLine": true, "CallScreen": true, "Lockout": true, "Cron": true, "RateLimit": true, "Ping": true, "TurnTimer": true, "LaunchCountdown": true}
-	for i, e := range Entries() {
-		// Repeated names key by category.
-		loops := continuous[e.Name] || continuous[e.Category+"/"+e.Name]
-		if i > 0 && e.ID <= Entries()[i-1].ID {
-			t.Errorf("%s: ID %d out of order", e.Name, e.ID)
-		}
-		if _, ok := category(e.Category); !ok {
-			t.Errorf("%s: unknown category %q", e.Name, e.Category)
-		}
-		if !strings.Contains(e.Code(), "func "+funcName(e.Demo)+"(") {
-			t.Errorf("%s: code panel lacks its demo", e.Name)
-		}
-		for _, dark := range []bool{false, true} {
-			a, tt := open(e.Path())
-			tt.SetDark(dark)
-			tt.Advance(3 * time.Second)
-			pending := tt.FramePending()
-			if updating[e.Name] {
-				before := strings.Join(tt.Texts(), "\n")
-				tt.Advance(1500 * time.Millisecond)
-				if strings.Join(tt.Texts(), "\n") == before {
-					t.Errorf("%s dark=%v: time text did not update", e.Name, dark)
-				}
-			} else {
-				if !loops && pending {
-					tt.Advance(time.Second)
-					pending = tt.FramePending()
-				}
-				if !loops && pending {
-					t.Errorf("%s dark=%v: pending %v", e.Name, dark, pending)
-				}
-			}
-			if a.Snapshot().Page != e.Path() || !tt.HasText(e.Name) {
-				t.Errorf("%s dark=%v: page %q", e.Name, dark, a.Snapshot().Page)
-			}
-			if loops && !pending {
-				t.Errorf("%s dark=%v: loop stopped", e.Name, dark)
-			}
-		}
 	}
 }

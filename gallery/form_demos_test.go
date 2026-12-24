@@ -1,3 +1,5 @@
+//go:build demos_form
+
 package gallery
 
 import (

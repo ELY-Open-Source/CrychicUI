@@ -1,3 +1,5 @@
+//go:build demos_social
+
 package gallery
 
 import (
@@ -26,6 +28,8 @@ var socialEntries2 = []Entry{
 	{ID: 1224, Name: "Gift", Category: "social", Summary: "Send a gift with counts; cue Pop.", Demo: demoSocialGift},
 	{ID: 1225, Name: "ShareCount", Category: "social", Summary: "Share count that rolls.", Demo: demoSocialShareCount},
 }
+
+func init() { register(socialEntries2...) }
 
 func demoSocialRepost(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(360)

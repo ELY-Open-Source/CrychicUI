@@ -1,3 +1,5 @@
+//go:build demos_schedule
+
 package gallery
 
 import (

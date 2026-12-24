@@ -1,3 +1,5 @@
+//go:build demos_choice
+
 package gallery
 
 import (
@@ -36,13 +38,7 @@ var choiceEntries = []Entry{
 	{270, "VerticalSlider", "choice", "Slider rising from the bottom.", demoVerticalSlider},
 }
 
-func boolState(root ui.Element, key string, start bool) *bool {
-	return ui.Local(root, key, func() bool { return start })
-}
-
-func listState(root ui.Element, key string, start ...string) *[]string {
-	return ui.Local(root, key, func() []string { return start })
-}
+func init() { register(choiceEntries...) }
 
 func demoCheck(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Gap(8)

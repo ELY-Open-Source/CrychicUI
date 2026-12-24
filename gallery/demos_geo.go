@@ -1,3 +1,5 @@
+//go:build demos_geo
+
 package gallery
 
 import (
@@ -26,6 +28,8 @@ var geoEntries = []Entry{
 	{ID: 1499, Name: "Elevation", Category: "geo", Summary: "Elevation profile.", Demo: demoGeoElevation},
 	{ID: 1500, Name: "AddressLookup", Category: "geo", Summary: "Address suggestions; cue Select.", Demo: demoGeoAddressLookup},
 }
+
+func init() { register(geoEntries...) }
 
 // geoStudio is the Riverbend Clay Co. studio in the Mission.
 var geoStudio = geo.Point{Lat: 37.7599, Lng: -122.4148}

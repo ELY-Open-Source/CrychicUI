@@ -1,3 +1,5 @@
+//go:build demos_datetime
+
 package gallery
 
 import (
@@ -33,6 +35,8 @@ var datetimeEntries = []Entry{
 	{512, "PresetRange", "datetime", "Today, 7 days, 30 days or custom.", demoPresetRange},
 	{513, "TimeRangeSlider", "datetime", "Two thumbs over a day.", demoTimeRangeSlider},
 }
+
+func init() { register(datetimeEntries...) }
 
 // day is a fixed demo date, the same every day.
 func day(root ui.Element) *time.Time {

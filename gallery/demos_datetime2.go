@@ -1,3 +1,5 @@
+//go:build demos_datetime
+
 package gallery
 
 import (
@@ -33,6 +35,8 @@ var datetimeEntries2 = []Entry{
 	{534, "CalendarHeat", "datetime", "Day cells shaded by counts.", demoCalendarHeat},
 	{535, "DateBadge", "datetime", "A calendar leaf that flips.", demoDateBadge},
 }
+
+func init() { register(datetimeEntries2...) }
 
 func demoTimeAgo(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Gap(8)

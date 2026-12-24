@@ -1,11 +1,10 @@
+//go:build demos_choice
+
 package gallery
 
 import (
 	"fmt"
-	"image"
-	"image/color"
 	"strings"
-	"sync"
 
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/egoist/mygo/ui"
@@ -39,9 +38,7 @@ var choiceEntries2 = []Entry{
 	{295, "PickN", "choice", "Chips limited to n; extra choices shake.", demoPickN},
 }
 
-func intState(root ui.Element, key string, start int) *int {
-	return ui.Local(root, key, func() int { return start })
-}
+func init() { register(choiceEntries2...) }
 
 func demoKnob(c *ui.Context, log func(string)) {
 	root := ui.Box(c)
@@ -134,23 +131,6 @@ func demoYesNo(c *ui.Context, log func(string)) {
 		}
 	})
 }
-
-// photos are three gradient pictures, made once.
-var photos = sync.OnceValue(func() []*ui.Bitmap {
-	var out []*ui.Bitmap
-	for _, pair := range [][2]color.RGBA{{{246, 196, 120, 255}, {214, 120, 72, 255}}, {{120, 190, 230, 255}, {40, 90, 160, 255}}, {{150, 210, 140, 255}, {50, 120, 80, 255}}} {
-		img := image.NewRGBA(image.Rect(0, 0, 96, 64))
-		for y := range 64 {
-			k := float64(y) / 63
-			mix := func(a, b uint8) uint8 { return uint8(float64(a) + (float64(b)-float64(a))*k) }
-			for x := range 96 {
-				img.SetRGBA(x, y, color.RGBA{mix(pair[0].R, pair[1].R), mix(pair[0].G, pair[1].G), mix(pair[0].B, pair[1].B), 255})
-			}
-		}
-		out = append(out, ui.NewBitmap(img))
-	}
-	return out
-})
 
 func demoImageChoice(c *ui.Context, log func(string)) {
 	root := ui.Box(c)

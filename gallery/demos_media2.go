@@ -1,3 +1,5 @@
+//go:build demos_media
+
 package gallery
 
 import (
@@ -34,6 +36,8 @@ var mediaEntries2 = []Entry{
 	{814, "ImageStack", "media", "Fanned images; a click brings the next.", demoImageStack},
 	{815, "AvatarUpload", "media", "An avatar framed in a circle with zoom.", demoAvatarUpload},
 }
+
+func init() { register(mediaEntries2...) }
 
 func demoMetronome(c *ui.Context, log func(string)) {
 	root := ui.Column(c)

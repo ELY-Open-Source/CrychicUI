@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ELY-Open-Source/CrychicUI/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,13 +31,9 @@ func TestMustCaches(t *testing.T) {
 	}
 }
 
-func TestMustPanicsOnUnknown(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("Must(nope) did not panic")
-		}
-	}()
-	Must("nope")
+func TestUnknownNamesPanic(t *testing.T) {
+	uitest.Panics(t, `icon: Must no icon "nope"`, func() { Must("nope") })
+	uitest.Panics(t, `icon: Filled no icon "nope"`, func() { Filled("nope") })
 }
 
 func TestNamesIsACopy(t *testing.T) {
@@ -47,8 +45,8 @@ func TestNamesIsACopy(t *testing.T) {
 }
 
 func TestIconDraws(t *testing.T) {
-	img := ui.Render(func(c *ui.Context) {
-		ui.Icon(c, Must("check")).Size(24, 24)
+	img := ui.Render(func() {
+		ui.Icon(Must("check")).Style(s.Size(24, 24))
 	}, 32, 32, 1)
 	bg := img.RGBAAt(0, 0)
 	inked := 0
@@ -65,8 +63,8 @@ func TestIconDraws(t *testing.T) {
 }
 
 func TestFilledHeart(t *testing.T) {
-	outline := ui.Render(func(c *ui.Context) { ui.Icon(c, Must("heart")).Size(24, 24) }, 32, 32, 1)
-	filled := ui.Render(func(c *ui.Context) { ui.Icon(c, Filled("heart")).Size(24, 24) }, 32, 32, 1)
+	outline := ui.Render(func() { ui.Icon(Must("heart")).Style(s.Size(24, 24)) }, 32, 32, 1)
+	filled := ui.Render(func() { ui.Icon(Filled("heart")).Style(s.Size(24, 24)) }, 32, 32, 1)
 	count := func(img *image.RGBA) int {
 		bg, n := img.RGBAAt(0, 0), 0
 		for y := range 32 {
@@ -88,10 +86,5 @@ func TestFilledHeart(t *testing.T) {
 
 func TestFilledDoesNotAliasNames(t *testing.T) {
 	Filled("heart")
-	defer func() {
-		if recover() == nil {
-			t.Error("Must accepted a filled cache key")
-		}
-	}()
-	Must("filled:heart")
+	uitest.Panics(t, `icon: Must no icon "filled:heart"`, func() { Must("filled:heart") })
 }

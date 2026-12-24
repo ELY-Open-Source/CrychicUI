@@ -1,3 +1,5 @@
+//go:build demos_feedback
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var feedbackEntries2 = []Entry{
 	{349, "UndoToast", "feedback", "Toast with Undo and a countdown ring.", demoUndoToast},
 	{350, "UnlockToast", "feedback", "Achievement toast with a passing shine.", demoUnlockToast},
 }
+
+func init() { register(feedbackEntries2...) }
 
 func demoOfflineState(c *ui.Context, log func(string)) {
 	if _, retry := feedback.OfflineState(c, feedback.OfflineStateOptions{}); retry.Clicked() {

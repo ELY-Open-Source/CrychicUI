@@ -1,3 +1,5 @@
+//go:build demos_content
+
 package gallery
 
 import (
@@ -22,6 +24,8 @@ var contentEntries2 = []Entry{
 	{ID: 1454, Name: "StoryTimeline", Category: "content", Summary: "Dated story beats.", Demo: demoContentStoryTimeline},
 	{ID: 1455, Name: "PrintBar", Category: "content", Summary: "Print and share actions; cue Tap.", Demo: demoContentPrintBar},
 }
+
+func init() { register(contentEntries2...) }
 
 func demoContentEditLink(c *ui.Context, log func(string)) {
 	ui.Column(c).Width(480).Children(func() {

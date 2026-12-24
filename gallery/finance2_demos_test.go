@@ -1,3 +1,5 @@
+//go:build demos_finance
+
 package gallery
 
 import (

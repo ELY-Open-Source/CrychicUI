@@ -1,3 +1,5 @@
+//go:build demos_navigation
+
 package gallery
 
 import (
@@ -38,6 +40,8 @@ var navigationEntries2 = []Entry{
 	{609, "SegmentNav", "navigation", "Segments switching routes.", demoSegmentNav},
 	{610, "RouterTabs", "navigation", "Tabs bound to a router.", demoRouterTabs},
 }
+
+func init() { register(navigationEntries2...) }
 
 var (
 	navApps = []navigation.NavItem{{Label: "Mail", Icon: "mail"}, {Label: "Calendar", Icon: "calendar"}, {Label: "Files", Icon: "folder"}, {Label: "Notes", Icon: "notebook-pen"}, {Label: "Music", Icon: "music"}, {Label: "Photos", Icon: "image"}}

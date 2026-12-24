@@ -1,3 +1,5 @@
+//go:build demos_files
+
 package gallery
 
 import (
@@ -27,6 +29,8 @@ var filesEntries2 = []Entry{
 	{ID: 974, Name: "FileTypeFilter", Category: "files", Summary: "Type chips with counts; cue Toggle.", Demo: demoFileTypeFilter},
 	{ID: 975, Name: "Thumbs", Category: "files", Summary: "Large icon view with zoom slider; cue Tick.", Demo: demoFileThumbs},
 }
+
+func init() { register(filesEntries2...) }
 
 func demoFileStorage(c *ui.Context, log func(string)) {
 	ui.Column(c).Width(440).Children(func() {

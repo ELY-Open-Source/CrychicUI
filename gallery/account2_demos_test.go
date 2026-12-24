@@ -1,3 +1,5 @@
+//go:build demos_account
+
 package gallery
 
 import (

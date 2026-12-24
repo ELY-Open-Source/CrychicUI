@@ -1,3 +1,5 @@
+//go:build demos_display
+
 package gallery
 
 import (
@@ -39,6 +41,8 @@ var displayEntries = []Entry{
 	{162, "Logo", "display", "Mark turning in beside a wordmark.", demoLogo},
 	{163, "Placeholder", "display", "Dashed box with hover-animated dashes.", demoPlaceholder},
 }
+
+func init() { register(displayEntries...) }
 
 var sampleBitmap = ui.NewBitmap(func() image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, 32, 32))

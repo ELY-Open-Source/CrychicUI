@@ -1,3 +1,5 @@
+//go:build demos_button
+
 package gallery
 
 import (
@@ -33,6 +35,8 @@ var buttonEntries = []Entry{
 	{112, "CounterButton", "button", "Label with a rolling count badge.", demoCounterButton},
 	{113, "UndoButton", "button", "Countdown ring with an undo action.", demoUndoButton},
 }
+
+func init() { register(buttonEntries...) }
 
 func demoSolid(c *ui.Context, log func(string)) {
 	if button.Solid(c, "Continue").Clicked() {

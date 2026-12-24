@@ -26,11 +26,12 @@ Read MyGo source before using an API: `$(go env GOMODCACHE)/github.com/egoist/my
 sound/              synthesized cues, Play, mute, Recent
 icon/               Lucide SVGs, parsed on first use
 kit/                helpers shared by three or more components
+internal/uitest/    test helpers; imports sound only, imported from _test.go files only
 <category>/         one component per file, package = folder name
-gallery/            registry, demos (demos_<category>*.go), app view, tests
+gallery/            registry, demos (demos_<category>*.go), shared demo helpers (shared.go), app view, tests
 cmd/gallery/        one main for desktop and browser; hook_js.go for tests
 web/                shell, build.mjs, deploy.mjs, wrangler.jsonc, _headers, Playwright tests
-internal/archtest/  import and file rules
+internal/archtest/  import, file, component and handler rules
 ```
 
 ## Tiers
@@ -49,9 +50,10 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
   (contrast, ramps, `diagram`'s series) takes colors from `Theme.Resolve`.
 - `t.Space(n)` is the constant `n*4` in `BaseStyle`, which scales with the theme's `Spacing`. Sizes that stay fixed go in
   `Style`: `BaseStyle` scales padding, margins, gaps, and every size above 1 DIP. `BaseStyle` replaces a
-  widget's own look, so on a finished widget use `Style`.
+  widget's own look, so on a finished widget use `Style`. It also replaces the row direction, centering and `NoShrink`
+  of `ui.Row` and MyGo's bases: state them in it, or keep the gap in `Style`.
 - Insets, rems, the theme's radius and font sizes are bound: `kit.Space(n)`, `kit.Rem(n)`, `kit.Radius()`. Never
-  `ui.Untrack` the theme in a component.
+  `ui.Untrack` the theme in a component; only `kit.Stagger` does, to read its start distance once as a row is made.
 - Pills use radius 999. Hairlines are 1 DIP of `Border`. Lucide icons in the text color, 16 DIP in controls.
 - One soft shadow at most on cards; larger only on popups. No glow. Focus ring and disabled dimming are MyGo's: never
   redraw them.
@@ -73,7 +75,8 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
   component's purpose (`button.Solid("Save", save)`), else `OnX func(...)` in the options.
 - Return the root only. Another element is returned, after the root, only when the caller needs it for layout or
   focus, and is never made inside `Show`, `For` or `Dynamic`, which remake it. No polled results. A component whose
-  root is a dialog returns nothing: it reports through `OnAction func(id string)` and `OnClose func()`.
+  root is a dialog or a `ui.ToastViewportBase` returns nothing: it reports through `OnAction func(id string)` and
+  `OnClose func()`.
 - What follows a change, and how:
   - State in options (`Loading`, `Busy`, `Open`, `Error`, `ReadOnly`) is `func() T`; nil is the zero value. `Disabled`
     for the whole root is left out: callers chain `.Disabled(v)`. A component never calls `.Disabled` on the root it
@@ -99,7 +102,10 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
   `ui.TreeBase` and `ui.MenuBase`.
 - Copy shown by a component comes from the caller; built-in defaults are English and overridable.
 - Fail fast: panic on programmer errors with component and caller label (`fmt.Sprintf("pkg: Name %q needs ...", label)`).
-  Fixed input is checked in the body, a followed value inside its binding. Never swallow an error.
+  Checked first in the body: a nil signal, a nil required func or pointer, an invalid required element, an empty
+  required slice, a fixed value outside its domain. Checked in the binding: a followed value, and a caller func's result
+  that feeds an index or a range. A helper that would hang or draw wrong in silence checks too. Never a panic: an option
+  whose nil or zero has a meaning, and runtime data. Never swallow an error.
 - Composites log state changes with `kit.Log`. Never log typed text or secrets: log counts.
 - No goroutine touches elements or signals: take `c := ui.Current()` before it starts and use `c.Post`.
 - A one-column grid stacking layers in a set height takes `s.Rows(s.Tracks(s.Fr(1)))`: an auto row grows to its tallest
@@ -130,8 +136,8 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
 
 ## Gallery entry
 
-Each component adds one `Entry` in `gallery/demos_<category>*.go`: ID, Name, Category, Summary, Demo. Each file's list
-joins `entries` in `gallery/demos.go`. The demo is a top-level `func(log func(string))` and reports every event through
+Each component adds one `Entry` in `gallery/demos_<category>*.go`: ID, Name, Category, Summary, Demo. Each file
+registers its list in `init` with `register(...)`. The demo is a top-level `func(log func(string))` and reports every event through
 `log`. The code panel shows the demo function's own source, cut from the embedded `demos*.go`. Demos sit in a fixed width
 (320–520) and use realistic sample data: full names, real titles, 3–6 rows for lists, photos from `photos()`.
 Filler such as "A", "Item", "Notes" fails review.
@@ -144,20 +150,25 @@ Filler such as "A", "Item", "Notes" fails review.
 - Before a release: `go tool mygo vet . && go test -timeout 60m ./...` and `GOOS=js GOARCH=wasm go vet ./...`.
 - Behavior tests drive `ui.NewTester` and assert values; interactive tests assert the cue in `sound.Recent()`. Test
   binaries start muted. Advance the tester's clock, never sleep; it starts in 1970 unless `TesterOptions.Now` is set.
+- Output with `[no tests to run]` is a failure, though Go exits 0: run one package a call. A table test with `t.Run`
+  counts the cases that ran and fails at zero.
 - Every value-bound component has a test that edits as a user and asserts the caller's `OnChange`, and one that sets
   the signal from outside, calls `tt.Frame()` and asserts the new look.
 - `tt.Untracked()`, `OwnedWrites()`, `StaticEffects()` and `StoreWrites()` are empty in every test. At rest means
   `!tt.Animating() && !tt.FrameRequested()`; timers count apart, in `tt.Timers()`.
 - One test runs at another theme `Spacing`. One counts the `LightDark` pairs of a full gallery and fails near MyGo's
-  limit of 224.
+  limit of 224; a case name does not narrow it.
 - `tt.Click(label)` returns an error when every match is covered or out of the window: click a covered target by
   position (`tt.Find`, `tt.ClickAt`); assert the error for a hidden one, the value for a disabled one.
 - `gallery` `TestCatalogComplete` holds the catalog at 1501 entries, IDs 1–1501, one entry per exported component;
   `TestEveryEntry` opens every entry in light and dark and checks it settles.
+- Until V35 a category not ported waits behind the tag `demos_<category>`. Test one with
+  `go test -tags demos_<category> -run 'TestEveryEntry/^<category>$' ./gallery`; without the tag that run fails.
+- `go test ./internal/archtest -run 'TestRepo/^<package>$'` checks one package, and works while it does not compile.
 - Web: `npm install && npm test` in `web/` builds `web/dist` and runs Playwright on a local server. It needs Node 22+
   (Wrangler), `python3` on PATH (the test server) and `npx playwright install chromium` once;
   `BASE_URL=<url> npx playwright test` checks a deployed site. Tests read `window.__crychic`: `page()`, `shown()`
-  (the rendered page, empty when not found), `demo()` (the demo card's bounds), `recent()`, `stats()`.
+  (the page seen in the last frame; empty when not found, when it rendered nothing, and during a search), `demo()` (the demo card's bounds), `recent()`, `stats()`.
 - `web/tests/gallery.spec.js` clicks one point per category inside a demo card. The points were found with
   `ui.NewTester` at 1280×820 and hold ±6 DIP; when a listed demo's layout changes, pick its point again.
 

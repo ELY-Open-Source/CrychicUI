@@ -1,3 +1,5 @@
+//go:build demos_health
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var healthEntries = []Entry{
 	{ID: 1369, Name: "Vitals", Category: "health", Summary: "Vital tiles.", Demo: demoHealthVitals},
 	{ID: 1370, Name: "GoalStreak", Category: "health", Summary: "Days met in a row.", Demo: demoHealthGoalStreak},
 }
+
+func init() { register(healthEntries...) }
 
 var demoWeekDays = []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
 

@@ -1,3 +1,5 @@
+//go:build demos_dashboard
+
 package gallery
 
 import (
@@ -28,6 +30,8 @@ var dashboardEntries = []Entry{
 	{ID: 1072, Name: "Devices", Category: "dashboard", Summary: "Desktop, mobile, tablet shares.", Demo: demoDevices},
 	{ID: 1073, Name: "Cohort", Category: "dashboard", Summary: "Retention grid shaded.", Demo: demoCohort},
 }
+
+func init() { register(dashboardEntries...) }
 
 func demoKPIGrid(c *ui.Context, log func(string)) {
 	tiles := []dashboard.KPI{

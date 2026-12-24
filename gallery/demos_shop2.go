@@ -1,3 +1,5 @@
+//go:build demos_shop
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var shopEntries2 = []Entry{
 	{ID: 1014, Name: "StoreHours", Category: "shop", Summary: "Open now badge and week hours.", Demo: demoStoreHours},
 	{ID: 1015, Name: "ThankYou", Category: "shop", Summary: "Order confirmed with number; check draws; cue Success.", Demo: demoThankYou},
 }
+
+func init() { register(shopEntries2...) }
 
 // demoOrderDay is when the demo order was placed.
 var demoOrderDay = time.Date(2026, 10, 20, 9, 12, 0, 0, time.Local)

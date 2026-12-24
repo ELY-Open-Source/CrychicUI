@@ -1,3 +1,5 @@
+//go:build demos_social
+
 package gallery
 
 import (

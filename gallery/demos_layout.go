@@ -1,3 +1,5 @@
+//go:build demos_layout
+
 package gallery
 
 import (
@@ -36,28 +38,7 @@ var layoutEntries = []Entry{
 	{25, "StickyHeader", "layout", "Header over a scroll; shadow once scrolled.", demoStickyHeader},
 }
 
-// counter is a demo's count with add and remove buttons.
-func counter(c *ui.Context, root ui.Element, name string, start int, log func(string)) *int {
-	n := ui.Local(root, "n", func() int { return start })
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, "Add").Clicked() {
-			*n++
-			log(fmt.Sprintf("%s: %d", name, *n))
-		}
-		if ui.Button(c, "Remove").Disabled(*n == 0).Clicked() {
-			*n--
-			log(fmt.Sprintf("%s: %d", name, *n))
-		}
-	})
-	return n
-}
-
-func tile(c *ui.Context, label string, h float32) {
-	t := c.Theme()
-	ui.Column(c).Height(h).Padding(t.Space(2)).Radius(t.Radius).Background(t.Surface).Children(func() {
-		ui.Text(c, label)
-	})
-}
+func init() { register(layoutEntries...) }
 
 func demoStack(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Gap(12)

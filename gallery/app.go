@@ -2,9 +2,10 @@ package gallery
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
-	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -14,14 +15,18 @@ const keepEvents = 6
 // App is the gallery that desktop and browser share.
 type App struct {
 	router *ui.Router
-	query  string
-	mode   int
-	events []string
-	shown  string
-	codes  map[string]*editor.State
+	query  *ui.Signal[string]
+	mode   *ui.Signal[int]
+	events *ui.Signal[[]string]
+	shown  shownPage
+	built  bool
+}
 
-	mu   sync.Mutex
-	snap Snapshot
+// shownPage is the router's page and what proves it rendered.
+type shownPage struct {
+	path string
+	seen ui.Reader[bool]
+	demo ui.Element
 }
 
 // Snapshot is what the browser hook reads between frames.
@@ -36,48 +41,49 @@ type Snapshot struct {
 
 // New opens the gallery at path.
 func New(path string) *App {
-	return &App{router: ui.NewRouter(path), codes: map[string]*editor.State{}}
+	return &App{router: ui.NewRouter(path), query: ui.NewSignal(""), mode: ui.NewSignal(0),
+		events: ui.NewSignalFunc([]string(nil), nil)}
 }
 
-// Snapshot returns the state of the last built frame.
+// Snapshot reads the gallery as it is now, between frames.
 func (a *App) Snapshot() Snapshot {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.snap
+	if !a.built {
+		return Snapshot{}
+	}
+	snap := Snapshot{Page: a.router.Location(), Built: true}
+	if p := a.shown; p.seen.Peek() {
+		snap.Shown, snap.Demo = p.path, p.demo.Bounds()
+	}
+	return snap
 }
 
-func (a *App) View(c *ui.Context) {
-	a.shown = ""
-	switch a.mode {
-	case 1:
-		c.SetTheme(ui.LightTheme())
-	case 2:
-		c.SetTheme(ui.DarkTheme())
-	}
-	ui.Column(c).Fill().Children(func() {
-		a.topBar(c)
-		ui.Divider(c)
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			a.sidebar(c)
-			ui.Column(c).Grow(1).Children(func() {
-				if strings.TrimSpace(a.query) != "" {
-					a.results(c)
-					return
-				}
-				a.pages(c)
-			})
-		})
-		ui.Divider(c)
-		a.statusBar(c)
+func (a *App) searching() bool { return strings.TrimSpace(a.query.Get()) != "" }
+
+// View is the window's content.
+func (a *App) View() {
+	c := ui.Current()
+	ui.Watch(a.mode.Get, func(mode, _ int) {
+		// nil follows the system.
+		c.SetTheme([]*ui.Theme{nil, ui.LightTheme(), ui.DarkTheme()}[mode])
 	})
-	a.mu.Lock()
-	a.snap = Snapshot{Page: a.router.Location(), Built: true, Shown: a.shown}
-	a.mu.Unlock()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.topBar()
+		ui.Divider()
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			a.sidebar()
+			// Hidden, not Show: a search keeps the pages.
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Hidden(a.searching).Children(a.pages)
+			ui.Show(a.searching, a.results)
+		})
+		ui.Divider()
+		a.statusBar()
+	})
+	a.built = true
 }
 
 // Go opens path and clears the search.
 func (a *App) Go(path string) {
-	a.query = ""
+	a.query.Set("")
 	if path != a.router.Location() {
 		slog.Debug("crychic: gallery go", "path", path)
 		a.router.Push(path)
@@ -89,26 +95,23 @@ func (a *App) logger(e Entry) func(string) {
 	return func(ev string) {
 		// The strip shows the event; the log never does.
 		slog.Debug("crychic: gallery event", "entry", e.Name)
-		a.events = append(a.events, e.Name+": "+ev)
-		a.events = a.events[max(0, len(a.events)-keepEvents):]
+		evs := append(slices.Clone(a.events.Peek()), e.Name+": "+ev)
+		a.events.Set(evs[max(0, len(evs)-keepEvents):])
 	}
 }
 
-func (a *App) code(e Entry) *editor.State {
-	st, ok := a.codes[e.Path()]
-	if !ok {
-		buf := editor.NewBuffer(e.Code())
-		buf.SetLanguage(editor.LanguageFor("demo.go"))
-		st = &editor.State{Buffer: buf, ReadOnly: true}
-		a.codes[e.Path()] = st
-	}
-	return st
+// codePanel is one page's editor: kept pages cannot share.
+func codePanel(e Entry) *editor.State {
+	buf := editor.NewBuffer(e.Code())
+	buf.SetLanguage(editor.LanguageFor("demo.go"))
+	return &editor.State{Buffer: buf, ReadOnly: true}
 }
 
-func matches(q string) []Entry {
+func matches(q string) []*Entry {
 	q = strings.ToLower(strings.TrimSpace(q))
-	var out []Entry
-	for _, e := range entries {
+	var out []*Entry
+	for i := range entries {
+		e := &entries[i]
 		if strings.Contains(strings.ToLower(e.Name+" "+e.Category+" "+e.Summary), q) {
 			out = append(out, e)
 		}

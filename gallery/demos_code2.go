@@ -1,3 +1,5 @@
+//go:build demos_code
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var codeEntries2 = []Entry{
 	{ID: 939, Name: "Env", Category: "code", Summary: "KEY=value rows with masked values; cue Toggle.", Demo: demoEnv},
 	{ID: 940, Name: "Playground", Category: "code", Summary: "Code editor and output pane; run; cue Tap.", Demo: demoPlayground},
 }
+
+func init() { register(codeEntries2...) }
 
 // billingChecks is one CI run of the billing service.
 var billingChecks = []code.Check{

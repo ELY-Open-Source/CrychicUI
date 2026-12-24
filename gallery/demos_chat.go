@@ -1,3 +1,5 @@
+//go:build demos_chat
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var chatEntries = []Entry{
 	{838, "QuickReplies", "chat", "Reply chips; the tapped one sends.", demoQuickReplies},
 }
 
+func init() { register(chatEntries...) }
+
 // chatSample is a short talk ending at base.
 func chatSample(base time.Time) []chat.Message {
 	return []chat.Message{
@@ -45,10 +49,6 @@ func chatSample(base time.Time) []chat.Message {
 		{Sender: "me", Text: "Green on every runner. Noon works.", Mine: true, At: base.Add(-9 * time.Minute)},
 		{Sender: "Kai", Text: "Can you review the deck before then?", At: base.Add(-3 * time.Minute)},
 	}
-}
-
-func timeState(root ui.Element, key string, c *ui.Context) *time.Time {
-	return ui.Local(root, key, func() time.Time { return c.Now() })
 }
 
 func demoChatBubble(c *ui.Context, log func(string)) {

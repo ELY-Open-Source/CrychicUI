@@ -8,97 +8,105 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 var modes = []string{"System", "Light", "Dark"}
 
-func (a *App) topBar(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(2), t.Space(4)).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "CrychicUI").Bold().FontSize(t.Rem(1.15))
-		ui.Spacer(c)
-		ui.SearchField(c, &a.query).Label("Search components").Width(240)
-		if ui.Segmented(c, &a.mode, modes...).Label("Appearance").Changed() {
-			slog.Debug("crychic: gallery appearance", "mode", modes[a.mode])
-		}
-		on, glyph := sound.Enabled(), "volume-x"
-		if on {
-			glyph = "volume-2"
-		}
-		ui.Icon(c, icon.Must(glyph)).Size(16, 16)
-		if ui.Switch(c, &on).Label("Sound").Changed() {
-			sound.SetEnabled(on)
-			slog.Debug("crychic: gallery sound", "on", on)
-		}
+// BaseStyle drops a Row's own, so bars repeat it.
+var (
+	bar     = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12))
+	bold    = s.FontWeight(s.Bold)
+	fixed16 = s.Size(16, 16)
+	rowLook = s.Of(s.Width(s.Fill), s.Background(s.Palette.Background), s.Hover(s.Background(s.Palette.SurfaceHover)),
+		ui.Animate(&ui.Transition{Colors: true, Animation: ui.Snappy}))
+)
+
+func (a *App) topBar() {
+	on := ui.NewSignal(sound.Enabled())
+	ui.Row().BaseStyle(bar, s.Padding(8, 16)).Style(s.Width(s.Fill)).Children(func() {
+		ui.Text("CrychicUI").Style(bold, s.FontSize(kit.Rem(1.15)))
+		ui.Spacer()
+		ui.SearchField(a.query).Label("Search components").Style(s.Width(240))
+		ui.Segmented(a.mode, modes...).Label("Appearance").OnChange(func() {
+			slog.Debug("crychic: gallery appearance", "mode", modes[a.mode.Peek()])
+		})
+		ui.Icon(func() *ui.SVG {
+			if on.Get() {
+				return icon.Must("volume-2")
+			}
+			return icon.Must("volume-x")
+		}).Style(fixed16)
+		ui.Switch(on, "").Label("Sound").OnChange(func() {
+			sound.SetEnabled(on.Peek())
+			slog.Debug("crychic: gallery sound", "on", on.Peek())
+		})
 	})
 }
 
-func (a *App) sidebar(c *ui.Context) {
-	page := "/"
-	if parts := strings.Split(a.router.Path(), "/"); len(parts) > 2 && parts[1] == "c" {
-		page = "/c/" + parts[2]
+// sidebarPath is the sidebar item that path belongs to.
+func sidebarPath(path string) string {
+	if parts := strings.Split(path, "/"); len(parts) > 2 && parts[1] == "c" {
+		return "/c/" + parts[2]
 	}
-	if ui.Sidebar(c, &page, func() {
-		ui.SidebarItem(c, "/", icon.Must("house"), "Home")
-		ui.SidebarSection(c, "Components", nil, func() {
+	return "/"
+}
+
+func (a *App) sidebar() {
+	at := ui.NewSignal("")
+	ui.Watch(func() string { return sidebarPath(a.router.Path()) }, func(v, _ string) { at.Set(v) })
+	ui.Sidebar(at, func() {
+		ui.SidebarItem("/", icon.Must("house"), "Home")
+		ui.SidebarSection("Components", nil, func() {
 			for _, k := range Categories {
-				ui.SidebarItem(c, "/c/"+k.Key, icon.Must(k.Icon), k.Name).Children(func() {
-					ui.Badge(c, fmt.Sprint(len(inCategory(k.Key))))
+				ui.SidebarItem("/c/"+k.Key, icon.Must(k.Icon), k.Name).Children(func() {
+					ui.Badge(fmt.Sprint(len(inCategory(k.Key))))
 				})
 			}
 		})
-	}).Width(220).Changed() {
-		a.Go(page)
-	}
+	}).Style(s.Width(220)).OnChange(func() { a.Go(at.Peek()) })
 }
 
-func (a *App) statusBar(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(t.Space(3)).Padding(t.Space(1.5), t.Space(4)).Children(func() {
-		kit.Muted(c, "Log")
-		ui.Text(c, strings.Join(a.events, "  ·  ")).MaxLines(1).Grow(1).Shrink(1)
-		kit.Muted(c, "Cues")
-		var cues []string
-		for _, q := range recentCues(8) {
-			cues = append(cues, q.String())
-		}
-		ui.Text(c, strings.Join(cues, " ")).MaxLines(1)
+func (a *App) statusBar() {
+	c := ui.Current()
+	cues := ui.NewSignal(recentCues(8))
+	ui.OnCleanup(sound.OnPlay(func() {
+		c.Post(func() { cues.Set(recentCues(8)) })
+	}))
+	ui.Row().BaseStyle(bar, s.Padding(6, 16)).Style(s.Width(s.Fill)).Children(func() {
+		kit.Muted("Log")
+		ui.Text(func() string { return strings.Join(a.events.Get(), "  ·  ") }).Style(s.MaxLines(1), s.Grow(1), s.Shrink(1))
+		kit.Muted("Cues")
+		ui.Text(cues).Style(s.MaxLines(1))
 	})
 }
 
-func recentCues(n int) []sound.Cue {
+// recentCues names the last n cues.
+func recentCues(n int) string {
+	var out []string
 	r := sound.Recent()
-	return r[max(0, len(r)-n):]
+	for _, q := range r[max(0, len(r)-n):] {
+		out = append(out, q.String())
+	}
+	return strings.Join(out, " ")
 }
 
-func (a *App) results(c *ui.Context) {
-	t := c.Theme()
-	found := matches(a.query)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Gap(t.Space(1)).Padding(t.Space(6)).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d results", len(found))).Bold()
-			for _, e := range found {
-				a.entryRow(c, e)
-			}
+func (a *App) results() {
+	found := ui.NewMemoFunc(func() []*Entry { return matches(a.query.Get()) }, nil)
+	ui.ScrollView().Style(s.Grow(1)).Children(func() {
+		ui.Column().BaseStyle(s.Gap(4), s.Padding(24)).Style(s.Width(s.Fill)).Children(func() {
+			ui.Text(func() string { return fmt.Sprintf("%d results", len(found.Get())) }).Style(bold)
+			ui.For(found, func(e *Entry) int { return e.ID }, func(e *Entry) { a.entryRow(*e) })
 		})
 	})
 }
 
-func (a *App) entryRow(c *ui.Context, e Entry) {
-	t := c.Theme()
-	row := ui.Row(c).Key(e.Path()).FillWidth().Gap(t.Space(3)).Padding(t.Space(2), t.Space(3)).Radius(t.Radius).
-		Label(e.Name)
-	bg := t.Background
-	if row.Hovered() {
-		bg = t.SurfaceHover
-	}
-	row.Background(row.AnimateColor("bg", bg, ui.Snappy)).Children(func() {
-		kit.Muted(c, fmt.Sprintf("%04d", e.ID)).Width(t.Rem(3))
-		ui.Text(c, e.Name).Bold().Width(t.Rem(12))
-		kit.Muted(c, e.Summary).MaxLines(1).Grow(1).Shrink(1)
+func (a *App) entryRow(e Entry) {
+	ui.Row().BaseStyle(bar, s.Padding(8, 12)).Style(rowLook, s.Radius(kit.Radius())).
+		Role(ui.RoleButton).Focusable().Label(e.Name).OnClick(func() { a.Go(e.Path()) }).Children(func() {
+		kit.Muted(fmt.Sprintf("%04d", e.ID)).Style(s.Width(kit.Rem(3)))
+		ui.Text(e.Name).Style(bold, s.Width(kit.Rem(12)))
+		kit.Muted(e.Summary).Style(s.MaxLines(1), s.Grow(1), s.Shrink(1))
 	})
-	if row.Clicked() {
-		a.Go(e.Path())
-	}
 }

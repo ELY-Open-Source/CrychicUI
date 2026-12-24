@@ -1,3 +1,5 @@
+//go:build demos_navigation
+
 package gallery
 
 import (
@@ -39,6 +41,8 @@ var navigationEntries = []Entry{
 	{582, "Drilldown", "navigation", "Menus sliding into submenus.", demoDrilldown},
 	{583, "BackLink", "navigation", "An arrow and a label.", demoBackLink},
 }
+
+func init() { register(navigationEntries...) }
 
 var (
 	navDests  = []navigation.NavItem{{Label: "Home", Icon: "house"}, {Label: "Search", Icon: "search"}, {Label: "Inbox", Icon: "inbox"}, {Label: "Settings", Icon: "settings"}}

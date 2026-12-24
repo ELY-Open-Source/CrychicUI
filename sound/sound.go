@@ -4,6 +4,7 @@ package sound
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -92,6 +93,7 @@ var (
 	enabled  = !testing.Testing()
 	volume   = 0.5
 	recent   []Cue
+	hearers  []*func()
 	sounds   [cueCount]*audio.Sound
 	drums    [pieceCount]*audio.Sound
 	watching sync.Once
@@ -100,7 +102,7 @@ var (
 // Play records the cue and plays it when enabled.
 func Play(c Cue) {
 	if c >= cueCount {
-		panic("sound: unknown " + c.String())
+		panic(fmt.Sprintf("sound: Play unknown cue %v (0 to 16)", uint8(c)))
 	}
 	emit(c, &sounds[c], func() []float32 { return render(scores[c]) }, "cue", c.String())
 }
@@ -108,7 +110,7 @@ func Play(c Cue) {
 // PlayNote records a Note and plays hz when enabled.
 func PlayNote(hz float64) {
 	if !(hz >= 20 && hz <= 20000) {
-		panic(fmt.Sprintf("sound: note %v Hz outside 20–20000", hz))
+		panic(fmt.Sprintf("sound: PlayNote invalid frequency %v Hz (20 to 20000)", hz))
 	}
 	emit(Note, nil, func() []float32 { return render(tone(hz)) }, "cue", "note", "hz", hz)
 }
@@ -116,7 +118,7 @@ func PlayNote(hz float64) {
 // PlayDrum records a Drum and plays the piece when enabled.
 func PlayDrum(p Piece) {
 	if p >= pieceCount {
-		panic("sound: unknown " + p.String())
+		panic(fmt.Sprintf("sound: PlayDrum unknown piece %v (0 to 4)", uint8(p)))
 	}
 	emit(Drum, &drums[p], func() []float32 { return render(drumScores[p]) }, "cue", "drum", "piece", p.String())
 }
@@ -128,7 +130,7 @@ func emit(c Cue, cache **audio.Sound, fresh func() []float32, attrs ...any) {
 	if len(recent) > recentCap {
 		recent = recent[len(recent)-recentCap:]
 	}
-	on, v := enabled, volume
+	on, v, told := enabled, volume, hearers
 	var s *audio.Sound
 	if on {
 		if cache != nil {
@@ -142,11 +144,29 @@ func emit(c Cue, cache **audio.Sound, fresh func() []float32, attrs ...any) {
 	}
 	mu.Unlock()
 	slog.Debug("crychic: sound", append(attrs, "played", on)...)
+	for _, fn := range told {
+		(*fn)()
+	}
 	if !on {
 		return
 	}
 	s.NewPlayer().SetVolume(v).Play()
 	watching.Do(func() { go watch() })
+}
+
+// OnPlay runs fn after each cue Recent records, until stop.
+func OnPlay(fn func()) (stop func()) {
+	if fn == nil {
+		panic("sound: OnPlay requires non-nil fn")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	hearers = append(hearers, &fn)
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		hearers = slices.DeleteFunc(slices.Clone(hearers), func(h *func()) bool { return h == &fn })
+	}
 }
 
 // watch logs each change of the output's error.
@@ -185,7 +205,7 @@ func Enabled() bool {
 // SetVolume sets the gain of cues, from 0 to 1.
 func SetVolume(v float64) {
 	if !(v >= 0 && v <= 1) {
-		panic(fmt.Sprintf("sound: volume %v outside 0–1", v))
+		panic(fmt.Sprintf("sound: SetVolume invalid volume %v (0 to 1)", v))
 	}
 	mu.Lock()
 	volume = v

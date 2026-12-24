@@ -1,3 +1,5 @@
+//go:build demos_marketing
+
 package gallery
 
 import (
@@ -29,6 +31,8 @@ var marketingEntries = []Entry{
 	{ID: 1409, Name: "Waitlist", Category: "marketing", Summary: "Waitlist signup with position; cue Success.", Demo: demoMarketingWaitlist},
 	{ID: 1410, Name: "Team", Category: "marketing", Summary: "Team grid.", Demo: demoMarketingTeam},
 }
+
+func init() { register(marketingEntries...) }
 
 func demoMarketingHero(c *ui.Context, log func(string)) {
 	ui.Column(c).Width(520).Children(func() {

@@ -1,3 +1,5 @@
+//go:build demos_chat
+
 package gallery
 
 import (
@@ -35,6 +37,8 @@ var chatEntries2 = []Entry{
 	{859, "UnreadDivider", "chat", "A new-messages line that fades.", demoUnreadDivider},
 	{860, "ChatWindow", "chat", "A header, list and composer together.", demoChatWindow},
 }
+
+func init() { register(chatEntries2...) }
 
 func demoPollMessage(c *ui.Context, log func(string)) {
 	root := ui.Column(c)

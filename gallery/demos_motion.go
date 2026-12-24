@@ -1,3 +1,5 @@
+//go:build demos_motion
+
 package gallery
 
 import (
@@ -38,6 +40,8 @@ var motionEntries = []Entry{
 	{377, "Spinning", "motion", "Turns continuously.", demoSpinning},
 	{378, "Orbit", "motion", "Items circle a center.", demoOrbit},
 }
+
+func init() { register(motionEntries...) }
 
 // replay builds a Replay button and the arrival it keys.
 func replay(c *ui.Context, log func(string), arrive func(c *ui.Context)) {
@@ -180,19 +184,6 @@ func demoRollingDigits(c *ui.Context, log func(string)) {
 	})
 }
 
-// hover logs the pointer entering and leaving e.
-func hover(e ui.Element, log func(string), in, out string) {
-	was := ui.Local(e, "demo.hover", func() bool { return false })
-	if h := e.Hovered(); h != *was {
-		*was = h
-		if h {
-			log(in)
-		} else {
-			log(out)
-		}
-	}
-}
-
 func demoMarquee(c *ui.Context, log func(string)) {
 	m := motion.Marquee(c, motion.MarqueeOptions{}, func() {
 		ui.Row(c).Gap(24).Children(func() {
@@ -257,19 +248,6 @@ func demoParallax(c *ui.Context, log func(string)) {
 
 func demoBob(c *ui.Context, log func(string)) {
 	motion.Bob(c, func() { ui.Icon(c, icon.Must("rocket")).Size(32, 32) })
-}
-
-// trigger builds a button that bumps a run for move.
-func trigger(c *ui.Context, log func(string), label string, move func(run uint64)) {
-	root := ui.Row(c).Gap(16).AlignItems(ui.Center)
-	run := ui.Local(root, "run", func() uint64 { return 0 })
-	root.Children(func() {
-		if ui.Button(c, label).Clicked() {
-			*run++
-			log(fmt.Sprintf("run %d", *run))
-		}
-		move(*run)
-	})
 }
 
 func demoShake(c *ui.Context, log func(string)) {

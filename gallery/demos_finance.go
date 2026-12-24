@@ -1,3 +1,5 @@
+//go:build demos_finance
+
 package gallery
 
 import (
@@ -31,6 +33,8 @@ var financeEntries = []Entry{
 	{ID: 1034, Name: "Subscriptions", Category: "finance", Summary: "Recurring charges with next date.", Demo: demoSubscriptions},
 	{ID: 1035, Name: "NetWorth", Category: "finance", Summary: "Assets minus debts over time.", Demo: demoNetWorth},
 }
+
+func init() { register(financeEntries...) }
 
 func demoFinanceTransaction() finance.Transaction {
 	return finance.Transaction{Merchant: "Whole Foods Market", Category: "Groceries", Amount: -84.32, When: "Today", Icon: "shopping-cart"}

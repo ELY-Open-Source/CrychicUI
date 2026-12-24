@@ -1,3 +1,5 @@
+//go:build demos_media
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var mediaEntries = []Entry{
 	{792, "Piano", "media", "Keys that play notes.", demoPiano},
 	{793, "DrumPad", "media", "Pads that play drums and flash.", demoDrumPad},
 }
+
+func init() { register(mediaEntries...) }
 
 // mediaTracks are sample songs with gallery photos.
 func mediaTracks() []media.Track {

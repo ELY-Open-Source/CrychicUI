@@ -1,3 +1,5 @@
+//go:build demos_home
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var homeEntries = []Entry{
 	{ID: 1389, Name: "Sprinklers", Category: "home", Summary: "Zones with run; cue Toggle.", Demo: demoHomeSprinklers},
 	{ID: 1390, Name: "HomeSummary", Category: "home", Summary: "Home status overview.", Demo: demoHomeSummary},
 }
+
+func init() { register(homeEntries...) }
 
 func demoHomeLight(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(380)

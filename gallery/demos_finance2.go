@@ -1,3 +1,5 @@
+//go:build demos_finance
+
 package gallery
 
 import (
@@ -31,6 +33,8 @@ var financeEntries2 = []Entry{
 	{ID: 1054, Name: "MarketStatus", Category: "finance", Summary: "Open or closed with time to next.", Demo: demoMarketStatus},
 	{ID: 1055, Name: "PnL", Category: "finance", Summary: "Profit and loss with sign color; rolls.", Demo: demoPnL},
 }
+
+func init() { register(financeEntries2...) }
 
 func demoAllocation(c *ui.Context, log func(string)) {
 	parts := []finance.AllocationPart{{Name: "US stocks", Share: 0.45}, {Name: "International", Share: 0.2},

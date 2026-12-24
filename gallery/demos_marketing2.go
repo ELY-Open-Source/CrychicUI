@@ -1,3 +1,5 @@
+//go:build demos_marketing
+
 package gallery
 
 import (

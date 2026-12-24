@@ -1,3 +1,5 @@
+//go:build demos_feedback
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var feedbackEntries = []Entry{
 	{322, "SuccessState", "feedback", "Check that draws, title and action.", demoSuccessState},
 	{323, "NotFound", "feedback", "404 state with a home action; rises in.", demoNotFound},
 }
+
+func init() { register(feedbackEntries...) }
 
 // progressControls steps a demo's value with two buttons.
 func progressControls(c *ui.Context, v *float64, log func(string)) {

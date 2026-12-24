@@ -1,3 +1,5 @@
+//go:build demos_game
+
 package gallery
 
 import (
@@ -25,6 +27,8 @@ var gameEntries2 = []Entry{
 	{ID: 1329, Name: "SlidePuzzle", Category: "game", Summary: "Tiles slide into the gap; cue Tick, Success.", Demo: demoGameSlidePuzzle},
 	{ID: 1330, Name: "Joystick", Category: "game", Summary: "Thumb dragged in a circle; springs home.", Demo: demoGameJoystick},
 }
+
+func init() { register(gameEntries2...) }
 
 func demoGameMemory(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(440)

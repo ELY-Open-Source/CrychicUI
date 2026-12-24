@@ -1,3 +1,5 @@
+//go:build demos_fx
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var fxEntries = []Entry{
 	{427, "RetroGrid", "fx", "A perspective grid scrolling closer.", demoRetroGrid},
 	{428, "RippleBackdrop", "fx", "Rings expanding behind content.", demoRippleBackdrop},
 }
+
+func init() { register(fxEntries...) }
 
 // stage is the sample content the backdrops sit behind.
 func stage(c *ui.Context) func() {

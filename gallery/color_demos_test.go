@@ -1,3 +1,5 @@
+//go:build demos_color
+
 package gallery
 
 import (

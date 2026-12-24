@@ -1,15 +1,14 @@
+//go:build demos_chat
+
 package gallery
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
-
-var errNoText = errors.New("text not shown")
 
 func TestChatDemosLog(t *testing.T) {
 	press := func(name string) func(tt *ui.Tester) error {

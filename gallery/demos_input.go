@@ -1,3 +1,5 @@
+//go:build demos_input
+
 package gallery
 
 import (
@@ -38,13 +40,7 @@ var inputEntries = []Entry{
 	{218, "SlugField", "input", "Slug derived from a title until locked or edited.", demoSlugField},
 }
 
-func textState(root ui.Element, key, start string) *string {
-	return ui.Local(root, key, func() string { return start })
-}
-
-func numberState(root ui.Element, key string, start float64) *float64 {
-	return ui.Local(root, key, func() float64 { return start })
-}
+func init() { register(inputEntries...) }
 
 func changeCount(root ui.Element) *int {
 	return ui.Local(root, "changes", func() int { return 0 })

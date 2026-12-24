@@ -1,3 +1,5 @@
+//go:build demos_project
+
 package gallery
 
 import (
@@ -31,6 +33,8 @@ var projectEntries2 = []Entry{
 	{ID: 1159, Name: "Templates", Category: "project", Summary: "Template cards; cue Select.", Demo: demoTemplates},
 	{ID: 1160, Name: "QuickAdd", Category: "project", Summary: "Enter adds a task with parsed due; cue Pop.", Demo: demoQuickAdd},
 }
+
+func init() { register(projectEntries2...) }
 
 func demoEpic(c *ui.Context, log func(string)) {
 	children := []project.Task{

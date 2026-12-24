@@ -1,3 +1,5 @@
+//go:build demos_devtools
+
 package gallery
 
 import (
@@ -28,6 +30,8 @@ var devtoolsEntries2 = []Entry{
 	{ID: 1299, Name: "BuildLog", Category: "devtools", Summary: "Build steps with times.", Demo: demoDevBuildLog},
 	{ID: 1300, Name: "Cache", Category: "devtools", Summary: "Hit rate and size.", Demo: demoDevCache},
 }
+
+func init() { register(devtoolsEntries2...) }
 
 func demoDevServiceMap(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(520)

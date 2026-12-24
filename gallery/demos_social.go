@@ -1,3 +1,5 @@
+//go:build demos_social
+
 package gallery
 
 import (
@@ -29,6 +31,8 @@ var socialEntries = []Entry{
 	{ID: 1207, Name: "ProfileBadges", Category: "social", Summary: "Badges earned.", Demo: demoProfileBadges},
 	{ID: 1208, Name: "ReactionBar", Category: "social", Summary: "Several reactions with counts; cue Pop.", Demo: demoReactionBar},
 }
+
+func init() { register(socialEntries...) }
 
 // studio is the ceramics studio cast the 1191–1208 demos share.
 func studio() []social.User {

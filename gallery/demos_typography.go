@@ -1,3 +1,5 @@
+//go:build demos_typography
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var typographyEntries = []Entry{
 	{69, "Truncate", "typography", "One ellipsized line with a full-text tooltip.", demoTruncate},
 	{70, "Clamp", "typography", "Line clamp with a springy More and Less toggle.", demoClamp},
 }
+
+func init() { register(typographyEntries...) }
 
 func demoDisplay(c *ui.Context, log func(string)) {
 	typography.Display(c, "Build native interfaces")

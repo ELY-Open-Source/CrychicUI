@@ -1,3 +1,5 @@
+//go:build demos_form
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var formEntries2 = []Entry{
 	{489, "QuestionBlock", "form", "Prompt, hint and a counted answer.", demoQuestionBlock},
 	{490, "FormResult", "form", "A success or error panel replacing the form.", demoFormResult},
 }
+
+func init() { register(formEntries2...) }
 
 func demoBugReport(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(440)

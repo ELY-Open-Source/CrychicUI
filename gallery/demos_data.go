@@ -1,3 +1,5 @@
+//go:build demos_data
+
 package gallery
 
 import (
@@ -40,6 +42,8 @@ var dataEntries = []Entry{
 	{682, "BulkBar", "data", "Actions for the selection.", demoBulkBar},
 	{683, "RowActions", "data", "A row's … menu.", demoRowActions},
 }
+
+func init() { register(dataEntries...) }
 
 var (
 	dataPeople = [][]string{{"Ada Lovelace", "Analyst", "36"}, {"Alan Turing", "Engineer", "41"}, {"Grace Hopper", "Admiral", "45"},

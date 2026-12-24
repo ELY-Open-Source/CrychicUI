@@ -1,3 +1,5 @@
+//go:build demos_desktop
+
 package gallery
 
 import (
@@ -26,6 +28,8 @@ var desktopEntries = []Entry{
 	{ID: 1469, Name: "BatteryItem", Category: "desktop", Summary: "Menu bar battery.", Demo: demoDesktopBatteryItem},
 	{ID: 1470, Name: "WifiItem", Category: "desktop", Summary: "Menu bar wifi with networks; cue Select.", Demo: demoDesktopWifiItem},
 }
+
+func init() { register(desktopEntries...) }
 
 func demoDesktopWindowFrame(c *ui.Context, log func(string)) {
 	ui.Column(c).Width(480).Children(func() {

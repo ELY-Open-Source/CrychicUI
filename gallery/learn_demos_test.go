@@ -1,3 +1,5 @@
+//go:build demos_learn
+
 package gallery
 
 import (

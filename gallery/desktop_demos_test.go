@@ -1,3 +1,5 @@
+//go:build demos_desktop
+
 package gallery
 
 import (

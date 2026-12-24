@@ -1,3 +1,5 @@
+//go:build demos_account
+
 package gallery
 
 import (
@@ -29,6 +31,8 @@ var accountEntries = []Entry{
 	{ID: 1244, Name: "Usage", Category: "account", Summary: "Usage meters by resource.", Demo: demoAccountUsage},
 	{ID: 1245, Name: "InvoiceList", Category: "account", Summary: "Invoices with download; cue Tap.", Demo: demoAccountInvoiceList},
 }
+
+func init() { register(accountEntries...) }
 
 func demoAccountSignIn(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(400)

@@ -1,3 +1,5 @@
+//go:build demos_account
+
 package gallery
 
 import (
@@ -12,8 +14,10 @@ func TestAccountDemoSecondaryActions(t *testing.T) {
 	cases := []struct {
 		name, action, want string
 	}{{"SignUp", "Accept terms", "terms false"}, {"TwoFactor", "Resend", "resent 1"}}
+	ran := 0
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			ran++
 			e := Entries()[tcIndex(tc.name)]
 			var logs []string
 			tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
@@ -27,6 +31,9 @@ func TestAccountDemoSecondaryActions(t *testing.T) {
 			}
 		})
 	}
+	if ran == 0 {
+		t.Error("ran no case")
+	}
 }
 
 func TestAccountDemoTextEdits(t *testing.T) {
@@ -35,8 +42,10 @@ func TestAccountDemoTextEdits(t *testing.T) {
 	}{{"SignIn", "Email", "edit"}, {"ForgotPassword", "Email", "emailRunes"},
 		{"ResetPassword", "New password", "passwordRunes"}, {"ProfileSettings", "Name", "bioRunes"},
 		{"ChangeEmail", "New email", "emailRunes"}, {"ChangePassword", "Current password", "currentRunes"}}
+	ran := 0
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			ran++
 			e := Entries()[tcIndex(tc.name)]
 			var logs []string
 			tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
@@ -54,6 +63,9 @@ func TestAccountDemoTextEdits(t *testing.T) {
 				t.Errorf("typed text logged: %q", logs)
 			}
 		})
+	}
+	if ran == 0 {
+		t.Error("ran no case")
 	}
 }
 
@@ -132,8 +144,10 @@ func TestAccountDemoEventsMatch(t *testing.T) {
 		want, never  string
 	}{{"APIKeys", "Copy Staging", false, "copied", "revoked"}, {"SignUp", "Name", true, "nameRunes", "terms"},
 		{"TwoFactor", "Six-digit code", true, "codeRunes", "resent"}}
+	ran := 0
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			ran++
 			e := Entries()[tcIndex(tc.name)]
 			var logs []string
 			tt := ui.NewTester(func(c *ui.Context) { e.Demo(c, func(s string) { logs = append(logs, s) }) }, 900, 700)
@@ -150,5 +164,8 @@ func TestAccountDemoEventsMatch(t *testing.T) {
 				t.Errorf("logs %q, want %q without %q", logs, tc.want, tc.never)
 			}
 		})
+	}
+	if ran == 0 {
+		t.Error("ran no case")
 	}
 }

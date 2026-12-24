@@ -1,3 +1,5 @@
+//go:build demos_form
+
 package gallery
 
 import (
@@ -31,6 +33,8 @@ var formEntries = []Entry{
 	{469, "PaymentForm", "form", "Card, expiry, CVC and name.", demoPaymentForm},
 	{470, "ShippingForm", "form", "Address and delivery speed cards.", demoShippingForm},
 }
+
+func init() { register(formEntries...) }
 
 func demoFormCard(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(380)

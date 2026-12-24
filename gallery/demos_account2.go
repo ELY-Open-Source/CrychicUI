@@ -1,3 +1,5 @@
+//go:build demos_account
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var accountEntries2 = []Entry{
 	{ID: 1264, Name: "Lockout", Category: "account", Summary: "Too many attempts with countdown.", Demo: demoAccountLockout},
 	{ID: 1265, Name: "SignOut", Category: "account", Summary: "Signed out state with sign in; cue Tap.", Demo: demoAccountSignOut},
 }
+
+func init() { register(accountEntries2...) }
 
 func demoAccountPaymentMethods(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(420)

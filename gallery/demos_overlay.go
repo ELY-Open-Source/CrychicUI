@@ -1,3 +1,5 @@
+//go:build demos_overlay
+
 package gallery
 
 import (
@@ -35,6 +37,8 @@ var overlayEntries = []Entry{
 	{633, "PreviewPane", "overlay", "The selected item, cross-fading.", demoPreviewPane},
 }
 
+func init() { register(overlayEntries...) }
+
 var overlayItems = []overlay.MenuItem{{Label: "Rename", Icon: "pencil", Keys: "F2"}, {Label: "Duplicate", Icon: "copy", Keys: "Ctrl D"},
 	{Label: "Share", Icon: "share-2"}, {Label: "Delete", Icon: "trash-2", Keys: "Del"}}
 
@@ -46,11 +50,6 @@ func launch(c *ui.Context, label string, open *bool, log func(string)) ui.Elemen
 		log("opened")
 	}
 	return b
-}
-
-// flag is a demo bool kept across builds.
-func flag(root ui.Element, key string) *bool {
-	return ui.Local(root, key, func() bool { return false })
 }
 
 func demoModal(c *ui.Context, log func(string)) {

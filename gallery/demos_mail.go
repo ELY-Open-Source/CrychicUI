@@ -1,3 +1,5 @@
+//go:build demos_mail
+
 package gallery
 
 import (
@@ -42,6 +44,8 @@ var mailEntries = []Entry{
 	{ID: 1189, Name: "UndoSend", Category: "mail", Summary: "Sent toast with undo; cue Close.", Demo: demoUndoSend},
 	{ID: 1190, Name: "ReadingPane", Category: "mail", Summary: "Selected mail beside the list.", Demo: demoReadingPane},
 }
+
+func init() { register(mailEntries...) }
 
 // demoMails is one product team's inbox during a launch week.
 func demoMails() []mail.Mail {

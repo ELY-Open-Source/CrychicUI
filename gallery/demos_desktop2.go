@@ -1,3 +1,5 @@
+//go:build demos_desktop
+
 package gallery
 
 import (
@@ -25,6 +27,8 @@ var desktopEntries2 = []Entry{
 	{ID: 1484, Name: "TerminalWindow", Category: "desktop", Summary: "Terminal in a window frame.", Demo: demoDesktopTerminalWindow},
 	{ID: 1485, Name: "LockScreen", Category: "desktop", Summary: "Clock and unlock; cue Success.", Demo: demoDesktopLockScreen},
 }
+
+func init() { register(desktopEntries2...) }
 
 func demoDesktopClockItem(c *ui.Context, log func(string)) {
 	t := c.Theme()

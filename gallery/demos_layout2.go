@@ -1,3 +1,5 @@
+//go:build demos_layout
+
 package gallery
 
 import (
@@ -34,6 +36,8 @@ var layoutEntries2 = []Entry{
 	{49, "Grouped", "layout", "Rows in one bordered group.", demoGrouped},
 	{50, "Sheet", "layout", "Centered paper page that rises in.", demoSheet},
 }
+
+func init() { register(layoutEntries2...) }
 
 func demoCollapse(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Gap(12)

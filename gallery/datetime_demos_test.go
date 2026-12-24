@@ -1,3 +1,5 @@
+//go:build demos_datetime
+
 package gallery
 
 import (

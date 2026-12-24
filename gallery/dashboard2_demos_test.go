@@ -1,3 +1,5 @@
+//go:build demos_dashboard
+
 package gallery
 
 import (

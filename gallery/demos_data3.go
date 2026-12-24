@@ -1,3 +1,5 @@
+//go:build demos_data
+
 package gallery
 
 import (
@@ -38,6 +40,8 @@ var dataEntries2 = []Entry{
 	{709, "DiffList", "data", "Added, removed and changed items.", demoDiffList},
 	{710, "Inventory", "data", "Stock bars colored by level.", demoInventory},
 }
+
+func init() { register(dataEntries2...) }
 
 func demoEmptyTable(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(520)

@@ -1,3 +1,5 @@
+//go:build demos_chart
+
 package gallery
 
 import (

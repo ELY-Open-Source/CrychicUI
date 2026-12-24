@@ -1,3 +1,5 @@
+//go:build demos_display
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var displayEntries2 = []Entry{
 	{189, "Weather", "display", "Condition icon and temperature.", demoWeather},
 	{190, "IDCard", "display", "Avatar, name and fields rising on a card.", demoIDCard},
 }
+
+func init() { register(displayEntries2...) }
 
 func demoFeature(c *ui.Context, log func(string)) {
 	display.Feature(c, "sparkles", "Fast", "Motion and sound included.")

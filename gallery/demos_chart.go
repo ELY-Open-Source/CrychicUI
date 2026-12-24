@@ -1,3 +1,5 @@
+//go:build demos_chart
+
 package gallery
 
 import (
@@ -40,6 +42,8 @@ var chartEntries = []Entry{
 	{739, "SparkBars", "chart", "Tiny bars.", demoSparkBars},
 	{740, "StepLine", "chart", "A line in steps.", demoStepLine},
 }
+
+func init() { register(chartEntries...) }
 
 var (
 	chartMonths = []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun"}

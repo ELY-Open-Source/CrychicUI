@@ -1,3 +1,5 @@
+//go:build demos_navigation
+
 package gallery
 
 import (

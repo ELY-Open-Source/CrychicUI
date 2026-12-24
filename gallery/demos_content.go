@@ -1,3 +1,5 @@
+//go:build demos_content
+
 package gallery
 
 import (
@@ -23,6 +25,8 @@ var contentEntries = []Entry{
 	{ID: 1442, Name: "DocSearch", Category: "content", Summary: "Search with grouped results; cue Select.", Demo: demoContentDocSearch},
 	{ID: 1443, Name: "PrevNext", Category: "content", Summary: "Previous and next pages; cue Tap.", Demo: demoContentPrevNext},
 }
+
+func init() { register(contentEntries...) }
 
 // docDay is a date in October 2026.
 func docDay(d int) time.Time { return time.Date(2026, 10, d, 9, 0, 0, 0, time.UTC) }

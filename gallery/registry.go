@@ -3,6 +3,7 @@ package gallery
 
 import (
 	"embed"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,8 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Entry is one component's page.
@@ -21,7 +20,7 @@ type Entry struct {
 	Name     string
 	Category string
 	Summary  string
-	Demo     func(c *ui.Context, log func(string))
+	Demo     func(log func(string))
 }
 
 // Category is a component package shown in the sidebar.
@@ -74,13 +73,22 @@ var Categories = []Category{
 // Entries lists every registered component in ID order.
 func Entries() []Entry { return entries }
 
-func category(key string) (Category, bool) {
-	for _, k := range Categories {
-		if k.Key == key {
-			return k, true
+// find returns what path shows: neither, for the home page.
+func find(path string) (k *Category, e *Entry, ok bool) {
+	if path == "/" {
+		return nil, nil, true
+	}
+	for i := range Categories {
+		if path == "/c/"+Categories[i].Key {
+			return &Categories[i], nil, true
 		}
 	}
-	return Category{}, false
+	for i := range entries {
+		if path == entries[i].Path() {
+			return nil, &entries[i], true
+		}
+	}
+	return nil, nil, false
 }
 
 func inCategory(key string) []Entry {
@@ -122,7 +130,7 @@ func (e Entry) Code() string {
 	name := funcName(e.Demo)
 	src, ok := codes[name]
 	if !ok {
-		panic("gallery: no source for " + name)
+		panic(fmt.Sprintf("gallery: Entry %q no source for Demo %q (must be in gallery/demos*.go)", e.Name, name))
 	}
 	return src
 }

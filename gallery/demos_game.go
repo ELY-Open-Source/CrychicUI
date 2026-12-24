@@ -1,3 +1,5 @@
+//go:build demos_game
+
 package gallery
 
 import (
@@ -25,6 +27,8 @@ var gameEntries = []Entry{
 	{ID: 1314, Name: "PlayingCard", Category: "game", Summary: "Card that flips; cue Swipe.", Demo: demoGamePlayingCard},
 	{ID: 1315, Name: "TicTacToe", Category: "game", Summary: "Board with win line; cue Pop, Success.", Demo: demoGameTicTacToe},
 }
+
+func init() { register(gameEntries...) }
 
 func demoGameDice(c *ui.Context, log func(string)) {
 	root := ui.Column(c).Width(360)

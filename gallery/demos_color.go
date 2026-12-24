@@ -1,3 +1,5 @@
+//go:build demos_color
+
 package gallery
 
 import (
@@ -30,6 +32,8 @@ var colorEntries = []Entry{
 	{554, "Eyedropper", "color", "Pick a color from a strip.", demoEyedropper},
 	{555, "ColorBlind", "color", "Colors as color-blind eyes see them.", demoColorBlind},
 }
+
+func init() { register(colorEntries...) }
 
 // swatches is a demo palette.
 var swatches = []ui.Color{ui.Hex("#EF4444"), ui.Hex("#F97316"), ui.Hex("#EAB308"), ui.Hex("#22C55E"),

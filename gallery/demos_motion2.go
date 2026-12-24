@@ -1,3 +1,5 @@
+//go:build demos_motion
+
 package gallery
 
 import (
@@ -38,6 +40,8 @@ var motionEntries2 = []Entry{
 	{404, "TextShimmer", "motion", "A sheen passes over text.", demoTextShimmer},
 	{405, "Magnify", "motion", "Icons swell near the pointer.", demoMagnify},
 }
+
+func init() { register(motionEntries2...) }
 
 func demoRings(c *ui.Context, log func(string)) { motion.Rings(c, motion.RingsOptions{}) }
 

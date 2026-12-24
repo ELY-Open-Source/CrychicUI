@@ -1,3 +1,5 @@
+//go:build demos_input
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var inputEntries2 = []Entry{
 	{244, "FileNameField", "input", "Name editing with a fixed extension.", demoFileNameField},
 	{245, "ConfirmPassword", "input", "Two masked fields with a match mark.", demoConfirmPassword},
 }
+
+func init() { register(inputEntries2...) }
 
 func demoCountedField(c *ui.Context, log func(string)) {
 	root := ui.Box(c)

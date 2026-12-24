@@ -1,3 +1,5 @@
+//go:build demos_overlay
+
 package gallery
 
 import (
@@ -37,6 +39,8 @@ var overlayEntries2 = []Entry{
 	{654, "FeedbackWidget", "overlay", "A corner button with a form.", demoFeedbackWidget},
 	{655, "SheetStack", "overlay", "Sheets stacked, lower ones back.", demoSheetStack},
 }
+
+func init() { register(overlayEntries2...) }
 
 var demoEmoji = []overlay.EmojiGroup{
 	{Title: "Smileys", Emoji: []overlay.Emoji{{Char: "😀", Name: "grinning"}, {Char: "😂", Name: "joy"}, {Char: "😍", Name: "heart eyes"}, {Char: "🤔", Name: "thinking"}}},

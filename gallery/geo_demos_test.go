@@ -1,3 +1,5 @@
+//go:build demos_geo
+
 package gallery
 
 import (

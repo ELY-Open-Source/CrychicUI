@@ -1,3 +1,5 @@
+//go:build demos_button
+
 package gallery
 
 import (
@@ -32,6 +34,8 @@ var buttonEntries2 = []Entry{
 	{134, "ShortcutButton", "button", "Click or shortcut firing one action.", demoShortcutButton},
 	{135, "SlideConfirm", "button", "Thumb sliding to confirm or springing back.", demoSlideConfirm},
 }
+
+func init() { register(buttonEntries2...) }
 
 func demoDownloadButton(c *ui.Context, log func(string)) {
 	root := ui.Box(c)

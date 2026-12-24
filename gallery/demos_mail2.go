@@ -1,3 +1,5 @@
+//go:build demos_mail
+
 package gallery
 
 import (

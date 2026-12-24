@@ -1,3 +1,5 @@
+//go:build demos_fx
+
 package gallery
 
 import (
@@ -29,6 +31,8 @@ var fxEntries2 = []Entry{
 	{449, "Flicker", "fx", "Text flickering like a failing sign.", demoFlicker},
 	{450, "Mesh", "fx", "A four-corner color mesh shifting.", demoMesh},
 }
+
+func init() { register(fxEntries2...) }
 
 func demoWaves(c *ui.Context, log func(string)) { fx.Waves(c, stage(c)).Width(360) }
 
