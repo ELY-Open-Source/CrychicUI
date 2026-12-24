@@ -2,22 +2,23 @@
 
 CrychicUI: 1501 components for MyGo native UI, in MyGo's own look, with motion and sound cues. Go module
 `github.com/ELY-Open-Source/CrychicUI`.
-Progress truth: `TASKS.md`. Requirements: `PRD.md` and `docs/prd/catalog-*.md` (both local, not committed).
+Progress truth: `TASKS.md`. Requirements: `PRD.md` and `docs/prd/catalog-*.md` (all local, not committed).
 
 ## Stack
 
 | Item | Value |
 | --- | --- |
 | Go | 1.27.3 (MyGo's minimum) |
-| MyGo | `github.com/egoist/mygo v0.8.3`, pinned; CLI pinned as `go tool mygo` |
+| MyGo | `github.com/egoist/mygo v1.0.0-beta.15`, pinned; CLI pinned as `go tool mygo` |
 | Sound | `github.com/egoist/mygo/audio`, cues, notes and drums synthesized in `sound`; nothing else opens audio |
 | Icons | Lucide (ISC), `icon/svg` |
 | Diagrams | `github.com/Broderick-Westrope/pele-go v0.2.0` (MIT), pinned: Pele 1.10.0 in Go, Mermaid source to SVG, 33 types; only `diagram` imports it |
 | Web | `cmd/gallery` built for `js/wasm`, shipped in 20 MiB parts (Workers cap files at 25 MiB); MyGo's browser backend draws it with WebGL 2 |
 | Hosting | Cloudflare Workers static assets from `web/dist`; code on GitHub `github.com/ELY-Open-Source/CrychicUI` |
 
-Read MyGo source before using an API: `go list -m -f '{{.Dir}}' github.com/egoist/mygo` (`ui/*.go`, `ui/doc.go`,
-`docs/ui/*.md`, `audio/*.go`). Never guess.
+Read MyGo source before using an API: `$(go env GOMODCACHE)/github.com/egoist/mygo@v1.0.0-beta.15` (`ui/*.go`,
+`style/*.go`, `docs/ui/*.md`, `docs/ui/migration.md` for 0.8 names, `audio/*.go`). Never guess. Code here imports
+`style` as `s`.
 
 ## Layout
 
@@ -43,35 +44,70 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
 
 ## Look
 
-- Colors from `c.Theme()` only, tints by `Mix` and `Alpha`. No hex in components.
-- Sizes from `t.Space(n)`, `t.Rem(n)`, `t.Radius`. Pills use radius 999. Hairlines are 1 DIP of `Border`.
-- One soft shadow at most on cards; larger only on popups. No glow.
-- Lucide icons in the text color, 16 DIP in controls.
-- Focus ring and disabled dimming are MyGo's. Never redraw them.
+- Colors are `s.Palette` symbols, tinted with `Alpha`. No hex in components. A color with no such form is an
+  `s.LightDark` pair made once per package. Never `Mix` a palette symbol: it mixes as black. Code that reads channels
+  (contrast, ramps, `diagram`'s series) takes colors from `Theme.Resolve`.
+- `t.Space(n)` is the constant `n*4` in `BaseStyle`, which scales with the theme's `Spacing`. Sizes that stay fixed go in
+  `Style`: `BaseStyle` scales padding, margins, gaps, and every size above 1 DIP. `BaseStyle` replaces a
+  widget's own look, so on a finished widget use `Style`.
+- Insets, rems, the theme's radius and font sizes are bound: `kit.Space(n)`, `kit.Rem(n)`, `kit.Radius()`. Never
+  `ui.Untrack` the theme in a component.
+- Pills use radius 999. Hairlines are 1 DIP of `Border`. Lucide icons in the text color, 16 DIP in controls.
+- One soft shadow at most on cards; larger only on popups. No glow. Focus ring and disabled dimming are MyGo's: never
+  redraw them.
 
 ## Components
 
-- `func Name(c *ui.Context, required...) ui.Element`; optional knobs in a final `NameOptions` (never variadic). Zero
-  options give the default look. Containers take content as a final `func()`, after any options. Several actions:
-  named `ui.Element` results, root first; `mygo vet` forbids elements in structs.
-- Value-bound components take `*T` and call `SetChanged` on the returned element when input changes it.
-- Forms that submit return `(root, send)`; `send` stays disabled until the value is valid.
-- Stateful components get their key from the caller (`c.Key`); private state lives in `ui.Local`.
-- Every component moves: pose, color animation, transition, content transition, keyframes, loop or animated drawing.
-  Reduce Motion is MyGo's job.
-- Every interactive component plays one cue on its action through `kit` or `sound.Play`, from a handled action:
-  views may build several times for one event.
+- `func Name(required...) ui.Element`; optional knobs in a final `NameOptions` (never variadic). Zero options give the
+  default look. Containers take content as a final `func()`, after any options. No `*ui.Context` parameter:
+  `c := ui.Current()` inside, only when a window service is needed.
+- A component runs once. What changes is read in a binding (a func, signal or memo given to a property); structure
+  changes through `ui.Show`, `ui.For`, `ui.DynamicOn` or `ui.List`.
+- Edited state is a `*ui.Signal[T]` the caller owns, made with `ui.NewSignalFunc` for slices and maps. An edit sets it,
+  then calls `root.SetChanged()` once, not when the value is unchanged. A click that ends a mixed state is an edit even
+  if the signal already held the result. Callers use `OnChange`, which does not bubble: around a MyGo input, forward with
+  `inner.OnChange(func() { root.SetChanged() })`. A root that is itself a MyGo base or input reports its own edits: no
+  `SetChanged` beside it.
+- The component owns `OnClick`, `OnHover` and `OnPress` on every element it returns: each holds one func, and a second
+  call drops the first. Nobody chains them on a library element. The action is a required func parameter when it is the
+  component's purpose (`button.Solid("Save", save)`), else `OnX func(...)` in the options.
+- Return the root only. Another element is returned, after the root, only when the caller needs it for layout or
+  focus, and is never made inside `Show`, `For` or `Dynamic`, which remake it. No polled results. A component whose
+  root is a dialog returns nothing: it reports through `OnAction func(id string)` and `OnClose func()`.
+- What follows a change, and how:
+  - State in options (`Loading`, `Busy`, `Open`, `Error`, `ReadOnly`) is `func() T`; nil is the zero value. `Disabled`
+    for the whole root is left out: callers chain `.Disabled(v)`. A component never calls `.Disabled` on the root it
+    returns: `Loading` and `Busy` guard the handler and set `.Busy(v)`.
+  - A parameter whose change v0.8.3 showed (it animated it, redrew it, or a demo or test changes it) is
+    `ui.StringValue`, `ui.FloatValue`, another constraint of `ui/reactive.go`, or `ui.ListValue[T]`; `func() T` if none
+    fits.
+  - Names, variants, sizes, icons and fixed choices are plain and read once. Unsure: let it follow.
+- Lists take items and a key. No index-only APIs, fixed lists included. State made in a `For` row dies when its
+  item changes, and in a `List` row when it scrolls away: keep it outside the row.
+- Forms that submit take the submit func; the send button stays disabled until the value is valid.
+- Every component moves: state attributes or bound styles under `ui.Animate`, enter and exit, content transition,
+  keyframes, loop or animated drawing. One `ui.Animate` per element. Reduce Motion is MyGo's job; fades set `NonMotion`.
+- Arrivals on first build use `kit.Arrive`; `s.Enter` only runs inside a parent already shown. `ui.LivePose` and
+  `ui.LiveOpacity` go once on an element, so one that sets them is not wrapped in `kit.Arrive`.
+- Every interactive component plays one cue on its action, from the handler: `kit.OnClick(e, cue, fn)`,
+  `kit.OnChange(e, cue)` or `sound.Play`.
+- `Draw` reads signals with `Peek`; a `ui.Effect` reads the same signals and calls `Repaint`. Decisions from laid-out
+  sizes bind to `el.Size()` (zero until the first layout) or a `ScrollState`'s `MaxX` and `MaxY`.
+- `c.After` is cancelled in `ui.OnCleanup`. Time comes from `c.Now` or `p.Now`, never `time.Now`. Randomness is seeded.
+  Demos too: they are captured frame by frame.
+- Every field, button and plot has an accessible name. Split panes, tables, trees and menus use `ui.Split`, `ui.Table`,
+  `ui.TreeBase` and `ui.MenuBase`.
 - Copy shown by a component comes from the caller; built-in defaults are English and overridable.
-- Fail fast: panic on programmer errors. Never swallow an error.
+- Fail fast: panic on programmer errors with component and caller label (`fmt.Sprintf("pkg: Name %q needs ...", label)`).
+  Fixed input is checked in the body, a followed value inside its binding. Never swallow an error.
 - Composites log state changes with `kit.Log`. Never log typed text or secrets: log counts.
-- No element or parts stored across builds; no goroutine touches elements. `go tool mygo vet .` passes; it runs `go vet ./...` itself.
-- A component deciding from laid-out sizes (`LayoutBounds`, a `ScrollState`'s `Max`) calls `kit.Settle` with the
-  values it used; paint rebuilds when layout disagrees. Arrivals on first build use `kit.Arrive`; `Enter` only
-  runs inside a shown parent.
-- A one-column grid stacking layers in a set height takes `RowTracks(ui.Fr(1))`: an auto row grows to its tallest
-  child, and `Fill` children fill the row, not the grid.
-- An input inside a field's own frame is `TextInputBase` or `TextAreaBase`: `TextInput` and `TextArea` bring
-  their own border and fill.
+- No goroutine touches elements or signals: take `c := ui.Current()` before it starts and use `c.Post`.
+- A one-column grid stacking layers in a set height takes `s.Rows(s.Tracks(s.Fr(1)))`: an auto row grows to its tallest
+  child, and `s.Fill` children fill the row, not the grid.
+- An input inside a field's own frame is `TextInputBase` or `TextAreaBase`: the others bring their own border and fill.
+- `s.SingleLine(true)` text shrinks and ends in an ellipsis; `s.NoWrap(true)` text keeps its whole width and overflows.
+- `s.Overflow(s.Clip)` clips children only: `Draw` or `DrawOver` paint that can pass the box goes through `kit.Inside`.
+  `Painter.Line` draws only horizontal and vertical lines; use `StrokePath` for others.
 - `diagram` walks pele-go's SVG into paths and text once (`parse`), with theme colors for Pele's tokens. An
   element, attribute, transform or Pele token (`--_*`, `--pele-*`) the walker does not know is an error, never a
   guess, fallback or not: add it when pele-go moves. `testdata/corpus.json` holds Mermaid's documentation examples
@@ -82,38 +118,40 @@ health, home, marketing, content, desktop, geo · 6 gallery · 7 cmd/gallery
   an attribute, a later declaration an earlier one, em reads the element's final font size, and `var()` resolves
   in one place (`plain`, and `color` for colors). A value outside the subset (`calc()`, `inherit`, other units and
   color spaces) drops as CSS drops an invalid one and leaves the earlier value.
-- `diagram.Mermaid` keeps its scene in `ui.Local` and renders again only when the source, the palette, the font or
-  the font size changes. A source Pele rejects shows `feedback.Alert` with Pele's message; nothing panics on a
+- `diagram.Mermaid` keeps its scene in a memo that renders again only when the source, the palette, the font or the
+  font size changes. A source Pele rejects shows `feedback.Alert` with Pele's message; nothing panics on a
   diagram's text. Its log holds byte counts, sizes and Pele's code, line and column, never the source.
-- `Clip` clips children only: `Draw` or `DrawOver` paint that can pass the box goes through `kit.Inside`.
-  `Painter.Line` draws only horizontal and vertical lines; stroke a `ui.Path` for others.
 - Files under 500 lines (lock files exempt). Comments one line, ten words at most, only when needed. No dead
-  code, no versioned APIs.
-- A category file holds one exported component, named in snake case (`KPIGrid` in `kpi_grid.go`), or private
-  helpers only.
+  code, no `TODO(mygo 1.0)`, no old and new form side by side, no versioned APIs.
+- A category file holds one exported component, in snake case (`KPIGrid` in `kpi_grid.go`), or private helpers only.
 - Quality bar is the layout–chat categories (`chat.ConversationList`): real structure (icon, avatar via
-  `display.Avatar`, status badge, meta line), hover and selected colors animated, staggered `kit.Arrive` on lists,
+  `display.Avatar`, status badge, meta line), hover and selected colors animated, rows arriving with `kit.Stagger`,
   empty state where a list can empty, every catalog clause implemented. A bordered box of plain text fails.
-- MyGo can shrink single-line text in an auto-width row by a fraction and ellipsize it: give such text
-  `Shrink(0)` (cap long copy with `MaxWidth` plus `Wrap`). Text that should truncate needs `Grow(1).MinWidth(0)`.
-- Panics name the component and caller label: `fmt.Sprintf("pkg: Name %q needs ...", label)`.
 
 ## Gallery entry
 
 Each component adds one `Entry` in `gallery/demos_<category>*.go`: ID, Name, Category, Summary, Demo. Each file's list
-joins `entries` in `gallery/demos.go`. The demo is a top-level function and reports every event through `log`. The
-code panel shows the demo function's own source, cut from the embedded `demos*.go`. Demos sit in a fixed width
+joins `entries` in `gallery/demos.go`. The demo is a top-level `func(log func(string))` and reports every event through
+`log`. The code panel shows the demo function's own source, cut from the embedded `demos*.go`. Demos sit in a fixed width
 (320–520) and use realistic sample data: full names, real titles, 3–6 rows for lists, photos from `photos()`.
 Filler such as "A", "Item", "Notes" fails review.
 
 ## Tests
 
-- `go vet ./... && go tool mygo vet . && go test ./...` and `GOOS=js GOARCH=wasm go vet ./...` before done.
-- Behavior tests drive `ui.NewTester` and assert values; interactive tests assert the cue in `sound.Recent()`.
-  Test binaries start muted, so tests make no sound.
-  Advance the tester's clock; never sleep.
-- `tt.Click(label)` refuses a label whose center reaches another control or no visible area: click a covered
-  target by position (`find`, `tt.ClickAt`); assert the error for a hidden one.
+- Gate for a unit: `go test ./<pkg>` with `-run` or `-timeout 60m`, `go tool mygo vet ./<pkg>` (it runs `go vet` first), the `silent` linter, the
+  check that gallery, docs and examples chain no `OnClick`, `OnHover` or `OnPress` on a library element, before and
+  after pictures looked at. The `gallery` suite takes over ten minutes: inside a unit, always `-run`.
+- Before a release: `go tool mygo vet . && go test -timeout 60m ./...` and `GOOS=js GOARCH=wasm go vet ./...`.
+- Behavior tests drive `ui.NewTester` and assert values; interactive tests assert the cue in `sound.Recent()`. Test
+  binaries start muted. Advance the tester's clock, never sleep; it starts in 1970 unless `TesterOptions.Now` is set.
+- Every value-bound component has a test that edits as a user and asserts the caller's `OnChange`, and one that sets
+  the signal from outside, calls `tt.Frame()` and asserts the new look.
+- `tt.Untracked()`, `OwnedWrites()`, `StaticEffects()` and `StoreWrites()` are empty in every test. At rest means
+  `!tt.Animating() && !tt.FrameRequested()`; timers count apart, in `tt.Timers()`.
+- One test runs at another theme `Spacing`. One counts the `LightDark` pairs of a full gallery and fails near MyGo's
+  limit of 224.
+- `tt.Click(label)` returns an error when every match is covered or out of the window: click a covered target by
+  position (`tt.Find`, `tt.ClickAt`); assert the error for a hidden one, the value for a disabled one.
 - `gallery` `TestCatalogComplete` holds the catalog at 1501 entries, IDs 1–1501, one entry per exported component;
   `TestEveryEntry` opens every entry in light and dark and checks it settles.
 - Web: `npm install && npm test` in `web/` builds `web/dist` and runs Playwright on a local server. It needs Node 22+
@@ -125,7 +163,8 @@ Filler such as "A", "Item", "Notes" fails review.
 
 ## Deploy
 
-- Each reviewed item is committed, pushed, then deployed before the next item starts.
+- Each reviewed item is committed and pushed before the next starts, codemod output and hand work apart. 1.0 work is on
+  `mygo-1.0`, which never deploys; it merges to `main` when green, and `main` is deployed.
 - `npm run deploy` in `web/` (clean tree only): live page beside new files first, then the new page tested on its
   preview URL, promoted, and tested live at https://crychicui.zhangyanghaha0407.workers.dev. The Worker's first
   deploy is `npm run deploy -- --first`.
@@ -133,10 +172,10 @@ Filler such as "A", "Item", "Notes" fails review.
 
 ## Review
 
-Each TASKS.md item is reviewed in a Herdr pane split to the right by
-`codex --yolo -m gpt-6.1-sol -c model_reasoning_effort=xhigh -c service_tier=fast`. At most three rounds. The reviewer
-reports defects against PRD and this file, ends with `VERDICT: PASS` or `VERDICT: FAIL`, and does not reject work for
-missing enhancements.
+The Herdr pane `mygo-reviewer` (Codex, read-only) reviews each TASKS.md item, at most three rounds. It reports defects
+against PRD and this file, ends with `VERDICT: PASS` or `VERDICT: FAIL`, and does not reject work for missing
+enhancements. After a third FAIL the item is marked `[!]` with what is unsolved, committed and pushed, and the next
+one starts.
 
 ## Secrets
 
