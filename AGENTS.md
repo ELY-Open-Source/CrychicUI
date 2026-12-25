@@ -187,8 +187,7 @@ Filler such as "A", "Item", "Notes" fails review.
   position (`tt.Find`, `tt.ClickAt`); assert the error for a hidden one, the value for a disabled one.
 - `gallery` `TestCatalogComplete` holds the catalog at 1502 entries, IDs 1–1502, one entry per exported component;
   `TestEveryEntry` opens every entry in light and dark and checks it settles.
-- Until V35 a category not ported waits behind the tag `demos_<category>`. Test one with
-  `go test -tags demos_<category> -run 'TestEveryEntry/^<category>$' ./gallery`; without the tag that run fails.
+- One category: `go test -run 'TestEveryEntry/^<category>$' ./gallery`.
 - `go test ./internal/archtest -run 'TestRepo/^<package>$'` checks one package, and works while it does not compile.
 - Web: `npm install && npm test` in `web/` builds `web/dist` and runs Playwright on a local server. It needs Node 22+
   (Wrangler), `python3` on PATH (the test server) and `npx playwright install chromium` once;
@@ -199,8 +198,8 @@ Filler such as "A", "Item", "Notes" fails review.
 
 ## Deploy
 
-- Each reviewed item is committed and pushed before the next starts, codemod output and hand work apart. 1.0 work is on
-  `mygo-1.0`, which never deploys; it merges to `main` when green, and `main` is deployed.
+- Each finished item is committed and pushed, codemod output and hand work apart. Work is on
+  `mygo-1.0`; it merges to `main` when green, and only `main` is deployed.
 - `npm run deploy` in `web/` (clean tree only): live page beside new files first, then the new page tested on its
   preview URL, promoted, and tested live at https://crychicui.zhangyanghaha0407.workers.dev. The Worker's first
   deploy is `npm run deploy -- --first`.
@@ -208,7 +207,8 @@ Filler such as "A", "Item", "Notes" fails review.
 
 ## Review
 
-The Herdr pane `mygo-reviewer` (Codex, read-only) reviews each TASKS.md item, at most three rounds. It reports defects
+The Herdr pane `mygo-reviewer` (Codex, read-only) reviews each TASKS.md item, or a whole release when the user orders
+it so, at most three rounds. It reports defects
 against PRD and this file, ends with `VERDICT: PASS` or `VERDICT: FAIL`, and does not reject work for missing
 enhancements. After a third FAIL the item is marked `[!]` with what is unsolved, committed and pushed, and the next
 one starts.
