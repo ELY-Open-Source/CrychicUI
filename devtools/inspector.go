@@ -96,6 +96,12 @@ func elementTree(now *ui.Memo[elements], selected *ui.Signal[string], pick func(
 			open.Add(up)
 		}
 	})
+	// The pick is the selection; the cursor is apart.
+	picked := ui.NewSet[string]()
+	ui.WatchFunc(func() []string {
+		picked.Keys()
+		return []string{selected.Get()}
+	}, func(ids, _ []string) { picked.Replace(ids...) }, nil)
 	t := ui.TreeBase(func() []string { return now.Get().ids[:1] }, func(id string) string { return id },
 		func(id string) (kids []string) {
 			for _, k := range now.Get().nodes[id].Children {
@@ -113,6 +119,7 @@ func elementTree(now *ui.Memo[elements], selected *ui.Signal[string], pick func(
 			tint := s.Background(s.Palette.Accent.Alpha(0.1))
 			row := hoverRow(across, s.Gap(6), s.Padding(4, 8, 4, 8+16*float32(h.Depth())))
 			row.Style(s.When(func() bool { return selected.Get() == id }, tint, s.Hover(tint)))
+			h.Element().Style(s.When(h.Focused, s.Background(s.Palette.Accent.Alpha(0.14))))
 			arrive(kit.Press(row)).Label(func() string { return fmt.Sprintf(o.Label, n().Tag, id) }).OnClick(func() { pick(id) }).Children(func() {
 				fold := h.Arrow().Style(s.Size(12, 12), kept)
 				if h.HasChildren() {
@@ -123,7 +130,9 @@ func elementTree(now *ui.Memo[elements], selected *ui.Signal[string], pick func(
 				elementWords(n)
 			})
 		})
-	t.Expanded(open).Select(at).RowLabel(func(id string) string { return fmt.Sprintf(o.Label, now.Peek().nodes[id].Tag, id) })
+	t.Expanded(open).SelectMany(picked).Select(at).RowLabel(func(id string) string { return fmt.Sprintf(o.Label, now.Peek().nodes[id].Tag, id) })
+	t.Multiselectable(false)
+	t.SelectionColor(s.Palette.Accent.Alpha(0))
 	t.Label(o.Title).Style(filled).OnKey(func(k ui.KeyEvent) bool {
 		if k.Mods != 0 || k.Key != ui.KeyEnter && k.Key != ui.KeySpace {
 			return false

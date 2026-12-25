@@ -38,6 +38,13 @@ type docTree struct {
 	open     *ui.Set[docNode]
 	// items are the rows made, for the arrows.
 	items map[docNode]ui.Element
+	walk  *docWalk
+}
+
+// docWalk is the tree and a row awaiting focus.
+type docWalk struct {
+	tree *ui.TreeElement[docNode, docNode]
+	want docNode
 }
 
 // DocSidebar is a doc tree; folds report too; cue Select.
@@ -48,7 +55,7 @@ func DocSidebar[V ui.ListValue[DocSection]](sections V, current *ui.Signal[strin
 		panic(bad)
 	}
 	id := func(d DocSection) string { return d.ID }
-	t := docTree{current: current, items: map[docNode]ui.Element{}}
+	t := docTree{current: current, items: map[docNode]ui.Element{}, walk: &docWalk{}}
 	t.sections = listed(read, id, func(list []DocSection) {
 		var pages []Page
 		for _, d := range list {
@@ -91,7 +98,7 @@ func DocSidebar[V ui.ListValue[DocSection]](sections V, current *ui.Signal[strin
 		kit.Log("DocSidebar", "section", "open", opened)
 	})
 	return t.root.Children(func() {
-		ui.TreeBase(func() []docNode { return t.nodes("") }, func(n docNode) docNode { return n }, func(n docNode) []docNode {
+		t.walk.tree = ui.TreeBase(func() []docNode { return t.nodes("") }, func(n docNode) docNode { return n }, func(n docNode) []docNode {
 			if n.page {
 				return nil
 			}
@@ -102,7 +109,8 @@ func DocSidebar[V ui.ListValue[DocSection]](sections V, current *ui.Signal[strin
 			} else {
 				t.section(n.id, r)
 			}
-		}).Expanded(open).RowLabel(t.title).MoveAnimation(ui.Snappy).Label("Documentation").Style(filled)
+		}).Expanded(open).RowLabel(t.title).MoveAnimation(ui.Snappy)
+		t.walk.tree.Label("Documentation").Style(filled)
 	})
 }
 
@@ -150,6 +158,10 @@ func (t docTree) item(n docNode, r ui.TreeRow, act func()) ui.Element {
 	row := r.Element()
 	t.items[n] = row
 	ui.OnCleanup(func() { delete(t.items, n) })
+	if t.walk.want == n {
+		t.walk.want = docNode{}
+		row.AutoFocus()
+	}
 	return kit.Press(row).Style(rounded(1)).Focusable().OnClick(act).
 		OnKey(func(k ui.KeyEvent) bool { return k.Mods == 0 && t.key(n, k.Key) })
 }
@@ -172,6 +184,7 @@ func (t docTree) key(n docNode, k ui.Key) bool {
 	if ui.Current().Direction() == ui.RightToLeft {
 		in, out = out, in
 	}
+	t.walk.want = docNode{}
 	rows := ui.Untrack(t.shown)
 	at, to := slices.Index(rows, n), -1
 	switch {
@@ -198,6 +211,10 @@ func (t docTree) key(n docNode, k ui.Key) bool {
 	if to >= 0 && to < len(rows) {
 		if b, ok := t.items[rows[to]]; ok {
 			b.Focus()
+		} else {
+			// Scrolling makes the row, which then takes the focus.
+			t.walk.want = rows[to]
+			t.walk.tree.ScrollTo(to, 0)
 		}
 	}
 	return true

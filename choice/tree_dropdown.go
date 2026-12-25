@@ -80,7 +80,8 @@ func TreeDropdown[V ui.ListValue[TreeItem]](label string, items V, selected *ui.
 		ui.Text(shown).Style(single)
 	})
 	cells := map[string]ui.Element{}
-	var pressed bool
+	// up says Up opened, which starts at the end.
+	var pressed, up bool
 	var view ui.Element
 	root.OnClick(func() {
 		// The press toggled already.
@@ -93,6 +94,7 @@ func TreeDropdown[V ui.ListValue[TreeItem]](label string, items V, selected *ui.
 		if k.Mods != 0 || k.Key != ui.KeyDown && k.Key != ui.KeyUp {
 			return false
 		}
+		up = k.Key == ui.KeyUp && !open.Peek()
 		open.Set(true)
 		return true
 	})
@@ -139,8 +141,12 @@ func TreeDropdown[V ui.ListValue[TreeItem]](label string, items V, selected *ui.
 		panel(p, root).Style(s.MinWidth(root.LayoutBounds().W))
 		now := ui.Untrack(func() []treeRow { return treeRows(read(), 0, expanded.PeekHas) })
 		at := slices.IndexFunc(now, func(r treeRow) bool { return r.ID == selected.Peek() })
+		if at < 0 && up {
+			at = len(now) - 1
+		}
+		up = false
 		if at >= 0 {
-			cursor.Set(selected.Peek())
+			cursor.Set(now[at].ID)
 		} else if len(now) > 0 {
 			cursor.Set(now[0].ID)
 		}

@@ -62,9 +62,12 @@ func MessageMenu(label string, action *ui.Signal[MessageAction], o MessageMenuOp
 		}
 		switch k.Key {
 		case ui.KeyEnter, ui.KeySpace, ui.KeyDown:
-			open.Set(true)
-			if first.Valid() {
-				first.Focus()
+			// A held key opens once.
+			if !k.Repeat {
+				open.Set(true)
+				if first.Valid() {
+					first.Focus()
+				}
 			}
 			return true
 		}
@@ -87,9 +90,15 @@ func MessageMenu(label string, action *ui.Signal[MessageAction], o MessageMenuOp
 		})
 		// Past the tool's own tooltip, one Escape closes.
 		el.OnKey(func(k ui.KeyEvent) bool {
+			// The key that opened the menu chooses nothing.
+			if k.Repeat && (k.Key == ui.KeyEnter || k.Key == ui.KeySpace) {
+				return true
+			}
 			if k.Key != ui.KeyEscape || k.Mods != 0 || !open.Peek() {
 				return false
 			}
+			// Hover alone must not keep the menu.
+			shown.Set(false)
 			shut()
 			return true
 		})

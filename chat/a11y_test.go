@@ -170,3 +170,60 @@ func TestHoldToRecordBySpace(t *testing.T) {
 	}
 	clean(t, tt)
 }
+
+func TestMessageMenuEscapeUnderPointer(t *testing.T) {
+	tt := uitest.Open(t, uitest.Padded(func() {
+		MessageMenu("Message", ui.NewSignal(MessageNone), MessageMenuOptions{}, func() { ui.Text("Lunch?") })
+	}), 400, 200)
+	tt.Advance(2 * time.Second)
+	over := uitest.Find(t, tt, "Lunch?").Center()
+	tt.MoveTo(over)
+	tabTo(t, tt, "Message")
+	press(tt, 0, ui.KeyEnter)
+	tt.Advance(2 * time.Second)
+	press(tt, 0, ui.KeyEscape)
+	if _, ok := tt.Find("Reply"); ok || !tt.Focused("Message") {
+		t.Errorf("after Escape: menu shown %v, on the message %v", ok, tt.Focused("Message"))
+	}
+	// Hovering anew shows the tools again.
+	tt.MoveTo(ui.Point{X: 390, Y: 190})
+	tt.MoveTo(over)
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("Reply"); !ok {
+		t.Error("hover shows no menu after Escape")
+	}
+	clean(t, tt)
+}
+
+func TestMessageMenuHeldKeys(t *testing.T) {
+	action, changes := ui.NewSignal(MessageNone), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		MessageMenu("Message", action, MessageMenuOptions{}, func() { ui.Text("Lunch?") }).OnChange(func() { changes++ })
+	}), 400, 200)
+	tt.Advance(2 * time.Second)
+	tabTo(t, tt, "Message")
+	hold := func(key ui.Key) {
+		tt.KeyPress(0, key)
+		tt.Advance(time.Second)
+		for range 3 {
+			tt.KeyRepeat(0, key)
+			tt.Advance(time.Second)
+		}
+		tt.KeyRelease(0, key)
+		tt.Advance(time.Second)
+	}
+	for _, key := range []ui.Key{ui.KeyEnter, ui.KeySpace} {
+		hold(key)
+		if action.Peek() != MessageNone || changes != 0 || !tt.Focused("Reply") {
+			t.Fatalf("held %v: action %v, %d changes, on Reply %v", key, action.Peek(), changes, tt.Focused("Reply"))
+		}
+		press(tt, 0, ui.KeyEscape)
+	}
+	press(tt, 0, ui.KeyEnter)
+	press(tt, 0, ui.KeyRight)
+	hold(ui.KeyEnter)
+	if _, ok := tt.Find("Reply"); ok || action.Peek() != MessageCopy || changes != 1 || !tt.Focused("Message") {
+		t.Errorf("held on Copy: menu %v, action %v, %d changes, on the message %v", ok, action.Peek(), changes, tt.Focused("Message"))
+	}
+	clean(t, tt)
+}

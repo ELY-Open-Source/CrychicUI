@@ -118,3 +118,14 @@ func TestWorkspaceLateResizeLeavesTheFocus(t *testing.T) {
 	d.settle()
 	d.holds(t, "Elsewhere")
 }
+
+func TestWorkspaceClosingAFocusedPanelHandsOnTheFocus(t *testing.T) {
+	for _, tc := range []struct{ closed, heir string }{{"Editor", "Preview"}, {"Terminal", "Editor"}} {
+		d := docked(t, three())
+		uitest.Click(t, d.Tester, tc.closed+" note")
+		tab := d.tab(t, tc.closed)
+		d.ClickAt(ui.Point{X: tab.X + tab.W - 14, Y: tab.Y + tab.H/2})
+		d.settle()
+		d.holds(t, tc.heir)
+	}
+}

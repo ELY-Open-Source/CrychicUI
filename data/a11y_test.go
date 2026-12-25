@@ -85,7 +85,10 @@ func TestDirTreeByKeys(t *testing.T) {
 	dirs := []Dir{{"d", "Documents", 2, []Dir{{"i", "Invoices", 1, nil}}}}
 	open, chosen := ui.NewSet[string](), ui.NewSignal("")
 	changes, changed := count()
-	tt := uitest.Open(t, func() { DirTree("Folders", dirs, open, chosen, DirTreeOptions{}).OnChange(changed) }, 400, 400)
+	tt := uitest.Open(t, func() {
+		DirTree("Folders", dirs, open, chosen, DirTreeOptions{}).OnChange(changed)
+		ui.Button("Next")
+	}, 400, 400)
 	press(t, tt, ui.KeyTab)
 	press(t, tt, ui.KeyHome)
 	branch(t, tt, "Documents", false)
@@ -110,7 +113,7 @@ func TestDirTreeByKeys(t *testing.T) {
 		t.Error("an unchosen folder is told as selected")
 	}
 	press(t, tt, ui.KeyTab)
-	if a := focused(tt); a.Role != ui.RoleTree {
+	if a := focused(tt); a.Role != ui.RoleButton || a.Name != "Next" {
 		t.Errorf("Tab stops inside the tree: %q", a.Name)
 	}
 }

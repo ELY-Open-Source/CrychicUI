@@ -42,16 +42,20 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 			kit.Log("DragCreate", "created", "minutes", int(end.Peek().Sub(start.Peek()).Minutes()))
 		}
 	}
-	// pending says end moved from before, not yet created.
-	pending, before := false, time.Time{}
-	mark := func() {
-		if !pending {
-			pending, before = true, end.Peek()
+	// pending says end moved from before to wrote, not created.
+	pending, before, wrote := false, time.Time{}, time.Time{}
+	live := func() bool { return pending && end.Peek().Equal(wrote) }
+	preview := func(next time.Time) {
+		if !live() {
+			before = end.Peek()
 		}
+		pending, wrote = true, next
+		end.Set(next)
 	}
 	revert := func() {
-		if pending {
-			pending, moved, visualY = false, false, 0
+		mine := live()
+		pending, moved, visualY = false, false, 0
+		if mine {
 			end.Set(before)
 		}
 	}
@@ -62,15 +66,15 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 				at = start.Peek()
 			}
 			if next := at.Add(by); !next.Before(start.Peek()) && !next.Equal(end.Peek()) {
-				mark()
-				end.Set(next)
+				preview(next)
 			}
 		}
 	}
 	root.OnShortcut(0, ui.KeyUp, step(-time.Hour)).OnShortcut(0, ui.KeyDown, step(time.Hour)).
 		OnShortcut(0, ui.KeyEnter, func() {
-			if pending {
-				pending = false
+			mine := live()
+			pending, moved = false, false
+			if mine {
 				commit()
 			}
 		})
@@ -88,8 +92,7 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 		}
 		visualY += dy
 		moved = true
-		mark()
-		end.Set(start.Peek().Add(time.Duration(visualY/hourH()) * time.Hour))
+		preview(start.Peek().Add(time.Duration(visualY/hourH()) * time.Hour))
 	}, func() {
 		held.Set(false)
 		visualY = 0

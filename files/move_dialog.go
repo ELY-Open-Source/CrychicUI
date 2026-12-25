@@ -92,9 +92,15 @@ func folderTree(root ui.Element, paths func() []string, target *ui.Signal[string
 		start = roots[0]
 	}
 	cursor := ui.NewSignal(start)
-	ui.Watch(target.Get, func(folder, was string) {
-		if folder != was {
-			cursor.Set(folder)
+	ui.Watch(target.Get, func(folder, _ string) {
+		if folder == "" {
+			return
+		}
+		cursor.Set(folder)
+		for _, path := range paths() {
+			if strings.HasPrefix(folder, path+"/") {
+				open.Add(path)
+			}
 		}
 	})
 	// The target is the selection, whatever the list chooses.

@@ -23,13 +23,16 @@ type workspace struct {
 	// tabs are the panels' tabs; want's is focused when made.
 	tabs map[string]ui.Element
 	want string
+	// bodies of the panels, which hold their own focus.
+	contents map[string]ui.Element
 }
 
 // Workspace docks panels into split groups of draggable tabs.
 func Workspace(label string, panels []WorkspacePanel, layout *ui.Signal[WorkspaceLayout]) ui.Element {
 	w := &workspace{label: label, name: fmt.Sprintf("layout: Workspace %q", label), panels: panels,
 		titles: map[string]string{}, layout: layout, tabs: map[string]ui.Element{},
-		rects: ui.NewSignalFunc(map[string]ui.Rect{}, maps.Equal[map[string]ui.Rect])}
+		contents: map[string]ui.Element{},
+		rects:    ui.NewSignalFunc(map[string]ui.Rect{}, maps.Equal[map[string]ui.Rect])}
 	if len(panels) == 0 {
 		panic(fmt.Sprintf("layout: Workspace %q requires at least one panel", label))
 	}
@@ -72,6 +75,15 @@ func (w *workspace) check(l WorkspaceLayout) {
 	if !finite(l.Percent) || l.Percent < 0 {
 		panic(w.name + " Percent must be finite and non-negative")
 	}
+	ids := l.Panels
+	if l.Active != "" {
+		ids = append(slices.Clone(ids), l.Active)
+	}
+	for _, id := range ids {
+		if _, ok := w.titles[id]; !ok {
+			panic(fmt.Sprintf("layout: Workspace %q unknown panel ID %q", w.label, id))
+		}
+	}
 	if l.First != nil {
 		w.check(*l.First)
 		w.check(*l.Second)
@@ -82,13 +94,7 @@ func (w *workspace) check(l WorkspaceLayout) {
 func (w *workspace) checked() WorkspaceLayout {
 	l := w.layout.Get()
 	w.check(l)
-	ids := l.named()
-	kit.Unique(ids, func(id string) string { return id }, w.name)
-	for _, id := range ids {
-		if _, ok := w.titles[id]; !ok {
-			panic(fmt.Sprintf("layout: Workspace %q unknown panel ID %q", w.label, id))
-		}
-	}
+	kit.Unique(l.named(), func(id string) string { return id }, w.name)
 	return l
 }
 
@@ -121,7 +127,9 @@ func (w *workspace) node(path string, bodies map[string]ui.Element) {
 	}
 	share := func() float32 { return w.layout.Get().node(path).percent() }
 	size := ui.NewSignal(n.percent())
-	ui.Watch(share, func(v, _ float32) { size.Set(v) })
+	// Watching both undoes a resize the caller refused.
+	ui.Watch(func() [2]float32 { return [2]float32{share(), size.Get()} },
+		func(v, _ [2]float32) { size.Set(v[0]) })
 	split := lay(size, func() { w.node(path+"0", bodies) }, func() { w.node(path+"1", bodies) })
 	split.Style(filled).OnChange(func() {
 		if v := size.Peek(); v != share() {
@@ -206,7 +214,7 @@ func (w *workspace) content(id string) {
 		}
 		return last, ok && l.node(path).shown() == p.ID
 	}
-	ui.Column().Label(p.Title).Role(ui.RoleTabPanel).BaseStyle(s.Padding(8), s.Gap(8)).
+	w.contents[id] = ui.Column().Label(p.Title).Role(ui.RoleTabPanel).BaseStyle(s.Padding(8), s.Gap(8)).
 		Hidden(func() bool {
 			r, shown := place()
 			return !shown || r.W == 0 || r.H == 0

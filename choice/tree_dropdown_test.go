@@ -196,3 +196,28 @@ func TestTreeDropdownDisabledIgnoresPress(t *testing.T) {
 		t.Error("a disabled trigger opened")
 	}
 }
+
+func TestTreeDropdownFoldedChoiceStartsAtAnEnd(t *testing.T) {
+	tree := []TreeItem{{"d", "Docs", []TreeItem{{"a", "API", nil}}}, {"b", "Blog", nil}, {"n", "News", nil}}
+	for _, c := range []struct {
+		key  ui.Key
+		want string
+	}{{ui.KeyUp, "News"}, {ui.KeyDown, "Docs"}, {ui.KeyEnter, "Docs"}} {
+		sel := ui.NewSignal("a")
+		tt := uitest.Open(t, func() { TreeDropdown("Section", tree, sel, TreeDropdownOptions{}) }, 300, 400)
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, c.key)
+		tt.Advance(time.Second)
+		if a, ok := told(tt, ui.RoleTreeItem, c.want); !ok || !a.Focused {
+			t.Errorf("%v: %s is not focused", c.key, c.want)
+		}
+		// Reopening by Enter forgets the Up.
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(time.Second)
+		tt.Key(0, ui.KeyEnter)
+		tt.Advance(time.Second)
+		if a, ok := told(tt, ui.RoleTreeItem, "Docs"); !ok || !a.Focused {
+			t.Errorf("%v: reopened off the first row", c.key)
+		}
+	}
+}

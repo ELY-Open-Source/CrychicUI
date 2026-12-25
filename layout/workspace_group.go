@@ -49,7 +49,9 @@ func (g *group) index() int {
 func (w *workspace) group(path string, bodies map[string]ui.Element) {
 	g := &group{workspace: w, path: path, mark: ui.NewSignal(-1)}
 	picked := ui.NewSignal(ui.Untrack(g.index))
-	ui.Watch(g.index, func(i, _ int) { picked.Set(i) })
+	// Watching both undoes a pick the caller refused.
+	ui.Watch(func() [2]int { return [2]int{g.index(), picked.Get()} },
+		func(v, _ [2]int) { picked.Set(v[0]) })
 	ui.Column().Style(filled, s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		var strip ui.Element
 		strip = ui.Column().Style(tabStrip).DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -91,15 +93,22 @@ func (g *group) list(picked *ui.Signal[int]) ui.Element {
 		if i >= len(ids) {
 			return
 		}
-		heir := ""
-		if len(ids) == 1 && g.tabs[ids[i]].Focused() {
+		id, heir := ids[i], ""
+		inside := g.contents[id].FocusWithin()
+		if len(ids) == 1 && (inside || g.tabs[id].Focused()) {
 			heir = g.heirOf()
 		}
 		// Set first: the edit remakes the heir's tab.
 		g.want = heir
-		if g.edit(g.layout.Peek().Close(ids[i])) {
+		if g.edit(g.layout.Peek().Close(id)) {
 			sound.Play(sound.Close)
 			kit.Log("Workspace", "closed", "panels", len(g.layout.Peek().named()))
+		}
+		if _, open := g.layout.Peek().find(id); open {
+			// Refused: no later tab takes the focus.
+			g.want = ""
+		} else if inside && len(ids) > 1 {
+			g.tabs[g.layout.Peek().node(g.path).shown()].Focus()
 		}
 	})
 	list := parts.List

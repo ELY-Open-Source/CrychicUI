@@ -55,11 +55,14 @@ func DirTree[V ui.ListValue[Dir]](label string, dirs V, open *ui.Set[string], ch
 	return root.Children(func() {
 		// Arrows move a private cursor; Enter chooses it.
 		cursor := ui.NewSignal(ui.Untrack(all.Get)[0].ID)
-		ui.Watch(chosen.Get, func(id, was string) {
-			if id != was {
-				cursor.Set(id)
+		ui.Watch(chosen.Get, func(id, _ string) {
+			if at, ok := standIn(all.Peek(), id, open.PeekHas); ok {
+				cursor.Set(at)
 			}
 		})
+		take := func(id string) {
+			choose(root, chosen, id, sound.Select, func() { kit.Log("DirTree", "chose") })
+		}
 		picked := picks(func() []string { return []string{chosen.Get()} })
 		t := ui.TreeBase(all, id, kids, func(d Dir, r ui.TreeRow) {
 			on := func() bool { return chosen.Get() == d.ID }
@@ -86,11 +89,35 @@ func DirTree[V ui.ListValue[Dir]](label string, dirs V, open *ui.Set[string], ch
 			})
 		})
 		t.Expanded(folds(root, "DirTree", open)).SelectMany(picked).Select(cursor).RowLabel(func(d Dir) string { return d.Name }).
-			OnActivate(func(d Dir) {
-				choose(root, chosen, d.ID, sound.Select, func() { kit.Log("DirTree", "chose") })
-			}).MoveAnimation(ui.Snappy).Label(label).Style(filled)
+			OnActivate(func(d Dir) { take(d.ID) }).MoveAnimation(ui.Snappy).Label(label).Style(filled)
 		t.Multiselectable(false)
 		// The chosen row tints itself.
 		t.SelectionColor(s.Palette.Accent.Alpha(0))
+		t.OnKey(func(k ui.KeyEvent) bool {
+			if k.Key != ui.KeySpace || k.Mods != 0 || !t.Focused() {
+				return false
+			}
+			id := cursor.Peek()
+			if at, ok := standIn(ui.Untrack(all.Get), id, open.PeekHas); ok && at == id {
+				take(id)
+			}
+			return true
+		})
 	})
+}
+
+// standIn is id's row, or the shut folder hiding it.
+func standIn(ds []Dir, id string, open func(string) bool) (string, bool) {
+	for _, d := range ds {
+		if d.ID == id {
+			return id, true
+		}
+		if at, ok := standIn(d.Children, id, open); ok {
+			if !open(d.ID) {
+				return d.ID, true
+			}
+			return at, true
+		}
+	}
+	return "", false
 }

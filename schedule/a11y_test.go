@@ -139,3 +139,54 @@ func TestDragCreateCancels(t *testing.T) {
 	kept("upward drag")
 	clean(t, tt)
 }
+
+func TestDragCreateKeepsTheCallersEnd(t *testing.T) {
+	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyTab, ui.KeyEnter} {
+		start, end := ui.NewSignal(at(23, 12, 0)), ui.NewSignal(at(23, 13, 0))
+		created, changes := ui.NewSignal(false), 0
+		tt := uitest.Open(t, uitest.Padded(func() {
+			DragCreate(start, end, created, DragCreateOptions{}).OnChange(func() { changes++ })
+			ui.Button("After")
+		}), 400, 300)
+		tt.Advance(2 * time.Second)
+		tabTo(t, tt, "Drag to create")
+		press(tt, 0, ui.KeyDown)
+		end.Set(at(23, 16, 0))
+		tt.Frame()
+		press(tt, 0, key)
+		if end.Peek().Hour() != 16 || created.Peek() || changes != 0 {
+			t.Errorf("key %v: end %v, created %v, %d changes", key, end.Peek(), created.Peek(), changes)
+		}
+		// A new preview starts from the caller's end.
+		tt.Focus("Drag to create")
+		press(tt, 0, ui.KeyDown)
+		press(tt, 0, ui.KeyEscape)
+		if end.Peek().Hour() != 16 {
+			t.Errorf("key %v: a later cancel gives %v", key, end.Peek())
+		}
+		clean(t, tt)
+	}
+}
+
+func TestDragCreateEnterDuringADrag(t *testing.T) {
+	start, end := ui.NewSignal(at(23, 13, 0)), ui.NewSignal(at(23, 13, 0))
+	created, changes := ui.NewSignal(false), 0
+	tt := uitest.Open(t, uitest.Padded(func() {
+		DragCreate(start, end, created, DragCreateOptions{}).OnChange(func() { changes++ })
+	}), 400, 300)
+	tt.Advance(2 * time.Second)
+	tabTo(t, tt, "Drag to create")
+	before := uitest.Baseline()
+	p := uitest.Find(t, tt, "Drag to create").Center()
+	to := ui.Point{X: p.X, Y: p.Y + 60}
+	tt.Press(p, 0)
+	tt.MoveTo(to)
+	press(tt, 0, ui.KeyEnter)
+	tt.Release(to)
+	tt.Advance(time.Second)
+	uitest.Cues(t, before, sound.Pop)
+	if !created.Peek() || changes != 1 {
+		t.Errorf("created %v after %d changes, want 1", created.Peek(), changes)
+	}
+	clean(t, tt)
+}

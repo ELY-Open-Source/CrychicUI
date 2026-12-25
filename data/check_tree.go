@@ -77,6 +77,12 @@ func CheckTree[V ui.ListValue[Node]](label string, nodes V, checked *ui.Set[stri
 	}
 	return root.Children(func() {
 		cursor := ui.NewSignal(ui.Untrack(all.Get)[0].ID)
+		// New nodes may drop the cursor's row.
+		ui.WatchFunc(all.Get, func(now, _ []Node) {
+			if _, ok := find(now, cursor.Peek()); !ok && len(now) > 0 {
+				cursor.Set(now[0].ID)
+			}
+		}, nil)
 		full := picks(func() []string {
 			var out []string
 			var walk func(ns []Node)
