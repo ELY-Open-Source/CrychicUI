@@ -35,7 +35,19 @@ func Coachmark[B ui.StringValue](anchor ui.Element, title string, text B, open *
 		}
 	})
 	c := ui.Current()
+	pressing := func() bool { return c.KeyDown(ui.KeyEnter) || c.KeyDown(ui.KeySpace) }
+	// Space clicks as it lifts, its key no longer held.
+	lifted, cancel := false, func() {}
+	ui.Watch(pressing, func(on, was bool) {
+		if was && !on {
+			cancel()
+			lifted, cancel = true, c.After(0, func() { lifted = false })
+		}
+	})
+	ui.OnCleanup(func() { cancel() })
 	ui.Show(open, func() {
+		// Only a key that opened the tip brings the focus.
+		keyed := (lifted || ui.Untrack(pressing)) && !c.FocusTakesText()
 		corner := s.End
 		if ui.Untrack(c.Direction) == ui.RightToLeft {
 			corner = s.Start
@@ -48,14 +60,19 @@ func Coachmark[B ui.StringValue](anchor ui.Element, title string, text B, open *
 			card.Role(ui.RoleDialog).Label(title).BaseStyle(s.Width(272), s.Padding(16), s.Gap(8)).
 				Style(s.Radius(kit.Radius(1)), s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).
 				OverlayShortcut(0, ui.KeyEscape, shut)
+			ignoreHeld(card)
 			kit.Arrive(card, kit.From{Y: -8, Fade: 1}, 0)
 			ui.Text(title).Style(bold)
 			ui.Text(text).Style(s.FontSize(kit.Rem(0.9)))
 			ui.Box().BaseStyle(atEnd).Style(filled).Children(func() {
 				ink := s.Palette.AccentText
-				kit.Press(ui.ButtonBase().BaseStyle(centered, s.Padding(6, 12)).Label(o.GotIt)).
+				b := kit.Press(ui.ButtonBase().BaseStyle(centered, s.Padding(6, 12)).Label(o.GotIt)).
 					Style(s.Radius(kit.Radius(1)), s.Background(ink.Alpha(0.16)), s.Hover(s.Background(ink.Alpha(0.26)))).
-					OnClick(shut).Children(func() { ui.Text(o.GotIt).Style(bold) })
+					OnClick(shut)
+				b.Children(func() { ui.Text(o.GotIt).Style(bold) })
+				if keyed {
+					b.AutoFocus()
+				}
 			})
 		})
 	})

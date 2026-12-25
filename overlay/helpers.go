@@ -107,6 +107,20 @@ func ignoreHeld(el ui.Element) {
 	})
 }
 
+// escapes lets one Escape shut, past el's own tooltip.
+func escapes(el ui.Element, shut func()) {
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyEscape || k.Mods != 0 || k.Repeat {
+			return false
+		}
+		shut()
+		return true
+	})
+}
+
+// enter gives a popup's panel the focus as it opens.
+func enter(panel ui.Element) { panel.TabStop(false).AutoFocus() }
+
 // dialog shows a styled panel over a dim while open.
 func dialog(open *ui.Signal[bool], onClose func(), label string, width float32, body func()) {
 	ui.DialogBase(bound(open, onClose), func(back, panel ui.Element) {
@@ -160,7 +174,9 @@ func below(offset float32) ui.Placement { return ui.Placement{Side: ui.SideBotto
 func heading(title, closeLabel string, shut func()) {
 	ui.Box().BaseStyle(line, s.Gap(8)).Style(filled).Children(func() {
 		ui.Text(title).Style(bold, single, growing, s.FontSize(kit.Rem(1.1)))
-		square(closeLabel, 32).Style(hovered, s.Radius(kit.Radius(1))).OnClick(shut).Children(func() { glyph("x") })
+		b := square(closeLabel, 32).Style(hovered, s.Radius(kit.Radius(1))).OnClick(shut)
+		escapes(b, shut)
+		b.Children(func() { glyph("x") })
 	})
 }
 

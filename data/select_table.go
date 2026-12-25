@@ -27,7 +27,7 @@ func SelectTable[T any, K comparable, V ui.ListValue[T]](label string, cols []Co
 	f := follow(name, bad, items, key, nil)
 	def(&o.All, "Select all")
 	def(&o.Row, "Select row %d")
-	root := frame(label)
+	root := table(label)
 	changed := func(event string, args ...any) {
 		root.SetChanged()
 		kit.Log("SelectTable", event, args...)

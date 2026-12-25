@@ -2,6 +2,7 @@ package code
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
@@ -46,11 +47,13 @@ func Variables[V ui.ListValue[Variable]](label string, vars V) ui.Element {
 	roots := func() []varNode { return varNodes("", items()) }
 	// Parents at the top start open, later ones too.
 	known := map[string]bool{}
+	// told is the open set as last reported or filled.
+	told := map[string]bool{}
 	fresh := func() []string {
 		var out []string
 		for _, n := range ui.Untrack(roots) {
 			if len(n.Children) > 0 && !known[n.path] {
-				known[n.path] = true
+				known[n.path], told[n.path] = true, true
 				out = append(out, n.path)
 			}
 		}
@@ -65,21 +68,28 @@ func Variables[V ui.ListValue[Variable]](label string, vars V) ui.Element {
 		})
 	}
 	root := kit.Card().Style(fill, s.PaddingTop(kit.Space(1)), s.PaddingX(kit.Space(1)), s.PaddingBottom(kit.Space(2)))
-	toggle := func(r ui.TreeRow) {
-		r.Toggle()
+	// Clicks, arrows and assistive technology all fold here.
+	ui.WatchFunc(open.Keys, func(now, _ []string) {
+		if len(now) == len(told) && !slices.ContainsFunc(now, func(path string) bool { return !told[path] }) {
+			return
+		}
+		clear(told)
+		for _, path := range now {
+			told[path] = true
+		}
 		root.SetChanged()
 		sound.Play(sound.Toggle)
-		kit.Log("Variables", "open", ui.Untrack(r.Expanded), "depth", ui.Untrack(r.Depth))
-	}
+		kit.Log("Variables", "toggled", "open", len(now))
+	}, nil)
 	return root.Children(func() {
 		titleRow("braces", label, func() string { return fmt.Sprint(len(items())) }, stackHead)
 		arrive := kit.Stagger()
-		ui.TreeBase(roots, func(n varNode) string { return n.path }, func(n varNode) []varNode {
+		t := ui.TreeBase(roots, func(n varNode) string { return n.path }, func(n varNode) []varNode {
 			return varNodes(n.path, n.Children)
 		}, func(n varNode, r ui.TreeRow) {
 			row := ui.Row().BaseStyle(flush).Style(fill)
 			if r.HasChildren() {
-				row.Style(rounded(), snappy, s.Hover(hot)).OnClick(func() { toggle(r) })
+				row.Style(rounded(), snappy, s.Hover(hot)).OnClick(r.Toggle)
 			}
 			arrive(row).Children(func() {
 				for range r.Depth() {
@@ -94,7 +104,14 @@ func Variables[V ui.ListValue[Variable]](label string, vars V) ui.Element {
 					variableText(n.Variable)
 				})
 			})
-		}).Expanded(open).Label(label)
+		})
+		t.Expanded(open).Select(ui.NewSignal("")).RowLabel(func(n varNode) string { return n.Name }).
+			OnActivate(func(n varNode) {
+				if len(n.Children) > 0 {
+					open.Toggle(n.path)
+				}
+			}).Label(label)
+		t.SelectionColor(s.Palette.Accent.Alpha(0.14))
 	})
 }
 

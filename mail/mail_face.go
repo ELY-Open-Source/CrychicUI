@@ -19,7 +19,7 @@ func mailRows(component string, root ui.Element, list rows[Mail], selected *ui.S
 	stagger := kit.Stagger()
 	list.each(func(id string, m func() Mail) {
 		click := choose(root, selected, id, func() { kit.Log(component, "selected", "index", list.index(id)) })
-		r := row(func() string { return m().Subject }, func() bool { return selected.Get() == id }, click).Role(ui.RoleRow)
+		r := row(func() string { return m().Subject }, func() bool { return selected.Get() == id }, click).Role(ui.RoleListItem)
 		stagger(r).Children(func() { mailFace(m) })
 	})
 }

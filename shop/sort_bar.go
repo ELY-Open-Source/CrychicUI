@@ -64,6 +64,10 @@ func SortBar[V ui.ListValue[string]](count func() int, sort *ui.Signal[string], 
 				list.each(func(ch string, _ func() string) {
 					on := func() bool { return sort.Get() == ch }
 					item := kit.Press(ui.ButtonBase().BaseStyle(sortItem).Label(ch).Checked(on).Style(filled, kept, round(), plain))
+					item.FocusRingOffset(-2)
+					if ui.Untrack(on) {
+						item.AutoFocus()
+					}
 					item.OnClick(func() {
 						open.Set(false)
 						if sort.Peek() == ch {

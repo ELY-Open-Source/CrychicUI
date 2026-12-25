@@ -17,6 +17,11 @@ type RangeCalendarOptions struct {
 
 // RangeCalendar picks start then end, previewing the range.
 func RangeCalendar(from, to *ui.Signal[time.Time], o RangeCalendarOptions) ui.Element {
+	return rangeCalendar(from, to, o, false)
+}
+
+// rangeCalendar is RangeCalendar; focus is for its popover.
+func rangeCalendar(from, to *ui.Signal[time.Time], o RangeCalendarOptions, focus bool) ui.Element {
 	const bad = "datetime: RangeCalendar needs a start on or before its end"
 	if from == nil || to == nil {
 		panic(bad)
@@ -41,6 +46,7 @@ func RangeCalendar(from, to *ui.Signal[time.Time], o RangeCalendarOptions) ui.El
 	return root.Children(func() {
 		paged(from.Peek(), "yMMMM", o.Previous, o.Next, sheet{
 			hover: hover,
+			focus: focus,
 			look: func(day, _ time.Time) look {
 				lo, hi := from.Get(), to.Get()
 				if over := hover.Get(); picking.Get() && !over.IsZero() {

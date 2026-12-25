@@ -28,6 +28,7 @@ func QuickView(anchor ui.Element, title string, open *ui.Signal[bool], o QuickVi
 		panel.Label(title).BaseStyle(s.Width(360), s.Padding(16), s.Gap(12)).
 			Style(paper, edged, shadow(12, 32, 0.2), s.Radius(kit.Radius(1.5)), centeredOn(panel, anchor))
 		kit.Arrive(panel, kit.From{Scale: 0.85, Fade: 1}, 0)
+		enter(panel)
 		heading(title, o.Close, closer(open, changed))
 		content()
 	}, ui.Placement{Side: ui.SideBottom, Align: s.Center})

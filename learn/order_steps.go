@@ -27,7 +27,7 @@ var (
 		s.Cursor(s.CursorGrab), s.BorderWidth(1))
 )
 
-// OrderSteps drags steps into order; cue Drop.
+// OrderSteps orders steps by drag or Alt+Up/Down; cue Drop.
 func OrderSteps[V ui.ListValue[Step]](steps *ui.Signal[[]Step], correct V, o OrderStepsOptions) ui.Element {
 	def(&o.Title, "Put the steps in order")
 	few := fmt.Sprintf("learn: OrderSteps %q needs at least 2 steps, as many as the answer", o.Title)
@@ -62,7 +62,7 @@ func OrderSteps[V ui.ListValue[Step]](steps *ui.Signal[[]Step], correct V, o Ord
 	of, root := new(int), card().Role(ui.RoleList).Label(o.Title)
 	move := func(id string, to int) {
 		from := now.index(id)
-		if from < 0 || from == to {
+		if from < 0 || from == to || to < 0 || to >= len(now.all.Peek()) {
 			return
 		}
 		all := now.all.Peek()
@@ -106,6 +106,8 @@ func stepRow(self stepDrag, step func() Step, at func() int, good func() bool, m
 			move(d.id, at())
 		}
 	})
+	shift := func(by int) func() { return func() { move(self.id, at()+by) } }
+	row.OnShortcut(ui.Alt, ui.KeyUp, shift(-1)).OnShortcut(ui.Alt, ui.KeyDown, shift(1))
 	return row.Children(func() {
 		glyph("grip-vertical", 16).Style(muted)
 		disc(6).Style(eased, s.Background(either(good, s.Palette.Success, s.Palette.SurfaceHover)),

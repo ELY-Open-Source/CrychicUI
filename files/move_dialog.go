@@ -44,21 +44,9 @@ func MoveDialog[V ui.ListValue[string]](label string, folders V, target *ui.Sign
 	root, stagger := card().Role(ui.RoleDialog).Label(label), kit.Stagger()
 	return kit.Arrive(root, kit.From{Y: 8, Scale: 0.98, Fade: 1}, 0).Children(func() {
 		kit.CardHead("folder-input", o.Title, nil)
-		ui.Column().BaseStyle(s.Padding(4)).Style(filled).FocusGroup(ui.Vertical).Role(ui.RoleTree).Label(o.Title).Children(func() {
-			ui.For(func() []string { return all.Get().ids }, same, func(folder string) {
-				depth, on := strings.Count(folder, "/"), is(target, folder)
-				row := ui.ButtonBase().Label(folder).Checked(on).Role(ui.RoleTreeItem).Level(depth+1).
-					BaseStyle(line, s.Gap(8), s.Padding(5, 8, 5, 8+20*float32(depth))).Style(rowLook, s.Radius(kit.Radius(1)))
-				pick(root, row, target, folder, sound.Select, func() { kit.Log("MoveDialog", "target", "index", all.Peek().place(folder)) })
-				stagger(kit.Press(row)).Children(func() {
-					swap(folderGlyph(on), 16, s.TextColor(func() s.Color {
-						if on() {
-							return s.Palette.Accent
-						}
-						return s.Palette.Warning
-					}))
-					text(folder[strings.LastIndex(folder, "/")+1:], 0.85, grown, single, s.When(on, bold))
-				})
+		ui.Column().BaseStyle(s.Padding(4)).Style(filled).Children(func() {
+			folderTree(root, func() []string { return all.Get().ids }, target, o.Title, stagger, func(folder string) int {
+				return all.Peek().place(folder)
 			})
 		})
 		ui.Box().BaseStyle(across, s.Gap(8), s.Padding(8, 12)).Style(filled, above, s.Background(s.Palette.Surface)).Children(func() {
@@ -74,5 +62,90 @@ func MoveDialog[V ui.ListValue[string]](label string, folders V, target *ui.Sign
 				onMove(target.Peek())
 			}).Disabled(func() bool { return target.Get() == "" })
 		})
+	})
+}
+
+// folderTree nests each path under its nearest listed folder.
+func folderTree(root ui.Element, paths func() []string, target *ui.Signal[string], title string,
+	stagger func(ui.Element) ui.Element, place func(string) int) {
+	// kids lists each folder's subfolders; "" holds the roots.
+	kids := ui.NewMemoFunc(func() map[string][]string {
+		ids, out := paths(), map[string][]string{}
+		for _, path := range ids {
+			up := path
+			for i := strings.LastIndexByte(up, '/'); i >= 0; i = strings.LastIndexByte(up, '/') {
+				if up = up[:i]; slices.Contains(ids, up) {
+					break
+				}
+			}
+			if up == path || !slices.Contains(ids, up) {
+				up = ""
+			}
+			out[up] = append(out[up], path)
+		}
+		return out
+	}, nil)
+	open := ui.NewSet(ui.Untrack(paths)...)
+	ui.WatchFunc(paths, func(ids, _ []string) { open.Replace(ids...) }, nil)
+	start := target.Peek()
+	if roots := ui.Untrack(kids.Get)[""]; start == "" && len(roots) > 0 {
+		start = roots[0]
+	}
+	cursor := ui.NewSignal(start)
+	ui.Watch(target.Get, func(folder, was string) {
+		if folder != was {
+			cursor.Set(folder)
+		}
+	})
+	// The target is the selection, whatever the list chooses.
+	picked := ui.NewSet[string]()
+	ui.WatchFunc(func() []string {
+		picked.Keys()
+		return []string{target.Get()}
+	}, func(ids, _ []string) { picked.Replace(ids...) }, nil)
+	choose := func(folder string) {
+		cursor.Set(folder)
+		if target.Peek() == folder {
+			return
+		}
+		target.Set(folder)
+		root.SetChanged()
+		sound.Play(sound.Select)
+		kit.Log("MoveDialog", "target", "index", place(folder))
+	}
+	tree := ui.TreeBase(func() []string { return kids.Get()[""] }, same, func(folder string) []string { return kids.Get()[folder] },
+		func(folder string, r ui.TreeRow) {
+			depth, on := strings.Count(folder, "/"), is(target, folder)
+			cursorTint := s.When(r.Focused, s.Background(s.Palette.Accent.Alpha(0.14)))
+			kit.Press(r.Element().Checked(on)).Style(cursorTint).OnClick(func() { choose(folder) })
+			row := ui.Row().BaseStyle(line, s.Gap(8), s.Padding(5, 8, 5, 8+20*float32(depth))).
+				Style(filled, rowLook, s.Radius(kit.Radius(1))).Role(ui.RoleNone).Checked(on)
+			stagger(row).Children(func() {
+				fold := r.Arrow().Style(s.Size(14, 14), whole)
+				if r.HasChildren() {
+					fold.Children(func() {
+						mark("chevron-right", 14, s.TextColor(s.Palette.TextMuted), s.When(r.Expanded, s.Rotate(90)))
+					})
+				}
+				swap(folderGlyph(on), 16, s.TextColor(func() s.Color {
+					if on() {
+						return s.Palette.Accent
+					}
+					return s.Palette.Warning
+				}))
+				text(folder[strings.LastIndex(folder, "/")+1:], 0.85, grown, single, s.When(on, bold))
+			})
+		})
+	tree.Expanded(open).SelectMany(picked).Select(cursor).RowLabel(same).OnActivate(choose).Label(title).Style(filled)
+	tree.Multiselectable(false)
+	tree.SelectionColor(s.Palette.Accent.Alpha(0))
+	tree.OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeySpace || k.Mods != 0 || !tree.Focused() {
+			return false
+		}
+		if at := cursor.Peek(); slices.Contains(ui.Untrack(paths), at) {
+			choose(at)
+		}
+		return true
 	})
 }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-CrychicUI: 1501 components for MyGo native UI, in MyGo's own look, with motion and sound cues. Go module
+CrychicUI: 1502 components for MyGo native UI, in MyGo's own look, with motion and sound cues. Go module
 `github.com/ELY-Open-Source/CrychicUI`.
 Progress truth: `TASKS.md`. Requirements: `PRD.md` and `docs/prd/catalog-*.md` (all local, not committed).
 
@@ -185,7 +185,7 @@ Filler such as "A", "Item", "Notes" fails review.
   limit of 224; a case name does not narrow it.
 - `tt.Click(label)` returns an error when every match is covered or out of the window: click a covered target by
   position (`tt.Find`, `tt.ClickAt`); assert the error for a hidden one, the value for a disabled one.
-- `gallery` `TestCatalogComplete` holds the catalog at 1501 entries, IDs 1–1501, one entry per exported component;
+- `gallery` `TestCatalogComplete` holds the catalog at 1502 entries, IDs 1–1502, one entry per exported component;
   `TestEveryEntry` opens every entry in light and dark and checks it settles.
 - Until V35 a category not ported waits behind the tag `demos_<category>`. Test one with
   `go test -tags demos_<category> -run 'TestEveryEntry/^<category>$' ./gallery`; without the tag that run fails.

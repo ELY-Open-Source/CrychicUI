@@ -14,7 +14,7 @@ import (
 	"testing/fstest"
 )
 
-const components = 1501
+const components = 1502
 
 // waiting lists categories whose demos carry a build tag.
 func waiting(demos fs.FS) (map[string]bool, error) {

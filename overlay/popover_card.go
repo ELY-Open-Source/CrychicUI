@@ -15,9 +15,13 @@ func PopoverCard(anchor ui.Element, open *ui.Signal[bool], content func()) ui.El
 	nonNil("PopoverCard", "anchor", anchor)
 	moved(open.Get, "PopoverCard", sound.Open)
 	ui.PopoverBase(anchor, bound(open, func() { anchor.SetChanged() }), func(panel ui.Element) {
-		kit.Arrive(panel.BaseStyle(s.Align(s.Center)).Style(s.Origin(0.5, 0)), kit.From{Scale: 0.9, Fade: 1}, 0)
+		kit.Arrive(panel.BaseStyle(s.Align(s.Center)).Style(s.Origin(0.5, 0), s.Radius(kit.Radius(1))), kit.From{Scale: 0.9, Fade: 1}, 0)
 		ui.Box().BaseStyle(s.Size(12, 12), s.Margin(0, 0, -6, 0)).Style(paper, edged, s.Rotate(45))
-		ui.Column().BaseStyle(s.Width(288), s.Padding(16), s.Gap(8)).Style(popped, s.Radius(kit.Radius(1))).Children(content)
+		card := ui.Column().BaseStyle(s.Width(288), s.Padding(16), s.Gap(8)).Style(popped, s.Radius(kit.Radius(1)))
+		card.Children(content)
+		enter(panel)
+		// Focusable first: else the name goes to a control inside.
+		panel.LabelledBy(card)
 	}, below(10))
 	return anchor
 }

@@ -53,17 +53,27 @@ func DirTree[V ui.ListValue[Dir]](label string, dirs V, open *ui.Set[string], ch
 	ui.Untrack(all.Get)
 	root := ui.Column().Style(filled)
 	return root.Children(func() {
-		ui.TreeBase(all, id, kids, func(d Dir, r ui.TreeRow) {
+		// Arrows move a private cursor; Enter chooses it.
+		cursor := ui.NewSignal(ui.Untrack(all.Get)[0].ID)
+		ui.Watch(chosen.Get, func(id, was string) {
+			if id != was {
+				cursor.Set(id)
+			}
+		})
+		picked := picks(func() []string { return []string{chosen.Get()} })
+		t := ui.TreeBase(all, id, kids, func(d Dir, r ui.TreeRow) {
 			on := func() bool { return chosen.Get() == d.ID }
-			// Assistive technology reads the row, not the button in it.
-			r.Element().Checked(on)
+			pick := func() {
+				choose(root, chosen, d.ID, sound.Select, func() { kit.Log("DirTree", "chose", "depth", r.Depth()) })
+			}
+			// Assistive technology reads and presses the row alone.
+			onCursor(r)
+			r.Element().Checked(on).OnClick(pick)
 			treeRow(r.Depth(), func() {
-				treeArrow(root, "DirTree", fmt.Sprintf(o.Expand, d.Name), r)
-				ui.ButtonBase().BaseStyle(across, s.Gap(8), s.Padding(6, 8)).Label(d.Name).Checked(on).
-					Style(rest, tinting, rounded(1), s.When(on, selected)).
-					OnClick(func() {
-						choose(root, chosen, d.ID, sound.Select, func() { kit.Log("DirTree", "chose", "depth", r.Depth()) })
-					}).Children(func() {
+				treeArrow(fmt.Sprintf(o.Expand, d.Name), r)
+				// Not focusable: a click leaves the focus on the tree.
+				ui.Row().BaseStyle(across, s.Gap(8), s.Padding(6, 8)).Role(ui.RoleNone).Checked(on).
+					Style(rest, tinting, rounded(1), s.When(on, selected)).Children(func() {
 					swapping(func() string {
 						if r.HasChildren() && r.Expanded() {
 							return "folder-open"
@@ -74,6 +84,13 @@ func DirTree[V ui.ListValue[Dir]](label string, dirs V, open *ui.Set[string], ch
 					kit.Numeric(strconv.Itoa(d.Count)).Style(rem(0.75), muted)
 				})
 			})
-		}).Expanded(open).RowLabel(func(d Dir) string { return d.Name }).MoveAnimation(ui.Snappy).Label(label).Style(filled)
+		})
+		t.Expanded(folds(root, "DirTree", open)).SelectMany(picked).Select(cursor).RowLabel(func(d Dir) string { return d.Name }).
+			OnActivate(func(d Dir) {
+				choose(root, chosen, d.ID, sound.Select, func() { kit.Log("DirTree", "chose") })
+			}).MoveAnimation(ui.Snappy).Label(label).Style(filled)
+		t.Multiselectable(false)
+		// The chosen row tints itself.
+		t.SelectionColor(s.Palette.Accent.Alpha(0))
 	})
 }

@@ -22,7 +22,7 @@ var (
 	noteHeld = s.Of(s.Scale(1.03), s.Shadow(s.BoxShadow{Y: 4, Blur: 12, Color: kit.Shade(0.14)}))
 )
 
-// Whiteboard drags sticky notes on a canvas; cue Drop.
+// Whiteboard moves notes by drag or arrows; cue Drop.
 func Whiteboard(notes *ui.Signal[[]StickyNote]) ui.Element {
 	const bad = "project: Whiteboard needs notes"
 	if notes == nil {
@@ -95,6 +95,34 @@ func stickyNote(board ui.Element, note func() StickyNote, move func(x, y float64
 		room := board.Size().Get().Height
 		return float32(min(reach(room, card.Size().Get().Height), note().Y)) * room
 	}))
+	// shift moves the note by shares of the board.
+	shift := func(dx, dy float64) bool {
+		room, size := board.LayoutBounds(), card.LayoutBounds()
+		if room.W <= 0 || room.H <= 0 {
+			return false
+		}
+		farX, farY := reach(room.W, size.W), reach(room.H, size.H)
+		fromX, fromY := min(farX, note().X), min(farY, note().Y)
+		x, y := max(0, min(farX, fromX+dx)), max(0, min(farY, fromY+dy))
+		if x == fromX && y == fromY {
+			return false
+		}
+		move(x, y)
+		return true
+	}
+	dropped := func() {
+		sound.Play(sound.Drop)
+		kit.Log("Whiteboard", "moved", "id", note().ID)
+	}
+	step := func(dx, dy float64) func() {
+		return func() {
+			if shift(dx, dy) {
+				dropped()
+			}
+		}
+	}
+	card.OnShortcut(0, ui.KeyLeft, step(-0.05, 0)).OnShortcut(0, ui.KeyRight, step(0.05, 0)).
+		OnShortcut(0, ui.KeyUp, step(0, -0.05)).OnShortcut(0, ui.KeyDown, step(0, 0.05))
 	var at ui.Point
 	moved := false
 	card.OnPointer(func(ev ui.PointerEvent) {
@@ -105,25 +133,17 @@ func stickyNote(board ui.Element, note func() StickyNote, move func(x, y float64
 				at, moved = ev.Window, false
 			}
 		case ui.PointerMove:
-			room, size := board.LayoutBounds(), card.LayoutBounds()
+			room := board.LayoutBounds()
 			if !held.Peek() || room.W <= 0 || room.H <= 0 {
 				return
 			}
 			// The note moves under the pointer: measure in the window.
 			dx, dy := ev.Window.X-at.X, ev.Window.Y-at.Y
 			at = ev.Window
-			farX, farY := reach(room.W, size.W), reach(room.H, size.H)
-			fromX, fromY := min(farX, note().X), min(farY, note().Y)
-			x := max(0, min(farX, fromX+float64(dx/room.W)))
-			y := max(0, min(farY, fromY+float64(dy/room.H)))
-			if x != fromX || y != fromY {
-				move(x, y)
-				moved = true
-			}
+			moved = shift(float64(dx/room.W), float64(dy/room.H)) || moved
 		case ui.PointerRelease, ui.PointerCancel:
 			if held.Peek() && moved {
-				sound.Play(sound.Drop)
-				kit.Log("Whiteboard", "moved", "id", note().ID)
+				dropped()
 			}
 			held.Set(false)
 		}

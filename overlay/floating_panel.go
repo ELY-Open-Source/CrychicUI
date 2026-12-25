@@ -54,6 +54,23 @@ func FloatingPanel(title string, at *ui.Signal[ui.Point], o FloatingPanelOptions
 					kit.Log("FloatingPanel", "moved")
 				}
 			}})
+		panel.Focusable().OnKey(func(k ui.KeyEvent) bool {
+			step, ok := arrows[k.Key]
+			// Arrows inside the content are the content's.
+			if !ok || k.Mods != 0 || !panel.Focused() {
+				return false
+			}
+			p := at.Peek()
+			to := ui.Point{X: min(max(p.X+step.X, 0), room.W), Y: min(max(p.Y+step.Y, 0), room.H)}
+			if to != p {
+				rest = to
+				at.Set(to)
+				root.SetChanged()
+				sound.Play(sound.Drop)
+				kit.Log("FloatingPanel", "moved")
+			}
+			return true
+		})
 		panel.Children(func() {
 			ui.Box().BaseStyle(line, s.Gap(8)).Style(filled).Children(func() {
 				glyph("grip-horizontal").Style(s.TextColor(s.Palette.TextMuted))
@@ -63,6 +80,9 @@ func FloatingPanel(title string, at *ui.Signal[ui.Point], o FloatingPanelOptions
 		})
 	})
 }
+
+// arrows are the steps the keys move a panel by.
+var arrows = map[ui.Key]ui.Point{ui.KeyLeft: {X: -8}, ui.KeyRight: {X: 8}, ui.KeyUp: {Y: -8}, ui.KeyDown: {Y: 8}}
 
 var corner = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0))
 

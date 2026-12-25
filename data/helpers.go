@@ -116,16 +116,19 @@ func checkbox[L ui.StringValue](label L, on, mixed func() bool, flip func()) ui.
 	}
 	lit := func() bool { return on() || mixed() }
 	b := ui.ButtonBase().Role(ui.RoleCheckBox).Label(label).Checked(on).AccessMixed(mixed)
-	return kit.OnClick(b, sound.Toggle, flip).BaseStyle(centered).Children(func() {
-		ui.Box().BaseStyle(centered, s.Size(16, 16)).Style(snappy, edge, rounded(0.5), s.Background(s.Palette.Background),
-			s.When(lit, s.Background(s.Palette.Accent))).Children(func() {
-			ui.Icon(func() *ui.SVG {
-				if mixed() {
-					return icon.Must("minus")
-				}
-				return icon.Must("check")
-			}).ContentTransition(ui.ContentTransition{}).Style(s.Size(12, 12), kept, s.TextColor(s.Palette.AccentText), pops(lit))
-		})
+	return kit.OnClick(b, sound.Toggle, flip).BaseStyle(centered).Children(func() { tickBox(lit, mixed) })
+}
+
+// tickBox is the drawn box of a check box.
+func tickBox(lit, mixed func() bool) {
+	ui.Box().BaseStyle(centered, s.Size(16, 16)).Style(snappy, edge, rounded(0.5), s.Background(s.Palette.Background),
+		s.When(lit, s.Background(s.Palette.Accent))).Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if mixed() {
+				return icon.Must("minus")
+			}
+			return icon.Must("check")
+		}).ContentTransition(ui.ContentTransition{}).Style(s.Size(12, 12), kept, s.TextColor(s.Palette.AccentText), pops(lit))
 	})
 }
 

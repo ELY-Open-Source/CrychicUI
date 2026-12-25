@@ -14,7 +14,7 @@ var (
 	lifted    = s.Of(s.Scale(1.02), s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Color: kit.Shade(0.14)}))
 )
 
-// EventBlock drags a duration block; cue Drop.
+// EventBlock moves by drag or Up and Down; cue Drop.
 func EventBlock(event *ui.Signal[Event]) ui.Element {
 	if event == nil {
 		panic("schedule: EventBlock needs an event")
@@ -23,6 +23,24 @@ func EventBlock(event *ui.Signal[Event]) ui.Element {
 	ink, hourH := tintOf(e), kit.Space(12)
 	held, visualY := ui.NewSignal(false), ui.NewSignal(float32(0))
 	root := ui.Box().Role(ui.RoleGroup).Label(func() string { return e().Title })
+	root.Focusable().Value(func() string { return eventText(e(), zone(e())) })
+	shift := func(hours int) {
+		v, delta := event.Peek(), time.Duration(hours)*time.Hour
+		v.Start, v.End = v.Start.Add(delta), v.End.Add(delta)
+		event.Set(v)
+		root.SetChanged()
+	}
+	dropped := func() {
+		sound.Play(sound.Drop)
+		kit.Log("EventBlock", "moved", "start", event.Peek().Start.Format("15:04"))
+	}
+	step := func(hours int) func() {
+		return func() {
+			shift(hours)
+			dropped()
+		}
+	}
+	root.OnShortcut(0, ui.KeyUp, step(-1)).OnShortcut(0, ui.KeyDown, step(1))
 	var dragY float32
 	moved := false
 	dragged(root, func(dy float32) {
@@ -34,20 +52,16 @@ func EventBlock(event *ui.Signal[Event]) ui.Element {
 		if steps == 0 {
 			return
 		}
-		v, delta := event.Peek(), time.Duration(steps)*time.Hour
-		v.Start, v.End = v.Start.Add(delta), v.End.Add(delta)
-		event.Set(v)
+		shift(steps)
 		dragY -= float32(steps) * hour
 		moved = true
-		root.SetChanged()
 	}, func() {
 		dragY = 0
 		held.Set(false)
 		visualY.Set(0)
 		if moved {
 			moved = false
-			sound.Play(sound.Drop)
-			kit.Log("EventBlock", "moved", "start", event.Peek().Start.Format("15:04"))
+			dropped()
 		}
 	})
 	root.BaseStyle(blockBase).Style(filled, eased, s.Radius(kit.Radius(1)), s.Overflow(s.Clip), s.Cursor(s.CursorGrab),

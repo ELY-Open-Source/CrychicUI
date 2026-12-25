@@ -32,7 +32,7 @@ func RenameRow(name *ui.Signal[string]) ui.Element {
 		Style(renameLook, s.Radius(kit.Radius(1)), s.When(glow, s.Background(s.Palette.Success.Alpha(0.14))))
 	return root.Children(func() {
 		fileTile(func() FileItem { return FileItem{Name: name.Get()} }, kit.Space(8))
-		ui.EditableText(name).Style(grown).OnChange(func() {
+		ui.EditableText(name).Label(name).Style(grown).OnChange(func() {
 			if blank(name.Peek()) {
 				name.Set(last)
 				kit.Log("RenameRow", "empty rejected")

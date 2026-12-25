@@ -95,6 +95,8 @@ func selectOne(label string, selected *ui.Signal[string], shown func() string, c
 	root := trigger(sel.Trigger.Label(label).Value(shown), sel.Open, func() { ui.Text(shown).Style(single) })
 	sel.Popup(func(p ui.Element) {
 		panel(p, root)
+		// A hidden text names it, unseen by Find.
+		p.LabelledBy(ui.Text(label).Hidden(true))
 		optionList(func(list ui.Element) { rows(picks{sel, list, selected}) })
 		// An option that goes with the highlight leaves no keys.
 		ui.Effect(func() {

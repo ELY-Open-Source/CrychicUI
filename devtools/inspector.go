@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	s "github.com/egoist/mygo/style"
@@ -26,6 +27,7 @@ type elements struct {
 	ids   []string
 	nodes map[string]Node
 	depth map[string]int
+	up    map[string]string
 }
 
 // Inspector shows an element tree and props; cue Select.
@@ -36,7 +38,7 @@ func Inspector(root func() Node, selected *ui.Signal[string], o InspectorOptions
 	}
 	read := orZero(root)
 	now := checked(func() elements {
-		v := elements{nodes: map[string]Node{}, depth: map[string]int{}}
+		v := elements{nodes: map[string]Node{}, depth: map[string]int{}, up: map[string]string{}}
 		var walk func(n Node, depth int)
 		walk = func(n Node, depth int) {
 			if strings.TrimSpace(n.Tag) == "" {
@@ -44,6 +46,7 @@ func Inspector(root func() Node, selected *ui.Signal[string], o InspectorOptions
 			}
 			v.ids, v.nodes[n.ID], v.depth[n.ID] = append(v.ids, n.ID), n, depth
 			for _, k := range n.Children {
+				v.up[k.ID] = n.ID
 				walk(k, depth+1)
 			}
 		}
@@ -74,10 +77,25 @@ func Inspector(root func() Node, selected *ui.Signal[string], o InspectorOptions
 	})
 }
 
-// elementTree is the whole tree, always open.
+// elementTree is the whole tree, open at first.
 func elementTree(now *ui.Memo[elements], selected *ui.Signal[string], pick func(string), o InspectorOptions) {
 	open, at, arrive := ui.NewSet(now.Peek().ids...), ui.NewSignal(selected.Peek()), kit.Stagger()
 	ui.WatchFunc(func() []string { return now.Get().ids }, func(ids, _ []string) { open.Replace(ids...) }, nil)
+	// A selection from outside opens the branches over it.
+	ui.Watch(func() string {
+		if _, ok := now.Get().nodes[selected.Get()]; ok {
+			return selected.Get()
+		}
+		return ""
+	}, func(id, _ string) {
+		if id == "" {
+			return
+		}
+		at.Set(id)
+		for up, ok := now.Peek().up[id]; ok; up, ok = now.Peek().up[up] {
+			open.Add(up)
+		}
+	})
 	t := ui.TreeBase(func() []string { return now.Get().ids[:1] }, func(id string) string { return id },
 		func(id string) (kids []string) {
 			for _, k := range now.Get().nodes[id].Children {
@@ -95,14 +113,19 @@ func elementTree(now *ui.Memo[elements], selected *ui.Signal[string], pick func(
 			tint := s.Background(s.Palette.Accent.Alpha(0.1))
 			row := hoverRow(across, s.Gap(6), s.Padding(4, 8, 4, 8+16*float32(h.Depth())))
 			row.Style(s.When(func() bool { return selected.Get() == id }, tint, s.Hover(tint)))
-			arrive(kit.Press(row)).Label(func() string { return fmt.Sprintf(o.Label, n().Tag, id) }).OnClick(func() { pick(id) }).Children(func() { elementWords(n) })
+			arrive(kit.Press(row)).Label(func() string { return fmt.Sprintf(o.Label, n().Tag, id) }).OnClick(func() { pick(id) }).Children(func() {
+				fold := h.Arrow().Style(s.Size(12, 12), kept)
+				if h.HasChildren() {
+					fold.Children(func() {
+						ui.Icon(icon.Must("chevron-right")).Style(s.Size(12, 12), muted, s.When(h.Expanded, s.Rotate(90)))
+					})
+				}
+				elementWords(n)
+			})
 		})
 	t.Expanded(open).Select(at).RowLabel(func(id string) string { return fmt.Sprintf(o.Label, now.Peek().nodes[id].Tag, id) })
 	t.Label(o.Title).Style(filled).OnKey(func(k ui.KeyEvent) bool {
-		switch {
-		case k.Key == ui.KeyLeft || k.Key == ui.KeyRight:
-			return true // nothing folds here
-		case k.Mods != 0 || k.Key != ui.KeyEnter && k.Key != ui.KeySpace:
+		if k.Mods != 0 || k.Key != ui.KeyEnter && k.Key != ui.KeySpace {
 			return false
 		}
 		pick(at.Peek())

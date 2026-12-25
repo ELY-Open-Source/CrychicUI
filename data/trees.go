@@ -2,26 +2,55 @@ package data
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// folds mirrors open for a tree; user folds go back.
+func folds(root ui.Element, component string, open *ui.Set[string]) *ui.Set[string] {
+	own := ui.NewSet(ui.Untrack(open.Keys)...)
+	ui.WatchFunc(open.Keys, func(ids, _ []string) { own.Replace(ids...) }, nil)
+	ui.WatchFunc(own.Keys, func(ids, _ []string) {
+		if len(ids) == open.PeekLen() && !slices.ContainsFunc(ids, func(id string) bool { return !open.PeekHas(id) }) {
+			return
+		}
+		open.Replace(ids...)
+		root.SetChanged()
+		sound.Play(sound.Toggle)
+		kit.Log(component, "toggled", "open", len(ids))
+	}, nil)
+	return own
+}
+
 // treeArrow leads a tree row: its indent and arrow.
-func treeArrow(root ui.Element, component, expand string, r ui.TreeRow) {
+func treeArrow(expand string, r ui.TreeRow) {
 	if !r.HasChildren() {
 		ui.Box().BaseStyle(s.Size(24, 24)).Style(kept)
 		return
 	}
-	depth := r.Depth()
-	arrow(expand, r.Expanded, func() {
-		on := !ui.Untrack(r.Expanded)
-		r.Toggle()
-		root.SetChanged()
-		kit.Log(component, "toggled", "depth", depth, "open", on)
-	})
+	// Unfocusable, so a click leaves the focus on the tree.
+	box := ui.Box().BaseStyle(centered, s.Size(24, 24)).Label(expand).Expanded(r.Expanded).OnClick(r.Toggle)
+	kit.Press(box).Style(rounded(1)).Children(func() { chevron(r.Expanded) })
+}
+
+// picks holds the rows told selected, whatever the list chooses.
+func picks(want func() []string) *ui.Set[string] {
+	set := ui.NewSet[string]()
+	ui.WatchFunc(func() []string {
+		set.Keys()
+		return want()
+	}, func(ids, _ []string) { set.Replace(ids...) }, nil)
+	return set
+}
+
+// onCursor tints the row the keys are on.
+func onCursor(r ui.TreeRow) {
+	r.Element().Style(s.When(r.Focused, s.Background(s.Palette.Accent.Alpha(0.14))))
 }
 
 // treeRow is a tree's row, indented by its depth.

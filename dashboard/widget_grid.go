@@ -25,13 +25,13 @@ var (
 		ui.Animate(&ui.Transition{Animation: ui.Snappy, Colors: true, Position: true}))
 )
 
-// WidgetGrid lays widgets in two columns, dragged; cue Drop.
+// WidgetGrid: two columns, dragged or Alt+arrows; cue Drop.
 func WidgetGrid(titles *ui.Signal[[]string], o WidgetGridOptions) ui.Element {
 	const bad = "dashboard: WidgetGrid needs widgets"
 	if titles == nil {
 		panic(bad)
 	}
-	def(&o.Hint, "Drag to reorder")
+	def(&o.Hint, "Drag or Alt+arrows to reorder")
 	same := func(title string) string { return title }
 	list := listed(titles.Get, same, "dashboard: WidgetGrid", func(all []string) {
 		if len(all) == 0 {
@@ -51,6 +51,15 @@ func WidgetGrid(titles *ui.Signal[[]string], o WidgetGridOptions) ui.Element {
 		sound.Play(sound.Drop)
 		kit.Log("WidgetGrid", "moved", "from", from, "to", to)
 	}
+	// step moves by places in the order, within it.
+	step := func(title string, by int) {
+		now := titles.Peek()
+		if to := slices.Index(now, title) + by; to >= 0 && to < len(now) {
+			move(title, now[to])
+		}
+	}
+	// cards holds each title's card, to tell the columns apart.
+	cards := map[string]ui.Element{}
 	return root.Children(func() {
 		arrive := kit.Stagger()
 		list.each(func(title string, _ func() string, place func() int) {
@@ -63,6 +72,29 @@ func WidgetGrid(titles *ui.Signal[[]string], o WidgetGridOptions) ui.Element {
 					move(d.title, title)
 				}
 			})
+			cards[title] = box
+			// aside is one place, mirrored as the columns lie.
+			aside := func(by int) {
+				now := titles.Peek()
+				// other is a card in the other column.
+				i := slices.Index(now, title)
+				other := i ^ 1
+				if other == len(now) {
+					other = i - 1
+				}
+				if other < 0 {
+					return
+				}
+				right := box.LayoutBounds().X > cards[now[other]].LayoutBounds().X
+				if right != (i%2 == 1) {
+					by = -by
+				}
+				step(title, by)
+			}
+			box.OnShortcut(ui.Alt, ui.KeyUp, func() { step(title, -2) }).
+				OnShortcut(ui.Alt, ui.KeyDown, func() { step(title, 2) }).
+				OnShortcut(ui.Alt, ui.KeyLeft, func() { aside(-1) }).
+				OnShortcut(ui.Alt, ui.KeyRight, func() { aside(1) })
 			arrive(box).Children(func() { widgetWords(title, o.Hint, paletteOf(place)) })
 		})
 	})

@@ -15,8 +15,10 @@ var (
 )
 
 // popover shows MyGo's picker for value below anchor.
-func popover(anchor ui.Element, open *ui.Signal[bool], value *ui.Signal[s.Color]) {
-	ui.Popover(anchor, open, func(ui.Element) {
+func popover(anchor ui.Element, label string, open *ui.Signal[bool], value *ui.Signal[s.Color]) {
+	ui.Popover(anchor, open, func(p ui.Element) {
+		// A hidden text names it, unseen by Find.
+		p.LabelledBy(ui.Text(label).Hidden(true)).TabStop(false).AutoFocus(ui.FocusOptions{NoRing: true})
 		ui.ColorPicker(value).OnChange(func() { anchor.SetChanged() })
 	})
 }

@@ -17,11 +17,13 @@ func FloatingLabel(label string, value *ui.Signal[string], o FloatingLabelOption
 	if value == nil {
 		panic("input: FloatingLabel needs a value")
 	}
-	root := ui.Box().BaseStyle(s.Height(56)).Style(filled, frameLook, s.Radius(kit.Radius(1)))
+	root := frame().BaseStyle(s.Height(56)).Style(s.FocusWithin(s.BorderColor(s.Palette.Accent)))
+	// MyGo merges Hover over FocusWithin, so it goes while focused.
+	root.Style(s.When(func() bool { return !root.FocusWithin() }, s.Hover(s.BorderColor(s.Palette.BorderStrong))))
 	return root.Children(func() {
 		in := ui.TextInputBase(value).Placeholder(o.Placeholder)
 		in.Label(label).BaseStyle(s.Cursor(s.CursorText), s.Padding(20, 12, 8, 12)).
-			Style(filled, s.Height(s.Fill), frameLook, edges, s.Background(s.Palette.Surface), s.Radius(kit.Radius(1)))
+			Style(filled, s.Height(s.Fill))
 		forward(root, in.Element)
 		ease := func(rest, up func() float32) *ui.Animated {
 			return ui.AnimateTo(func() float32 {

@@ -31,6 +31,7 @@ func MultiDropdown[V ui.ListValue[string]](label string, list V, selected *ui.Si
 	})
 	ui.PopoverBase(root, open, func(p ui.Element) {
 		panel(p, root)
+		top := ui.Untrack(items)
 		optionList(func(ui.Element) {
 			ui.For(items, same, func(option string) {
 				on := holds(selected, option)
@@ -39,6 +40,9 @@ func MultiDropdown[V ui.ListValue[string]](label string, list V, selected *ui.Si
 					root.SetChanged()
 					kit.Log("MultiDropdown", "toggled", "count", len(selected.Peek()))
 				}).Label(option).Group().BaseStyle(entryBase).Style(multiLook, s.Radius(kit.Radius(1)))
+				if option == top[0] {
+					row.AutoFocus()
+				}
 				row.Children(func() {
 					box(on, nil)
 					ui.Text(option).Style(single)

@@ -1,6 +1,8 @@
 package motion
 
 import (
+	"slices"
+
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	s "github.com/egoist/mygo/style"
@@ -40,12 +42,17 @@ func SwipeActions(actions []Item, chosen *ui.Signal[string], content func()) ui.
 	})
 	root := ui.Box().Style(piled, s.Overflow(s.Clip), s.Radius(kit.Radius(1)), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	return root.Children(func() {
+		var buttons []ui.Element
 		ui.Row().Style(cell, s.Justify(s.End), s.Align(s.Stretch)).Children(func() {
 			for _, a := range actions {
 				b := ui.ButtonBase().BaseStyle(actionBase).Style(actionLook).Label(a.Text)
+				buttons = append(buttons, b)
 				kit.OnClick(kit.Press(b), sound.Tap, func() {
-					shut = true
-					drag.Set(ui.Point{})
+					// The keyboard's action stays in view.
+					if !b.FocusVisible() {
+						shut = true
+						drag.Set(ui.Point{})
+					}
 					if chosen.Peek() == a.ID {
 						return
 					}
@@ -53,6 +60,19 @@ func SwipeActions(actions []Item, chosen *ui.Signal[string], content func()) ui.
 					root.SetChanged()
 					kit.Log("SwipeActions", "chose", "id", a.ID)
 				}).Children(func() { ui.Text(a.Text) })
+			}
+		})
+		// The row slides off the action the keyboard is on.
+		ui.Watch(func() bool { return slices.ContainsFunc(buttons, ui.Element.FocusVisible) }, func(on, was bool) {
+			if on && !was {
+				shut = false
+				drag.Set(open)
+			}
+		})
+		ui.Watch(func() bool { return slices.ContainsFunc(buttons, ui.Element.Focused) }, func(on, was bool) {
+			if was && !on {
+				shut = true
+				drag.Set(ui.Point{})
 			}
 		})
 		ui.Box().Style(cell, s.Background(s.Palette.Background)).Draggable(drag, ui.DraggableOptions{

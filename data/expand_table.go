@@ -26,7 +26,7 @@ func ExpandTable[T any, K comparable, V ui.ListValue[T]](label string, cols []Co
 	}
 	f := follow(name, bad, items, key, nil)
 	def(&o.Expand, "Details for row %d")
-	root := frame(label)
+	root := table(label)
 	return root.Children(func() {
 		head(slots(cols), gap(24))
 		body(root, label, f, o.Height, func(it T) ui.Element {
@@ -42,7 +42,9 @@ func ExpandTable[T any, K comparable, V ui.ListValue[T]](label string, cols []Co
 				}, func(col int) { cell(it, col) }).Style(tinting)
 				ui.Show(shown, func() {
 					ui.Column().BaseStyle(s.Padding(12, 12, 12, 48)).Style(filled, springing, s.Background(s.Palette.Surface)).
-						Children(func() { detail(it) })
+						Role(ui.RoleRow).Children(func() {
+						ui.Column().Style(filled).Role(ui.RoleCell).Children(func() { detail(it) })
+					})
 				})
 			})
 		})

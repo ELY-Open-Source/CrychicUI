@@ -33,10 +33,11 @@ func ConfirmPopover(anchor ui.Element, open *ui.Signal[bool], onYes func(), o Co
 	}
 	moved(open.Get, "ConfirmPopover")
 	ui.PopoverBase(anchor, bound(open, func() { anchor.SetChanged() }), func(panel ui.Element) {
+		ignoreHeld(panel)
 		pop(panel, 0.95, s.Padding(12), s.Gap(8)).Label(o.Question)
 		ui.Text(o.Question).Style(bold)
 		ui.Box().BaseStyle(atEnd).Children(func() {
-			quiet(o.No, answer("no", nil))
+			quiet(o.No, answer("no", nil)).AutoFocus()
 			primary(o.Yes, danger, answer("yes", onYes))
 		})
 	}, below(6))

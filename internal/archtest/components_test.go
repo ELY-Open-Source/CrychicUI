@@ -105,6 +105,10 @@ func checkFields(file string, d *ast.GenDecl) []finding {
 			continue
 		}
 		for _, f := range st.Fields.List {
+			// A tree type may point to itself.
+			if star, ok := f.Type.(*ast.StarExpr); ok && typeString(star.X) == ts.Name.Name {
+				continue
+			}
 			for _, n := range f.Names {
 				if n.IsExported() {
 					bad = append(bad, checkType(file, ts.Name.Name+"."+n.Name, f.Type)...)

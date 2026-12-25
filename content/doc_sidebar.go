@@ -24,7 +24,7 @@ type docNode struct {
 
 var (
 	sectionBase = s.Of(across, s.Gap(8), s.Padding(6, 8))
-	pageRow     = s.Of(s.Padding(0, 0, 0, 8), s.Margin(0, 0, 0, 16))
+	pageRow     = s.Padding(0, 0, 0, 8)
 	pageRowLook = s.Of(s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.Border))
 	pageBase    = s.Of(across, s.Padding(5, 8))
 	pageText    = s.Of(restLine, snappy, muted)
@@ -35,6 +35,9 @@ type docTree struct {
 	root     ui.Element
 	sections rows[DocSection]
 	current  *ui.Signal[string]
+	open     *ui.Set[docNode]
+	// items are the rows made, for the arrows.
+	items map[docNode]ui.Element
 }
 
 // DocSidebar is a doc tree; folds report too; cue Select.
@@ -45,7 +48,7 @@ func DocSidebar[V ui.ListValue[DocSection]](sections V, current *ui.Signal[strin
 		panic(bad)
 	}
 	id := func(d DocSection) string { return d.ID }
-	t := docTree{current: current}
+	t := docTree{current: current, items: map[docNode]ui.Element{}}
 	t.sections = listed(read, id, func(list []DocSection) {
 		var pages []Page
 		for _, d := range list {
@@ -73,6 +76,7 @@ func DocSidebar[V ui.ListValue[DocSection]](sections V, current *ui.Signal[strin
 		}
 	}
 	open := ui.NewSet(first...)
+	t.open = open
 	t.root = kit.Arrive(ui.Column().Style(filled), sliding, 0)
 	// Only the user folds, by pointer or keys.
 	known := len(first)
@@ -98,7 +102,7 @@ func DocSidebar[V ui.ListValue[DocSection]](sections V, current *ui.Signal[strin
 			} else {
 				t.section(n.id, r)
 			}
-		}).Expanded(open).RowLabel(t.title).MoveAnimation(ui.Snappy).Style(filled)
+		}).Expanded(open).RowLabel(t.title).MoveAnimation(ui.Snappy).Label("Documentation").Style(filled)
 	})
 }
 
@@ -141,14 +145,72 @@ func (t docTree) title(n docNode) string {
 	return t.sections.at(n.id)().Title
 }
 
+// item makes n's row a tab stop that arrows walk.
+func (t docTree) item(n docNode, r ui.TreeRow, act func()) ui.Element {
+	row := r.Element()
+	t.items[n] = row
+	ui.OnCleanup(func() { delete(t.items, n) })
+	return kit.Press(row).Style(rounded(1)).Focusable().OnClick(act).
+		OnKey(func(k ui.KeyEvent) bool { return k.Mods == 0 && t.key(n, k.Key) })
+}
+
+// shown lists the rows in view, top down.
+func (t docTree) shown() []docNode {
+	var out []docNode
+	for _, n := range t.nodes("") {
+		out = append(out, n)
+		if t.open.PeekHas(n) {
+			out = append(out, t.nodes(n.id)...)
+		}
+	}
+	return out
+}
+
+// key walks and folds the tree from n.
+func (t docTree) key(n docNode, k ui.Key) bool {
+	in, out := ui.KeyRight, ui.KeyLeft
+	if ui.Current().Direction() == ui.RightToLeft {
+		in, out = out, in
+	}
+	rows := ui.Untrack(t.shown)
+	at, to := slices.Index(rows, n), -1
+	switch {
+	case k == in && !n.page && !t.open.PeekHas(n):
+		t.open.Add(n)
+	case k == out && !n.page:
+		t.open.Delete(n)
+	case k == in && !n.page:
+		to = at + 1
+	case k == out:
+		for to = at; to > 0 && rows[to].page; to-- {
+		}
+	case k == ui.KeyUp:
+		to = at - 1
+	case k == ui.KeyDown:
+		to = at + 1
+	case k == ui.KeyHome:
+		to = 0
+	case k == ui.KeyEnd:
+		to = len(rows) - 1
+	default:
+		return false
+	}
+	if to >= 0 && to < len(rows) {
+		if b, ok := t.items[rows[to]]; ok {
+			b.Focus()
+		}
+	}
+	return true
+}
+
 // section is a fold's header.
 func (t docTree) section(id string, r ui.TreeRow) {
 	now, gap := t.sections.at(id), kit.Space(1)
 	title := func() string { return now().Title }
 	lead := func() float32 { return gap() * unit(t.sections.index(id) > 0) }
 	ui.Column().Style(filled, s.PaddingTop(lead)).Children(func() {
-		b := kit.Press(ui.ButtonBase().BaseStyle(sectionBase).Style(filled, rounded(1), hoverLook).Label(title).Expanded(r.Expanded))
-		b.OnClick(r.Toggle).Children(func() {
+		t.item(docNode{id: id}, r, r.Toggle)
+		ui.Row().BaseStyle(sectionBase).Style(filled, rounded(1), hoverLook).Role(ui.RoleNone).Children(func() {
 			glyphOf(func() string { return now().Icon }, 16).Style(muted)
 			say(title, 0.84, bold, restLine)
 			glyph("chevron-right", 14).Style(muted, snappy, s.When(r.Expanded, s.Rotate(90)))
@@ -177,11 +239,10 @@ func (t docTree) page(id string, r ui.TreeRow) {
 	gap := kit.Space(0.5)
 	lead := func() float32 { _, first, _ := t.find(id); return gap() * unit(first) }
 	tail := func() float32 { _, _, end := t.find(id); return gap() * unit(end) }
-	// Assistive technology reads the row, not the button in it.
-	r.Element().Checked(on)
+	// Assistive technology reads the row, not what it holds.
+	r.Element().Checked(on).Style(s.Margin(0, 0, 0, 16))
 	ui.Column().BaseStyle(pageRow).Style(pageRowLook, s.PaddingTop(lead), s.PaddingBottom(tail)).Children(func() {
-		b := ui.ButtonBase().BaseStyle(pageBase).Style(filled, rounded(1), snappy, either(on, pickedLook, hoverLook)).Label(title).Checked(on)
-		b.OnClick(func() {
+		t.item(docNode{id: id, page: true}, r, func() {
 			if t.current.Peek() == id {
 				return
 			}
@@ -189,6 +250,8 @@ func (t docTree) page(id string, r ui.TreeRow) {
 			t.root.SetChanged()
 			sound.Play(sound.Select)
 			kit.Log("DocSidebar", "page", "index", ui.Untrack(place))
-		}).Children(func() { say(title, 0.8, pageText, s.When(on, accented, bold)) })
+		})
+		ui.Row().BaseStyle(pageBase).Style(filled, rounded(1), snappy, either(on, pickedLook, hoverLook)).Role(ui.RoleNone).Checked(on).
+			Children(func() { say(title, 0.8, pageText, s.When(on, accented, bold)) })
 	})
 }

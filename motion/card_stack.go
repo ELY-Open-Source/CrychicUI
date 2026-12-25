@@ -32,7 +32,9 @@ func CardStack[T any, K comparable, V ui.ListValue[T]](cards V, key func(T) K, t
 		}
 		return keys[gone:]
 	}
-	root := ui.Box().Style(piled)
+	// A key dismissal hands the focus to the next card.
+	handOn := false
+	root := ui.Box().Role(ui.RoleList).Style(piled)
 	return root.Children(func() {
 		ui.Show(func() bool { return len(left()) == 0 }, func() { kit.Muted(o.Empty).BaseStyle(s.Padding(16)) })
 		ui.For(func() []K {
@@ -53,7 +55,32 @@ func CardStack[T any, K comparable, V ui.ListValue[T]](cards V, key func(T) K, t
 				}
 				drag.Set(ui.Point{})
 			})
-			kit.Card().BaseStyle(s.Padding(16)).Style(cell,
+			// A key's card counts once faded, before it settles.
+			keyed := false
+			var c ui.Element
+			dismiss := func() {
+				i := top.Peek()
+				if at().index != i {
+					return
+				}
+				// Only a card still focused hands the focus on.
+				handOn = keyed && c.Focused() && len(left()) > 1
+				keyed = false
+				top.Set(i + 1)
+				drag.Set(ui.Point{})
+				root.SetChanged()
+				sound.Play(sound.Swipe)
+				kit.Log("CardStack", "dismissed", "index", i)
+			}
+			ui.Watch(func() bool {
+				faded := abs(shown.Get().X) >= 0.9*away()
+				return keyed && faded
+			}, func(faded, _ bool) {
+				if faded {
+					dismiss()
+				}
+			})
+			c = kit.Card().BaseStyle(s.Padding(16)).Style(cell,
 				ui.LiveOpacity(func() float32 { return 1 - min(abs(shown.Get().X)/away(), 1) }),
 				ui.LivePose(func() s.Transform {
 					return s.Transform{Scale: 1 - 0.05*depth.Get(), Y: depth.Get() * drop(), Rotate: 12 * shown.Get().X / away()}
@@ -71,17 +98,35 @@ func CardStack[T any, K comparable, V ui.ListValue[T]](cards V, key func(T) K, t
 						return ui.Point{}
 					},
 					OnSettle: func(p ui.Point) {
-						if p.X == 0 {
-							return
+						if p.X != 0 {
+							dismiss()
 						}
-						i := top.Peek()
-						top.Set(i + 1)
-						drag.Set(ui.Point{})
-						root.SetChanged()
-						sound.Play(sound.Swipe)
-						kit.Log("CardStack", "dismissed", "index", i)
 					},
-				}).Children(inner(at, key, card))
+				})
+			c.Role(ui.RoleListItem).OnKey(func(e ui.KeyEvent) bool {
+				if e.Mods != 0 || e.Key != ui.KeyLeft && e.Key != ui.KeyRight || !c.Focused() || at().index != top.Peek() {
+					return false
+				}
+				if !e.Repeat {
+					far := away()
+					if e.Key == ui.KeyLeft {
+						far = -far
+					}
+					keyed = true
+					drag.Set(ui.Point{X: far})
+				}
+				return true
+			}).Children(inner(at, key, card))
+			// Only the top card is a Tab stop.
+			ui.Watch(func() bool { return at().index == top.Get() }, func(first, was bool) {
+				if first || was {
+					c.TabStop(first)
+				}
+				if first && handOn {
+					handOn = false
+					c.Focus()
+				}
+			})
 		})
 	})
 }

@@ -78,7 +78,7 @@ func miniCartPanel(list rows[CartItem], currency string, o MiniCartOptions) {
 			ui.Text(o.Empty).Style(size(0.85), kept)
 		})
 	}, func() {
-		reading(o.Cart, s.MaxHeight(288), s.Gap(8)).Children(func() {
+		reading(o.Cart, s.MaxHeight(288), s.Gap(8)).AutoFocus().Children(func() {
 			stagger := kit.Stagger()
 			list.each(func(_ string, item func() CartItem) {
 				stagger(ui.Row().BaseStyle(row, s.Gap(10)).Style(filled, kept)).Children(func() {

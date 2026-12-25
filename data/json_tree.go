@@ -54,10 +54,10 @@ func JSONTree(label string, value func() any, open *ui.Set[string], o JSONTreeOp
 	def(&o.Expand, "Expand %s")
 	root := ui.Column().Style(filled)
 	return root.Children(func() {
-		ui.TreeBase(func() []jsonNode { return []jsonNode{{"$", "$", value()}} }, func(n jsonNode) string { return n.path }, jsonNode.kids,
+		t := ui.TreeBase(func() []jsonNode { return []jsonNode{{"$", "$", value()}} }, func(n jsonNode) string { return n.path }, jsonNode.kids,
 			func(n jsonNode, r ui.TreeRow) {
 				treeRow(r.Depth(), func() {
-					treeArrow(root, "JSONTree", fmt.Sprintf(o.Expand, n.key), r)
+					treeArrow(fmt.Sprintf(o.Expand, n.key), r)
 					ui.Text(n.key).Style(bold, single)
 					shown, ink := scalar(n.value)
 					switch v := n.value.(type) {
@@ -68,6 +68,15 @@ func JSONTree(label string, value func() any, open *ui.Set[string], o JSONTreeOp
 					}
 					ui.Text(shown).Style(s.TextColor(ink), single)
 				})
-			}).Expanded(open).RowLabel(func(n jsonNode) string { return n.key }).MoveAnimation(ui.Snappy).Label(label).Style(filled)
+			})
+		own := folds(root, "JSONTree", open)
+		t.Expanded(own).Select(ui.NewSignal("")).RowLabel(func(n jsonNode) string { return n.key }).
+			OnActivate(func(n jsonNode) {
+				if n.kids() != nil {
+					own.Toggle(n.path)
+				}
+			}).
+			MoveAnimation(ui.Snappy).Label(label).Style(filled)
+		t.SelectionColor(s.Palette.Accent.Alpha(0.14))
 	})
 }

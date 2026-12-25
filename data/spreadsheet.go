@@ -80,12 +80,12 @@ func Spreadsheet(label string, cells *ui.Signal[[]Line], at *ui.Signal[Cell]) ui
 		return true
 	})
 	headCell := func(text string, width float32) {
-		ui.Box().BaseStyle(sheetHead, s.Width(width)).Style(edge, s.Background(s.Palette.Surface)).Children(func() {
+		ui.Box().BaseStyle(sheetHead, s.Width(width)).Style(edge, s.Background(s.Palette.Surface)).Role(ui.RoleColumnHeader).Children(func() {
 			kit.Muted(text).Style(rem(0.75))
 		})
 	}
 	return root.Children(func() {
-		ui.Box().Style(s.Direction(s.Horizontal)).Children(func() {
+		ui.Box().Style(s.Direction(s.Horizontal)).Role(ui.RoleRow).Children(func() {
 			headCell("", 40)
 			for col := range wide {
 				headCell(letters(col), 96)
@@ -94,7 +94,7 @@ func Spreadsheet(label string, cells *ui.Signal[[]Line], at *ui.Signal[Cell]) ui
 		f.each(func(id string, now func() Line) {
 			ui.Box().Style(s.Direction(s.Horizontal)).Role(ui.RoleRow).Children(func() {
 				place := f.place(id)
-				ui.Box().BaseStyle(sheetHead, s.Width(40)).Style(edge, s.Background(s.Palette.Surface)).Children(func() {
+				ui.Box().BaseStyle(sheetHead, s.Width(40)).Style(edge, s.Background(s.Palette.Surface)).Role(ui.RoleRowHeader).Children(func() {
 					kit.Muted(func() string { return strconv.Itoa(place() + 1) }).Style(rem(0.75))
 				})
 				for col := range wide {

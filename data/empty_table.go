@@ -23,7 +23,7 @@ func EmptyTable(label string, cols []Column, text, action string, act func(), o 
 	def(&o.Icon, "inbox")
 	picture := icon.Must(o.Icon)
 	return frame(label).Children(func() {
-		head(slots(cols), nil)
+		ui.Column().Style(filled).Role(ui.RoleTable).Label(label).Children(func() { head(slots(cols), nil) })
 		box := ui.Column().BaseStyle(s.Align(s.Center), s.Gap(12), s.Padding(32, 16)).Style(filled)
 		kit.Arrive(box, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
 			ui.Icon(picture).Style(s.Size(kit.Space(6)), s.Height(kit.Space(6)), muted)

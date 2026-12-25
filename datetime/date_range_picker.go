@@ -44,7 +44,7 @@ func DateRangePicker(label string, from, to *ui.Signal[time.Time], o DateRangePi
 		}
 	})
 	ui.Popover(field, open, func(ui.Element) {
-		RangeCalendar(from, to, o.Calendar).OnChange(func() { field.SetChanged() })
+		rangeCalendar(from, to, o.Calendar, true).OnChange(func() { field.SetChanged() })
 	})
 	return field
 }

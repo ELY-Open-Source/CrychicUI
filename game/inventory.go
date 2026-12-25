@@ -28,7 +28,7 @@ type slotDrag struct {
 	from int
 }
 
-// Inventory is a slot grid; dragging swaps slots; cue Drop.
+// Inventory swaps slots by drag or Alt+arrows; cue Drop.
 func Inventory(slots *ui.Signal[[]Item], o InventoryOptions) ui.Element {
 	def(&o.Title, "Inventory")
 	bad := fmt.Sprintf("game: Inventory %q needs slots", o.Title)
@@ -66,6 +66,15 @@ func Inventory(slots *ui.Signal[[]Item], o InventoryOptions) ui.Element {
 		sound.Play(sound.Drop)
 		kit.Log("Inventory", "moved", "from", from, "to", to)
 	}
+	// focus is the slot's number with the focus, zero none.
+	focus, c := ui.NewSignal(0), ui.Current()
+	// shift swaps the item of slot i by slots away.
+	shift := func(i, by int) {
+		if to := i + by; to >= 0 && to < len(slots.Peek()) && slots.Peek()[i].Name != "" {
+			swap(i, to)
+			focus.Set(to + 1)
+		}
+	}
 	return root.Children(func() {
 		kit.CardHead("backpack", o.Title, func() {
 			kit.Chip(func() string {
@@ -97,6 +106,20 @@ func Inventory(slots *ui.Signal[[]Item], o InventoryOptions) ui.Element {
 						return it.Name
 					}
 				})
+				side := func(by int) func() {
+					return func() {
+						step := by
+						if c.Direction() == ui.RightToLeft {
+							step = -by
+						}
+						if col := i%o.Columns + step; col >= 0 && col < o.Columns {
+							shift(i, step)
+						}
+					}
+				}
+				slot.FocusBind(focus, i+1).OnShortcut(ui.Alt, ui.KeyLeft, side(-1)).OnShortcut(ui.Alt, ui.KeyRight, side(1)).
+					OnShortcut(ui.Alt, ui.KeyUp, func() { shift(i, -o.Columns) }).
+					OnShortcut(ui.Alt, ui.KeyDown, func() { shift(i, o.Columns) })
 				slot.DragFrom(func() any {
 					if slots.Peek()[i].Name == "" {
 						return nil

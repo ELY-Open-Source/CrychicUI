@@ -52,7 +52,7 @@ func SizeGuide[V ui.ListValue[SizeRow]](sizes V, open *ui.Signal[bool], o SizeGu
 			panel(p.Role(ui.RoleTable).Label(o.Guide), -4, s.Width(288), s.Padding(8))
 			sizeCells(ui.RoleColumnHeader, always(SizeRow{Size: o.Size, Chest: o.Chest, Waist: o.Waist})).
 				Style(bold, muted, s.Background(s.Palette.Surface))
-			reading(o.Guide, s.MaxHeight(256)).Children(func() {
+			reading(o.Guide, s.MaxHeight(256)).AutoFocus().Children(func() {
 				stagger := kit.Stagger()
 				list.each(func(id string, r func() SizeRow) {
 					stagger(sizeCells(ui.RoleCell, r).Style(s.Background(func() s.Color {

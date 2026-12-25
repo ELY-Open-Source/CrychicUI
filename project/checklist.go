@@ -123,7 +123,7 @@ func Checklist(items *ui.Signal[[]ChecklistItem], o ChecklistOptions) ui.Element
 func checklistTitle(title func() string, done func() bool, rename func(text string)) {
 	text := ui.NewSignal(ui.Untrack(title))
 	ui.Watch(title, func(now, _ string) { text.Set(now) })
-	ui.EditableText(text).Style(rem(0.85), flexible, eased, s.TextColor(s.Palette.Text), s.When(done, struck)).OnChange(func() {
+	ui.EditableText(text).Label(title).Style(rem(0.85), flexible, eased, s.TextColor(s.Palette.Text), s.When(done, struck)).OnChange(func() {
 		if strings.TrimSpace(text.Peek()) == "" {
 			text.Set(ui.Untrack(title))
 			kit.Log("Checklist", "empty rejected")

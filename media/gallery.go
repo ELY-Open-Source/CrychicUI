@@ -76,7 +76,8 @@ func lightbox(label string, all func() []Photo, shown func() int, set func(id st
 		return s.Of(s.TextColor(i), s.Background(i.Alpha(0.12)), s.Hover(s.Background(i.Alpha(0.24))))
 	})
 	arrow := func(name string, icon func() string, off func() bool, fn func()) {
-		unless(round(name, kit.Space(11), icon), off).Style(lit).OnClick(fn)
+		b := unless(round(name, kit.Space(11), icon), off).Style(lit).OnClick(fn)
+		escapes(b, shut)
 	}
 	scrim := ui.Column().BaseStyle(scrimBase).Style(absolute, s.Insets(0), s.Background(kit.Shade(0.88))).
 		Modal().Role(ui.RoleDialog).Label(label)
@@ -93,7 +94,8 @@ func lightbox(label string, all func() []Photo, shown func() int, set func(id st
 	scrim.OverlayShortcut(0, ui.KeyLeft, flipped(prev, next)).OverlayShortcut(0, ui.KeyRight, flipped(next, prev))
 	kit.Arrive(scrim, kit.From{Fade: 1}, 0).Children(func() {
 		ui.Row().Style(wide, s.Justify(s.End)).Children(func() {
-			round(o.Close, kit.Space(11), fixed("x")).Style(lit).OnClick(shut)
+			b := round(o.Close, kit.Space(11), fixed("x")).Style(lit).OnClick(shut)
+			escapes(b, shut)
 		})
 		ui.Row().Style(wide, s.Gap(kit.Space(3)), s.Justify(s.Center)).Children(func() {
 			arrow(o.Back, back, func() bool { return shown() <= 0 }, prev)
@@ -113,6 +115,17 @@ func lightbox(label string, all func() []Photo, shown func() int, set func(id st
 			})
 			arrow(o.Forth, forth, func() bool { return shown() >= last() }, next)
 		})
+	})
+}
+
+// escapes lets one Escape shut, past el's own tooltip.
+func escapes(el ui.Element, shut func()) {
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyEscape || k.Mods != 0 || k.Repeat {
+			return false
+		}
+		shut()
+		return true
 	})
 }
 

@@ -28,7 +28,7 @@ func Picker(label string, value *ui.Signal[s.Color]) ui.Element {
 		ui.Text(func() string { return hexOf(col.Get()) }).ContentTransition(ui.ContentTransition{})
 		ui.Icon(icon.Must("chevron-down")).Style(s.Size(16, 16), s.When(open, s.Rotate(180)), snappy)
 	})
-	popover(b, open, value)
+	popover(b, label, open, value)
 	from := value.Peek()
 	ui.Watch(open.Get, func(on, _ bool) {
 		if on {

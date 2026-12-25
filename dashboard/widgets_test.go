@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -124,6 +126,131 @@ func TestWidgetGridUpward(t *testing.T) {
 	tt := open(t, func() { WidgetGrid(titles, WidgetGridOptions{}) }, 500, 300)
 	drag(t, tt, "Beta", "Alpha")
 	holdsList(t, "titles", titles, "Beta", "Alpha")
+}
+
+// Alt and arrows move the focused widget as drags do.
+func TestWidgetGridKeys(t *testing.T) {
+	titles, changes := list("Alpha", "Beta", "Gamma", "Delta"), 0
+	tt := open(t, func() { WidgetGrid(titles, WidgetGridOptions{}).OnChange(func() { changes++ }) }, 500, 300)
+	if err := tt.Focus("Alpha"); err != nil {
+		t.Fatal(err)
+	}
+	press := func(key ui.Key, want ...string) {
+		t.Helper()
+		tt.Key(ui.Alt, key)
+		tt.Frame()
+		holdsList(t, "titles", titles, want...)
+		if !tt.Focused("Alpha") {
+			t.Error("Alpha lost the focus")
+		}
+	}
+	before := uitest.Baseline()
+	press(ui.KeyRight, "Beta", "Alpha", "Gamma", "Delta")
+	uitest.Cues(t, before, sound.Drop)
+	press(ui.KeyDown, "Beta", "Gamma", "Delta", "Alpha")
+	press(ui.KeyUp, "Beta", "Alpha", "Gamma", "Delta")
+	press(ui.KeyLeft, "Alpha", "Beta", "Gamma", "Delta")
+	if changes != 4 {
+		t.Errorf("%d changes, want 4", changes)
+	}
+	before = uitest.Baseline()
+	press(ui.KeyLeft, "Alpha", "Beta", "Gamma", "Delta")
+	press(ui.KeyUp, "Alpha", "Beta", "Gamma", "Delta")
+	uitest.Cues(t, before)
+	if changes != 4 {
+		t.Errorf("%d changes, a move past the start counts", changes)
+	}
+	uitest.Rests(t, tt, "moved by keys")
+}
+
+// Right to left, Left goes on in the order.
+func TestWidgetGridKeysMirrored(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		window, box ui.Direction
+		want        []string
+	}{
+		{"window", ui.RightToLeft, ui.RightToLeft, []string{"Beta", "Alpha"}},
+		{"box in a left to right window", ui.LeftToRight, ui.RightToLeft, []string{"Beta", "Alpha"}},
+		{"left to right box in a right to left window", ui.RightToLeft, ui.LeftToRight, []string{"Alpha", "Beta"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			titles := list("Alpha", "Beta")
+			tt := open(t, func() {
+				ui.Box().Direction(tc.box).Children(func() { WidgetGrid(titles, WidgetGridOptions{}) })
+			}, 500, 300)
+			tt.SetDirection(tc.window)
+			if err := tt.Focus("Alpha"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(ui.Alt, ui.KeyLeft)
+			tt.Frame()
+			holdsList(t, "titles", titles, tc.want...)
+		})
+	}
+}
+
+// Padding does not change a card's column.
+func TestWidgetGridKeysPadded(t *testing.T) {
+	ran := 0
+	for _, pad := range []struct {
+		name string
+		room s.Attr
+	}{
+		{"8", s.Padding(8)},
+		{"150", s.Padding(150)},
+		{"200", s.Padding(200)},
+		{"left only", s.Padding(0, 0, 0, 300)},
+		{"right only", s.Padding(0, 300, 0, 0)},
+	} {
+		for _, dir := range []ui.Direction{ui.LeftToRight, ui.RightToLeft} {
+			// on goes to the other column, off leaves the grid.
+			on, off := ui.KeyRight, ui.KeyLeft
+			if dir == ui.RightToLeft {
+				on, off = off, on
+			}
+			for _, tc := range []struct {
+				name, focus string
+				key         ui.Key
+				from, want  []string
+			}{
+				{"first outward", "Alpha", off, []string{"Alpha", "Beta"}, []string{"Alpha", "Beta"}},
+				{"first across", "Alpha", on, []string{"Alpha", "Beta"}, []string{"Beta", "Alpha"}},
+				{"second across", "Beta", off, []string{"Alpha", "Beta"}, []string{"Beta", "Alpha"}},
+				{"odd one back", "Gamma", off, []string{"Alpha", "Beta", "Gamma"}, []string{"Alpha", "Gamma", "Beta"}},
+				{"alone outward", "Alpha", off, []string{"Alpha"}, []string{"Alpha"}},
+				{"alone across", "Alpha", on, []string{"Alpha"}, []string{"Alpha"}},
+			} {
+				t.Run(fmt.Sprintf("%s/%d/%s", pad.name, dir, tc.name), func(t *testing.T) {
+					ran++
+					titles, changes := list(tc.from...), 0
+					tt := open(t, func() {
+						ui.Box().Direction(dir).Children(func() {
+							WidgetGrid(titles, WidgetGridOptions{}).Style(pad.room).OnChange(func() { changes++ })
+						})
+					}, 500, 300)
+					if err := tt.Focus(tc.focus); err != nil {
+						t.Fatal(err)
+					}
+					before := uitest.Baseline()
+					tt.Key(ui.Alt, tc.key)
+					tt.Frame()
+					holdsList(t, "titles", titles, tc.want...)
+					if slices.Equal(tc.from, tc.want) {
+						uitest.Cues(t, before)
+						if changes != 0 {
+							t.Errorf("%d changes, want none", changes)
+						}
+					} else if changes != 1 {
+						t.Errorf("%d changes, want 1", changes)
+					}
+				})
+			}
+		}
+	}
+	if ran == 0 {
+		t.Fatal("ran no case")
+	}
 }
 
 func TestWidgetGridIsolation(t *testing.T) {

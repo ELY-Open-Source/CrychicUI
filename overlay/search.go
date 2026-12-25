@@ -153,6 +153,7 @@ func (f *finder) results(label, empty string, choose func(id string)) {
 
 func (f *finder) row(m match, choose func(id string)) {
 	row := kit.Press(ui.ButtonBase().BaseStyle(line, s.NoShrink(true), s.Gap(8), s.Padding(8, 12)).Label(m.text)).
+		Role(ui.RoleListItem).Checked(func() bool { return f.now.Get() == m.id }).
 		Style(filled, s.Radius(kit.Radius(1)), s.Background(s.Palette.Accent.Alpha(0)),
 			s.When(func() bool { return f.now.Get() == m.id }, tinted))
 	row.OnPointerMove(func(_, _ float32) { f.point(m.id) }).OnClick(func() { choose(m.id) }).Children(func() {

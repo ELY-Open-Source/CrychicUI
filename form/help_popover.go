@@ -33,6 +33,10 @@ func HelpPopover(label, help string, o HelpPopoverOptions) ui.Element {
 			o.OnClick()
 		}
 	}).Children(func() { ui.Icon(icon.Must("circle-question-mark")).Style(small) })
-	ui.Popover(b, open, func(ui.Element) { ui.Text(help).Style(s.MaxWidth(kit.Rem(18))) })
+	ui.Popover(b, open, func(p ui.Element) {
+		// A hidden text names it, unseen by Find.
+		p.LabelledBy(ui.Text(label).Hidden(true)).TabStop(false).AutoFocus(ui.FocusOptions{NoRing: true})
+		ui.Text(help).Style(s.MaxWidth(kit.Rem(18)))
+	})
 	return b
 }

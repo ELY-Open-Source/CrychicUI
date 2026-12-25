@@ -23,6 +23,7 @@ func CalloutPopover[B ui.StringValue](anchor ui.Element, open *ui.Signal[bool], 
 	moved(open.Get, "CalloutPopover", sound.Open)
 	ui.PopoverBase(anchor, bound(open, func() { anchor.SetChanged() }), func(panel ui.Element) {
 		pop(panel, 0.92, s.Direction(s.Horizontal), s.Width(304)).Role(ui.RoleGroup).Label(title).Style(s.Overflow(s.Clip))
+		enter(panel)
 		kit.Arrive(ui.Box().BaseStyle(s.Width(4), s.NoShrink(true)).Style(s.Background(ink)), kit.From{Fade: 1}, 120*time.Millisecond)
 		ui.Column().BaseStyle(s.Padding(12, 16), s.Gap(6)).Style(growing).Children(func() {
 			ui.Box().BaseStyle(line, s.Gap(8)).Children(func() {

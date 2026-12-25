@@ -34,12 +34,22 @@ func MailRow(message func() Mail, archived *ui.Signal[bool]) ui.Element {
 		}
 		return 0
 	}
+	archive := func() {
+		if archived.Peek() {
+			return
+		}
+		archived.Set(true)
+		drag.Set(ui.Point{})
+		root.SetChanged()
+		sound.Play(sound.Swipe)
+		kit.Log("MailRow", "archived")
+	}
 	return root.Children(func() {
 		ui.Box().BaseStyle(swipeBase).Style(layer, filled, s.Height(s.Fill), s.TextColor(s.Palette.AccentText),
 			s.Background(func() s.Color { return s.Palette.Success.Alpha(0.25 + 0.75*reach()) })).Children(func() {
 			glyph("archive", 18).Style(ui.LivePose(func() s.Transform { return s.Transform{Scale: 0.8 + 0.3*reach()} }))
 		})
-		ui.Column().BaseStyle(s.Padding(10)).Style(frontLook, s.Radius(kit.Radius(1)), s.Shadow(func() s.BoxShadow {
+		front := ui.Column().BaseStyle(s.Padding(10)).Style(frontLook, s.Radius(kit.Radius(1)), s.Shadow(func() s.BoxShadow {
 			return s.BoxShadow{Y: 1, Blur: 2 + 6*reach(), Color: kit.Shade(0.05 + 0.06*reach())}
 		})).Focusable().Label(func() string { return m.Get().Subject }).Draggable(drag, ui.DraggableOptions{
 			Axis: s.Horizontal, Animation: ui.Snappy, Shown: shown,
@@ -50,15 +60,12 @@ func MailRow(message func() Mail, archived *ui.Signal[bool]) ui.Element {
 				return ui.Point{}
 			},
 			OnSettle: func(at ui.Point) {
-				if w := width(); w <= 0 || at.X < w || archived.Peek() {
-					return
+				if w := width(); w > 0 && at.X >= w {
+					archive()
 				}
-				archived.Set(true)
-				drag.Set(ui.Point{})
-				root.SetChanged()
-				sound.Play(sound.Swipe)
-				kit.Log("MailRow", "archived")
 			},
-		}).Children(func() { mailFace(m.Get) })
+		})
+		front.OnShortcut(0, ui.KeyDelete, archive).OnShortcut(0, ui.KeyBackspace, archive)
+		front.Children(func() { mailFace(m.Get) })
 	})
 }

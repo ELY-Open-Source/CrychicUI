@@ -38,7 +38,7 @@ func EditTable(label string, cols []Column, rows *ui.Signal[[]Line], at *ui.Sign
 		return now == Cell{} || ok && valid(now.Col, len(cols))
 	})
 	def(&o.Edit, "Edit %s, row %d")
-	root := frame(label)
+	root := table(label)
 	idle := func() {
 		at.Set(Cell{})
 		root.SetChanged()

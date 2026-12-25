@@ -18,7 +18,7 @@ var (
 	ghostLook  = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent))
 )
 
-// DragCreate drags over hours to create an event; cue Pop.
+// DragCreate creates by drag, or arrows and Enter; cue Pop.
 func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o DragCreateOptions) ui.Element {
 	if start == nil || end == nil || created == nil {
 		panic("schedule: DragCreate needs start and state")
@@ -32,7 +32,55 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 	def(&o.Label, "Drag to create")
 	hourH, held := kit.Space(12), ui.NewSignal(false)
 	root := ui.Box().BaseStyle(createBase).Style(filled, s.Cursor(s.CursorGrab)).Role(ui.RoleGroup).Label(o.Label)
+	root.Focusable().Value(func() string { return clocks(from.Get(), end.Get()) })
 	visualY, moved := float32(0), false
+	commit := func() {
+		if end.Peek().After(start.Peek()) {
+			created.Set(true)
+			root.SetChanged()
+			sound.Play(sound.Pop)
+			kit.Log("DragCreate", "created", "minutes", int(end.Peek().Sub(start.Peek()).Minutes()))
+		}
+	}
+	// pending says end moved from before, not yet created.
+	pending, before := false, time.Time{}
+	mark := func() {
+		if !pending {
+			pending, before = true, end.Peek()
+		}
+	}
+	revert := func() {
+		if pending {
+			pending, moved, visualY = false, false, 0
+			end.Set(before)
+		}
+	}
+	step := func(by time.Duration) func() {
+		return func() {
+			at := end.Peek()
+			if at.Before(start.Peek()) {
+				at = start.Peek()
+			}
+			if next := at.Add(by); !next.Before(start.Peek()) && !next.Equal(end.Peek()) {
+				mark()
+				end.Set(next)
+			}
+		}
+	}
+	root.OnShortcut(0, ui.KeyUp, step(-time.Hour)).OnShortcut(0, ui.KeyDown, step(time.Hour)).
+		OnShortcut(0, ui.KeyEnter, func() {
+			if pending {
+				pending = false
+				commit()
+			}
+		})
+	root.OnFocusLeave(revert).OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyEscape || k.Mods != 0 || !pending {
+			return false
+		}
+		revert()
+		return true
+	})
 	dragged(root, func(dy float32) {
 		held.Set(true)
 		if dy == 0 {
@@ -40,6 +88,7 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 		}
 		visualY += dy
 		moved = true
+		mark()
 		end.Set(start.Peek().Add(time.Duration(visualY/hourH()) * time.Hour))
 	}, func() {
 		held.Set(false)
@@ -47,13 +96,12 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 		if !moved {
 			return
 		}
-		moved = false
-		if end.Peek().After(start.Peek()) {
-			created.Set(true)
-			root.SetChanged()
-			sound.Play(sound.Pop)
-			kit.Log("DragCreate", "created", "minutes", int(end.Peek().Sub(start.Peek()).Minutes()))
+		if !end.Peek().After(start.Peek()) {
+			revert()
+			return
 		}
+		moved, pending = false, false
+		commit()
 	})
 	return root.Children(func() {
 		ui.Column().BaseStyle(s.Width(44)).Style(kept).Children(func() {
@@ -78,9 +126,14 @@ func DragCreate(start, end *ui.Signal[time.Time], created *ui.Signal[bool], o Dr
 			}, func() {
 				ui.Column().BaseStyle(ghostBase).Style(ghostLook, overlaid, s.Left(kit.Space(1)), s.Right(kit.Space(1)), s.Top(0),
 					s.Height(grow.Get), s.Radius(kit.Space(1))).Children(func() {
-					kit.Numeric(func() string { return from.Get().Format("15:04") + "–" + end.Get().Format("15:04") }).Style(rem(0.7), bold)
+					kit.Numeric(func() string { return clocks(from.Get(), end.Get()) }).Style(rem(0.7), bold)
 				})
 			})
 		})
 	})
+}
+
+// clocks writes a start and end clock time.
+func clocks(from, to time.Time) string {
+	return from.Format("15:04") + "–" + to.Format("15:04")
 }

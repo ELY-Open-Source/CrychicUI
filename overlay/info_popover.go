@@ -25,7 +25,9 @@ func InfoPopover[B ui.StringValue](label string, text B, open *ui.Signal[bool]) 
 		})
 		ui.PopoverBase(b, bound(open, changed), func(panel ui.Element) {
 			pop(panel, 0.95, s.MaxWidth(256), s.Padding(12))
-			ui.Text(text)
+			// Its text names it; the button keeps the label.
+			panel.LabelledBy(ui.Text(text))
+			enter(panel)
 		}, below(6))
 	})
 }

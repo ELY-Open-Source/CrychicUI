@@ -2,6 +2,7 @@ package input
 
 import (
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -35,6 +36,7 @@ func TestFieldsDrawOneFrame(t *testing.T) {
 		"PhoneField":      func(v *ui.Signal[string]) { PhoneField("Phone", v, PhoneFieldOptions{}) },
 		"SlugField":       func(v *ui.Signal[string]) { SlugField("Title", v, ui.NewSignal(false), SlugFieldOptions{}) },
 		"URLField":        func(v *ui.Signal[string]) { URLField("Site", v, URLFieldOptions{}) },
+		"FloatingLabel":   func(v *ui.Signal[string]) { FloatingLabel("Email", v, FloatingLabelOptions{}) },
 	} {
 		ran++
 		tt, _ := show(t, 420, 160, func() ui.Element {
@@ -51,4 +53,37 @@ func TestFieldsDrawOneFrame(t *testing.T) {
 	if ran == 0 {
 		t.Fatal("no case ran")
 	}
+}
+
+func TestFloatingLabelBorder(t *testing.T) {
+	th := ui.LightTheme()
+	tt, _ := show(t, 420, 160, func() ui.Element {
+		return ui.Column().Style(s.Width(400), s.Padding(10)).Children(func() {
+			FloatingLabel("Email", text(""), FloatingLabelOptions{})
+		})
+	})
+	ys := strokes(tt, 240, th.Border)
+	if len(ys) != 2 {
+		t.Fatalf("frame strokes at %v, want two", ys)
+	}
+	mid := (ys[0] + ys[1]) / 2
+	// One stroke: the background starts right inside it.
+	if !near(tt.Image(), 11, mid, th.Background) {
+		t.Errorf("inside the border %v, want %v", tt.Image().RGBAAt(11, mid), th.Background)
+	}
+	border := func(state string, want s.Color) {
+		t.Helper()
+		tt.Advance(time.Second)
+		if !near(tt.Image(), 10, mid, want) {
+			t.Errorf("%s border %v, want %v", state, tt.Image().RGBAAt(10, mid), want)
+		}
+	}
+	inside, away := ui.Point{X: 200, Y: float32(mid)}, ui.Point{X: 200, Y: 150}
+	border("resting", th.Border)
+	tt.MoveTo(inside)
+	border("hovered", th.Resolve(s.Palette.BorderStrong))
+	tt.ClickAt(inside)
+	border("focused and hovered", th.Accent)
+	tt.MoveTo(away)
+	border("focused", th.Accent)
 }

@@ -76,7 +76,7 @@ func TreeTable[V ui.ListValue[TreeRow]](label string, cols []Column, rows V, ope
 		return out
 	}
 	f := follow(name, bad, shown, func(r shownRow) string { return r.row.ID }, nil)
-	root := frame(label)
+	root := table(label)
 	return root.Children(func() {
 		head(slots(cols), nil)
 		body(root, label, f, o.Height, func(r shownRow) ui.Element {

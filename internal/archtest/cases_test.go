@@ -106,6 +106,8 @@ var componentCases = []ruleCase{
 	{"pointer in a signal", "button", component("a.go", "func A(v *ui.Signal[*Value]) ui.Element\n"), []string{rulePointer}},
 	{"pointer in options", "button", component("a.go", "func A(o AOptions) ui.Element\ntype AOptions struct{ Turns *int }\n"),
 		[]string{rulePointer}},
+	{"type that holds itself", "button", component("a.go", "func A(v T) ui.Element\ntype T struct{ Next *T }\n"), nil},
+	{"type that holds another", "button", component("a.go", "func A(v T) ui.Element\ntype T struct{ Next *U }\n"), []string{rulePointer}},
 	{"private pointer field", "button", component("a.go", "func A(v T) ui.Element\ntype T struct{ next *int }\n"), nil},
 	{"variadic options", "button", component("a.go", "func A(o ...AOptions) ui.Element\n"), []string{ruleOptions}},
 	{"variadic", "button", component("a.go", "func A(names ...string) ui.Element\n"), []string{ruleOptions}},

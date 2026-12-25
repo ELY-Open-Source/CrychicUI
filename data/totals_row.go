@@ -21,7 +21,7 @@ func TotalsRow(label string, cols []Column, sums func() []int64, o TotalsRowOpti
 	}
 	needs(bad, func() bool { return len(sums()) == len(cols)-1 })
 	def(&o.Total, "Total")
-	return frame(label).Style(s.Radius(0), s.BorderWidth(1, 0, 0, 0), s.Background(s.Palette.Surface)).Children(func() {
+	return table(label).Style(s.Radius(0), s.BorderWidth(1, 0, 0, 0), s.Background(s.Palette.Surface)).Children(func() {
 		line(slots(cols), nil, func(col int) {
 			if col == 0 {
 				ui.Text(o.Total).Style(bold)

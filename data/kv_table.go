@@ -36,29 +36,31 @@ func KVTable[V ui.ListValue[Pair]](label string, pairs V, o KVTableOptions) ui.E
 	copied := ui.NewSignal("")
 	stop := func() {}
 	ui.OnCleanup(func() { stop() })
-	root := frame(label)
+	root := table(label)
 	return root.Children(func() {
 		f.rows(func(p Pair) {
 			done := func() bool { return copied.Get() == p.Key }
-			ui.Row().BaseStyle(rowBase, s.Padding(8, 12)).Style(filled, tinting).Children(func() {
-				kit.Muted(p.Key).Style(s.Width(kit.Space(36)), kept, single)
-				ui.Text(p.Value).Style(restLine)
+			ui.Row().BaseStyle(rowBase, s.Padding(8, 12)).Style(filled, tinting).Role(ui.RoleRow).Children(func() {
+				kit.Muted(p.Key).Style(s.Width(kit.Space(36)), kept, single).Role(ui.RoleRowHeader)
+				ui.Text(p.Value).Style(restLine).Role(ui.RoleCell)
 				tip := fmt.Sprintf(o.Copy, p.Key)
-				b := square(tip, 28, func() {
-					swapping(func() string {
-						if done() {
-							return "check"
-						}
-						return "copy"
-					}).Style(muted, s.When(done, s.TextColor(s.Palette.Success)))
-				}).Tooltip(tip).Style(lights)
-				kit.OnClick(b, sound.Pop, func() {
-					c.WriteClipboard(p.Value)
-					copied.Set(p.Key)
-					stop()
-					stop = c.After(1500*time.Millisecond, func() { copied.Set("") })
-					root.SetChanged()
-					kit.Log("KVTable", "copied", "index", f.index(p.Key))
+				ui.Box().Style(kept).Role(ui.RoleCell).Children(func() {
+					b := square(tip, 28, func() {
+						swapping(func() string {
+							if done() {
+								return "check"
+							}
+							return "copy"
+						}).Style(muted, s.When(done, s.TextColor(s.Palette.Success)))
+					}).Tooltip(tip).Style(lights)
+					kit.OnClick(b, sound.Pop, func() {
+						c.WriteClipboard(p.Value)
+						copied.Set(p.Key)
+						stop()
+						stop = c.After(1500*time.Millisecond, func() { copied.Set("") })
+						root.SetChanged()
+						kit.Log("KVTable", "copied", "index", f.index(p.Key))
+					})
 				})
 			})
 		})

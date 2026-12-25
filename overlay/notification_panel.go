@@ -66,6 +66,7 @@ func NotificationPanel[V ui.ListValue[NoticeGroup]](label string, groups V, open
 		})
 		ui.PopoverBase(bell, bound(open, changed), func(panel ui.Element) {
 			pop(panel, 0.95, s.Width(336), s.Padding(8), s.Gap(4)).Label(label)
+			enter(panel)
 			ui.Show(func() bool { return len(box.Get().byID) == 0 }, func() {
 				kit.Muted(o.Empty).BaseStyle(s.Padding(12))
 			})

@@ -68,7 +68,7 @@ func Lightbox(label string, photos []Photo, at *ui.Signal[string], open *ui.Sign
 			slices.Reverse(keys)
 		}
 		panel.OverlayShortcut(0, keys[0], step(-1)).OverlayShortcut(0, keys[1], step(1))
-		ui.Box().BaseStyle(atEnd).Style(filled).Children(func() { arrow(o.Close, "x", ink, shut) })
+		ui.Box().BaseStyle(atEnd).Style(filled).Children(func() { escapes(arrow(o.Close, "x", ink, shut), shut) })
 		ui.Box().BaseStyle(line, s.Justify(s.Center), s.Gap(12)).Style(filled).Children(func() {
 			var prev, next ui.Element
 			// A button that turns off hands its focus on.
@@ -91,6 +91,8 @@ func Lightbox(label string, photos []Photo, at *ui.Signal[string], open *ui.Sign
 				}
 				step(1)()
 			}).Disabled(func() bool { return p.index() == p.last() })
+			escapes(prev, shut)
+			escapes(next, shut)
 		})
 		if captions > 0 {
 			ui.Text(func() string { return photos[p.index()].Caption }).ContentTransition(ui.ContentTransition{}).Style(s.TextColor(ink))

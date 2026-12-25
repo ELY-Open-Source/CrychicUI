@@ -84,7 +84,7 @@ func csvTable(label string, recs [][]string, header bool, o CSVPreviewOptions) {
 			rows = append(rows, csvRow{i, cells})
 		}
 	}
-	box := frame(label).Style(fading)
+	box := table(label).Style(fading)
 	box.Children(func() {
 		head(slots(cols), nil)
 		f := follow(who("CSVPreview", label), "", rows, func(r csvRow) int { return r.at }, nil)

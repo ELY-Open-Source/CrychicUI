@@ -18,6 +18,8 @@ func HoverCard(label string, anchor ui.Element, content func()) ui.Element {
 		panic(fmt.Sprintf("overlay: HoverCard %q needs content", label))
 	}
 	nonNil("HoverCard", "anchor", anchor)
+	// The card opens for focus, so the anchor takes it.
+	anchor.Focusable()
 	open := ui.NewSignal(false)
 	moved(open.Get, "HoverCard")
 	ui.PreviewCardBase(anchor, func(card ui.Element) {

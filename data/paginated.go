@@ -36,14 +36,17 @@ func Paginated[T any, K comparable, V ui.ListValue[T]](label string, cols []Colu
 	def(&o.Of, "Page %d of %d")
 	root := frame(label)
 	return root.Children(func() {
-		head(slots(cols), nil)
-		ui.DynamicOn(page.Get, func(at int) {
-			ui.Column().Style(filled, fading).Children(func() {
-				part := feed[T, K]{key, func() []T {
-					all := f.all()
-					return all[min(len(all), at*o.Size):min(len(all), (at+1)*o.Size)]
-				}, f.places}
-				part.rows(func(it T) { line(slots(cols), nil, func(col int) { cell(it, col) }).Style(tinting) })
+		// The pager below is no part of the table.
+		ui.Column().Style(filled).Role(ui.RoleTable).Label(label).Children(func() {
+			head(slots(cols), nil)
+			ui.DynamicOn(page.Get, func(at int) {
+				ui.Column().Style(filled, fading).Children(func() {
+					part := feed[T, K]{key, func() []T {
+						all := f.all()
+						return all[min(len(all), at*o.Size):min(len(all), (at+1)*o.Size)]
+					}, f.places}
+					part.rows(func(it T) { line(slots(cols), nil, func(col int) { cell(it, col) }).Style(tinting) })
+				})
 			})
 		})
 		ui.Box().BaseStyle(across, s.Justify(s.End), s.Gap(8), s.Padding(8, 12)).

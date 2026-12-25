@@ -24,6 +24,6 @@ func Well(label string, value *ui.Signal[s.Color]) ui.Element {
 			kit.Log("Well", "open")
 		}
 	}).Children(func() { swatch(col.Get, s.Size(32, 32)) })
-	popover(b, open, value)
+	popover(b, label, open, value)
 	return b
 }

@@ -21,7 +21,7 @@ type TimelineOptions struct{ Ticks []string }
 
 var spanInks = [...]s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
 
-// Timeline shows Gantt bars by task; drag resizes; cue Tick.
+// Timeline shows Gantt bars; drag or arrows resize; cue Tick.
 func Timeline(tasks *ui.Signal[[]TimelineTask], o TimelineOptions) ui.Element {
 	const bad = "project: Timeline needs tasks"
 	if tasks == nil {
@@ -93,7 +93,8 @@ func Timeline(tasks *ui.Signal[[]TimelineTask], o TimelineOptions) ui.Element {
 // timelineTrack draws a span whose end a drag moves.
 func timelineTrack(task func() TimelineTask, ink func() s.Color, ticks int, resize func(by float64) bool) {
 	c, held := ui.Current(), ui.NewSignal(false)
-	track := ui.Box().BaseStyle(s.Height(28)).Style(flexible, s.Radius(kit.Radius(1)), s.Overflow(s.Clip), eased,
+	track := ui.Box().Focusable().Role(ui.RoleSlider).Label(func() string { return task().Title }).
+		Range(0, 100, func() float64 { return 100 * task().End }).BaseStyle(s.Height(28)).Style(flexible, s.Radius(kit.Radius(1)), s.Overflow(s.Clip), eased,
 		s.Cursor(s.CursorResizeEW), s.Background(s.Palette.SurfaceHover.Alpha(0.5)), s.Hover(s.Background(s.Palette.SurfaceHover)))
 	fill := ui.AnimateColorTo(func() s.Color {
 		if held.Get() {
@@ -122,6 +123,18 @@ func timelineTrack(task func() TimelineTask, ink func() s.Color, ticks int, resi
 			p.Fill(ui.Rect{X: bar.X + bar.W - 3*grip, Y: bar.Y + bar.H/4, W: grip, H: bar.H / 2}, s.Palette.AccentText.Alpha(0.8), grip/2)
 		})
 	})
+	resized := func() {
+		sound.Play(sound.Tick)
+		kit.Log("Timeline", "resized", "id", task().ID)
+	}
+	step := func(by float64) func() {
+		return func() {
+			if resize(by) {
+				resized()
+			}
+		}
+	}
+	track.OnShortcut(0, ui.KeyLeft, step(-0.05)).OnShortcut(0, ui.KeyRight, step(0.05))
 	at, moved := float32(0), false
 	track.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
@@ -137,8 +150,7 @@ func timelineTrack(task func() TimelineTask, ink func() s.Color, ticks int, resi
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if held.Peek() && moved {
-				sound.Play(sound.Tick)
-				kit.Log("Timeline", "resized", "id", task().ID)
+				resized()
 			}
 			held.Set(false)
 		}

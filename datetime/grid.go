@@ -29,6 +29,8 @@ type sheet struct {
 	pick    func(day time.Time)
 	// hover is the day under the pointer; nil if unused.
 	hover *ui.Signal[time.Time]
+	// focus moves the keyboard to the grid as it shows.
+	focus bool
 }
 
 // grid lays out a month's six weeks.
@@ -37,6 +39,9 @@ func grid(sh sheet) {
 	month := func(index int) time.Time { return monthAt(index, sh.cursor.Peek().Location()) }
 	g := ui.Column().BaseStyle(s.Gap(2)).Style(rigid).Focusable().Role(ui.RoleTable).
 		Label(func() string { return where().write(month(sh.month()), "yMMMM") })
+	if sh.focus {
+		g.AutoFocus()
+	}
 	move := func(to func(from time.Time) time.Time) func() {
 		return func() { sh.cursor.Set(to(sh.cursor.Peek())) }
 	}
@@ -81,7 +86,9 @@ func grid(sh sheet) {
 				for row := range 6 {
 					ui.Row().Role(ui.RoleRow).Children(func() {
 						for col := range 7 {
-							cell(sh, g, base, r, first.AddDate(0, 0, row*7+col), m, now)
+							ui.Box().Role(ui.RoleCell).Children(func() {
+								cell(sh, g, base, r, first.AddDate(0, 0, row*7+col), m, now)
+							})
 						}
 					})
 				}

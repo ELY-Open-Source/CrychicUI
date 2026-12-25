@@ -51,6 +51,7 @@ func Inspector[V ui.ListValue[Prop]](title string, props V, open *ui.Signal[bool
 				panel := ui.Column().BaseStyle(s.Width(288), s.Padding(16), s.Gap(12)).
 					Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.InsetEnd(0), paper, edged)
 				panel.Role(ui.RoleDialog).Label(title).OverlayShortcut(0, ui.KeyEscape, shut)
+				enter(panel)
 				kit.Arrive(panel, from(), 0).Children(func() {
 					heading(title, o.Close, shut)
 					ui.For(list, id, func(p Prop) {
